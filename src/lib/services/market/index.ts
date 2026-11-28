@@ -939,6 +939,10 @@ export class MarketFeedService implements IMarketFeedService {
     return this.searchEngine.searchLocal(query, options);
   }
 
+  public async ensureIdxCatalogLoaded(): Promise<void> {
+    return this.searchEngine.ensureIdxCatalogLoaded();
+  }
+
   // ─── Provider Configuration Management ───
 
   /**
