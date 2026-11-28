@@ -2299,6 +2299,7 @@
             providerId={activeProviderId}
             themePreset={(effectiveThemePreset as ThemePresetId) || 'signature'}
             customPalette={appSettings.customPalette}
+            getActiveCandles={() => sessionController?.getActiveBars() ?? []}
             onClose={() => handleWorkspaceModeChange('terminal')}
             onAddToChart={handleAddIndicator}
             onStrategyUpdate={handleStrategyUpdate}
