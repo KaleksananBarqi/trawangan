@@ -21,7 +21,7 @@
   import ShortcutCheatsheetModal from '../lib/components/ShortcutCheatsheetModal.svelte';
   import DrawByHoldingModal from '../lib/components/DrawByHoldingModal.svelte';
   import StartupTutorialModal from '../lib/components/StartupTutorialModal.svelte';
-  import { setAppLanguage, tr } from '../lib/i18n';
+  import { setAppLanguage, tr, trInstant } from '../lib/i18n';
   import type {
     TradePlanActivationRequest,
     ApplyPlanFromTabOptions,
@@ -65,6 +65,7 @@
   import { replaySession, type ReplaySnapshot } from '../lib/services/replay';
   import { commandDispatcher } from '../lib/services/commandDispatcher';
   import { chartDrawingController, isSameSymbol } from '../lib/services/chartDrawingController';
+  import { drawingTemplateService } from '../lib/services/drawingTemplateService';
   import { routeVenueForSymbol } from '../lib/services/instrumentIdentity';
   import { canonicalizeMacroIndexSymbol } from '../lib/services/macroIndexCatalog';
   import {
@@ -146,7 +147,12 @@
     withAlpha,
     deriveSurfaceColor
   } from '../lib/utils/colorUtils';
-  import { getNextFavoriteTimeframe } from '../lib/utils/timeframeAdapter';
+  import {
+    getNextFavoriteTimeframe,
+    isSubMinuteTimeframe,
+    resolveSubMinuteGuard,
+    supportsSubMinuteTimeframe,
+  } from '../lib/utils/timeframeAdapter';
 
   import { Terminal, X, TrendingUp, Sparkles, Layers } from '@lucide/svelte';
   import { updateService } from '../lib/services/updateService';
@@ -307,6 +313,7 @@
   let createAlertSymbol = $state('BTCUSDT');
   let createAlertTargetPrice = $state<number | undefined>(undefined);
   let editingAlert = $state<PriceAlert | null>(null);
+  let createAlertTrendlineDrawing = $state<any>(null);
   let triggeredAlertsToasts = $state<PriceAlert[]>([]);
 
   // Snapshot State (#94, #125)
@@ -314,8 +321,14 @@
   let isSnapshotPreviewOpen = $state(false);
   let isSnapshotProcessing = $state(false);
 
-  function handleRequestCreateAlert(sym?: string, price?: number, alertToEdit?: PriceAlert | null) {
+  function handleRequestCreateAlert(
+    sym?: string,
+    price?: number,
+    alertToEdit?: PriceAlert | null,
+    trendlineDrawing?: any
+  ) {
     editingAlert = alertToEdit || null;
+    createAlertTrendlineDrawing = alertToEdit ? null : (trendlineDrawing || null);
     createAlertSymbol = alertToEdit ? alertToEdit.symbol : (sym || activeSymbol);
     createAlertTargetPrice = alertToEdit ? alertToEdit.targetPrice : price;
     isCreateAlertModalOpen = true;
@@ -583,6 +596,7 @@
       }
 
       timelineMarksController.hydrateFromPersistence();
+      void drawingTemplateService.hydrate();
       detachMacroTimeline = macroEventsService.attachTimelineController(timelineMarksController);
       void macroEventsService.refresh();
 
@@ -756,9 +770,12 @@
     };
 
     const cycleFavoriteTimeframe = (direction: 1 | -1) => {
-      // Gunakan urutan durasi yang sama dengan bilah atas agar pintasan keyboard tidak melompat acak
+      // Gunakan urutan durasi yang sama dengan bilah atas dan lewati timeframe detik pada provider non-sub-minute
+      const eligibleFavorites = supportsSubMinuteTimeframe(activeProviderId)
+        ? appSettings.favoriteTimeframes
+        : appSettings.favoriteTimeframes?.filter((tf) => !isSubMinuteTimeframe(tf));
       const targetTf = getNextFavoriteTimeframe(
-        appSettings.favoriteTimeframes,
+        eligibleFavorites,
         activeTimeframe,
         direction
       );
@@ -1254,6 +1271,19 @@
   }
 
   function handleTimeframeChange(newTf: Timeframe) {
+    const guard = resolveSubMinuteGuard(newTf, activeProviderId);
+    if (!guard.allowed) {
+      addSystemLog(
+        trInstant(
+          `Timeframe ${newTf} mung didhukung Binance & Hyperliquid; dialihno menyang ${guard.effectiveTimeframe}.`,
+          `Timeframe ${newTf} hanya didukung Binance & Hyperliquid; dialihkan ke ${guard.effectiveTimeframe}.`,
+          `Timeframe ${newTf} is only supported on Binance & Hyperliquid; switched to ${guard.effectiveTimeframe}.`
+        ),
+        'warn'
+      );
+      activeTimeframe = guard.effectiveTimeframe as Timeframe;
+      return;
+    }
     activeTimeframe = newTf;
     addSystemLog(`Timeframe aktif: ${newTf}`, 'info');
   }
@@ -1462,6 +1492,19 @@
     activeProviderId = newProviderId;
     marketFeed.setActiveProvider(newProviderId);
     telemetryService.setActiveProvider(newProviderId);
+    const guard = resolveSubMinuteGuard(activeTimeframe, newProviderId);
+    if (!guard.allowed) {
+      activeTimeframe = guard.effectiveTimeframe as Timeframe;
+      sessionController?.setTimeframe(activeTimeframe);
+      addSystemLog(
+        trInstant(
+          `Provider ${newProviderId.toUpperCase()} durung ndhukung timeframe detik; timeframe otomatis bali menyang ${guard.effectiveTimeframe}.`,
+          `Provider ${newProviderId.toUpperCase()} belum mendukung timeframe detik; timeframe otomatis dialihkan ke ${guard.effectiveTimeframe}.`,
+          `Provider ${newProviderId.toUpperCase()} does not support sub-minute timeframes; switched to ${guard.effectiveTimeframe}.`
+        ),
+        'warn'
+      );
+    }
     addSystemLog(`Data provider beralih ke: ${newProviderId.toUpperCase()}`, 'success');
   }
 
@@ -2244,6 +2287,9 @@
           onPriceStyleChange={(style) => (activePriceStyle = style)}
           onStrategyUpdate={handleStrategyUpdate}
           onRequestCreateAlert={handleRequestCreateAlert}
+          onRequestCreateTrendlineAlert={(sym, drawing) =>
+            handleRequestCreateAlert(sym, undefined, null, drawing)
+          }
           onRequestEditAlert={(alert) => handleRequestCreateAlert(alert.symbol, alert.targetPrice, alert)}
           onOpenTradePlanPaste={(text) =>
             openRightPlanTab({
@@ -2299,6 +2345,7 @@
             providerId={activeProviderId}
             themePreset={(effectiveThemePreset as ThemePresetId) || 'signature'}
             customPalette={appSettings.customPalette}
+            getActiveCandles={() => sessionController?.getActiveBars() ?? []}
             onClose={() => handleWorkspaceModeChange('terminal')}
             onAddToChart={handleAddIndicator}
             onStrategyUpdate={handleStrategyUpdate}
@@ -2488,9 +2535,10 @@
     isOpen={isTimeframeQuickBarOpen}
     initialInput={timeframeQuickBarInitialInput}
     currentTimeframe={activeTimeframe}
+    {activeProviderId}
     onApply={(newTf) => {
       handleTimeframeChange(newTf as Timeframe);
-      sessionController?.setTimeframe(newTf as Timeframe);
+      sessionController?.setTimeframe(activeTimeframe);
     }}
     onClose={() => {
       isTimeframeQuickBarOpen = false;
@@ -2552,11 +2600,13 @@
     initialSymbol={createAlertSymbol}
     initialPrice={createAlertTargetPrice}
     editingAlert={editingAlert}
+    trendlineDrawing={createAlertTrendlineDrawing}
     currentMarketPrice={ticker?.price || 0}
     availableSymbols={watchlistSymbols}
     onClose={() => {
       isCreateAlertModalOpen = false;
       editingAlert = null;
+      createAlertTrendlineDrawing = null;
     }}
     onCreated={(newAlert: any) => {
       const targetSym = newAlert.symbol || activeSymbol;

@@ -28,6 +28,10 @@ export interface ProviderConfig {
 }
 
 export type StandardTimeframe =
+  | '1s'
+  | '5s'
+  | '15s'
+  | '30s'
   | '1m'
   | '3m'
   | '5m'
@@ -232,6 +236,21 @@ export type AlertCondition =
 
 export type AlertFrequency = 'once' | 'every_time';
 
+export type AlertKind = 'price' | 'trendline';
+
+export interface TrendlineAnchor {
+  time: number;
+  price: number;
+}
+
+export interface TrendlineAlertGeometry {
+  p1: TrendlineAnchor;
+  p2: TrendlineAnchor;
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  drawingType?: 'trendline' | 'ray' | 'extendedline' | string;
+}
+
 export interface PriceAlert {
   id: string;
   symbol: string;
@@ -246,6 +265,9 @@ export interface PriceAlert {
   triggeredPrice?: number;
   planId?: string;
   planRole?: 'entry' | 'sl' | string;
+  alertKind?: AlertKind;
+  drawingId?: string;
+  trendline?: TrendlineAlertGeometry;
 }
 
 export interface SavedTradingPlanRecord {
@@ -660,5 +682,41 @@ export interface MultiWatchlistRegistry {
 }
 
 export type { VisibleRangePreset, RangePresetConfig } from '../services/rangePresetService';
+
+export interface DrawingTemplateStyle {
+  lineColor?: string;
+  lineWidth?: number;
+  lineStyle?: string | number;
+  fillColor?: string;
+  fillOpacity?: number;
+  arrowLeft?: boolean;
+  arrowRight?: boolean;
+  [key: string]: unknown;
+}
+
+export interface DrawingTemplateText {
+  value?: string;
+  content?: string;
+  color?: string;
+  size?: 'tiny' | 'small' | 'normal' | 'large' | 'huge' | 'auto' | string;
+  hAlign?: 'left' | 'center' | 'right' | string;
+  vAlign?: 'top' | 'center' | 'bottom' | string;
+  bold?: boolean;
+  italic?: boolean;
+  [key: string]: unknown;
+}
+
+export interface DrawingTemplate {
+  id: string;
+  toolType: DrawingToolType | string;
+  name: string;
+  style: DrawingTemplateStyle;
+  text: DrawingTemplateText | null;
+  props: Record<string, unknown> | null;
+  includeText: boolean;
+  isDefault: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
 
 

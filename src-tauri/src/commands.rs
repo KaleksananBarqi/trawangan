@@ -2,6 +2,12 @@
 use crate::db::{
     alerts::{list_price_alerts as db_list_price_alerts, replace_price_alerts as db_replace_price_alerts},
     cache_candles, clear_drawings, delete_pine_script, delete_provider,
+    drawing_templates::{
+        delete_drawing_template as db_delete_drawing_template,
+        list_drawing_templates as db_list_drawing_templates,
+        set_default_drawing_template as db_set_default_drawing_template,
+        upsert_drawing_template as db_upsert_drawing_template, DrawingTemplateRecord,
+    },
     drawings::clone_workspace_drawings as db_clone_workspace_drawings, get_cached_candles,
     get_drawings, get_pine_scripts, get_providers,
     preferences::{
@@ -26,8 +32,24 @@ use crate::db::{
     },
     Candle, DbState, PineScriptRecord, ProviderConfig,
 };
+use crate::dukascopy::{
+    fetch_dukascopy_candles_with_cache, fetch_dukascopy_latest_tick as fetch_dukascopy_tick_inner,
+    DukascopyTick,
+};
 use crate::market::MarketService;
 use tauri::State;
+
+/// Mengecek apakah timeframe berdurasi sub-menit (< 1 menit, mis. 1s, 5s, 15s, 30s, 15S).
+/// Candle sub-menit tidak ditulis ke cache SQLite permanen agar ukuran DB tidak membengkak.
+fn is_sub_minute_timeframe(tf: &str) -> bool {
+    let trimmed = tf.trim();
+    if let Some(prefix) = trimmed.strip_suffix('s').or_else(|| trimmed.strip_suffix('S')) {
+        if let Ok(secs) = prefix.parse::<u64>() {
+            return secs > 0 && secs < 60;
+        }
+    }
+    false
+}
 
 #[tauri::command]
 pub async fn fetch_candles(
@@ -53,7 +75,17 @@ pub async fn fetch_candles(
 
     // Ambil candle dari network
     let fetched_candles = if let Some(p) = provider_opt {
-        if p.id.starts_with("binance") {
+        if p.id == "dukascopy" {
+            return fetch_dukascopy_candles_with_cache(
+                market.http_client(),
+                Some(&db.conn),
+                &symbol,
+                &interval,
+                candle_limit,
+                None,
+            )
+            .await;
+        } else if p.id.starts_with("binance") {
             market.fetch_binance_klines(&symbol, &interval, candle_limit).await
         } else {
             market.fetch_custom_klines(&p.rest_url, &symbol, &interval, candle_limit).await
@@ -62,20 +94,26 @@ pub async fn fetch_candles(
         market.fetch_binance_klines(&symbol, &interval, candle_limit).await
     };
 
+    let skip_cache = is_sub_minute_timeframe(&interval);
+
     match fetched_candles {
         Ok(candles) => {
-            // Simpan ke SQLite cache di background thread
-            if let Ok(conn) = db.conn.lock() {
-                let _ = cache_candles(&conn, &symbol, &interval, &candles);
+            // Simpan ke SQLite cache hanya untuk timeframe >= 1m
+            if !skip_cache {
+                if let Ok(conn) = db.conn.lock() {
+                    let _ = cache_candles(&conn, &symbol, &interval, &candles);
+                }
             }
             Ok(candles)
         }
         Err(err) => {
-            // Jika koneksi gagal, coba fallback ke cache SQLite lokal
-            if let Ok(conn) = db.conn.lock() {
-                if let Ok(cached) = get_cached_candles(&conn, &symbol, &interval, candle_limit) {
-                    if !cached.is_empty() {
-                        return Ok(cached);
+            // Jika koneksi gagal, coba fallback ke cache SQLite lokal untuk timeframe >= 1m
+            if !skip_cache {
+                if let Ok(conn) = db.conn.lock() {
+                    if let Ok(cached) = get_cached_candles(&conn, &symbol, &interval, candle_limit) {
+                        if !cached.is_empty() {
+                            return Ok(cached);
+                        }
                     }
                 }
             }
@@ -306,6 +344,44 @@ pub fn load_all_app_preferences(
     db_load_all_app_preferences(&conn).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn list_drawing_templates(
+    db: State<'_, DbState>,
+    tool_type: Option<String>,
+) -> Result<Vec<DrawingTemplateRecord>, String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    db_list_drawing_templates(&conn, tool_type.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_drawing_template(
+    db: State<'_, DbState>,
+    template: DrawingTemplateRecord,
+) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    db_upsert_drawing_template(&conn, &template).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_drawing_template(
+    db: State<'_, DbState>,
+    id: String,
+) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    db_delete_drawing_template(&conn, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_default_drawing_template(
+    db: State<'_, DbState>,
+    tool_type: String,
+    template_id: Option<String>,
+) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    db_set_default_drawing_template(&conn, &tool_type, template_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct ProcessMemoryInfo {
     pub working_set_bytes: usize,
@@ -384,6 +460,34 @@ pub async fn http_post(
     timeout_secs: Option<u64>,
 ) -> Result<String, String> {
     market.post(&url, &body, headers, timeout_secs).await
+}
+
+#[tauri::command]
+pub async fn fetch_dukascopy_candles(
+    db: State<'_, DbState>,
+    market: State<'_, MarketService>,
+    symbol: String,
+    timeframe: String,
+    limit: Option<u32>,
+    end_ts_ms: Option<i64>,
+) -> Result<Vec<Candle>, String> {
+    fetch_dukascopy_candles_with_cache(
+        market.http_client(),
+        Some(&db.conn),
+        &symbol,
+        &timeframe,
+        limit.unwrap_or(500),
+        end_ts_ms,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn fetch_dukascopy_latest_tick(
+    market: State<'_, MarketService>,
+    symbol: String,
+) -> Result<Option<DukascopyTick>, String> {
+    fetch_dukascopy_tick_inner(market.http_client(), &symbol).await
 }
 
 // =========================================================================
@@ -560,6 +664,7 @@ pub fn load_cached_candles(
 }
 
 /// Menyimpan batch candle sintetis hasil agregasi frontend ke SQLite cache lokal.
+/// Melewati penyimpanan permanen untuk timeframe sub-menit (< 1m).
 #[tauri::command]
 pub fn store_cached_candles(
     db: State<'_, DbState>,
@@ -567,7 +672,7 @@ pub fn store_cached_candles(
     timeframe: String,
     candles: Vec<Candle>,
 ) -> Result<(), String> {
-    if candles.is_empty() {
+    if candles.is_empty() || is_sub_minute_timeframe(&timeframe) {
         return Ok(());
     }
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
@@ -699,6 +804,19 @@ mod tests {
 
         let _ = std::fs::remove_file(saved_path);
         let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn test_is_sub_minute_timeframe_detection() {
+        assert!(is_sub_minute_timeframe("1s"));
+        assert!(is_sub_minute_timeframe("5s"));
+        assert!(is_sub_minute_timeframe("15s"));
+        assert!(is_sub_minute_timeframe("30S"));
+        assert!(!is_sub_minute_timeframe("1m"));
+        assert!(!is_sub_minute_timeframe("15m"));
+        assert!(!is_sub_minute_timeframe("1h"));
+        assert!(!is_sub_minute_timeframe("1M"));
+        assert!(!is_sub_minute_timeframe("0s"));
     }
 }
 

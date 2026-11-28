@@ -91,13 +91,16 @@ describe('Yahoo Finance Provider & Multi-Asset Feed Suite', () => {
   describe('4. Symbol Aliasing Engine & Offline Registry', () => {
     const engine = new SymbolSearchEngine();
 
-    it('menemukan GC=F ketika mencari kata kunci XAUUSD atau GOLD', () => {
+    it('menemukan XAUUSD Spot Dukascopy berdampingan dengan GC=F ketika mencari kata kunci XAUUSD atau GOLD', () => {
       const matchesGold = engine.searchLocal('XAUUSD');
       assert.ok(matchesGold.length > 0);
-      assert.equal(matchesGold[0].symbol, 'GC=F');
-      assert.equal(matchesGold[0].quoteAsset, 'USD');
+      assert.equal(matchesGold[0].symbol, 'XAUUSD');
+      const gcEntry = matchesGold.find((m) => m.symbol === 'GC=F');
+      assert.ok(gcEntry, 'GC=F Yahoo Futures harus tetap muncul berdampingan dengan XAUUSD Spot');
+      assert.equal(gcEntry.quoteAsset, 'USD');
 
       const matchesAlias = engine.searchLocal('GOLD');
+      assert.ok(matchesAlias.some((m) => m.symbol === 'XAUUSD'));
       assert.ok(matchesAlias.some((m) => m.symbol === 'GC=F'));
     });
 

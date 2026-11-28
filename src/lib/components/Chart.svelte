@@ -19,11 +19,20 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte';
   import './chart.css';
-  import { Scissors, Bell, X, WifiOff, Edit3 } from '@lucide/svelte';
+  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate, Settings, Trash2 } from '@lucide/svelte';
   import { ChartSessionController } from '../services/chartSessionController';
-  import { chartDrawingController, isSameSymbol, type GestureCreationState } from '../services/chartDrawingController';
+  import {
+    chartDrawingController,
+    isSameSymbol,
+    type ChartDrawingItem,
+    type GestureCreationState,
+  } from '../services/chartDrawingController';
+  import { drawingTemplateService } from '../services/drawingTemplateService';
+  import { getToolMeta } from '../services/drawingToolsService';
+  import { onPersistenceReady } from '../services/persistence';
+  import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
   import { priceScaleOverlayController } from '../services/priceScaleOverlayController';
-  import { alertService } from '../services/alertService';
+  import { alertService, extractTrendlineGeometryFromDrawing } from '../services/alertService';
   import { resolveAlertLineTone } from '../services/alertLineStyleHelper';
   import { dedupeByKey } from '../utils/dedupeByKey';
   import { dataWindowService } from '../services/dataWindowService';
@@ -70,6 +79,7 @@
     onCutoffSelected?: (timestamp: number) => void; onCutoffCancelled?: () => void;
     onStrategyUpdate?: (summary: StrategyPerformanceSummary) => void;
     onRequestCreateAlert?: (symbol: string, price: number) => void;
+    onRequestCreateTrendlineAlert?: (symbol: string, drawing: ChartDrawingItem) => void;
     onRequestEditAlert?: (alert: PriceAlert) => void;
     onOpenTradePlanPaste?: (initialText?: string) => void;
     onEditPlan?: (planId: string) => void;
@@ -102,7 +112,7 @@
     showDrawingPriceLabels = true, hollowCandles = false, mainPaneObjectsOpacity = 1, showAlertLines = true,
     onActiveIndicatorsChange, onActiveCellChange,
     onPriceStyleChange,
-    onCutoffCancelled, onRequestCreateAlert, onRequestEditAlert, onOpenTradePlanPaste,
+    onCutoffCancelled, onRequestCreateAlert, onRequestCreateTrendlineAlert, onRequestEditAlert, onOpenTradePlanPaste,
     onEditPlan, onVelaThemeSelect, onPersistableStateChange, onSessionStateChange, securityWatermark, userProfile,
     sessionController = $bindable<ChartSessionController | null>(null),
   }: Props = $props();
@@ -158,6 +168,9 @@
       (a) => a.id
     );
   });
+  let horizontalSymbolAlerts = $derived.by(() => {
+    return activeSymbolAlerts.filter((a) => a.alertKind !== 'trendline');
+  });
   let draggingAlertId = $state<string | null>(null);
   let draggingAlertPrice = $state<number | null>(null);
   let overlayTick = $state(0);
@@ -187,7 +200,29 @@
   let unsubReplayEvents: Array<() => void> = [];
   let dblClickPaneCaptureTimer: ReturnType<typeof setTimeout> | null = null;
   let lastPointerClientY: number | null = null;
-  let currentActiveDrawingTool: DrawingToolType | null = null;
+  let currentActiveDrawingTool = $state<DrawingToolType | null>(null);
+  let selectedDrawingId = $state<string | null>(null);
+  let activeDrawingsSnapshot = $state<ChartDrawingItem[]>([]);
+  let isSelectedTemplatesOpen = $state(false);
+  let selectedDrawing = $derived.by(() => {
+    if (!selectedDrawingId) return null;
+    return activeDrawingsSnapshot.find((d) => d?.id === selectedDrawingId) ?? null;
+  });
+  let selectedDrawingLabel = $derived.by(() => {
+    const t = selectedDrawing?.type;
+    if (!t) return '';
+    return getToolMeta(t as DrawingToolType)?.label || t;
+  });
+  let isSelectedTrendlineAlertable = $derived.by(() => {
+    return extractTrendlineGeometryFromDrawing(selectedDrawing) !== null;
+  });
+  let selectedDrawingAlerts = $derived.by(() => {
+    if (!selectedDrawing?.id) return [];
+    return activeSymbolAlerts.filter(
+      (a) => a.alertKind === 'trendline' && a.drawingId === selectedDrawing.id && !a.triggered
+    );
+  });
+  let cancelTemplatePersistenceReady: (() => void) | null = null;
   let lastRawActivePlansRef: Array<any> | null = null;
   let lastRawThesisGeometriesRef: Record<string, any> | null = null;
 
@@ -395,6 +430,13 @@
     });
     unsubDrawingState = chartDrawingController.subscribe((st) => {
       currentActiveDrawingTool = st.activeTool;
+      if (selectedDrawingId !== st.selectedDrawingId) {
+        selectedDrawingId = st.selectedDrawingId;
+        if (!st.selectedDrawingId) {
+          isSelectedTemplatesOpen = false;
+        }
+      }
+      activeDrawingsSnapshot = (st.activeDrawings || []) as ChartDrawingItem[];
       const nextHandpull = st.activeTool === 'handpull';
       if (isHandpullActive !== nextHandpull) isHandpullActive = nextHandpull;
       const prevGesture = isGestureActive;
@@ -446,11 +488,16 @@
     unsubFeedConnection = marketFeed.onConnectionChange((st: FeedConnectionStatus) => {
       feedConnectionStatus = st; if (st.state === 'connected') isDismissedConnectionWarning = false;
     });
+    cancelTemplatePersistenceReady = onPersistenceReady(() => {
+      void drawingTemplateService.hydrate();
+    });
     window.addEventListener('paste', handleCanvasPaste);
   });
 
   onDestroy(() => {
     isMounted = false;
+    cancelTemplatePersistenceReady?.();
+    cancelTemplatePersistenceReady = null;
     if (dblClickPaneCaptureTimer) {
       clearTimeout(dblClickPaneCaptureTimer);
       dblClickPaneCaptureTimer = null;
@@ -1288,7 +1335,7 @@
   {/if}
 
   {#if showAlertLines}
-    {#each activeSymbolAlerts as a (a.id)}
+    {#each horizontalSymbolAlerts as a (a.id)}
       {@const isDragging = draggingAlertId === a.id}
       {@const displayPrice = isDragging && draggingAlertPrice ? draggingAlertPrice : a.targetPrice}
       {@const yPos = isDragging ? getPriceY(displayPrice) : (a.id in alertYPositions ? alertYPositions[a.id] : getPriceY(displayPrice))}
@@ -1393,6 +1440,99 @@
 
   <!-- Docked Thesis Preview (ADR-0032): Kartu tesis tidak lagi melayang di atas kanvas WebGL2 -->
 
+  <!-- Akses 1: Bilah Aksi Objek Gambar Terpilih (Apply / Save As / Overwrite / Rename / Delete) -->
+  {#if selectedDrawing && selectedDrawing.type && !isGestureActive && !isSelectingCutoff}
+    <div
+      class="selected-drawing-bar"
+      role="toolbar"
+      tabindex="-1"
+      aria-label={$tr('Aksi Objek Gambar Terpilih', 'Aksi Objek Gambar Terpilih', 'Selected Drawing Actions')}
+      onclick={(e) => e.stopPropagation()}
+      onpointerdown={(e) => e.stopPropagation()}
+    >
+      <span class="sdb-tool-pill">{selectedDrawingLabel}</span>
+      <div class="sdb-divider"></div>
+      <div class="sdb-template-anchor">
+        <button
+          type="button"
+          class="sdb-btn {isSelectedTemplatesOpen ? 'active' : ''}"
+          title={$tr('Template Gambar', 'Template Gambar', 'Drawing Templates')}
+          onclick={(e) => {
+            e.stopPropagation();
+            isSelectedTemplatesOpen = !isSelectedTemplatesOpen;
+          }}
+        >
+          <LayoutTemplate size={12} />
+          <span>{$tr('Template', 'Template', 'Templates')}</span>
+        </button>
+
+        {#if isSelectedTemplatesOpen}
+          <div class="sdb-popover-wrap">
+            <DrawingTemplatePopover
+              mode="manage"
+              toolType={selectedDrawing.type}
+              toolLabel={selectedDrawingLabel}
+              drawing={selectedDrawing}
+              onApplyTemplate={(tpl) => {
+                if (selectedDrawing?.id) {
+                  chartDrawingController.applyTemplateToDrawing(selectedDrawing.id, tpl);
+                }
+                isSelectedTemplatesOpen = false;
+              }}
+              onClose={() => (isSelectedTemplatesOpen = false)}
+            />
+          </div>
+        {/if}
+      </div>
+
+      {#if isSelectedTrendlineAlertable}
+        <button
+          type="button"
+          class="sdb-btn {selectedDrawingAlerts.length > 0 ? 'has-alert' : ''}"
+          title={$tr('Pasang Alert nang Trendline', 'Pasang Alert pada Trendline', 'Add Alert on Trendline')}
+          onclick={(e) => {
+            e.stopPropagation();
+            if (selectedDrawing) {
+              onRequestCreateTrendlineAlert?.(symbol, selectedDrawing);
+            }
+          }}
+        >
+          <Bell size={12} />
+          <span>
+            {$tr('Alert Trendline', 'Pasang Alert', 'Add Alert')}
+          </span>
+          {#if selectedDrawingAlerts.length > 0}
+            <span class="sdb-alert-badge mono-nums">{selectedDrawingAlerts.length}</span>
+          {/if}
+        </button>
+      {/if}
+
+      <button
+        type="button"
+        class="sdb-btn icon-only"
+        title={$tr('Setelan Objek Gambar', 'Pengaturan Objek Gambar', 'Drawing Settings')}
+        onclick={(e) => {
+          e.stopPropagation();
+          if (selectedDrawing?.id) chartDrawingController.openDrawingSettings(selectedDrawing.id);
+        }}
+      >
+        <Settings size={12} />
+      </button>
+
+      <button
+        type="button"
+        class="sdb-btn icon-only danger"
+        title={$tr('Busek Objek Gambar', 'Hapus Objek Gambar', 'Delete Drawing')}
+        onclick={(e) => {
+          e.stopPropagation();
+          if (selectedDrawing?.id) chartDrawingController.deleteDrawing(selectedDrawing.id);
+        }}
+      >
+        <Trash2 size={12} />
+      </button>
+    </div>
+  {/if}
+
   <ChartContextMenu
     isOpen={isContextMenuOpen}
     x={contextMenuX}
@@ -1400,7 +1540,16 @@
     {symbol}
     price={contextMenuPrice}
     time={contextMenuTime}
+    selectedDrawing={selectedDrawing}
+    activeDrawingTool={currentActiveDrawingTool}
+    onApplyDrawingTemplate={(drawingId, tpl) => {
+      chartDrawingController.applyTemplateToDrawing(drawingId, tpl);
+    }}
+    onSelectActiveTemplate={(toolType, templateId) => {
+      drawingTemplateService.setActiveTemplateForTool(toolType, templateId);
+    }}
     onCreateAlert={() => { if (contextMenuPrice) onRequestCreateAlert?.(symbol, contextMenuPrice); isContextMenuOpen = false; }}
+    onCreateTrendlineAlert={(drawing) => { onRequestCreateTrendlineAlert?.(symbol, drawing); isContextMenuOpen = false; }}
     onDrawHorizontalLine={() => { chartDrawingController.setTool('hline'); isContextMenuOpen = false; }}
     onResetChartScale={() => controller.fitChart()}
     onClose={() => (isContextMenuOpen = false)}

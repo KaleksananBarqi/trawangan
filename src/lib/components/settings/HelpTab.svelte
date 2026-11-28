@@ -8,7 +8,10 @@
     Radio,
     Pencil,
     Sparkles,
+    Zap,
+    BookOpen,
   } from "@lucide/svelte";
+  import Mt5SetupTutorialModal from "../Mt5SetupTutorialModal.svelte";
   import {
     SHORTCUT_GLOSSARY,
     filterShortcuts,
@@ -22,6 +25,7 @@
   let { onOpenGestureGuide }: Props = $props();
 
   let helpSearchQuery = $state("");
+  let showMt5Tutorial = $state(false);
 
   let filteredShortcuts = $derived.by(() => {
     return filterShortcuts(helpSearchQuery);
@@ -283,9 +287,36 @@
           </button>
         {/if}
       </div>
+
+      <div class="feature-guide-card">
+        <div class="guide-card-header">
+          <Zap size={14} class="text-cyan" />
+          <span class="guide-card-title">MetaTrader 5 (MT5) Local Bridge</span>
+        </div>
+        <p class="guide-card-body">
+          {$tr(
+            "Sambungno terminal MT5 lokal nang PC-mu (Windows utawa Linux/Wine) gawe narik chart live CopyRates, simbol MarketWatch (MT5:), lan eksekusi order manual (Opt-In).",
+            "Hubungkan terminal desktop MetaTrader 5 lokal di PC Anda (Windows atau Linux/Wine) untuk feed grafik CopyRates, simbol MarketWatch (MT5:), dan eksekusi order manual (Opt-In).",
+            "Connect your local MetaTrader 5 desktop terminal (Windows or Linux/Wine) for live CopyRates charts, MarketWatch symbols (MT5:), and opt-in manual execution."
+          )}
+        </p>
+        <button
+          type="button"
+          class="guide-action-btn"
+          onclick={() => (showMt5Tutorial = true)}
+        >
+          <BookOpen size={11} />
+          <span>{$tr("Bukak Tutorial Setup MT5...", "Buka Tutorial Setup MT5...", "Open MT5 Setup Tutorial...")}</span>
+        </button>
+      </div>
     </div>
   </div>
 </div>
+
+<Mt5SetupTutorialModal
+  isOpen={showMt5Tutorial}
+  onClose={() => (showMt5Tutorial = false)}
+/>
 
 <style>
   .help-pane {

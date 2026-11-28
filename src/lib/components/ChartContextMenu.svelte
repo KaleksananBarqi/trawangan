@@ -1,8 +1,14 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { Bell, Minus, Copy, RotateCcw, Check } from '@lucide/svelte';
+  import { Bell, Minus, Copy, RotateCcw, Check, LayoutTemplate, ChevronRight } from '@lucide/svelte';
   import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
   import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
+  import { getToolMeta } from '../services/drawingToolsService';
+  import type { ChartDrawingItem } from '../services/chartDrawingController';
+  import { extractTrendlineGeometryFromDrawing } from '../services/alertService';
+  import type { DrawingTemplate, DrawingToolType } from '../types/market';
+  import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
+  import { tr } from '../i18n';
 
   interface Props {
 
@@ -12,7 +18,12 @@
     symbol: string;
     price: number | null;
     time: number | null;
+    selectedDrawing?: ChartDrawingItem | null;
+    activeDrawingTool?: DrawingToolType | null;
+    onApplyDrawingTemplate?: (drawingId: string, template: DrawingTemplate) => void;
+    onSelectActiveTemplate?: (toolType: string, templateId: string | null) => void;
     onCreateAlert: (symbol: string, price: number) => void;
+    onCreateTrendlineAlert?: (drawing: ChartDrawingItem) => void;
     onDrawHorizontalLine?: (price: number) => void;
     onResetChartScale?: () => void;
     onClose: () => void;
@@ -25,7 +36,12 @@
     symbol,
     price,
     time,
+    selectedDrawing = null,
+    activeDrawingTool = null,
+    onApplyDrawingTemplate,
+    onSelectActiveTemplate,
     onCreateAlert,
+    onCreateTrendlineAlert,
     onDrawHorizontalLine,
     onResetChartScale,
     onClose,
@@ -33,13 +49,30 @@
 
 
   let copied = $state(false);
+  let isTemplateSubmenuOpen = $state(false);
   let menuEl = $state<HTMLDivElement | null>(null);
   let openedAt = $state(0);
+
+  const NON_DRAWABLE_TOOLS = new Set(['cursor', 'handpull', 'gesture', 'eraser', 'measure']);
+  let templateTargetToolType = $derived.by(() => {
+    if (selectedDrawing?.type) return selectedDrawing.type;
+    if (activeDrawingTool && !NON_DRAWABLE_TOOLS.has(activeDrawingTool)) {
+      return activeDrawingTool;
+    }
+    return null;
+  });
+  let templateTargetToolLabel = $derived.by(() => {
+    if (!templateTargetToolType) return '';
+    return getToolMeta(templateTargetToolType as DrawingToolType)?.label || templateTargetToolType;
+  });
+  let isTrendlineAlertable = $derived(extractTrendlineGeometryFromDrawing(selectedDrawing) !== null);
 
   // Catat waktu pembukaan menu untuk mencegah click-outside seketika
   $effect(() => {
     if (isOpen) {
       openedAt = Date.now();
+    } else {
+      isTemplateSubmenuOpen = false;
     }
   });
 
@@ -67,8 +100,18 @@
 
   let adjustedY = $derived.by(() => {
     if (typeof window === 'undefined') return y;
-    const menuHeight = 180;
+    const menuHeight = 220;
     return Math.max(10, Math.min(y, window.innerHeight - menuHeight - 12));
+  });
+
+  let submenuPosition = $derived.by(() => {
+    if (typeof window === 'undefined') {
+      return { left: adjustedX + 244, top: adjustedY };
+    }
+    const rightSpace = window.innerWidth - (adjustedX + 244);
+    const left = rightSpace >= 256 ? adjustedX + 244 : Math.max(8, adjustedX - 252);
+    const top = Math.max(10, Math.min(adjustedY, window.innerHeight - 320));
+    return { left, top };
   });
 
   function formatMenuPrice(p: number | null): string {
@@ -81,6 +124,14 @@
     e?.stopPropagation();
     if (price !== null && price > 0) {
       onCreateAlert(symbol, price);
+    }
+    onClose();
+  }
+
+  function handleCreateTrendlineAlertClick(e?: MouseEvent) {
+    e?.stopPropagation();
+    if (selectedDrawing && isTrendlineAlertable) {
+      onCreateTrendlineAlert?.(selectedDrawing);
     }
     onClose();
   }
@@ -193,6 +244,22 @@
         <span class="shortcut-tag mono-nums">Alt+A</span>
       </button>
 
+      <!-- Pilihan 1b: Pasang Alert pada Trendline (jika objek trendline/ray/extendedline dipilih) -->
+      {#if isTrendlineAlertable && onCreateTrendlineAlert}
+        <button
+          type="button"
+          class="menu-item primary-action"
+          onclick={handleCreateTrendlineAlertClick}
+        >
+          <div class="item-left">
+            <span class="icon-wrap bell-icon"><Bell size={13} /></span>
+            <span class="item-label font-semibold">
+              {$tr('Pasang Alert nang Trendline', 'Pasang Alert pada Trendline', 'Add Alert on Trendline')}
+            </span>
+          </div>
+        </button>
+      {/if}
+
       <!-- Pilihan 2: Buat Garis Horizontal -->
       <button
         type="button"
@@ -225,9 +292,33 @@
         </div>
       </button>
 
+      <!-- Pilihan 4: Template Gambar (Klik kanan objek terpilih atau alat gambar aktif) -->
+      {#if templateTargetToolType}
+        <div class="menu-divider"></div>
+        <button
+          type="button"
+          class="menu-item {isTemplateSubmenuOpen ? 'submenu-active' : ''}"
+          onclick={(e) => {
+            e.stopPropagation();
+            isTemplateSubmenuOpen = !isTemplateSubmenuOpen;
+          }}
+        >
+          <div class="item-left">
+            <span class="icon-wrap"><LayoutTemplate size={13} /></span>
+            <span class="item-label">
+              {selectedDrawing
+                ? $tr('Template Objek', 'Template Objek', 'Templates')
+                : $tr('Template Aktif', 'Template Aktif', 'Active Template')}
+              ({templateTargetToolLabel})
+            </span>
+          </div>
+          <span class="icon-wrap"><ChevronRight size={12} /></span>
+        </button>
+      {/if}
+
       <div class="menu-divider"></div>
 
-      <!-- Pilihan 4: Reset Skala Chart -->
+      <!-- Pilihan 5: Reset Skala Chart -->
       <button
         type="button"
         class="menu-item"
@@ -240,6 +331,36 @@
         <span class="shortcut-tag mono-nums">Alt+Z</span>
       </button>
     </div>
+
+    {#if isTemplateSubmenuOpen && templateTargetToolType}
+      <div
+        class="context-template-submenu"
+        role="presentation"
+        style="left: {submenuPosition.left}px; top: {submenuPosition.top}px;"
+        onclick={(e) => e.stopPropagation()}
+        onpointerdown={(e) => e.stopPropagation()}
+      >
+        <DrawingTemplatePopover
+          mode={selectedDrawing ? 'manage' : 'pre_draw'}
+          toolType={templateTargetToolType}
+          toolLabel={templateTargetToolLabel}
+          drawing={selectedDrawing}
+          onApplyTemplate={(tpl) => {
+            if (selectedDrawing?.id) {
+              onApplyDrawingTemplate?.(selectedDrawing.id, tpl);
+            }
+            onClose();
+          }}
+          onSelectActiveTemplate={(templateId) => {
+            if (templateTargetToolType) {
+              onSelectActiveTemplate?.(templateTargetToolType, templateId);
+            }
+            onClose();
+          }}
+          onClose={() => (isTemplateSubmenuOpen = false)}
+        />
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -409,5 +530,16 @@
 
   .text-emerald {
     color: var(--brand-primary, #00f090) !important;
+  }
+
+  .menu-item.submenu-active {
+    background-color: var(--bg-elevated, #1e1e1e);
+    color: var(--text-main, #f7f7f7);
+  }
+
+  .context-template-submenu {
+    position: fixed;
+    z-index: 100000;
+    pointer-events: auto;
   }
 </style>

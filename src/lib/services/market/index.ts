@@ -20,12 +20,15 @@ import { CoinbaseAdapter } from './adapters/coinbaseAdapter';
 import { CustomFeedAdapter } from './adapters/customAdapter';
 import { MockMarketAdapter } from './adapters/mockAdapter';
 import { YahooFinanceAdapter } from './adapters/yahooAdapter';
+import { DukascopyAdapter } from './adapters/dukascopyAdapter';
+import { Mt5Adapter } from './adapters/mt5Adapter';
 import { MacroIndexAdapter } from './adapters/macroAdapter';
 import { normalizeTicker } from './constants';
 import { alertService } from '../alertService';
 import { SymbolSearchEngine } from './symbolSearchService';
 import { isSectionToken } from '../watchlistUtils';
-import { isYahooSymbol } from '../instrumentIdentity';
+import { isDukascopySymbol, isYahooSymbol } from '../instrumentIdentity';
+import { normalizeDukascopySymbol } from '../dukascopyProvider';
 import { canonicalizeMacroIndexSymbol, isMacroProviderAlias } from '../macroIndexCatalog';
 import { sharedMacroBasketCoordinator } from '../macroBasketCoordinator';
 import { storage } from '../persistence';
@@ -119,10 +122,27 @@ export function resolveSymbolProvider(
         cleanSymbol: sUpper,
       };
     }
+    if (pLower === 'dukascopy') {
+      return {
+        providerId: 'dukascopy',
+        cleanSymbol: normalizeDukascopySymbol(s),
+      };
+    }
+    if (pLower === 'mt5') {
+      // Pertahankan case asli simbol broker MT5 (mis. XAUUSDm, EURUSD.raw)
+      return {
+        providerId: 'mt5',
+        cleanSymbol: s,
+      };
+    }
     return {
       providerId: pLower,
       cleanSymbol: sUpper,
     };
+  }
+
+  if (defaultProvider.toLowerCase() === 'mt5') {
+    return { providerId: 'mt5', cleanSymbol: trimmed };
   }
 
   const upper = trimmed.toUpperCase();
@@ -134,6 +154,11 @@ export function resolveSymbolProvider(
   // Deteksi bursa Yahoo Finance untuk Saham Indo (.JK), Indeks (^), dan Komoditas Futures (=F)
   if (isYahooSymbol(upper)) {
     return { providerId: 'yahoo', cleanSymbol: upper };
+  }
+
+  // Deteksi instrumen Forex Majors/Crosses dan Logam Mulia (XAUUSD/XAGUSD) via Dukascopy
+  if (isDukascopySymbol(upper)) {
+    return { providerId: 'dukascopy', cleanSymbol: normalizeDukascopySymbol(upper) };
   }
 
   if (upper.endsWith('IDR')) {
@@ -186,6 +211,8 @@ export class MarketFeedService implements IMarketFeedService {
     this.registerAdapter(new CoinbaseAdapter());
     this.registerAdapter(new MockMarketAdapter());
     this.registerAdapter(new YahooFinanceAdapter());
+    this.registerAdapter(new DukascopyAdapter());
+    this.registerAdapter(new Mt5Adapter());
     this.registerAdapter(new MacroIndexAdapter());
 
     sharedMacroBasketCoordinator.setFeedHealthObserver({
@@ -937,6 +964,10 @@ export class MarketFeedService implements IMarketFeedService {
     options?: SearchSymbolsOptions | SearchFilterType
   ): MarketSearchResult[] {
     return this.searchEngine.searchLocal(query, options);
+  }
+
+  public async ensureIdxCatalogLoaded(): Promise<void> {
+    return this.searchEngine.ensureIdxCatalogLoaded();
   }
 
   // ─── Provider Configuration Management ───

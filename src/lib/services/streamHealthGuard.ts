@@ -3,6 +3,7 @@
 // menyediakan backoff eksponensial, deteksi silent freeze, dan pemulihan terkoordinasi.
 
 import type { FeedConnectionState } from './market/types';
+import { isDukascopyMarketOpen } from './dukascopyProvider';
 
 export interface StreamHealthSink {
   reportStreamState(
@@ -26,6 +27,7 @@ export interface StreamGuardWrapperOptions {
   minResubscribeGapMs?: number;
   enableStaleWatchdog?: boolean;
   syncTimeoutMs?: number;
+  isMarketOpen?: (now: Date) => boolean;
 }
 
 export interface PollingSubscriptionOptions<TBar> {
@@ -217,7 +219,12 @@ export function wrapProviderWithStreamGuard<T extends Record<string, any>>(
   options: StreamGuardWrapperOptions = {}
 ): T {
   const healthSink = options.healthSink ?? coordinator.getHealthSink();
-  const isMarketHoursRestricted = providerId === 'yahoo';
+  const isMarketHoursRestricted = providerId === 'yahoo' || providerId === 'mt5';
+  const checkMarketOpen =
+    options.isMarketOpen ??
+    (providerId === 'dukascopy' || providerId === 'mt5'
+      ? (d: Date) => isDukascopyMarketOpen(d)
+      : undefined);
   const enableStaleWatchdog = options.enableStaleWatchdog ?? !isMarketHoursRestricted;
   const staleStreamMs = options.staleStreamMs ?? 30000;
   const watchdogCheckMs = options.watchdogCheckMs ?? 5000;
@@ -405,6 +412,12 @@ export function wrapProviderWithStreamGuard<T extends Record<string, any>>(
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
 
         const now = Date.now();
+        // Lewati pengawasan stall saat pasar Forex Dukascopy sedang tutup akhir pekan
+        if (checkMarketOpen && !checkMarketOpen(new Date(now))) {
+          lastBarAt = now;
+          consecutiveStalls = 0;
+          return;
+        }
         const silentDuration = now - lastBarAt;
         const sinceLastRecover = now - lastResubscribeAt;
         if (silentDuration >= staleStreamMs && sinceLastRecover >= minResubscribeGapMs) {

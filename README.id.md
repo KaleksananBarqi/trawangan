@@ -215,6 +215,7 @@ npm run tauri build
 - **Bursa Kripto (Direct REST/WebSocket):** Binance, Indodax, Bitunix, Hyperliquid, dan Coinbase Exchange.
 - **Kalibrasi Indeks Makro Lokal (`Crypto Macro Index`):** [CoinGecko Public API](https://www.coingecko.com/) dan [DefiLlama Stablecoins API](https://defillama.com/).
 - **Saham IDX, Komoditas COMEX & Indeks AS:** Yahoo Finance (`DELAYED 15M`).
+- **Forex & Logam Mulia Spot:** Feed data historis publik [Dukascopy](https://www.dukascopy.com) (tanpa API key).
 - **Kalender Makroekonomi Mingguan:** Fair Economy / ForexFactory Public Calendar Feed.
 
 > [!NOTE]

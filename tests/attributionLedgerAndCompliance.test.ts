@@ -69,6 +69,22 @@ describe('Upstream Attribution Ledger & Compliance (ADR-0033)', () => {
     assert.match(tickerEntry.role.id, /IDX/i);
   });
 
+  test('lzma-rs dan Dukascopy tercatat akurat di NOTICE, ledger, dan README', () => {
+    const lzma = UPSTREAM_ATTRIBUTION_LEDGER.find((e) => e.id === 'lzma-rs');
+    assert.ok(lzma, 'Entry lzma-rs wajib ada');
+    assert.equal(lzma.license, 'MIT');
+    const duka = UPSTREAM_ATTRIBUTION_LEDGER.find((e) => e.id === 'dukascopy-bank');
+    assert.ok(duka);
+    assert.doesNotMatch(duka.license, /Public Historical Market Data Feed/);
+    assert.match(duka.license, /no-API-key/);
+    const notice = readRepoFile('NOTICE');
+    assert.match(notice, /lzma-rs/);
+    assert.match(notice, /dukascopy\.com/i);
+    for (const f of ['README.md', 'README.id.md', 'README.en.md']) {
+      assert.match(readRepoFile(f), /dukascopy\.com/i, `${f} wajib menyebut Dukascopy`);
+    }
+  });
+
   test('NOTICE memuat atribusi trawangan dan notice wajib LuxAlgo Vela serta PineTS AGPL-3.0', () => {
     const notice = readRepoFile('NOTICE');
     assert.match(notice, /Kaleksanan Barqi Aji Massani/);

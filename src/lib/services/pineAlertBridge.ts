@@ -19,8 +19,8 @@ export interface PineAlertPayload {
   id?: string;
   /** Pesan kustom alert (argumen alert("...") atau alertcondition) */
   message: string;
-  /** Judul alert spesifik jika didefinisikan */
-  title?: string;
+  /** Judul alert spesifik jika didefinisikan (dapat berupa objek dari alertcondition named-args) */
+  title?: string | { title?: string; message?: string };
   /** Timestamp bar atau pemicuan (epoch ms) */
   time?: number;
   /** Indeks bar lilin saat alert terpicu */
@@ -31,6 +31,37 @@ export interface PineAlertPayload {
   indicator?: string;
   /** ID unik instance indikator jika tersedia */
   indicatorId?: string;
+}
+
+/**
+ * Menormalisasi payload alert dari PineTS/Vela, termasuk bentuk objek
+ * `{ title, message }` yang dipancarkan oleh `alertcondition()` dengan named arguments.
+ */
+export function normalizePineAlertPayload(payload: PineAlertPayload): PineAlertPayload & { title?: string } {
+  const rawTitle = payload?.title;
+  if (rawTitle && typeof rawTitle === 'object') {
+    const obj = rawTitle as { title?: unknown; message?: unknown };
+    const resolvedTitle =
+      typeof obj.title === 'string' && obj.title.trim()
+        ? obj.title.trim()
+        : payload.indicator;
+    const resolvedMessage =
+      payload.message && String(payload.message).trim()
+        ? String(payload.message)
+        : typeof obj.message === 'string'
+          ? obj.message
+          : '';
+    return {
+      ...payload,
+      title: resolvedTitle,
+      message: resolvedMessage,
+    };
+  }
+  return {
+    ...payload,
+    title: typeof rawTitle === 'string' ? rawTitle : undefined,
+    message: payload?.message ?? '',
+  };
 }
 
 export interface PineWarningPayload {
@@ -84,6 +115,7 @@ export class PineAlertBridge {
   private warningHistory: PineWarningRecord[] = [];
   private alertSubscribers = new Set<(alert: PineAlertRecord) => void>();
   private warningSubscribers = new Set<(warning: PineWarningRecord) => void>();
+  private changeSubscribers = new Set<() => void>();
   private mutedIndicatorIds = new Set<string>();
   private readonly options: PineAlertBridgeOptions;
 
@@ -174,6 +206,7 @@ export class PineAlertBridge {
     } else {
       this.mutedIndicatorIds.delete(indicatorId);
     }
+    this.notifyChange();
   }
 
   /**
@@ -188,25 +221,30 @@ export class PineAlertBridge {
    * Memproses payload event 'alert' yang dipancarkan oleh worker engine Pine Script
    */
   public handleAlert(payload: PineAlertPayload, context: { symbol?: string; cellId?: string } = {}): PineAlertRecord | null {
-    // Abaikan alert jika indikator sumber sedang di-mute
-    if (payload.indicatorId && this.isIndicatorAlertMuted(payload.indicatorId)) {
+    const normalized = normalizePineAlertPayload(payload);
+    const indicatorTitle = normalized.title || normalized.indicator || 'Pine Script Alert';
+
+    // Abaikan alert jika indikator sumber sedang di-mute (cek indicatorId maupun fallback title)
+    if (normalized.indicatorId && this.isIndicatorAlertMuted(normalized.indicatorId)) {
+      return null;
+    }
+    if (!normalized.indicatorId && this.isIndicatorAlertMuted(indicatorTitle)) {
       return null;
     }
 
-    const timestamp = payload.time || Date.now();
-    const id = payload.id || `alt_pine_${timestamp}_${Math.random().toString(36).slice(2, 7)}`;
-    const indicatorTitle = payload.title || payload.indicator || 'Pine Script Alert';
+    const timestamp = normalized.time || Date.now();
+    const id = normalized.id || `alt_pine_${timestamp}_${Math.random().toString(36).slice(2, 7)}`;
     const symbol = (context.symbol || 'CHART').toUpperCase();
 
     const record: PineAlertRecord = {
       id,
-      indicatorId: payload.indicatorId,
+      indicatorId: normalized.indicatorId,
       indicatorTitle,
       symbol,
-      message: payload.message || '',
+      message: normalized.message || '',
       timestamp,
-      barIndex: payload.barIndex,
-      freq: payload.freq,
+      barIndex: normalized.barIndex,
+      freq: normalized.freq,
     };
 
     // Simpan ke riwayat lokal (pertahankan maksimal 100 entri terbaru)
@@ -223,6 +261,7 @@ export class PineAlertBridge {
         console.warn('[PineAlertBridge] Kesalahan pada alert subscriber:', err);
       }
     }
+    this.notifyChange();
 
     // Teruskan ke alertService untuk in-app toast & audio cue
     const svc = this.options.alertService || alertService;
@@ -304,6 +343,7 @@ export class PineAlertBridge {
         console.warn('[PineAlertBridge] Kesalahan pada warning subscriber:', err);
       }
     }
+    this.notifyChange();
 
     return record;
   }
@@ -326,6 +366,7 @@ export class PineAlertBridge {
     this.alertHistory = this.alertHistory.filter((a) => a.indicatorId !== indicatorId);
     this.warningHistory = this.warningHistory.filter((w) => w.indicatorId !== indicatorId);
     this.mutedIndicatorIds.delete(indicatorId);
+    this.notifyChange();
   }
 
   /**
@@ -343,11 +384,20 @@ export class PineAlertBridge {
   }
 
   /**
+   * Membersihkan hanya riwayat alert indikator (mempertahankan riwayat warning konsol)
+   */
+  public clearAlertHistory(): void {
+    this.alertHistory = [];
+    this.notifyChange();
+  }
+
+  /**
    * Membersihkan seluruh riwayat alert dan warning
    */
   public clearHistory(): void {
     this.alertHistory = [];
     this.warningHistory = [];
+    this.notifyChange();
   }
 
   /**
@@ -368,6 +418,26 @@ export class PineAlertBridge {
     return () => {
       this.warningSubscribers.delete(listener);
     };
+  }
+
+  /**
+   * Berlangganan perubahan state bridge (alert baru, mute, hapus indikator, atau clear riwayat)
+   */
+  public onChange(listener: () => void): () => void {
+    this.changeSubscribers.add(listener);
+    return () => {
+      this.changeSubscribers.delete(listener);
+    };
+  }
+
+  private notifyChange(): void {
+    for (const sub of this.changeSubscribers) {
+      try {
+        sub();
+      } catch (err) {
+        console.warn('[PineAlertBridge] Kesalahan pada change subscriber:', err);
+      }
+    }
   }
 }
 

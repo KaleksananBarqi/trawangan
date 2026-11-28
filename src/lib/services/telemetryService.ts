@@ -245,6 +245,12 @@ export class TelemetryService {
     if (providerId === 'yahoo') {
       return { url: 'https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=1d&range=1d' };
     }
+    if (providerId === 'dukascopy') {
+      return { url: 'https://datafeed.dukascopy.com/datafeed/EURUSD/2024/00/02/BID_candles_day_1.bi5' };
+    }
+    if (providerId === 'mt5') {
+      return { url: 'http://127.0.0.1:15555/health' };
+    }
     // Default: Binance spot ping endpoint yang sangat ringan dan cepat
     return { url: 'https://api.binance.com/api/v3/ping' };
   }
@@ -265,6 +271,10 @@ export class TelemetryService {
         return 'Coinbase';
       case 'yahoo':
         return 'Yahoo Finance';
+      case 'dukascopy':
+        return 'Dukascopy Bank';
+      case 'mt5':
+        return 'MetaTrader 5';
       case 'macro':
         return 'Macro Index';
       default:

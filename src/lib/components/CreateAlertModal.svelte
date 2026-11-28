@@ -1,8 +1,13 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { Bell, X, ArrowUpRight, ArrowDownRight, MoveHorizontal, Check, Zap, Edit3, Trash2 } from '@lucide/svelte';
+  import { Bell, X, ArrowUpRight, ArrowDownRight, MoveHorizontal, Check, Zap, Edit3, Trash2, TrendingUp } from '@lucide/svelte';
   import type { AlertCondition, AlertFrequency, PriceAlert } from '../types/market';
-  import { alertService } from '../services/alertService';
+  import {
+    alertService,
+    computeTrendlinePriceAt,
+    extractTrendlineGeometryFromDrawing,
+  } from '../services/alertService';
+  import type { ChartDrawingItem } from '../services/chartDrawingController';
   import { marketFeed } from '../services/market';
   import { isSameInstrument } from '../services/instrumentIdentity';
   import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
@@ -31,6 +36,7 @@
     initialPrice?: number;
     currentMarketPrice?: number;
     editingAlert?: PriceAlert | null;
+    trendlineDrawing?: ChartDrawingItem | null;
     availableSymbols?: string[];
     onClose: () => void;
     onCreated?: (alert: any) => void;
@@ -45,6 +51,7 @@
     initialPrice,
     currentMarketPrice = 0,
     editingAlert = null,
+    trendlineDrawing = null,
     availableSymbols = [],
     onClose,
     onCreated,
@@ -92,6 +99,30 @@
   );
   let parsedTargetPrice = $derived(parseAlertPriceInput(targetPrice));
   let priceDiff = $derived(computeAlertPriceDiff(targetPrice, referenceMarketPrice));
+  let activeTrendlineGeometry = $derived.by(() => {
+    if (editingAlert?.alertKind === 'trendline') {
+      return editingAlert.trendline ?? null;
+    }
+    return trendlineDrawing ? extractTrendlineGeometryFromDrawing(trendlineDrawing) : null;
+  });
+  let activeTrendlineDrawingId = $derived(
+    editingAlert?.drawingId || trendlineDrawing?.id || ''
+  );
+  let isTrendlineMode = $derived(Boolean(activeTrendlineGeometry));
+  let currentTrendlinePrice = $derived.by(() => {
+    if (!activeTrendlineGeometry) return null;
+    return computeTrendlinePriceAt(activeTrendlineGeometry, Date.now());
+  });
+  let trendlinePriceDiff = $derived.by(() => {
+    if (currentTrendlinePrice === null || currentTrendlinePrice <= 0) return null;
+    return computeAlertPriceDiff(String(currentTrendlinePrice), referenceMarketPrice);
+  });
+  let trendlineTypeLabel = $derived.by(() => {
+    const dt = activeTrendlineGeometry?.drawingType || 'trendline';
+    if (dt === 'ray') return 'Ray';
+    if (dt === 'extendedline') return 'Extended Line';
+    return 'Trendline';
+  });
 
   function formatMoney(val: number, quote = targetQuote): string {
     if (!Number.isFinite(val) || val <= 0) return '--';
@@ -104,11 +135,13 @@
     const initSym = initialSymbol;
     const initPx = initialPrice;
     const editItem = editingAlert;
+    const tlDrawing = trendlineDrawing;
 
     const initSignature = buildAlertModalInitSignature({
       initialSymbol: initSym,
       initialPrice: initPx,
       editingAlert: editItem,
+      trendlineDrawing: tlDrawing,
     });
 
     const guard = shouldInitializeAlertModalSession({
@@ -135,6 +168,7 @@
         initialPrice: initPx,
         currentMarketPrice,
         editingAlert: editItem,
+        trendlineDrawing: tlDrawing,
       })
     );
 
@@ -264,6 +298,44 @@
       symbolInput,
       editingAlert?.symbol || initialSymbol || effectiveChartSymbol
     );
+
+    if (isTrendlineMode && activeTrendlineGeometry) {
+      const refLinePrice = currentTrendlinePrice ?? activeTrendlineGeometry.p2.price;
+      const alignedTl = computeTickAlignedAlertPrice(
+        refLinePrice,
+        isSameInstrument(finalSymbol, effectiveChartSymbol),
+        chartTickSize,
+        finalSymbol
+      );
+      const snappedTlPrice = alignedTl.price > 0 ? alignedTl.price : refLinePrice;
+      const fallbackLabel = `Trendline ${finalSymbol} @ ${alignedTl.formattedText || snappedTlPrice}`;
+      const finalLabel = label.trim() || fallbackLabel;
+
+      if (editingAlert) {
+        const updated = await alertService.updateAlert(editingAlert.id, {
+          condition,
+          frequency,
+          label: finalLabel,
+          ...(snappedTlPrice > 0 ? { targetPrice: snappedTlPrice } : {}),
+        });
+        if (updated) {
+          onUpdated?.(updated);
+        }
+      } else {
+        const newA = await alertService.addTrendlineAlert({
+          symbol: finalSymbol,
+          drawingId: activeTrendlineDrawingId,
+          trendline: activeTrendlineGeometry,
+          condition,
+          frequency,
+          label: finalLabel,
+        });
+        onCreated?.(newA);
+      }
+      onClose();
+      return;
+    }
+
     const p = parseAlertPriceInput(targetPrice);
     if (!p || isNaN(p) || p <= 0) {
       validationError = 'Masukkan target harga numerik yang valid (> 0).';
@@ -332,13 +404,23 @@
       <div class="modal-header">
         <div class="header-title">
           <span class="bell-pill">
-            {#if editingAlert}
+            {#if isTrendlineMode}
+              <TrendingUp size={14} />
+            {:else if editingAlert}
               <Edit3 size={14} />
             {:else}
               <Bell size={14} />
             {/if}
           </span>
-          <h3>{editingAlert ? $tr('Oprek Price Alert', 'Sunting Price Alert', 'Edit Price Alert') : $tr('Pasang Price Alert', 'Buat Price Alert', 'Create Price Alert')}</h3>
+          <h3>
+            {#if isTrendlineMode}
+              {editingAlert
+                ? $tr('Oprek Trendline Alert', 'Sunting Trendline Alert', 'Edit Trendline Alert')
+                : $tr('Pasang Alert Trendline', 'Pasang Alert pada Trendline', 'Add Alert on Trendline')}
+            {:else}
+              {editingAlert ? $tr('Oprek Price Alert', 'Sunting Price Alert', 'Edit Price Alert') : $tr('Pasang Price Alert', 'Buat Price Alert', 'Create Price Alert')}
+            {/if}
+          </h3>
           <span class="symbol-pill mono-nums">{canonicalSymbol}</span>
         </div>
         <button type="button" class="close-btn" onclick={onClose} title="Tutup (Esc)">
@@ -371,10 +453,11 @@
               onblur={handleSymbolInputBlur}
               placeholder="Contoh: BTCUSDT, ETH, SOLUSDT..."
               class="text-input mono-nums symbol-input-field"
+              disabled={isTrendlineMode}
               autocomplete="off"
               spellcheck="false"
             />
-            {#if symbolInput.trim() && symbolInput.trim().toUpperCase() !== canonicalSymbol}
+            {#if !isTrendlineMode && symbolInput.trim() && symbolInput.trim().toUpperCase() !== canonicalSymbol}
               <button
                 type="button"
                 class="resolve-sym-btn mono-nums"
@@ -392,6 +475,55 @@
           </datalist>
         </div>
 
+        {#if isTrendlineMode && activeTrendlineGeometry}
+          <!-- Ringkasan Geometri Trendline Dinamis -->
+          <div class="form-group">
+            <div class="trendline-summary-card">
+              <div class="tl-summary-head">
+                <span class="tl-badge">{trendlineTypeLabel}</span>
+                <span class="tl-extend-meta">
+                  {#if activeTrendlineGeometry.extendLeft && activeTrendlineGeometry.extendRight}
+                    {$tr('Manjang kiwo & tengen', 'Memanjang kiri & kanan', 'Extended both ways')}
+                  {:else if activeTrendlineGeometry.extendRight}
+                    {$tr('Manjang tengen (Ray)', 'Memanjang ke kanan', 'Extended right')}
+                  {:else if activeTrendlineGeometry.extendLeft}
+                    {$tr('Manjang kiwo', 'Memanjang ke kiri', 'Extended left')}
+                  {:else}
+                    {$tr('Segmen winates P1–P2', 'Segmen terbatas P1–P2', 'Bounded P1–P2 segment')}
+                  {/if}
+                </span>
+              </div>
+              <div class="tl-estimate-row mono-nums">
+                <span class="tl-est-label">
+                  {$tr('Rega garis saiki P(t):', 'Estimasi harga garis saat ini:', 'Current line price P(t):')}
+                </span>
+                {#if currentTrendlinePrice !== null && currentTrendlinePrice > 0}
+                  <span class="tl-est-value">{formatMoney(currentTrendlinePrice)}</span>
+                {:else}
+                  <span class="tl-est-outside">
+                    {$tr('Nang njaba segmen', 'Di luar rentang segmen', 'Outside segment bounds')}
+                  </span>
+                {/if}
+              </div>
+              <div class="tl-anchors-meta mono-nums">
+                <span>P1: {formatMoney(activeTrendlineGeometry.p1.price)}</span>
+                <span>→</span>
+                <span>P2: {formatMoney(activeTrendlineGeometry.p2.price)}</span>
+              </div>
+              {#if trendlinePriceDiff}
+                <div class="price-diff-hint mono-nums">
+                  {#if trendlinePriceDiff.diff > 0}
+                    <span class="text-bull">+{trendlinePriceDiff.pct.toFixed(2)}% ({formatMoney(trendlinePriceDiff.diff)}) {$tr('nang ndhuwure rega pasar', 'di atas harga pasar', 'above market price')}</span>
+                  {:else if trendlinePriceDiff.diff < 0}
+                    <span class="text-bear">{trendlinePriceDiff.pct.toFixed(2)}% ({formatMoney(Math.abs(trendlinePriceDiff.diff))}) {$tr('nang ngisore rega pasar', 'di bawah harga pasar', 'below market price')}</span>
+                  {:else}
+                    <span class="text-muted">{$tr('Pas karo rega pasar saiki', 'Tepat pada harga pasar saat ini', 'At current market price')}</span>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          </div>
+        {:else}
         <!-- Input Target Harga -->
         <div class="form-group">
           <label for="alert-target-price">
@@ -451,6 +583,7 @@
             </div>
           {/if}
         </div>
+        {/if}
 
         <!-- Pilihan Kondisi -->
         <div class="form-group">
@@ -950,6 +1083,71 @@
     border: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 25%, transparent);
     border-radius: var(--radius-xs);
     padding: 5px 7px;
+  }
+
+  .trendline-summary-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 11px;
+    background-color: var(--bg-base);
+    border: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 32%, transparent);
+    border-radius: var(--radius-sm, 6px);
+  }
+
+  .tl-summary-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .tl-badge {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--brand-cyan, #38bdf8);
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
+    padding: 2px 7px;
+    border-radius: var(--radius-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .tl-extend-meta {
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+
+  .tl-estimate-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .tl-est-label {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .tl-est-value {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--brand-cyan, #38bdf8);
+  }
+
+  .tl-est-outside {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-dim);
+  }
+
+  .tl-anchors-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    color: var(--text-dim);
   }
 
   /* Modal Footer */

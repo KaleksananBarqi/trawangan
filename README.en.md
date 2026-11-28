@@ -214,6 +214,7 @@ npm run tauri build
 - **Crypto Exchanges (Direct REST/WebSocket):** Binance, Indodax, Bitunix, Hyperliquid, and Coinbase Exchange.
 - **Local Macro Index Calibration (`Crypto Macro Index`):** [CoinGecko Public API](https://www.coingecko.com/) and [DefiLlama Stablecoins API](https://defillama.com/).
 - **IDX Stocks, COMEX Commodities & US Indices:** Yahoo Finance (`DELAYED 15M`).
+- **Forex & Spot Metals:** Public historical data feed from [Dukascopy](https://www.dukascopy.com) (no API key).
 - **Weekly Macroeconomic Calendar:** Fair Economy / ForexFactory Public Calendar Feed.
 
 > [!NOTE]

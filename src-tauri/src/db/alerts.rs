@@ -2,7 +2,7 @@
 use rusqlite::{params, Connection, Result};
 use serde_json::{Map, Value};
 
-/// Pastikan tabel price_alerts tersedia
+/// Pastikan tabel price_alerts tersedia beserta seluruh kolom trendline alert
 pub fn create_table(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS price_alerts (
@@ -19,9 +19,39 @@ pub fn create_table(conn: &Connection) -> Result<()> {
             triggered_price REAL,
             plan_id TEXT,
             plan_role TEXT,
-            sort_order INTEGER NOT NULL
+            sort_order INTEGER NOT NULL,
+            alert_kind TEXT DEFAULT 'price',
+            drawing_id TEXT,
+            geometry_json TEXT
         );",
     )
+}
+
+/// Pastikan kolom trendline alert (`alert_kind`, `drawing_id`, `geometry_json`) tersedia secara idempoten
+pub fn ensure_columns(conn: &Connection) -> Result<()> {
+    let mut existing = std::collections::HashSet::new();
+    {
+        let mut stmt = conn.prepare("PRAGMA table_info(price_alerts)")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let col_name: String = row.get(1)?;
+            existing.insert(col_name);
+        }
+    }
+
+    if !existing.contains("alert_kind") {
+        conn.execute(
+            "ALTER TABLE price_alerts ADD COLUMN alert_kind TEXT DEFAULT 'price'",
+            [],
+        )?;
+    }
+    if !existing.contains("drawing_id") {
+        conn.execute("ALTER TABLE price_alerts ADD COLUMN drawing_id TEXT", [])?;
+    }
+    if !existing.contains("geometry_json") {
+        conn.execute("ALTER TABLE price_alerts ADD COLUMN geometry_json TEXT", [])?;
+    }
+    Ok(())
 }
 
 /// Ganti seluruh baris `price_alerts` dari slice JSON `Value` dalam satu pemanggilan berurutan
@@ -31,8 +61,8 @@ pub fn insert_alerts_from_values(conn: &Connection, items: &[Value]) -> Result<(
         "INSERT OR REPLACE INTO price_alerts (
             id, symbol, target_price, condition, frequency, label,
             active, triggered, created_at, triggered_at, triggered_price,
-            plan_id, plan_role, sort_order
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            plan_id, plan_role, sort_order, alert_kind, drawing_id, geometry_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
     )?;
 
     for (idx, item) in items.iter().enumerate() {
@@ -51,6 +81,22 @@ pub fn insert_alerts_from_values(conn: &Connection, items: &[Value]) -> Result<(
         let triggered_price: Option<f64> = item.get("triggeredPrice").and_then(|v| v.as_f64());
         let plan_id: Option<String> = item.get("planId").and_then(|v| v.as_str()).map(|s| s.to_string());
         let plan_role: Option<String> = item.get("planRole").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let alert_kind = item
+            .get("alertKind")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                if item.get("trendline").is_some_and(|v| !v.is_null()) {
+                    "trendline".to_string()
+                } else {
+                    "price".to_string()
+                }
+            });
+        let drawing_id: Option<String> = item.get("drawingId").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let geometry_json: Option<String> = item
+            .get("trendline")
+            .filter(|v| !v.is_null())
+            .and_then(|v| serde_json::to_string(v).ok());
 
         stmt.execute(params![
             id,
@@ -66,7 +112,10 @@ pub fn insert_alerts_from_values(conn: &Connection, items: &[Value]) -> Result<(
             triggered_price,
             plan_id,
             plan_role,
-            idx as i64
+            idx as i64,
+            alert_kind,
+            drawing_id,
+            geometry_json
         ])?;
     }
     Ok(())
@@ -87,7 +136,7 @@ pub fn list_price_alerts(conn: &Connection) -> Result<Vec<Value>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, symbol, target_price, condition, frequency, label,
                 active, triggered, created_at, triggered_at, triggered_price,
-                plan_id, plan_role
+                plan_id, plan_role, alert_kind, drawing_id, geometry_json
          FROM price_alerts
          ORDER BY sort_order ASC",
     )?;
@@ -115,6 +164,19 @@ pub fn list_price_alerts(conn: &Connection) -> Result<Vec<Value>> {
         }
         if let Some(pr) = row.get::<_, Option<String>>(12)? {
             obj.insert("planRole".to_string(), Value::String(pr));
+        }
+        if let Some(kind) = row.get::<_, Option<String>>(13)? {
+            if kind == "trendline" {
+                obj.insert("alertKind".to_string(), Value::String(kind));
+            }
+        }
+        if let Some(did) = row.get::<_, Option<String>>(14)? {
+            obj.insert("drawingId".to_string(), Value::String(did));
+        }
+        if let Some(geo_raw) = row.get::<_, Option<String>>(15)? {
+            if let Ok(geo_val) = serde_json::from_str::<Value>(&geo_raw) {
+                obj.insert("trendline".to_string(), geo_val);
+            }
         }
         list.push(Value::Object(obj));
     }

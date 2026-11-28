@@ -41,7 +41,7 @@ export interface MarketProviderAdapter {
 
 export interface SearchSymbolsOptions {
   filterType?: SearchFilterType;
-  exchange?: 'all' | 'binance' | 'indodax' | 'bitunix' | 'bybit' | 'hyperliquid' | 'coinbase' | 'yahoo' | 'macro' | (string & {});
+  exchange?: 'all' | 'binance' | 'indodax' | 'bitunix' | 'bybit' | 'hyperliquid' | 'coinbase' | 'yahoo' | 'dukascopy' | 'mt5' | 'macro' | (string & {});
   quoteAsset?: 'all' | 'IDR' | 'USDT' | 'BTC' | 'USD' | 'USDC' | '%';
 }
 
@@ -83,6 +83,7 @@ export interface IMarketFeedService {
     query: string,
     options?: SearchSymbolsOptions | SearchFilterType
   ): MarketSearchResult[];
+  ensureIdxCatalogLoaded?(): Promise<void>;
 
   // ─── Manajemen Provider ───
   getActiveProviderId(): Promise<string>;

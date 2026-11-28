@@ -1,6 +1,9 @@
 // Adapter Native SQLite via Tauri IPC Command
 import type { AppPreferenceKey, AppPreferenceRecord, PersistenceAdapter } from './types';
 import type {
+  DrawingTemplate,
+  DrawingTemplateStyle,
+  DrawingTemplateText,
   MultiWatchlistRegistry,
   PineScriptRecord,
   PriceAlert,
@@ -8,6 +11,28 @@ import type {
   SavedTradingPlanRecord,
   SavedWorkspace,
 } from '../../types/market';
+
+interface RustDrawingTemplateRecord {
+  id: string;
+  tool_type: string;
+  name: string;
+  style_json: string;
+  text_json: string | null;
+  props_json: string | null;
+  include_text: boolean;
+  is_default: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+function safeParseJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw || typeof raw !== 'string') return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
 import {
   buildUpdatedWatchlistRegistry,
   extractActiveWatchlistSymbols,
@@ -192,5 +217,52 @@ export class TauriSqliteAdapter implements PersistenceAdapter {
   async deleteProvider(id: string): Promise<void> {
     const invoke = await this.getInvoke();
     await invoke('delete_data_provider', { id });
+  }
+
+  async listDrawingTemplates(toolType?: string): Promise<DrawingTemplate[]> {
+    const invoke = await this.getInvoke();
+    const rows = await invoke<RustDrawingTemplateRecord[]>('list_drawing_templates', {
+      toolType: toolType ?? null,
+    });
+    if (!Array.isArray(rows)) return [];
+    return rows.map((row) => ({
+      id: row.id,
+      toolType: row.tool_type,
+      name: row.name,
+      style: safeParseJson<DrawingTemplateStyle>(row.style_json, {}),
+      text: row.text_json ? safeParseJson<DrawingTemplateText | null>(row.text_json, null) : null,
+      props: row.props_json ? safeParseJson<Record<string, unknown> | null>(row.props_json, null) : null,
+      includeText: Boolean(row.include_text),
+      isDefault: Boolean(row.is_default),
+      createdAt: Number(row.created_at) || 0,
+      updatedAt: Number(row.updated_at) || 0,
+    }));
+  }
+
+  async upsertDrawingTemplate(template: DrawingTemplate): Promise<void> {
+    const invoke = await this.getInvoke();
+    const payload: RustDrawingTemplateRecord = {
+      id: template.id,
+      tool_type: template.toolType,
+      name: template.name,
+      style_json: JSON.stringify(template.style ?? {}),
+      text_json: template.text ? JSON.stringify(template.text) : null,
+      props_json: template.props ? JSON.stringify(template.props) : null,
+      include_text: Boolean(template.includeText),
+      is_default: Boolean(template.isDefault),
+      created_at: template.createdAt,
+      updated_at: template.updatedAt,
+    };
+    await invoke('upsert_drawing_template', { template: payload });
+  }
+
+  async deleteDrawingTemplate(id: string): Promise<void> {
+    const invoke = await this.getInvoke();
+    await invoke('delete_drawing_template', { id });
+  }
+
+  async setDefaultDrawingTemplate(toolType: string, templateId: string | null): Promise<void> {
+    const invoke = await this.getInvoke();
+    await invoke('set_default_drawing_template', { toolType, templateId });
   }
 }

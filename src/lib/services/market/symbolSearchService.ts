@@ -7,6 +7,8 @@ import {
   resolveMacroIndexDescriptor,
 } from '../macroIndexCatalog';
 import { VERIFIED_CRYPTO_ASSETS } from './constants';
+import { DUKASCOPY_INSTRUMENTS, getDukascopyInstrumentMeta } from '../dukascopyProvider';
+import { inferMt5QuoteAsset } from './adapters/mt5Adapter';
 
 /**
  * Daftar token populer tambahan untuk memastikan cakupan offline registry instan (< 10ms).
@@ -91,6 +93,7 @@ export const POPULAR_YAHOO_ASSETS: Array<{
   { symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust', base: 'SPY', quote: 'USD', aliases: ['SPY'] },
   // Saham Indonesia (IDX) & IHSG
   { symbol: '^JKSE', name: 'IHSG (Jakarta Composite Index)', base: 'JKSE', quote: 'IDR', aliases: ['IHSG', 'COMPOSITE'] },
+  { symbol: '^JKLQ45', name: 'LQ45 Index (IDX)', base: 'JKLQ45', quote: 'IDR', aliases: ['LQ45', 'JKLQ45'] },
   { symbol: 'BBCA.JK', name: 'Bank Central Asia Tbk', base: 'BBCA', quote: 'IDR', aliases: ['BBCA', 'BCA'] },
   { symbol: 'BBRI.JK', name: 'Bank Rakyat Indonesia (Persero) Tbk', base: 'BBRI', quote: 'IDR', aliases: ['BBRI', 'BRI'] },
   { symbol: 'BMRI.JK', name: 'Bank Mandiri (Persero) Tbk', base: 'BMRI', quote: 'IDR', aliases: ['BMRI', 'MANDIRI'] },
@@ -141,6 +144,38 @@ export function parseAdaptiveSymbol(raw: string): ParsedSymbolPair {
   }
 
   let s = raw.trim().toUpperCase();
+  // Instrumen Forex & Spot Metals Dukascopy (mis. EURUSD, USDJPY, XAUUSD, XAGUSD)
+  const dukascopyMeta = getDukascopyInstrumentMeta(s);
+  if (dukascopyMeta) {
+    return {
+      baseAsset: dukascopyMeta.base,
+      quoteAsset: dukascopyMeta.quote,
+      cleanSymbol: dukascopyMeta.symbol,
+      isQuoteExplicit: true,
+      isPerp: false,
+    };
+  }
+  // Instrumen saham IDX (.JK) dan indeks IDX (^JKSE, ^JKLQ45) berkuotasi IDR
+  if (/^[A-Z0-9]+\.JK$/.test(s)) {
+    const base = s.slice(0, -3);
+    return {
+      baseAsset: base,
+      quoteAsset: 'IDR',
+      cleanSymbol: s,
+      isQuoteExplicit: true,
+      isPerp: false,
+    };
+  }
+  if (s === '^JKSE' || s === '^JKLQ45') {
+    return {
+      baseAsset: s.slice(1),
+      quoteAsset: 'IDR',
+      cleanSymbol: s,
+      isQuoteExplicit: true,
+      isPerp: false,
+    };
+  }
+
   const isPerp = s.endsWith('.P');
   if (isPerp) s = s.slice(0, -2);
 
@@ -242,11 +277,21 @@ export function calculateSearchScore(rawQuery: string, item: MarketSearchResult)
     return 118; // Hampir setara exact match
   }
 
+  const dukascopyAliasMatch =
+    item.provider.toLowerCase().includes('dukascopy')
+      ? DUKASCOPY_INSTRUMENTS.find((d) => d.symbol === sym)
+      : undefined;
+  if (dukascopyAliasMatch && dukascopyAliasMatch.aliases.some((a) => a.toUpperCase() === q)) {
+    return 119; // Prioritaskan spot XAUUSD/XAGUSD sejajar berdampingan dengan futures Yahoo
+  }
+
   // 2. Tier 1: Prefix Match pada BaseAsset atau Ticker
   if (base.startsWith(q)) {
-    // Beri penalti kecil sebanding dengan selisih panjang agar koin yang lebih ringkas berada di atas
+    // Beri penalti kecil sebanding dengan selisih panjang agar koin yang lebih ringkas berada di atas,
+    // serta offset ringan bagi prefix non-exact .JK agar koin kripto populer (mis. RENDER pada query "RE") tidak tergeser oleh ribuan ticker IDX.
     const lengthDelta = Math.max(0, base.length - q.length);
-    return Math.max(80, 100 - lengthDelta * 2);
+    const idxPrefixOffset = sym.endsWith('.JK') ? 5 : 0;
+    return Math.max(80, 100 - lengthDelta * 2 - idxPrefixOffset);
   }
   if (sym.startsWith(q)) {
     const lengthDelta = Math.max(0, sym.length - q.length);
@@ -330,9 +375,74 @@ export function getSearchResultKey(item: MarketSearchResult): string {
 export class SymbolSearchEngine {
   private adapters = new Map<string, MarketProviderAdapter>();
   private localRegistry: MarketSearchResult[] = [];
+  private idxCatalogEntries: MarketSearchResult[] = [];
+  private idxCatalogLoaded = false;
+  private idxCatalogLoadPromise: Promise<void> | null = null;
 
   constructor() {
     this.initLocalRegistry();
+  }
+
+  /**
+   * Mengecek apakah katalog lengkap emiten IDX (~900+ .JK) sudah dimuat ke memori.
+   */
+  public isIdxCatalogLoaded(): boolean {
+    return this.idxCatalogLoaded;
+  }
+
+  /**
+   * Memuat dan mengindeks katalog lengkap emiten IDX secara lazy (on-demand) satu kali saja
+   * agar startup aplikasi tetap ringan sesuai ADR-0003.
+   */
+  public async ensureIdxCatalogLoaded(): Promise<void> {
+    if (this.idxCatalogLoaded) return;
+    if (this.idxCatalogLoadPromise) {
+      return this.idxCatalogLoadPromise;
+    }
+
+    this.idxCatalogLoadPromise = (async () => {
+      try {
+        const mod = await import('../../data/idxCatalog');
+        const existingYahooSymbols = new Set(
+          POPULAR_YAHOO_ASSETS.map((item) => item.symbol.toUpperCase())
+        );
+        const entries: MarketSearchResult[] = [];
+
+        for (const [sym, name] of mod.IDX_INDEX_TUPLES) {
+          const upperSym = sym.toUpperCase();
+          if (existingYahooSymbols.has(upperSym)) continue;
+          entries.push({
+            symbol: upperSym,
+            baseAsset: upperSym.replace(/^\^/, ''),
+            quoteAsset: 'IDR',
+            displayName: name,
+            type: 'spot',
+            provider: 'Yahoo Finance',
+          });
+        }
+
+        for (const [ticker, name] of mod.IDX_STOCK_TUPLES) {
+          const upperTicker = ticker.toUpperCase();
+          const yahooSym = `${upperTicker}.JK`;
+          if (existingYahooSymbols.has(yahooSym)) continue;
+          entries.push({
+            symbol: yahooSym,
+            baseAsset: upperTicker,
+            quoteAsset: 'IDR',
+            displayName: name,
+            type: 'spot',
+            provider: 'Yahoo Finance',
+          });
+        }
+
+        this.idxCatalogEntries = entries;
+        this.idxCatalogLoaded = true;
+      } finally {
+        this.idxCatalogLoadPromise = null;
+      }
+    })();
+
+    return this.idxCatalogLoadPromise;
   }
 
   /**
@@ -397,6 +507,18 @@ export class SymbolSearchEngine {
       });
     }
 
+    // Instrumen Forex & Spot Metals Dukascopy (gratis tanpa API key)
+    for (const item of DUKASCOPY_INSTRUMENTS) {
+      list.push({
+        symbol: item.symbol,
+        baseAsset: item.base,
+        quoteAsset: item.quote,
+        displayName: item.displayName,
+        type: 'spot',
+        provider: 'Dukascopy Bank',
+      });
+    }
+
     // Indeks makro kripto sintetis (non-tradable, aktif hanya saat grafik dibuka)
     for (const macro of MACRO_INDEX_CATALOG) {
       list.push({
@@ -438,7 +560,17 @@ export class SymbolSearchEngine {
 
     const q = query.trim().toUpperCase().replace(/[\/\-_]/g, '');
 
-    let filtered = this.localRegistry.filter((item) => {
+    const includeIdxEntries =
+      this.idxCatalogLoaded &&
+      (filterType === 'all' || filterType === 'spot') &&
+      (exchange === 'all' || exchange === 'yahoo') &&
+      (quoteAsset === 'all' || quoteAsset.toUpperCase() === 'IDR');
+
+    const candidatePool = includeIdxEntries
+      ? [...this.localRegistry, ...this.idxCatalogEntries]
+      : this.localRegistry;
+
+    let filtered = candidatePool.filter((item) => {
       if (filterType !== 'all' && item.type !== filterType) return false;
       if (quoteAsset !== 'all' && (item.quoteAsset || '').toUpperCase() !== quoteAsset.toUpperCase()) {
         return false;
@@ -484,16 +616,23 @@ export class SymbolSearchEngine {
       if (options.quoteAsset) quoteAsset = options.quoteAsset;
     }
 
-    // Normalisasi dan parsing adaptif query (termasuk prefix bursa opsional seperti BITUNIX:MMTUSDT.P)
+    // Normalisasi dan parsing adaptif query (termasuk prefix bursa opsional seperti BITUNIX:MMTUSDT.P atau MT5:XAUUSDm)
     let rawQ = query.trim();
     const colonIdx = rawQ.indexOf(':');
+    let hasMt5Prefix = false;
     if (colonIdx > 0) {
       const prefix = rawQ.slice(0, colonIdx).trim().toLowerCase();
       const rest = rawQ.slice(colonIdx + 1).trim();
-      if (rest) {
+      if (prefix === 'mt5') {
+        hasMt5Prefix = true;
+        if (exchange === 'all') {
+          exchange = 'mt5';
+        }
+        rawQ = rest;
+      } else if (rest) {
         if (
           exchange === 'all' &&
-          ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo'].includes(prefix)
+          ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo', 'dukascopy', 'mt5'].includes(prefix)
         ) {
           exchange = prefix;
         }
@@ -501,8 +640,13 @@ export class SymbolSearchEngine {
       }
     }
     const parsedQuery = parseAdaptiveSymbol(rawQ);
-    let effectiveQuery = parsedQuery.isQuoteExplicit ? parsedQuery.cleanSymbol : rawQ;
-    if (parsedQuery.isQuoteExplicit && quoteAsset === 'all') {
+    let effectiveQuery =
+      hasMt5Prefix || exchange === 'mt5'
+        ? rawQ
+        : parsedQuery.isQuoteExplicit
+          ? parsedQuery.cleanSymbol
+          : rawQ;
+    if (!hasMt5Prefix && exchange !== 'mt5' && parsedQuery.isQuoteExplicit && quoteAsset === 'all') {
       const qUpper = parsedQuery.quoteAsset.toUpperCase();
       if (['IDR', 'USDT', 'BTC', 'USDC'].includes(qUpper)) {
         quoteAsset = qUpper as any;
@@ -510,6 +654,19 @@ export class SymbolSearchEngine {
     }
 
     const cleanQ = effectiveQuery.trim().toUpperCase().replace(/[\/\-_]/g, '');
+
+    // Muat katalog IDX secara on-demand hanya jika pencarian berpotensi menyasar emiten IDX / Yahoo
+    const shouldLoadIdx =
+      !this.idxCatalogLoaded &&
+      filterType !== 'perp' &&
+      (exchange === 'yahoo' ||
+        quoteAsset.toUpperCase() === 'IDR' ||
+        (exchange === 'all' &&
+          (quoteAsset === 'all' || quoteAsset.toUpperCase() === 'IDR') &&
+          (cleanQ.length > 0 || rawQ.toUpperCase().includes('.JK'))));
+    if (shouldLoadIdx) {
+      await this.ensureIdxCatalogLoaded();
+    }
 
     // Kumpulkan hasil lokal terlebih dahulu
     const localMatches = this.searchLocal(effectiveQuery, { filterType, exchange: exchange as any, quoteAsset: quoteAsset as any });
@@ -562,9 +719,27 @@ export class SymbolSearchEngine {
       }
     }
 
+    // Fallback sintetis untuk kueri eksplisit MT5:<Symbol> (mis. MT5:XAUUSDm) bila belum ada di cache MarketWatch
+    if (
+      (hasMt5Prefix || exchange === 'mt5') &&
+      rawQ.length >= 2 &&
+      (filterType === 'all' || filterType === 'spot') &&
+      !deduplicated.some((r) => r.provider === 'MetaTrader 5' && r.symbol.toLowerCase() === rawQ.toLowerCase())
+    ) {
+      deduplicated.unshift({
+        symbol: rawQ,
+        baseAsset: rawQ,
+        quoteAsset: inferMt5QuoteAsset(rawQ),
+        displayName: `${rawQ} (MT5 Local Symbol)`,
+        type: 'spot',
+        provider: 'MetaTrader 5',
+      });
+    }
+
     // Dynamic Online Fallback jika query memiliki isi dan belum ada hasil yang cocok persis
     if (
       cleanQ &&
+      exchange !== 'mt5' &&
       exchange !== 'macro' &&
       !isMacroIndexSymbol(cleanQ) &&
       !deduplicated.some((r) => r.baseAsset === cleanQ || r.symbol === cleanQ || r.symbol === parsedQuery.cleanSymbol)
@@ -573,10 +748,24 @@ export class SymbolSearchEngine {
       const isBitunixAllowed = exchange === 'all' || exchange === 'bitunix';
       const isBybitAllowed = exchange === 'bybit';
       const isIndodaxAllowed = exchange === 'all' || exchange === 'indodax';
+      const isYahooAllowed = exchange === 'all' || exchange === 'yahoo';
+      const isExplicitIdxQuery = parsedQuery.cleanSymbol.endsWith('.JK');
 
       if (parsedQuery.isQuoteExplicit) {
-        // Kuotasi eksplisit (misal ETHBTC, BTCIDR, SOLUSDT, dsb.)
-        if (parsedQuery.quoteAsset === 'BTC' && (isBinanceAllowed || isBybitAllowed)) {
+        // Kuotasi eksplisit (misal ETHBTC, BTCIDR, SOLUSDT, BBTN.JK, dsb.)
+        if (isExplicitIdxQuery) {
+          // Fallback sintetis untuk ticker emiten IDX 4 huruf yang belum masuk katalog (mis. IPO baru)
+          if (isYahooAllowed && (filterType === 'all' || filterType === 'spot') && /^[A-Z]{4}$/.test(parsedQuery.baseAsset)) {
+            deduplicated.unshift({
+              symbol: `${parsedQuery.baseAsset}.JK`,
+              baseAsset: parsedQuery.baseAsset,
+              quoteAsset: 'IDR',
+              displayName: `${parsedQuery.baseAsset} (IDX Saham)`,
+              type: 'spot',
+              provider: 'Yahoo Finance',
+            });
+          }
+        } else if (parsedQuery.quoteAsset === 'BTC' && (isBinanceAllowed || isBybitAllowed)) {
           // Venue Capability Guard: Hanya Spot untuk kuotasi BTC (tidak ada futures .P)
           if (filterType === 'all' || filterType === 'spot') {
             if (isBybitAllowed) {
@@ -747,6 +936,22 @@ export class SymbolSearchEngine {
                 provider: 'Indodax Spot',
               });
             }
+          }
+
+          if (
+            exchange === 'yahoo' &&
+            (quoteAsset === 'all' || quoteAsset === 'IDR') &&
+            (filterType === 'all' || filterType === 'spot') &&
+            /^[A-Z]{4}$/.test(cleanBase)
+          ) {
+            insertFallback({
+              symbol: `${cleanBase}.JK`,
+              baseAsset: cleanBase,
+              quoteAsset: 'IDR',
+              displayName: `${cleanBase} (IDX Saham)`,
+              type: 'spot',
+              provider: 'Yahoo Finance',
+            });
           }
         }
       }

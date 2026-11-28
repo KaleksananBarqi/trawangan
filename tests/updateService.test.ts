@@ -42,6 +42,13 @@ const SAMPLE_ASSETS: ReleaseAsset[] = [
     kind: classifyAssetKind('trawangan_0.49.0_amd64.deb'),
   },
   {
+    name: 'trawangan-bin-0.49.0-1-x86_64.pkg.tar.zst',
+    browserDownloadUrl:
+      'https://github.com/KaleksananBarqi/trawangan/releases/download/v0.49.0/trawangan-bin-0.49.0-1-x86_64.pkg.tar.zst',
+    size: 7_100_000,
+    kind: classifyAssetKind('trawangan-bin-0.49.0-1-x86_64.pkg.tar.zst'),
+  },
+  {
     name: 'trawangan_0.49.0_amd64.AppImage',
     browserDownloadUrl:
       'https://github.com/KaleksananBarqi/trawangan/releases/download/v0.49.0/trawangan_0.49.0_amd64.AppImage',
@@ -111,9 +118,10 @@ describe('Update Service & Semver Logic Unit Tests', () => {
     assert.ok(['windows', 'macos', 'linux'].includes(platform));
   });
 
-  test('classifyAssetKind mengenali seluruh paket termasuk .rpm', () => {
+  test('classifyAssetKind mengenali seluruh paket termasuk .rpm dan .pkg.tar.zst', () => {
     assert.equal(classifyAssetKind('trawangan-0.48.0-1.x86_64.rpm'), 'linux');
     assert.equal(classifyAssetKind('trawangan_0.48.0_amd64.deb'), 'linux');
+    assert.equal(classifyAssetKind('trawangan-bin-0.48.0-1-x86_64.pkg.tar.zst'), 'linux');
     assert.equal(classifyAssetKind('trawangan_0.48.0_amd64.AppImage'), 'linux');
     assert.equal(classifyAssetKind('trawangan_0.48.0_x64-setup.exe'), 'windows');
     assert.equal(classifyAssetKind('trawangan_0.48.0_x64_en-US.msi'), 'windows');
@@ -146,6 +154,20 @@ describe('Update Service & Semver Logic Unit Tests', () => {
       isDev: false,
     };
     assert.equal(selectMatchedAsset(SAMPLE_ASSETS, debEnv, 'linux')?.name, 'trawangan_0.49.0_amd64.deb');
+
+    const archEnv: InstallEnvironment = {
+      os: 'linux',
+      arch: 'x86_64',
+      installKind: 'pacman',
+      recommendedLinuxFormat: 'pacman',
+      packageManager: 'pacman',
+      canInAppUpdate: true,
+      isDev: false,
+    };
+    assert.equal(
+      selectMatchedAsset(SAMPLE_ASSETS, archEnv, 'linux')?.name,
+      'trawangan-bin-0.49.0-1-x86_64.pkg.tar.zst'
+    );
 
     const appImageEnv: InstallEnvironment = {
       os: 'linux',
@@ -189,6 +211,18 @@ describe('Update Service & Semver Logic Unit Tests', () => {
         installKind: 'rpm',
         recommendedLinuxFormat: 'rpm',
         packageManager: 'dnf',
+        canInAppUpdate: true,
+        isDev: false,
+      }),
+      'linux-package'
+    );
+    assert.equal(
+      resolveUpdateStrategy({
+        os: 'linux',
+        arch: 'x86_64',
+        installKind: 'pacman',
+        recommendedLinuxFormat: 'pacman',
+        packageManager: 'pacman',
         canInAppUpdate: true,
         isDev: false,
       }),
@@ -563,5 +597,50 @@ describe('Update Service & Semver Logic Unit Tests', () => {
     const state = await service.checkForUpdates(false);
     assert.equal(state.status, 'error');
     assert.match(state.errorMessage ?? '', /Batas kuota GitHub API tercapai \(HTTP 403\)/);
+  });
+
+  test('alur UpdateService jalur linux-package mendukung Arch/Pacman (.pkg.tar.zst)', async () => {
+    let installedPath: string | null = null;
+    const service = new UpdateService({
+      isTauri: () => true,
+      getAppVersion: async () => '0.48.0',
+      detectEnvironment: async () => ({
+        os: 'linux',
+        arch: 'x86_64',
+        installKind: 'pacman',
+        recommendedLinuxFormat: 'pacman',
+        packageManager: 'pacman',
+        canInAppUpdate: true,
+        isDev: false,
+      }),
+      fetchFn: createMockFetchRelease('v0.49.0'),
+      downloadLinuxPackage: async (params) => {
+        assert.equal(params.assetName, 'trawangan-bin-0.49.0-1-x86_64.pkg.tar.zst');
+        return {
+          filePath: '/tmp/trawangan-updates/trawangan-bin-0.49.0-1-x86_64.pkg.tar.zst',
+          sha256: 'archsha256',
+          fileSize: 7_100_000,
+        };
+      },
+      installLinuxPackage: async (filePath) => {
+        installedPath = filePath;
+        return {
+          status: 'relaunching',
+          message: 'Pembaruan berhasil dipasang. Membuka ulang trawangan...',
+        };
+      },
+    });
+
+    const checked = await service.checkForUpdates(false);
+    assert.equal(checked.status, 'available');
+    assert.equal(checked.updateStrategy, 'linux-package');
+    assert.equal(checked.updateInfo?.matchedAsset?.name, 'trawangan-bin-0.49.0-1-x86_64.pkg.tar.zst');
+
+    await service.downloadUpdate();
+    assert.equal(service.getSnapshot().status, 'ready_to_install');
+
+    await service.installAndRelaunch();
+    assert.equal(installedPath, '/tmp/trawangan-updates/trawangan-bin-0.49.0-1-x86_64.pkg.tar.zst');
+    assert.equal(service.getSnapshot().status, 'installing');
   });
 });

@@ -36,6 +36,7 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "7.0"
 base64 = "0.22"
 rfd = "0.15"
+lzma-rs = "0.3"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

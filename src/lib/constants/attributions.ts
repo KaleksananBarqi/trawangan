@@ -120,6 +120,20 @@ export const UPSTREAM_ATTRIBUTION_LEDGER: readonly AttributionEntry[] = [
     },
   },
   {
+    id: 'lzma-rs',
+    category: 'engines',
+    name: 'lzma-rs',
+    packageOrScope: 'lzma-rs (Rust crate, dekoder .bi5 Dukascopy)',
+    author: 'Guillaume Endignoux & Contributors',
+    license: 'MIT',
+    url: 'https://github.com/gendx/lzma-rs',
+    role: {
+      jv: 'Dekoder LZMA murni Rust kanggo mbukak arsip .bi5 Dukascopy ing sisi lokal.',
+      id: 'Dekoder LZMA murni Rust untuk membuka arsip .bi5 Dukascopy secara lokal.',
+      en: 'Pure-Rust LZMA decoder used to unpack Dukascopy .bi5 archives locally.',
+    },
+  },
+  {
     id: 'acorn-astring',
     category: 'engines',
     name: 'Acorn, Acorn-Walk & Astring',
@@ -389,6 +403,20 @@ export const UPSTREAM_ATTRIBUTION_LEDGER: readonly AttributionEntry[] = [
       jv: 'Data saham IDX, emas COMEX, indeks AS (DELAYED 15M), plus jadwal rilis kalender makroekonomi mingguan.',
       id: 'Data saham IDX, emas COMEX, indeks AS (DELAYED 15M), serta jadwal kalender makroekonomi mingguan.',
       en: 'Delayed (~15m) equity/commodity/index feeds (IDX, COMEX, US) plus weekly macroeconomic event schedules.',
+    },
+  },
+  {
+    id: 'dukascopy-bank',
+    category: 'data_sources',
+    name: 'Dukascopy Bank SA Historical & Tick Feed',
+    packageOrScope: 'datafeed.dukascopy.com (.bi5 LZMA1 OHLCV & Ticks)',
+    author: 'Dukascopy Bank SA',
+    license: 'Public no-API-key data feed (no license grant claimed; see dukascopy.com terms)',
+    url: 'https://www.dukascopy.com/swiss/english/marketwatch/historical/',
+    role: {
+      jv: 'Data pasar Forex majors/crosses lan logam mulia spot (XAUUSD, XAGUSD) gratis tanpa API key liwat berkas .bi5.',
+      id: 'Sumber data pasar Forex majors/crosses dan logam mulia spot (XAUUSD, XAGUSD) gratis tanpa API key via feed .bi5.',
+      en: 'Free no-API-key historical and tick market data feed for Forex majors/crosses and spot metals (XAUUSD, XAGUSD).',
     },
   },
 ] as const;

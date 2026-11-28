@@ -35,6 +35,7 @@
     const kindMap: Record<InstallKind, string> = {
       rpm: 'Linux · RPM',
       deb: 'Linux · DEB',
+      pacman: 'Linux · Arch (Pacman)',
       appimage: 'Linux · AppImage',
       flatpak: 'Linux · Flatpak (Store)',
       windows: 'Windows',

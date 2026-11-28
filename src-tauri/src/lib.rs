@@ -1,6 +1,7 @@
 pub mod bridge;
 pub mod broker_bridge;
 pub mod db;
+pub mod dukascopy;
 pub mod market;
 pub mod commands;
 pub mod updater;
@@ -36,7 +37,9 @@ pub fn run() {
             });
             app.manage(MarketService::new());
             app.manage(bridge::BridgeState::new());
-            app.manage(broker_bridge::Mt5BridgeState::new());
+            let mt5_bridge_state = broker_bridge::Mt5BridgeState::new();
+            mt5_bridge_state.set_app_handle(app.handle().clone());
+            app.manage(mt5_bridge_state);
             bridge::spawn_loopback_bridge(app.handle().clone());
 
             Ok(())
@@ -71,9 +74,15 @@ pub fn run() {
             commands::set_app_preference,
             commands::delete_app_preference,
             commands::load_all_app_preferences,
+            commands::list_drawing_templates,
+            commands::upsert_drawing_template,
+            commands::delete_drawing_template,
+            commands::set_default_drawing_template,
             commands::get_process_memory,
             commands::http_get,
             commands::http_post,
+            commands::fetch_dukascopy_candles,
+            commands::fetch_dukascopy_latest_tick,
             commands::get_default_snapshot_directory,
             commands::save_snapshot_file,
             commands::open_snapshot_folder,
@@ -89,7 +98,12 @@ pub fn run() {
             broker_bridge::verify_broker_connection,
             broker_bridge::get_broker_account_state,
             broker_bridge::place_manual_broker_order,
-            broker_bridge::cancel_manual_broker_order
+            broker_bridge::cancel_manual_broker_order,
+            broker_bridge::close_manual_broker_position,
+            broker_bridge::modify_manual_broker_position,
+            broker_bridge::get_mt5_symbols,
+            broker_bridge::fetch_mt5_candles,
+            broker_bridge::set_mt5_watch_symbols
         ])
         .run(tauri::generate_context!())
         .expect("Terjadi error saat menjalankan aplikasi desktop trawangan");

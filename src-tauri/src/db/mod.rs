@@ -1,6 +1,7 @@
 // Modul Database SQLite Lokal untuk Caching Candle & Persistensi trawangan
 pub mod alerts;
 pub mod candles;
+pub mod drawing_templates;
 pub mod drawings;
 pub mod migrations;
 pub mod preferences;
@@ -149,7 +150,7 @@ mod tests {
 
         assert_eq!(fk, 1);
         assert_eq!(journal.to_lowercase(), "wal");
-        assert_eq!(user_ver, 1);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
         drop(conn);
         let _ = fs::remove_file(&temp_path);
@@ -261,9 +262,9 @@ mod tests {
         // Jalankan migrasi
         init_connection(&conn).unwrap();
 
-        // Verifikasi user_version = 1
+        // Verifikasi user_version sesuai CURRENT_SCHEMA_VERSION
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 1);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
         // Verifikasi slot hijack hilang dari tabel workspaces & hanya workspace nyata yang tersisa
         let ws_count: i64 = conn
@@ -413,7 +414,7 @@ mod tests {
         init_connection(&conn).unwrap();
 
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 1);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
         assert_eq!(
             preferences::get_app_preference(&conn, "chart_default_config").unwrap(),
             None
@@ -851,7 +852,7 @@ mod tests {
     fn test_seed_defaults_includes_indodax_bybit_yahoo_and_does_not_resurrect_deleted_provider() {
         let conn = setup_v1_test_db();
         let initial = get_providers(&conn).unwrap();
-        assert_eq!(initial.len(), 7);
+        assert_eq!(initial.len(), 9);
         assert!(initial.iter().any(|p| p.id == "binance" && p.is_active));
         assert!(initial.iter().any(|p| p.id == "indodax" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "bitunix" && !p.is_active));
@@ -865,6 +866,8 @@ mod tests {
         assert!(initial.iter().any(|p| p.id == "hyperliquid" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "coinbase" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "yahoo" && !p.is_active));
+        assert!(initial.iter().any(|p| p.id == "dukascopy" && !p.is_active));
+        assert!(initial.iter().any(|p| p.id == "mt5" && !p.is_active));
 
         // Hapus coinbase lalu panggil init_connection & seed_defaults lagi
         delete_provider(&conn, "coinbase").unwrap();
@@ -872,7 +875,303 @@ mod tests {
         providers::seed_defaults(&conn).unwrap();
 
         let after_reinit = get_providers(&conn).unwrap();
-        assert_eq!(after_reinit.len(), 6);
+        assert_eq!(after_reinit.len(), 8);
         assert!(!after_reinit.iter().any(|p| p.id == "coinbase"));
+    }
+
+    #[test]
+    fn test_migration_v2_to_v3_ensures_dukascopy_on_existing_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        candles::create_table(&conn).unwrap();
+        providers::create_table(&conn).unwrap();
+        drawing_templates::create_table(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO providers (id, name, rest_url, ws_url, is_active) VALUES ('binance', 'Binance Official Public', 'https://api.binance.com', 'wss://stream.binance.com:9443', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA user_version = 2;").unwrap();
+
+        init_connection(&conn).unwrap();
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
+
+        let list = get_providers(&conn).unwrap();
+        assert!(list.iter().any(|p| p.id == "dukascopy" && !p.is_active));
+        assert!(list.iter().any(|p| p.id == "binance" && p.is_active));
+
+        // Jika pengguna menghapus dukascopy di v3, tidak boleh bangkit lagi saat init_connection ulang
+        delete_provider(&conn, "dukascopy").unwrap();
+        init_connection(&conn).unwrap();
+        let after_del = get_providers(&conn).unwrap();
+        assert!(!after_del.iter().any(|p| p.id == "dukascopy"));
+    }
+
+    #[test]
+    fn test_migration_v4_to_v5_ensures_mt5_on_existing_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        candles::create_table(&conn).unwrap();
+        providers::create_table(&conn).unwrap();
+        scripts::create_table(&conn).unwrap();
+        alerts::create_table(&conn).unwrap();
+        trading_plans::create_table(&conn).unwrap();
+        watchlists::create_tables(&conn).unwrap();
+        preferences::create_table(&conn).unwrap();
+        drawings::create_table(&conn).unwrap();
+        workspaces::create_table(&conn).unwrap();
+        drawing_templates::create_table(&conn).unwrap();
+        alerts::ensure_columns(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO providers (id, name, rest_url, ws_url, is_active) VALUES ('binance', 'Binance', 'https://api.binance.com', '', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA user_version = 4;").unwrap();
+
+        init_connection(&conn).unwrap();
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(user_ver, 5);
+
+        let list = get_providers(&conn).unwrap();
+        assert!(list.iter().any(|p| p.id == "mt5" && !p.is_active));
+        assert!(list.iter().any(|p| p.id == "binance" && p.is_active));
+
+        // Jika pengguna menghapus mt5 di v5, tidak boleh muncul lagi saat init_connection ulang
+        delete_provider(&conn, "mt5").unwrap();
+        init_connection(&conn).unwrap();
+        let after_del = get_providers(&conn).unwrap();
+        assert!(!after_del.iter().any(|p| p.id == "mt5"));
+    }
+
+    #[test]
+    fn test_migration_v1_to_v2_creates_drawing_templates_idempotently() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulasikan database v1 yang sudah memiliki tabel v1 tanpa drawing_templates
+        candles::create_table(&conn).unwrap();
+        providers::create_table(&conn).unwrap();
+        scripts::create_table(&conn).unwrap();
+        alerts::create_table(&conn).unwrap();
+        trading_plans::create_table(&conn).unwrap();
+        watchlists::create_tables(&conn).unwrap();
+        preferences::create_table(&conn).unwrap();
+        drawings::create_table(&conn).unwrap();
+        workspaces::create_table(&conn).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+
+        init_connection(&conn).unwrap();
+
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
+
+        let table_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'drawing_templates'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(table_count, 1);
+
+        // Sisipkan satu template lalu panggil init_connection lagi untuk uji idempotensi
+        let tpl = drawing_templates::DrawingTemplateRecord {
+            id: "tpl-keep".to_string(),
+            tool_type: "hline".to_string(),
+            name: "Support".to_string(),
+            style_json: r##"{"lineColor":"#38BDF8","lineWidth":2,"lineStyle":"solid"}"##.to_string(),
+            text_json: Some(r#"{"value":"Support","size":"small"}"#.to_string()),
+            props_json: None,
+            include_text: true,
+            is_default: true,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        drawing_templates::upsert_drawing_template(&conn, &tpl).unwrap();
+
+        init_connection(&conn).unwrap();
+        let after = drawing_templates::list_drawing_templates(&conn, Some("hline")).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, "tpl-keep");
+    }
+
+    #[test]
+    fn test_drawing_templates_crud_and_single_default_per_tool() {
+        let conn = setup_v1_test_db();
+
+        let t1 = drawing_templates::DrawingTemplateRecord {
+            id: "tpl-box-1".to_string(),
+            tool_type: "box".to_string(),
+            name: "OB 1H".to_string(),
+            style_json: r##"{"lineColor":"#FF69B4","lineWidth":1,"lineStyle":"solid","fillColor":"#FF69B4","fillOpacity":0.15}"##.to_string(),
+            text_json: Some(r#"{"value":"OB 1H","size":"small","hAlign":"center","vAlign":"center"}"#.to_string()),
+            props_json: Some(r#"{"extendRight":true}"#.to_string()),
+            include_text: true,
+            is_default: true,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        let t2 = drawing_templates::DrawingTemplateRecord {
+            id: "tpl-box-2".to_string(),
+            tool_type: "box".to_string(),
+            name: "FVG Clean".to_string(),
+            style_json: r##"{"lineColor":"#00FF88","lineWidth":1,"lineStyle":"dashed"}"##.to_string(),
+            text_json: None,
+            props_json: None,
+            include_text: false,
+            is_default: true,
+            created_at: 1100,
+            updated_at: 1100,
+        };
+        let t3_fib = drawing_templates::DrawingTemplateRecord {
+            id: "tpl-fib-1".to_string(),
+            tool_type: "fibretracement".to_string(),
+            name: "OTE Fib".to_string(),
+            style_json: r##"{"lineColor":"#FBBF24","lineWidth":1,"lineStyle":"solid"}"##.to_string(),
+            text_json: None,
+            props_json: Some(r#"{"levels":[0,0.618,0.705,0.786,1]}"#.to_string()),
+            include_text: false,
+            is_default: true,
+            created_at: 1200,
+            updated_at: 1200,
+        };
+
+        drawing_templates::upsert_drawing_template(&conn, &t1).unwrap();
+        drawing_templates::upsert_drawing_template(&conn, &t2).unwrap();
+        drawing_templates::upsert_drawing_template(&conn, &t3_fib).unwrap();
+
+        // t2 (is_default = true) harus menggantikan default t1 untuk tool_type "box", tanpa mengganggu "fibretracement"
+        let boxes = drawing_templates::list_drawing_templates(&conn, Some("box")).unwrap();
+        assert_eq!(boxes.len(), 2);
+        let box_defaults: Vec<&str> = boxes.iter().filter(|t| t.is_default).map(|t| t.id.as_str()).collect();
+        assert_eq!(box_defaults, vec!["tpl-box-2"]);
+
+        let fibs = drawing_templates::list_drawing_templates(&conn, Some("fibretracement")).unwrap();
+        assert_eq!(fibs.len(), 1);
+        assert!(fibs[0].is_default);
+
+        // set_default_drawing_template memindahkan default kembali ke tpl-box-1
+        drawing_templates::set_default_drawing_template(&conn, "box", Some("tpl-box-1")).unwrap();
+        let boxes_after = drawing_templates::list_drawing_templates(&conn, Some("box")).unwrap();
+        let box_defaults_after: Vec<&str> = boxes_after.iter().filter(|t| t.is_default).map(|t| t.id.as_str()).collect();
+        assert_eq!(box_defaults_after, vec!["tpl-box-1"]);
+
+        // Clear default untuk box
+        drawing_templates::set_default_drawing_template(&conn, "box", None).unwrap();
+        let boxes_none = drawing_templates::list_drawing_templates(&conn, Some("box")).unwrap();
+        assert!(boxes_none.iter().all(|t| !t.is_default));
+
+        // Hapus tpl-box-1
+        drawing_templates::delete_drawing_template(&conn, "tpl-box-1").unwrap();
+        let all_templates = drawing_templates::list_drawing_templates(&conn, None).unwrap();
+        assert_eq!(all_templates.len(), 2);
+        assert!(!all_templates.iter().any(|t| t.id == "tpl-box-1"));
+    }
+
+    #[test]
+    fn test_migration_v2_to_v3_adds_trendline_alert_columns_idempotently() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulasikan tabel price_alerts versi v2 sebelum kolom trendline ditambahkan
+        conn.execute_batch(
+            "CREATE TABLE price_alerts (
+                id TEXT PRIMARY KEY,
+                symbol TEXT NOT NULL,
+                target_price REAL NOT NULL,
+                condition TEXT NOT NULL,
+                frequency TEXT NOT NULL,
+                label TEXT NOT NULL,
+                active INTEGER NOT NULL,
+                triggered INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                triggered_at INTEGER,
+                triggered_price REAL,
+                plan_id TEXT,
+                plan_role TEXT,
+                sort_order INTEGER NOT NULL
+            );",
+        )
+        .unwrap();
+        candles::create_table(&conn).unwrap();
+        providers::create_table(&conn).unwrap();
+        scripts::create_table(&conn).unwrap();
+        trading_plans::create_table(&conn).unwrap();
+        watchlists::create_tables(&conn).unwrap();
+        preferences::create_table(&conn).unwrap();
+        drawings::create_table(&conn).unwrap();
+        workspaces::create_table(&conn).unwrap();
+        drawing_templates::create_table(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO price_alerts (id, symbol, target_price, condition, frequency, label, active, triggered, created_at, sort_order)
+             VALUES ('alt-old', 'BTCUSDT', 65000.0, 'crossing_up', 'once', 'Legacy Alert', 1, 0, 1000, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA user_version = 2;").unwrap();
+
+        init_connection(&conn).unwrap();
+
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
+
+        // Jalankan ulang untuk memastikan migrasi idempoten
+        init_connection(&conn).unwrap();
+
+        let list = alerts::list_price_alerts(&conn).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].get("id").and_then(|v| v.as_str()), Some("alt-old"));
+    }
+
+    #[test]
+    fn test_price_alerts_trendline_round_trip() {
+        let conn = setup_v1_test_db();
+        let payload = serde_json::json!([
+            {
+                "id": "alt-price-1",
+                "symbol": "BTCUSDT",
+                "targetPrice": 70000.0,
+                "condition": "above",
+                "frequency": "once",
+                "label": "Horizontal",
+                "active": true,
+                "triggered": false,
+                "createdAt": 1000
+            },
+            {
+                "id": "alt-tl-1",
+                "symbol": "ETHUSDT",
+                "targetPrice": 3550.0,
+                "condition": "crossing_up",
+                "frequency": "every_time",
+                "label": "Trendline ETH",
+                "active": true,
+                "triggered": false,
+                "createdAt": 2000,
+                "alertKind": "trendline",
+                "drawingId": "draw-tl-1",
+                "trendline": {
+                    "p1": { "time": 1700000000000_i64, "price": 3400.0 },
+                    "p2": { "time": 1700003600000_i64, "price": 3600.0 },
+                    "extendLeft": false,
+                    "extendRight": true,
+                    "drawingType": "ray"
+                }
+            }
+        ]);
+
+        alerts::replace_price_alerts(&conn, &payload.to_string()).unwrap();
+        let loaded = alerts::list_price_alerts(&conn).unwrap();
+        assert_eq!(loaded.len(), 2);
+
+        let p_alert = &loaded[0];
+        assert_eq!(p_alert.get("id").and_then(|v| v.as_str()), Some("alt-price-1"));
+        assert!(p_alert.get("drawingId").is_none());
+
+        let tl_alert = &loaded[1];
+        assert_eq!(tl_alert.get("id").and_then(|v| v.as_str()), Some("alt-tl-1"));
+        assert_eq!(tl_alert.get("alertKind").and_then(|v| v.as_str()), Some("trendline"));
+        assert_eq!(tl_alert.get("drawingId").and_then(|v| v.as_str()), Some("draw-tl-1"));
+        let tl_geo = tl_alert.get("trendline").expect("trendline geometry harus tersimpan");
+        assert_eq!(tl_geo["p1"]["price"].as_f64(), Some(3400.0));
+        assert_eq!(tl_geo["p2"]["price"].as_f64(), Some(3600.0));
+        assert_eq!(tl_geo["extendRight"].as_bool(), Some(true));
+        assert_eq!(tl_geo["drawingType"].as_str(), Some("ray"));
     }
 }

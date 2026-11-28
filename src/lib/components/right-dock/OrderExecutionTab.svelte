@@ -5,9 +5,12 @@
     RefreshCw,
     ShieldAlert,
     Settings,
+    BookOpen,
     X,
     Check,
-    Trash2
+    Trash2,
+    SlidersHorizontal,
+    Scissors
   } from '@lucide/svelte';
   import type { BrokerId } from '../../types/market';
   import {
@@ -15,11 +18,15 @@
     getBrokerAccountState,
     placeManualBrokerOrder,
     cancelManualBrokerOrder,
+    closeManualBrokerPosition,
+    modifyManualBrokerPosition,
+    localizeBrokerBridgeError,
     type BrokerAccountSummary,
     type BrokerConfigPublic,
     type BrokerOpenOrderItem,
     type BrokerPositionItem
   } from '../../services/brokerBridgeService';
+  import Mt5SetupTutorialModal from '../Mt5SetupTutorialModal.svelte';
   import { t, tr, trInstant } from '../../i18n';
 
   interface Props {
@@ -54,20 +61,32 @@
   let isLoadingState = $state(false);
   let stateError = $state<string | null>(null);
 
-  // Manual Order Form State (100% Manual Input, Decoupled from Trade Plan)
+  // Manual Order Form State (100% Manual Input, Decoupled from Trade Plan - ADR-0031)
   let orderSymbol = $state('');
   let side = $state<'BUY' | 'SELL'>('BUY');
-  let orderType = $state<'MARKET' | 'LIMIT'>('LIMIT');
+  let orderType = $state<'MARKET' | 'LIMIT' | 'STOP'>('LIMIT');
   let limitPrice = $state('');
   let quantity = $state('');
   let leverage = $state('10');
   let stopLoss = $state('');
   let takeProfit = $state('');
 
+  // Per-Position Close & Modify SL/TP inline controls
+  let closingPosId = $state<string | null>(null);
+  let closeVolumeInput = $state('');
+  let modifyingPosId = $state<string | null>(null);
+  let modifySlInput = $state('');
+  let modifyTpInput = $state('');
+  let isMutatingPosition = $state(false);
+
   let showConfirmDialog = $state(false);
+  let showMt5Tutorial = $state(false);
   let isSubmittingOrder = $state(false);
   let orderFeedback = $state<{ ok: boolean; text: string } | null>(null);
   let lastTrackedChartSymbol = '';
+  let silentRefreshInFlight = false;
+
+  const mt5Config = $derived(verifiedBrokers.find((b) => b.broker_id === 'mt5') || null);
 
   $effect(() => {
     if (activeSymbol && activeSymbol !== lastTrackedChartSymbol) {
@@ -76,9 +95,14 @@
     }
   });
 
-  async function refreshBrokersAndAccount() {
-    isLoadingState = true;
-    stateError = null;
+  async function refreshBrokersAndAccount(silent = false) {
+    if (silent && silentRefreshInFlight) return;
+    if (silent) {
+      silentRefreshInFlight = true;
+    } else {
+      isLoadingState = true;
+      stateError = null;
+    }
     try {
       const all = await listBrokerConfigs();
       verifiedBrokers = all.filter((c) => c.is_verified);
@@ -95,16 +119,32 @@
       summary = res.summary;
       positions = res.positions;
       openOrders = res.openOrders;
+      if (silent) stateError = null;
     } catch (err: any) {
-      stateError = err?.message || String(err);
+      stateError = localizeBrokerBridgeError(err);
     } finally {
-      isLoadingState = false;
+      if (silent) {
+        silentRefreshInFlight = false;
+      } else {
+        isLoadingState = false;
+      }
     }
   }
 
   onMount(() => {
     orderSymbol = activeSymbol.replace(/^[^:]+:/, '');
-    void refreshBrokersAndAccount();
+    void refreshBrokersAndAccount(false);
+
+    // Auto-refresh posisi & saldo live saat jembatan aktif (terutama MT5 lokal setiap 1.5s)
+    const timer = setInterval(() => {
+      if (verifiedBrokers.length > 0 && selectedBroker === 'mt5') {
+        void refreshBrokersAndAccount(true);
+      }
+    }, 1500);
+
+    return () => {
+      clearInterval(timer);
+    };
   });
 
   function handleFillCurrentMarketPrice() {
@@ -117,13 +157,27 @@
     orderFeedback = null;
     const qtyNum = parseFloat(quantity);
     if (!orderSymbol.trim() || Number.isNaN(qtyNum) || qtyNum <= 0) {
-      orderFeedback = { ok: false, text: trInstant('Isien dhisik Simbol karo Quantity / Lot (> 0) secara manual, Rek!', 'Isi Simbol dan Ukuran Quantity / Lot (> 0) secara manual.', 'Enter Symbol and Quantity / Lot (> 0) manually.') };
+      orderFeedback = {
+        ok: false,
+        text: trInstant(
+          'Isien dhisik Simbol karo Quantity / Lot (> 0) secara manual, Rek!',
+          'Isi Simbol dan Ukuran Quantity / Lot (> 0) secara manual.',
+          'Enter Symbol and Quantity / Lot (> 0) manually.'
+        )
+      };
       return;
     }
-    if (orderType === 'LIMIT') {
+    if (orderType === 'LIMIT' || orderType === 'STOP') {
       const pNum = parseFloat(limitPrice);
       if (Number.isNaN(pNum) || pNum <= 0) {
-        orderFeedback = { ok: false, text: trInstant('Rega Limit wajib diisi manual gawe order LIMIT!', 'Harga Limit wajib diisi manual untuk order LIMIT.', 'Limit Price is required for LIMIT orders.') };
+        orderFeedback = {
+          ok: false,
+          text: trInstant(
+            `Rega ${orderType} wajib diisi manual!`,
+            `Harga ${orderType} wajib diisi manual.`,
+            `${orderType} price is required.`
+          )
+        };
         return;
       }
     }
@@ -136,7 +190,8 @@
     orderFeedback = null;
     try {
       const qtyNum = parseFloat(quantity);
-      const priceNum = orderType === 'LIMIT' ? parseFloat(limitPrice) : undefined;
+      const priceNum =
+        orderType === 'LIMIT' || orderType === 'STOP' ? parseFloat(limitPrice) : undefined;
       const slNum = stopLoss.trim() ? parseFloat(stopLoss) : undefined;
       const tpNum = takeProfit.trim() ? parseFloat(takeProfit) : undefined;
       const levNum = leverage.trim() ? parseInt(leverage, 10) : undefined;
@@ -156,10 +211,10 @@
       showConfirmDialog = false;
       orderFeedback = { ok: true, text: resp.message };
       onLog?.(resp.message, 'success');
-      await refreshBrokersAndAccount();
+      await refreshBrokersAndAccount(false);
     } catch (err: any) {
       showConfirmDialog = false;
-      const msg = err?.message || String(err);
+      const msg = localizeBrokerBridgeError(err);
       orderFeedback = { ok: false, text: msg };
       onLog?.(`Order gagal: ${msg}`, 'warn');
     } finally {
@@ -170,10 +225,103 @@
   async function handleCancelOrder(symbol: string, orderId: string) {
     try {
       const msg = await cancelManualBrokerOrder(selectedBroker, symbol, orderId);
+      orderFeedback = { ok: true, text: msg };
       onLog?.(msg, 'info');
-      await refreshBrokersAndAccount();
+      await refreshBrokersAndAccount(false);
     } catch (err: any) {
-      orderFeedback = { ok: false, text: err?.message || String(err) };
+      orderFeedback = { ok: false, text: localizeBrokerBridgeError(err) };
+    }
+  }
+
+  function openClosePanel(pos: BrokerPositionItem) {
+    modifyingPosId = null;
+    if (closingPosId === pos.id) {
+      closingPosId = null;
+      return;
+    }
+    closingPosId = pos.id;
+    closeVolumeInput = String(pos.size);
+  }
+
+  function applyCloseFraction(pos: BrokerPositionItem, pct: 25 | 50 | 100) {
+    if (pct === 100) {
+      closeVolumeInput = String(pos.size);
+      return;
+    }
+    const raw = (pos.size * pct) / 100;
+    const rounded = Math.max(0.0001, Math.round(raw * 10000) / 10000);
+    closeVolumeInput = String(rounded);
+  }
+
+  async function handleExecuteClosePosition(pos: BrokerPositionItem) {
+    if (isMutatingPosition) return;
+    isMutatingPosition = true;
+    orderFeedback = null;
+    try {
+      const parsedVol = parseFloat(closeVolumeInput);
+      const isFull =
+        Number.isNaN(parsedVol) || parsedVol <= 0 || parsedVol >= pos.size - 1e-8;
+      const targetVol = isFull
+        ? selectedBroker === 'mt5'
+          ? undefined
+          : pos.size
+        : parsedVol;
+
+      const resp = await closeManualBrokerPosition(
+        selectedBroker,
+        pos.symbol,
+        pos.id,
+        pos.side,
+        targetVol
+      );
+      closingPosId = null;
+      orderFeedback = { ok: true, text: resp.message };
+      onLog?.(resp.message, 'success');
+      await refreshBrokersAndAccount(false);
+    } catch (err: any) {
+      const msg = localizeBrokerBridgeError(err);
+      orderFeedback = { ok: false, text: msg };
+      onLog?.(`Close posisi gagal: ${msg}`, 'warn');
+    } finally {
+      isMutatingPosition = false;
+    }
+  }
+
+  function openModifyPanel(pos: BrokerPositionItem) {
+    closingPosId = null;
+    if (modifyingPosId === pos.id) {
+      modifyingPosId = null;
+      return;
+    }
+    modifyingPosId = pos.id;
+    modifySlInput = pos.stop_loss && pos.stop_loss > 0 ? String(pos.stop_loss) : '';
+    modifyTpInput = pos.take_profit && pos.take_profit > 0 ? String(pos.take_profit) : '';
+  }
+
+  async function handleExecuteModifySlTp(pos: BrokerPositionItem) {
+    if (isMutatingPosition) return;
+    isMutatingPosition = true;
+    orderFeedback = null;
+    try {
+      const slNum = modifySlInput.trim() ? parseFloat(modifySlInput) : 0;
+      const tpNum = modifyTpInput.trim() ? parseFloat(modifyTpInput) : 0;
+      const resp = await modifyManualBrokerPosition(
+        selectedBroker,
+        pos.symbol,
+        pos.id,
+        Number.isNaN(slNum) ? 0 : slNum,
+        Number.isNaN(tpNum) ? 0 : tpNum
+      );
+      modifyingPosId = null;
+      orderFeedback = { ok: true, text: resp.message };
+      onLog?.(resp.message, 'success');
+      await refreshBrokersAndAccount(false);
+    } catch (err: any) {
+      const msg = localizeBrokerBridgeError(err);
+      orderFeedback = { ok: false, text: msg };
+      onLog?.(`Modify SL/TP gagal: ${msg}`, 'warn');
+    } finally {
+      isMutatingPosition = false;
     }
   }
 </script>
@@ -188,15 +336,23 @@
       <button
         type="button"
         class="icon-btn"
-        title="Refresh Saldo & Posisi"
-        onclick={refreshBrokersAndAccount}
+        title={$tr('Panduan MT5', 'Tutorial Setup MT5', 'MT5 Setup Guide')}
+        onclick={() => (showMt5Tutorial = true)}
+      >
+        <BookOpen size={12} />
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        title={$tr('Segarno Saldo & Posisi', 'Refresh Saldo & Posisi', 'Refresh Balance & Positions')}
+        onclick={() => refreshBrokersAndAccount(false)}
       >
         <RefreshCw size={12} class={isLoadingState ? 'spin' : ''} />
       </button>
       <button
         type="button"
         class="icon-btn"
-        title="Buka Pengaturan Broker"
+        title={$tr('Bukak Setelan Broker', 'Buka Pengaturan Broker', 'Open Broker Settings')}
         onclick={() => onOpenBrokerSettings?.()}
       >
         <Settings size={12} />
@@ -213,10 +369,16 @@
   {#if verifiedBrokers.length === 0}
     <div class="empty-broker-box">
       <p>{$tr('Durung ono akun broker sing wis diverifikasi, Rek.', 'Belum ada akun broker yang terverifikasi.', 'No verified broker accounts yet.')}</p>
-      <button type="button" class="btn-setup" onclick={() => onOpenBrokerSettings?.()}>
-        <Settings size={13} />
-        <span>{$tr('Setup Kunci API Broker', 'Setup Kredensial Broker', 'Setup Broker Credentials')}</span>
-      </button>
+      <div class="empty-actions">
+        <button type="button" class="btn-setup" onclick={() => onOpenBrokerSettings?.()}>
+          <Settings size={13} />
+          <span>{$tr('Setup Kunci API Broker', 'Setup Kredensial Broker', 'Setup Broker Credentials')}</span>
+        </button>
+        <button type="button" class="btn-tutorial-link" onclick={() => (showMt5Tutorial = true)}>
+          <BookOpen size={12} />
+          <span>{$tr('Tutorial Setup MT5', 'Panduan Setup MT5', 'MT5 Setup Guide')}</span>
+        </button>
+      </div>
     </div>
   {:else}
     <!-- Broker Selector -->
@@ -228,7 +390,7 @@
           onclick={() => {
             selectedBroker = b.broker_id;
             onSelectBroker?.(b.broker_id);
-            void refreshBrokersAndAccount();
+            void refreshBrokersAndAccount(false);
           }}
         >
           {b.broker_id.toUpperCase()}
@@ -248,10 +410,23 @@
           <span class="m-val">{summary.equity.toFixed(2)} {summary.currency}</span>
         </div>
         <div class="metric-box full">
-          <span class="m-lbl">Free Margin · {summary.server_info}</span>
+          <div class="summary-status-row">
+            <span class="m-lbl">Free Margin · {summary.server_info}</span>
+            <span class="conn-pill {summary.connected ? 'live' : 'stale'}">
+              {summary.connected ? 'LIVE' : 'STALE / OFFLINE'}
+            </span>
+          </div>
           <span class="m-val text-cyan">{summary.available_margin.toFixed(2)} {summary.currency}</span>
         </div>
       </div>
+      {#if !summary.connected && selectedBroker === 'mt5'}
+        <div class="feedback err">
+          <span>{$tr('Heartbeat EA MT5 mandek > 10 detik. Cek terminal MT5 & Algo Trading!', 'Heartbeat EA MT5 terputus > 10 detik. Periksa terminal MT5 & tombol Algo Trading!', 'MT5 EA heartbeat stale > 10s. Check MT5 terminal & Algo Trading!')}</span>
+          <button type="button" class="inline-help-btn" onclick={() => (showMt5Tutorial = true)}>
+            {$tr('Solusi', 'Lihat Panduan', 'Troubleshoot')}
+          </button>
+        </div>
+      {/if}
     {:else if stateError}
       <div class="feedback err mono-nums">{stateError}</div>
     {/if}
@@ -275,7 +450,7 @@
         </button>
       </div>
 
-      <div class="type-toggle">
+      <div class="type-toggle-3">
         <button
           type="button"
           class="type-btn {orderType === 'LIMIT' ? 'active' : ''}"
@@ -290,6 +465,15 @@
         >
           MARKET
         </button>
+        {#if selectedBroker === 'mt5'}
+          <button
+            type="button"
+            class="type-btn {orderType === 'STOP' ? 'active' : ''}"
+            onclick={() => (orderType = 'STOP')}
+          >
+            STOP
+          </button>
+        {/if}
       </div>
 
       <div class="field-group">
@@ -297,10 +481,14 @@
         <input id="ord-sym" type="text" class="inp mono-nums" bind:value={orderSymbol} />
       </div>
 
-      {#if orderType === 'LIMIT'}
+      {#if orderType === 'LIMIT' || orderType === 'STOP'}
         <div class="field-group">
           <div class="lbl-row">
-            <label for="ord-price">{$tr('Rega Limit', 'Harga Limit', 'Limit Price')}</label>
+            <label for="ord-price">
+              {orderType === 'STOP'
+                ? $tr('Rega Stop', 'Harga Stop', 'Stop Price')
+                : $tr('Rega Limit', 'Harga Limit', 'Limit Price')}
+            </label>
             {#if currentPrice}
               <button type="button" class="link-btn mono-nums" onclick={handleFillCurrentMarketPrice}>
                 {$tr('Gawe Last', 'Pakai Last', 'Use Last')} ({currentPrice})
@@ -345,7 +533,7 @@
 
       {#if orderFeedback}
         <div class="feedback {orderFeedback.ok ? 'ok' : 'err'} mono-nums">
-          {orderFeedback.text}
+          <span>{orderFeedback.text}</span>
         </div>
       {/if}
 
@@ -365,24 +553,120 @@
         <div class="empty-mini">{$tr('Durung ono posisi sing kebukak.', 'Tidak ada posisi terbuka.', 'No open positions.')}</div>
       {:else}
         {#each positions as pos (pos.id)}
-          <div class="pos-row mono-nums">
-            <div>
-              <strong class={pos.side === 'LONG' ? 'text-bull' : 'text-bear'}>{pos.side}</strong>
-              <span> {pos.symbol} · {pos.size}</span>
-              <div class="sub-meta">Entry: {pos.entry_price}</div>
+          <div class="pos-card mono-nums">
+            <div class="pos-row">
+              <div>
+                <strong class={pos.side === 'LONG' ? 'text-bull' : 'text-bear'}>{pos.side}</strong>
+                <span> {pos.symbol} · {pos.size}</span>
+                <div class="sub-meta">
+                  Entry: {pos.entry_price}{#if pos.current_price} · Now: {pos.current_price}{/if}
+                </div>
+                {#if pos.stop_loss || pos.take_profit}
+                  <div class="sub-meta">
+                    {#if pos.stop_loss}SL: {pos.stop_loss}{/if}
+                    {#if pos.stop_loss && pos.take_profit} · {/if}
+                    {#if pos.take_profit}TP: {pos.take_profit}{/if}
+                  </div>
+                {/if}
+              </div>
+              <div class="pos-right">
+                <span class={pos.unrealized_pnl >= 0 ? 'text-bull' : 'text-bear'}>
+                  {pos.unrealized_pnl >= 0 ? '+' : ''}{pos.unrealized_pnl.toFixed(2)}
+                </span>
+                <div class="pos-actions">
+                  {#if selectedBroker === 'mt5'}
+                    <button
+                      type="button"
+                      class="pos-act-btn"
+                      title={$tr('Oprek SL/TP', 'Modify SL/TP', 'Modify SL/TP')}
+                      onclick={() => openModifyPanel(pos)}
+                    >
+                      <SlidersHorizontal size={10} />
+                      <span>SL/TP</span>
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    class="pos-act-btn close"
+                    title={$tr('Tutup Posisi (Penuh / Parsial)', 'Tutup Posisi (Penuh / Parsial)', 'Close Position (Full / Partial)')}
+                    onclick={() => openClosePanel(pos)}
+                  >
+                    <Scissors size={10} />
+                    <span>Close</span>
+                  </button>
+                </div>
+              </div>
             </div>
-            <div class="pos-right">
-              <span class={pos.unrealized_pnl >= 0 ? 'text-bull' : 'text-bear'}>
-                {pos.unrealized_pnl >= 0 ? '+' : ''}{pos.unrealized_pnl.toFixed(2)}
-              </span>
-            </div>
+
+            {#if closingPosId === pos.id}
+              <div class="inline-editor">
+                <div class="pct-row">
+                  <button type="button" class="pct-btn" onclick={() => applyCloseFraction(pos, 25)}>25%</button>
+                  <button type="button" class="pct-btn" onclick={() => applyCloseFraction(pos, 50)}>50%</button>
+                  <button type="button" class="pct-btn" onclick={() => applyCloseFraction(pos, 100)}>100%</button>
+                </div>
+                <div class="inline-form-row">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    max={pos.size}
+                    class="inp-mini mono-nums"
+                    placeholder="Lot"
+                    bind:value={closeVolumeInput}
+                  />
+                  <button
+                    type="button"
+                    class="btn-inline-apply danger"
+                    disabled={isMutatingPosition}
+                    onclick={() => handleExecuteClosePosition(pos)}
+                  >
+                    {$tr('Tutup', 'Eksekusi Close', 'Confirm Close')}
+                  </button>
+                </div>
+              </div>
+            {/if}
+
+            {#if modifyingPosId === pos.id}
+              <div class="inline-editor">
+                <div class="inline-form-row">
+                  <input
+                    type="number"
+                    step="any"
+                    class="inp-mini mono-nums"
+                    placeholder="SL (0 = hapus)"
+                    bind:value={modifySlInput}
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    class="inp-mini mono-nums"
+                    placeholder="TP (0 = hapus)"
+                    bind:value={modifyTpInput}
+                  />
+                </div>
+                <div class="inline-form-row end">
+                  <button type="button" class="pct-btn" onclick={() => (modifyingPosId = null)}>
+                    {$t('common.cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-inline-apply"
+                    disabled={isMutatingPosition}
+                    onclick={() => handleExecuteModifySlTp(pos)}
+                  >
+                    {$tr('Simpen SL/TP', 'Update SL/TP', 'Update SL/TP')}
+                  </button>
+                </div>
+              </div>
+            {/if}
           </div>
         {/each}
       {/if}
 
       <span class="sec-hdr" style="margin-top: 6px;">PENDING ORDERS ({openOrders.length})</span>
       {#if openOrders.length === 0}
-        <div class="empty-mini">{$tr('Gak ono antrean limit order.', 'Tidak ada antrean limit order.', 'No pending limit orders.')}</div>
+        <div class="empty-mini">{$tr('Gak ono antrean limit/stop order.', 'Tidak ada antrean pending order.', 'No pending orders.')}</div>
       {:else}
         {#each openOrders as ord (ord.order_id)}
           <div class="pos-row mono-nums">
@@ -442,6 +726,12 @@
     </div>
   </div>
 {/if}
+
+<Mt5SetupTutorialModal
+  isOpen={showMt5Tutorial}
+  endpointUrl={mt5Config?.endpoint_url || 'http://127.0.0.1:15555'}
+  onClose={() => (showMt5Tutorial = false)}
+/>
 
 <style>
   .order-execution-tab {
@@ -546,6 +836,30 @@
     grid-column: 1 / -1;
   }
 
+  .summary-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .conn-pill {
+    font-size: 9px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+  }
+
+  .conn-pill.live {
+    background: color-mix(in srgb, var(--bull-color) 18%, transparent);
+    color: var(--bull-color);
+  }
+
+  .conn-pill.stale {
+    background: color-mix(in srgb, var(--bear-color) 20%, transparent);
+    color: var(--bear-color);
+  }
+
   .m-lbl {
     font-size: 9.5px;
     color: var(--text-dim);
@@ -566,11 +880,19 @@
     gap: 8px;
   }
 
-  .side-toggle,
-  .type-toggle {
+  .side-toggle {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 4px;
+  }
+
+  .type-toggle-3 {
+    display: flex;
+    gap: 4px;
+  }
+
+  .type-toggle-3 .type-btn {
+    flex: 1;
   }
 
   .side-btn,
@@ -668,6 +990,10 @@
   }
 
   .feedback {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
     padding: 6px 8px;
     border-radius: 5px;
     font-size: 10.5px;
@@ -681,6 +1007,18 @@
   .feedback.err {
     background: color-mix(in srgb, var(--bear-color) 14%, transparent);
     color: var(--bear-color);
+  }
+
+  .inline-help-btn {
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: none;
+    background: var(--bg-elevated);
+    color: var(--text-main);
+    font-size: 9.5px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
   }
 
   .positions-section {
@@ -702,14 +1040,131 @@
     padding: 6px 0;
   }
 
+  .pos-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--bg-panel);
+    font-size: 10.5px;
+  }
+
   .pos-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .pos-card .pos-row {
+    padding: 0;
+    background: transparent;
+  }
+
+  .pos-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+
+  .pos-actions {
+    display: flex;
+    gap: 4px;
+  }
+
+  .pos-act-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: none;
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 9.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .pos-act-btn:hover {
+    color: var(--text-main);
+    background: var(--bg-hover);
+  }
+
+  .pos-act-btn.close {
+    background: color-mix(in srgb, var(--bear-color) 16%, transparent);
+    color: var(--bear-color);
+  }
+
+  .inline-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
     border-radius: 5px;
+    background: var(--bg-surface);
+  }
+
+  .pct-row {
+    display: flex;
+    gap: 4px;
+  }
+
+  .pct-btn {
+    flex: 1;
+    padding: 3px 6px;
+    border-radius: 4px;
+    border: none;
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 9.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .pct-btn:hover {
+    color: var(--text-main);
+    background: var(--bg-hover);
+  }
+
+  .inline-form-row {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+  }
+
+  .inline-form-row.end {
+    justify-content: flex-end;
+  }
+
+  .inp-mini {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    border-radius: 4px;
+    border: none;
     background: var(--bg-panel);
+    color: var(--text-main);
     font-size: 10.5px;
+  }
+
+  .btn-inline-apply {
+    padding: 4px 8px;
+    border-radius: 4px;
+    border: none;
+    background: var(--brand-cyan);
+    color: #080a0f;
+    font-size: 10px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .btn-inline-apply.danger {
+    background: var(--bear-color);
+    color: #080a0f;
   }
 
   .sub-meta {
@@ -737,6 +1192,13 @@
     gap: 8px;
   }
 
+  .empty-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: center;
+  }
+
   .btn-setup {
     display: inline-flex;
     align-items: center;
@@ -747,6 +1209,20 @@
     background: var(--brand-primary);
     color: #0b0e14;
     font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .btn-tutorial-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 5px;
+    border: none;
+    background: var(--bg-elevated);
+    color: var(--brand-cyan);
+    font-size: 10.5px;
     font-weight: 700;
     cursor: pointer;
   }

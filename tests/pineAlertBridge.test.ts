@@ -444,4 +444,35 @@ describe('Pine Script Alert & Warning Telemetry Bridge Suite (#202)', () => {
       assert.strictEqual(bridge.getAlertHistory().length, 1);
     });
   });
+
+  describe('6. Normalisasi Alertcondition & Reaktivitas Riwayat untuk AlertsTab (#234)', () => {
+    test('menormalisasi title objek dari alertcondition named-args dan memberitahu subscriber onChange', () => {
+      let changeCalls = 0;
+      const unsubChange = bridge.onChange(() => {
+        changeCalls++;
+      });
+
+      bridge.attach(mockChart, { symbol: 'SOLUSDT' });
+      mockChart.emit('alert', {
+        id: 'alertcondition_0',
+        indicator: 'SuperTrend',
+        message: '',
+        title: { title: 'ST Long', message: 'SuperTrend flipped bullish' } as any,
+        barIndex: 100,
+        time: 1731552000000,
+      });
+
+      const history = bridge.getAlertHistory();
+      assert.strictEqual(history.length, 1);
+      assert.strictEqual(history[0].indicatorTitle, 'ST Long');
+      assert.strictEqual(history[0].message, 'SuperTrend flipped bullish');
+      assert.strictEqual(changeCalls, 1);
+
+      bridge.clearAlertHistory();
+      assert.strictEqual(bridge.getAlertHistory().length, 0);
+      assert.strictEqual(changeCalls, 2);
+
+      unsubChange();
+    });
+  });
 });

@@ -12,10 +12,12 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PineRuntimeCoordinator,
+  pineRuntimeCoordinator,
   type StrategyTelemetryPayload,
   type PineAlertRecord,
   type PineWarningRecord,
 } from '../src/lib/services/pineRuntimeCoordinator';
+import { pineAlertBridge } from '../src/lib/services/pineAlertBridge';
 
 function createMockCell(id = 'cell_1', symbol = 'BTCUSDT') {
   const listeners = new Map<string, Set<Function>>();
@@ -352,6 +354,173 @@ describe('PineRuntimeCoordinator (#219)', () => {
     // Sel masih terikat sehingga alert dengan barIndex sama dapat dipancarkan ulang setelah clearAll
     cell.chart.emit('alert', { indicatorId: 'strat_clear', message: 'Signal', barIndex: 10 });
     assert.strictEqual(dispatchedAlerts.length, 2);
+
+    coordinator.dispose();
+  });
+
+  test('singleton pineRuntimeCoordinator terhubung langsung ke singleton pineAlertBridge', () => {
+    assert.strictEqual(
+      pineRuntimeCoordinator.alertBridge,
+      pineAlertBridge,
+      'pineRuntimeCoordinator singleton harus memakai pineAlertBridge singleton yang sama'
+    );
+  });
+
+  test('resolusi fallback indicatorId dari chart.indicators() mendukung mute & pembersihan saat event Vela tidak membawa indicatorId', () => {
+    const dispatchedAlerts: any[] = [];
+    const mockAlertService = {
+      dispatchPineAlert(params: any) {
+        dispatchedAlerts.push(params);
+        return params;
+      },
+      isSystemNotificationEnabled() {
+        return false;
+      },
+    };
+
+    const coordinator = new PineRuntimeCoordinator({
+      alertService: mockAlertService as any,
+    });
+
+    const cell: any = createMockCell('cell_vela_fallback', 'BTCUSDT');
+    // Simulasikan Vela chart.indicators() yang memiliki handle id & title
+    cell.chart.indicators = () => [{ id: 'pine_ind_99', title: 'RSI Pro' }];
+    coordinator.attachCell(cell);
+
+    // Vela memancarkan event 'alert' hanya dengan `indicator: 'RSI Pro'` tanpa `indicatorId`
+    cell.chart.emit('alert', {
+      id: 'alert_0',
+      indicator: 'RSI Pro',
+      message: 'RSI Overbought',
+      barIndex: 50,
+      time: 1700000500000,
+    });
+
+    const hist = coordinator.alertBridge.getAlertHistory();
+    assert.strictEqual(hist.length, 1);
+    assert.strictEqual(hist[0].indicatorId, 'pine_ind_99');
+
+    // Mute menggunakan indicatorId yang sudah di-resolve
+    coordinator.alertBridge.setIndicatorAlertMuted('pine_ind_99', true);
+    cell.chart.emit('alert', {
+      id: 'alert_0',
+      indicator: 'RSI Pro',
+      message: 'RSI Overbought bar 51',
+      barIndex: 51,
+      time: 1700000560000,
+    });
+    assert.strictEqual(dispatchedAlerts.length, 1, 'Alert dari indikator yang di-mute harus tertahan');
+
+    // Unmute lalu hapus indikator -> riwayat ikut bersih
+    coordinator.alertBridge.setIndicatorAlertMuted('pine_ind_99', false);
+    cell.chart.emit('indicator:removed', { id: 'pine_ind_99' });
+    assert.strictEqual(coordinator.alertBridge.getAlertHistory().length, 0);
+
+    coordinator.dispose();
+  });
+
+  test('menormalisasi payload alertcondition named-args dan tidak memblokir freq_all ber-id sama', () => {
+    const dispatchedAlerts: any[] = [];
+    const mockAlertService = {
+      dispatchPineAlert(params: any) {
+        dispatchedAlerts.push(params);
+        return params;
+      },
+      isSystemNotificationEnabled() {
+        return false;
+      },
+    };
+
+    const coordinator = new PineRuntimeCoordinator({
+      alertService: mockAlertService as any,
+    });
+
+    const cell = createMockCell('cell_norm', 'ETHUSDT');
+    coordinator.attachCell(cell);
+
+    // Named-args alertcondition(cond, title="CondTitle", message="CondBody")
+    cell.chart.emit('alert', {
+      id: 'alertcondition_0',
+      indicator: 'My Script',
+      message: '',
+      title: { title: 'CondTitle', message: 'CondBody' } as any,
+      barIndex: 10,
+      time: 10000,
+    });
+
+    const hist = coordinator.alertBridge.getAlertHistory();
+    assert.strictEqual(hist.length, 1);
+    assert.strictEqual(hist[0].indicatorTitle, 'CondTitle');
+    assert.strictEqual(hist[0].message, 'CondBody');
+
+    // freq: 'all' dengan id: 'alert_0' di dua tick berbeda harus tetap terpicu
+    cell.chart.emit('alert', {
+      id: 'alert_0',
+      indicatorId: 'ind_all',
+      message: 'Tick 1',
+      freq: 'all',
+      barIndex: 11,
+      time: 11000,
+    });
+    cell.chart.emit('alert', {
+      id: 'alert_0',
+      indicatorId: 'ind_all',
+      message: 'Tick 2',
+      freq: 'all',
+      barIndex: 12,
+      time: 12000,
+    });
+
+    assert.strictEqual(dispatchedAlerts.length, 3);
+    coordinator.dispose();
+  });
+
+  test('menekan banjir alert historis pada initial static run dan tetap memicu alert bar terbaru', () => {
+    const dispatchedAlerts: any[] = [];
+    const mockAlertService = {
+      dispatchPineAlert(params: any) {
+        dispatchedAlerts.push(params);
+        return params;
+      },
+      isSystemNotificationEnabled() {
+        return false;
+      },
+    };
+
+    const coordinator = new PineRuntimeCoordinator({
+      alertService: mockAlertService as any,
+    });
+
+    const cell: any = createMockCell('cell_hist_guard', 'BTCUSDT');
+    cell.chart.bars = Array.from({ length: 20 }, (_, i) => ({
+      time: 1000 * (i + 1),
+      open: 100,
+      high: 110,
+      low: 90,
+      close: 105,
+    }));
+    coordinator.attachCell(cell);
+
+    // Bar lama (index 3 dari 20) harus ditekan
+    cell.chart.emit('alert', {
+      id: 'alert_0',
+      indicatorId: 'ind_hist',
+      message: 'Old Historical Signal',
+      barIndex: 3,
+      time: 4000,
+    });
+    assert.strictEqual(dispatchedAlerts.length, 0, 'Alert historis lama tidak boleh membanjiri notifikasi');
+
+    // Bar terbaru (index 19 dari 20) harus lolos
+    cell.chart.emit('alert', {
+      id: 'alert_0',
+      indicatorId: 'ind_hist',
+      message: 'Live Bar Signal',
+      barIndex: 19,
+      time: 20000,
+    });
+    assert.strictEqual(dispatchedAlerts.length, 1);
+    assert.strictEqual(dispatchedAlerts[0].message, 'Live Bar Signal');
 
     coordinator.dispose();
   });

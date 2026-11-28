@@ -41,23 +41,42 @@
     onClose,
   }: Props = $props();
 
+  const DEFAULT_VISIBLE_LIMIT = 60;
+
   let query = $state('');
   let filterType = $state<SearchFilterType>('all');
-  let assetCategory = $state<'all' | 'crypto' | 'macro' | 'idx' | 'metals_indices'>('all');
+  let assetCategory = $state<'all' | 'crypto' | 'forex' | 'macro' | 'idx' | 'metals_indices'>('all');
   let selectedExchange = $state<string>('all');
   let selectedQuote = $state<'all' | 'IDR' | 'USDT' | 'BTC' | 'USD'>('all');
   let searchResults = $state<MarketSearchResult[]>([]);
+  let visibleLimit = $state(DEFAULT_VISIBLE_LIMIT);
+  let idxCatalogReady = $state(false);
   let selectedIndex = $state(0);
   let searchInputEl = $state<HTMLInputElement | null>(null);
   let recentSearches = $state<string[]>([]);
   let liveTickerMap = $state<Record<string, { price: number; change24h: number }>>({});
   let availableProviders = $state<import('../types/market').ProviderConfig[]>([]);
+  let searchRequestSeq = 0;
 
-  // Sinkronkan initialQuery saat modal dibuka (misal dari Type-to-Search)
+  const visibleResults = $derived(searchResults.slice(0, visibleLimit));
+  const showYahooDelayBanner = $derived(
+    assetCategory === 'idx' ||
+      assetCategory === 'metals_indices' ||
+      selectedExchange === 'yahoo' ||
+      activeProviderId === 'yahoo'
+  );
+
+  // Sinkronkan initialQuery serta picu lazy-load katalog IDX saat modal dibuka
   $effect(() => {
     if (isOpen) {
       query = initialQuery || '';
       selectedIndex = 0;
+      visibleLimit = DEFAULT_VISIBLE_LIMIT;
+      if (!idxCatalogReady) {
+        marketFeed.ensureIdxCatalogLoaded?.().then(() => {
+          idxCatalogReady = true;
+        });
+      }
     }
   });
 
@@ -97,23 +116,46 @@
     if (q === 'BTC') {
       return `${price.toFixed(8)} ₿`;
     }
+    if (q === 'JPY') {
+      return `¥${price.toFixed(3)}`;
+    }
+    if (q === 'CHF' || q === 'CAD' || q === 'AUD' || q === 'NZD' || q === 'GBP' || q === 'EUR') {
+      return `${price.toFixed(5)} ${q}`;
+    }
     if (price < 0.0001) return `$${price.toFixed(8)}`;
-    if (price < 1) return `$${price.toFixed(4)}`;
+    if (price < 5) return `$${price.toFixed(5)}`;
     return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 
   function filterByAssetCategory(items: MarketSearchResult[]): MarketSearchResult[] {
     if (assetCategory === 'crypto') {
-      return items.filter((r) => r.provider !== 'Yahoo Finance' && r.provider !== 'Macro Index');
+      return items.filter(
+        (r) =>
+          r.provider !== 'Yahoo Finance' &&
+          r.provider !== 'Macro Index' &&
+          r.provider !== 'Dukascopy Bank' &&
+          r.provider !== 'MetaTrader 5'
+      );
+    }
+    if (assetCategory === 'forex') {
+      return items.filter((r) => r.provider === 'Dukascopy Bank');
     }
     if (assetCategory === 'macro') {
       return items.filter((r) => r.provider === 'Macro Index' || isMacroIndexSymbol(r.symbol));
     }
     if (assetCategory === 'idx') {
-      return items.filter((r) => r.symbol.endsWith('.JK') || r.symbol === '^JKSE');
+      return items.filter((r) => r.symbol.endsWith('.JK') || r.symbol === '^JKSE' || r.symbol === '^JKLQ45');
     }
     if (assetCategory === 'metals_indices') {
-      return items.filter((r) => r.symbol.includes('=F') || (r.symbol.startsWith('^') && r.symbol !== '^JKSE') || r.symbol === 'QQQ' || r.symbol === 'SPY');
+      return items.filter(
+        (r) =>
+          r.symbol.includes('=F') ||
+          (r.symbol.startsWith('^') && r.symbol !== '^JKSE' && r.symbol !== '^JKLQ45') ||
+          r.symbol === 'QQQ' ||
+          r.symbol === 'SPY' ||
+          (r.provider === 'Dukascopy Bank' &&
+            (r.symbol === 'XAUUSD' || r.symbol === 'XAGUSD' || r.symbol === 'USOIL' || r.symbol === 'BRENT'))
+      );
     }
     return items;
   }
@@ -121,6 +163,9 @@
   // Perbarui hasil pencarian saat query, filter, exchange, atau quote berubah
   $effect(() => {
     if (isOpen) {
+      void idxCatalogReady;
+      const reqSeq = ++searchRequestSeq;
+      visibleLimit = DEFAULT_VISIBLE_LIMIT;
       loadRecentSearches();
       marketFeed.getSavedProviders().then((res) => (availableProviders = res));
 
@@ -130,14 +175,20 @@
       if (assetCategory === 'idx') {
         effectiveExchange = 'yahoo';
         effectiveQuote = 'IDR';
+      } else if (assetCategory === 'forex') {
+        effectiveExchange = 'dukascopy';
       } else if (assetCategory === 'metals_indices') {
-        effectiveExchange = 'yahoo';
+        if (effectiveExchange !== 'yahoo' && effectiveExchange !== 'dukascopy') {
+          effectiveExchange = 'all';
+        }
         effectiveQuote = 'USD';
       } else if (assetCategory === 'macro') {
         effectiveExchange = 'macro';
         effectiveQuote = 'all';
       } else if (assetCategory === 'crypto') {
-        if (effectiveExchange === 'yahoo' || effectiveExchange === 'macro') effectiveExchange = 'all';
+        if (effectiveExchange === 'yahoo' || effectiveExchange === 'dukascopy' || effectiveExchange === 'macro') {
+          effectiveExchange = 'all';
+        }
       }
 
       // Respon Instan (< 5ms) dari cache lokal / registry offline sebelum agregasi jaringan
@@ -160,6 +211,7 @@
           quoteAsset: effectiveQuote,
         })
         .then((res) => {
+          if (reqSeq !== searchRequestSeq || !isOpen) return;
           const list = filterByAssetCategory(res);
 
           searchResults = list;
@@ -222,20 +274,20 @@
       onClose();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (searchResults.length > 0) {
-        selectedIndex = (selectedIndex + 1) % searchResults.length;
+      if (visibleResults.length > 0) {
+        selectedIndex = (selectedIndex + 1) % visibleResults.length;
         scrollSelectedIntoView();
       }
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (searchResults.length > 0) {
-        selectedIndex = (selectedIndex - 1 + searchResults.length) % searchResults.length;
+      if (visibleResults.length > 0) {
+        selectedIndex = (selectedIndex - 1 + visibleResults.length) % visibleResults.length;
         scrollSelectedIntoView();
       }
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (searchResults[selectedIndex]) {
-        handlePickSymbol(searchResults[selectedIndex].symbol, searchResults[selectedIndex].provider);
+      if (visibleResults[selectedIndex]) {
+        handlePickSymbol(visibleResults[selectedIndex].symbol, visibleResults[selectedIndex].provider);
       }
     }
   }
@@ -278,7 +330,7 @@
             bind:this={searchInputEl}
             bind:value={query}
             type="text"
-            placeholder={$tr('Golek koin kripto, makro, saham IDX, utawa emas (conto: BTC, BTCUSDT.P, TOTAL, BTC.D)...', 'Cari instrumen kripto, makro, IDX, atau komoditas (misal: BTC, BTCUSDT.P, TOTAL, BTC.D)...', 'Search crypto, macro, IDX stocks, or commodities (e.g. BTC, BTCUSDT.P, TOTAL, BTC.D)...')}
+            placeholder={$tr('Golek koin kripto, forex, saham IDX, utawa emas (conto: BTC, EURUSD, XAUUSD, BBCA.JK)...', 'Cari kripto, forex, saham IDX, atau emas (misal: BTC, EURUSD, XAUUSD, BBCA.JK)...', 'Search crypto, forex, IDX stocks, or gold (e.g. BTC, EURUSD, XAUUSD, BBCA.JK)...')}
             class="modal-input mono-nums"
           />
           {#if query}
@@ -322,6 +374,17 @@
             onclick={() => (assetCategory = 'crypto')}
           >
             {$tr('Kripto', 'Kripto', 'Crypto')}
+          </button>
+          <button
+            type="button"
+            class="category-tab-btn {assetCategory === 'forex' ? 'active' : ''}"
+            onclick={() => {
+              assetCategory = 'forex';
+              filterType = 'all';
+              selectedQuote = 'all';
+            }}
+          >
+            {$tr('Forex & Emas', 'Forex & Emas', 'Forex & Gold')}
           </button>
           <button
             type="button"
@@ -384,7 +447,7 @@
                 ? 'Indeks sintetis berbasis konstituen Top-30 non-stablecoin (CoinGecko + DefiLlama + Binance/Coinbase), akurasi ~99.2-99.8% terhadap indeks TradingView, riwayat ~1 tahun.'
                 : undefined}
             >
-              {activeProviderId === 'macro' ? 'MACRO SYNTHETIC (~1Y)' : activeProviderId === 'yahoo' ? 'YAHOO FINANCE (DELAYED 15M)' : activeProviderId === 'indodax' ? 'INDODAX SPOT (IDR)' : activeProviderId === 'bitunix' ? 'BITUNIX FUTURES' : activeProviderId === 'bybit' ? 'BYBIT SPOT/PERP' : 'BINANCE SPOT/FUTURES'}
+              {activeProviderId === 'macro' ? 'MACRO SYNTHETIC (~1Y)' : activeProviderId === 'yahoo' ? 'YAHOO FINANCE (DELAYED 15M)' : activeProviderId === 'dukascopy' ? 'DUKASCOPY (FOREX & XAU)' : activeProviderId === 'mt5' ? 'MT5 LOCAL BRIDGE' : activeProviderId === 'indodax' ? 'INDODAX SPOT (IDR)' : activeProviderId === 'bitunix' ? 'BITUNIX FUTURES' : activeProviderId === 'bybit' ? 'BYBIT SPOT/PERP' : 'BINANCE SPOT/FUTURES'}
             </span>
           </div>
         </div>
@@ -428,7 +491,21 @@
             >
               Bybit
             </button>
-            {#each availableProviders.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'macro'].includes(p.id)) as cProv (cProv.id)}
+            <button
+              type="button"
+              class="filter-chip {selectedExchange === 'dukascopy' ? 'active' : ''}"
+              onclick={() => (selectedExchange = 'dukascopy')}
+            >
+              Dukascopy
+            </button>
+            <button
+              type="button"
+              class="filter-chip {selectedExchange === 'mt5' ? 'active' : ''}"
+              onclick={() => (selectedExchange = 'mt5')}
+            >
+              MT5
+            </button>
+            {#each availableProviders.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'dukascopy', 'mt5', 'macro'].includes(p.id)) as cProv (cProv.id)}
               <button
                 type="button"
                 class="filter-chip {selectedExchange === cProv.id ? 'active' : ''}"
@@ -484,6 +561,19 @@
 
       <!-- Results List Container -->
       <div class="results-container">
+        {#if showYahooDelayBanner}
+          <div class="yahoo-delay-banner">
+            <span class="delay-badge mono-nums">DELAYED 15M</span>
+            <span class="delay-banner-text">
+              {$tr(
+                'Data Yahoo Finance (Saham IDX ~960+ emiten, Emas & Indeks) gratis tanpa API key, regane telat ~15 menit sesuai aturan bursa.',
+                'Data Yahoo Finance (Saham IDX ~960+ emiten, Komoditas & Indeks) gratis tanpa API key dengan jeda ~15 menit sesuai regulasi bursa.',
+                'Yahoo Finance data (960+ IDX stocks, Metals & Indices) is free without an API key, with a ~15m exchange delay.'
+              )}
+            </span>
+          </div>
+        {/if}
+
         {#if !query.trim() && recentSearches.length > 0}
           <div class="recent-searches-box">
             <div class="recent-header">
@@ -514,12 +604,32 @@
         {/if}
 
         {#if searchResults.length > 0}
+          <div class="results-summary-bar mono-nums">
+            <span>
+              {#if searchResults.length > visibleResults.length}
+                {$tr(
+                  `Nampilno ${visibleResults.length} teko ${searchResults.length} instrumen — ketik ticker/jeneng gawe nyaring`,
+                  `Menampilkan ${visibleResults.length} dari ${searchResults.length} instrumen — ketik ticker/nama untuk menyaring`,
+                  `Showing ${visibleResults.length} of ${searchResults.length} instruments — type ticker/name to filter`
+                )}
+              {:else}
+                {$tr(
+                  `${searchResults.length} instrumen ketemu`,
+                  `${searchResults.length} instrumen cocok`,
+                  `${searchResults.length} matching instruments`
+                )}
+              {/if}
+            </span>
+          </div>
           <div class="results-list" role="listbox">
-            {#each searchResults as item, index (getSearchResultKey(item))}
+            {#each visibleResults as item, index (getSearchResultKey(item))}
               {@const isWatchlisted = isSymbolInWatchlist(watchlistSymbols, item.symbol, item.provider)}
               {@const isCurrentChart = activeSymbol === item.symbol}
               {@const isHighlighted = selectedIndex === index}
               {@const isMacroItem = item.provider === 'Macro Index' || isMacroIndexSymbol(item.symbol)}
+              {@const isYahooItem = item.provider === 'Yahoo Finance'}
+              {@const isDukascopyItem = item.provider === 'Dukascopy Bank'}
+              {@const isMt5Item = item.provider === 'MetaTrader 5'}
 
               <div
                 class="result-item-row {isHighlighted ? 'highlighted' : ''} {isCurrentChart ? 'current-active' : ''}"
@@ -536,20 +646,56 @@
                   <SymbolLogo baseAsset={item.baseAsset} quoteAsset={isMacroItem ? '' : item.quoteAsset} symbol={item.symbol} provider={item.provider} size="md" />
                   <div class="item-text-info">
                     <div class="symbol-title-row">
-                      <span class="symbol-name mono-nums">{item.baseAsset}</span>
-                      <span class="quote-currency mono-nums">
-                        {#if isMacroItem}
-                          {item.quoteAsset === '%' ? '%' : 'USD'}
-                        {:else}
-                          /{item.quoteAsset}
-                        {/if}
-                      </span>
+                      <span class="symbol-name mono-nums">{isMt5Item ? item.symbol : item.baseAsset}</span>
+                      {#if !isMt5Item}
+                        <span class="quote-currency mono-nums">
+                          {#if isMacroItem}
+                            {item.quoteAsset === '%' ? '%' : 'USD'}
+                          {:else}
+                            /{item.quoteAsset}
+                          {/if}
+                        </span>
+                      {/if}
                       {#if item.type === 'index' || isMacroItem}
                         <span class="type-badge index mono-nums">INDEX</span>
                       {:else if item.type === 'perp'}
                         <span class="type-badge perp mono-nums">.P PERP</span>
                       {:else}
                         <span class="type-badge spot mono-nums">SPOT</span>
+                      {/if}
+                      {#if isYahooItem}
+                        <span
+                          class="delay-badge mono-nums"
+                          title={$tr(
+                            'Rega Yahoo Finance telat ~15 menit sesuai aturan bursa',
+                            'Harga Yahoo Finance memiliki jeda ~15 menit sesuai regulasi bursa',
+                            'Yahoo Finance prices are delayed ~15m per exchange rules'
+                          )}
+                        >
+                          DELAYED 15M
+                        </span>
+                      {:else if isDukascopyItem}
+                        <span
+                          class="dukascopy-badge mono-nums"
+                          title={$tr(
+                            'Feed spot Forex & Logam Mulia gratis saka Dukascopy Bank tanpa API key',
+                            'Feed spot Forex & Logam Mulia gratis dari Dukascopy Bank tanpa API key',
+                            'Free no-API-key Forex & Spot Metals feed from Dukascopy Bank'
+                          )}
+                        >
+                          DUKASCOPY SPOT
+                        </span>
+                      {:else if isMt5Item}
+                        <span
+                          class="dukascopy-badge mono-nums"
+                          title={$tr(
+                            'Feed langsung saka terminal MetaTrader 5 lokal via EA Bridge',
+                            'Feed langsung dari terminal MetaTrader 5 lokal via EA Bridge',
+                            'Live feed from your local MetaTrader 5 terminal via EA Bridge'
+                          )}
+                        >
+                          MT5 LOCAL
+                        </span>
                       {/if}
                     </div>
                     <div class="item-desc">
@@ -602,6 +748,19 @@
                 </div>
               </div>
             {/each}
+            {#if searchResults.length > visibleResults.length}
+              <button
+                type="button"
+                class="load-more-btn mono-nums"
+                onclick={() => (visibleLimit += DEFAULT_VISIBLE_LIMIT)}
+              >
+                {$tr(
+                  `Tampilno +${Math.min(DEFAULT_VISIBLE_LIMIT, searchResults.length - visibleResults.length)} maneh (${searchResults.length - visibleResults.length} turahan)`,
+                  `Muat +${Math.min(DEFAULT_VISIBLE_LIMIT, searchResults.length - visibleResults.length)} lagi (sisa ${searchResults.length - visibleResults.length})`,
+                  `Show +${Math.min(DEFAULT_VISIBLE_LIMIT, searchResults.length - visibleResults.length)} more (${searchResults.length - visibleResults.length} remaining)`
+                )}
+              </button>
+            {/if}
           </div>
         {:else}
           <div class="empty-results-box">
@@ -919,6 +1078,86 @@
     background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
     color: var(--brand-cyan, #38bdf8);
     border: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 32%, transparent);
+  }
+
+  .feed-badge.yahoo {
+    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 14%, transparent);
+    color: var(--status-warn, #FBBF24);
+    border: none;
+  }
+
+  .feed-badge.dukascopy,
+  .dukascopy-badge {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
+    color: var(--brand-cyan, #38bdf8);
+    border: none;
+  }
+
+  .dukascopy-badge {
+    flex-shrink: 0;
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+    letter-spacing: 0.04em;
+    line-height: 1.15;
+  }
+
+  /* Banner & Badge Jujur DELAYED 15M + Summary Pagination */
+  .yahoo-delay-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 9%, var(--bg-elevated, #151b24));
+    border: none;
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--text-muted, #94a3b8);
+  }
+
+  .delay-badge {
+    flex-shrink: 0;
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+    letter-spacing: 0.04em;
+    line-height: 1.15;
+    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 16%, transparent);
+    color: var(--status-warn, #FBBF24);
+    border: none;
+  }
+
+  .delay-banner-text {
+    color: var(--text-muted, #94a3b8);
+  }
+
+  .results-summary-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 14px;
+    font-size: 10px;
+    color: var(--text-dim, #64748b);
+    background-color: var(--bg-elevated, rgba(255, 255, 255, 0.02));
+    border: none;
+  }
+
+  .load-more-btn {
+    width: 100%;
+    padding: 9px 14px;
+    border: none;
+    background-color: var(--bg-elevated, rgba(255, 255, 255, 0.03));
+    color: var(--brand-primary, #00f090);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+
+  .load-more-btn:hover {
+    background-color: var(--bg-hover, rgba(255, 255, 255, 0.07));
   }
 
   /* Recent Searches */

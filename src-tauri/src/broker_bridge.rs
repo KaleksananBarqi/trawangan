@@ -9,14 +9,47 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 
 static NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mt5CommandAck {
+    pub cmd_id: String,
+    pub ok: bool,
+    pub ticket: Option<String>,
+    pub retcode: Option<i64>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mt5MarketWatchSymbol {
+    pub symbol: String,
+    pub description: String,
+    pub digits: u32,
+    pub point: f64,
+    pub tick_size: f64,
+    pub bid: f64,
+    pub ask: f64,
+    pub spread: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mt5TickPayload {
+    pub symbol: String,
+    pub time_ms: i64,
+    pub bid: f64,
+    pub ask: f64,
+    pub last: f64,
+    pub volume: f64,
+}
 
 #[derive(Default)]
 struct Mt5Cache {
@@ -26,179 +59,682 @@ struct Mt5Cache {
     positions: Vec<BrokerPositionItem>,
     orders: Vec<BrokerOpenOrderItem>,
     pending_commands: VecDeque<serde_json::Value>,
+    pending_acks: HashMap<String, oneshot::Sender<Mt5CommandAck>>,
+    pending_rates: HashMap<String, oneshot::Sender<Result<Vec<crate::db::Candle>, String>>>,
+    symbols: Vec<Mt5MarketWatchSymbol>,
+    watch_symbols: HashSet<String>,
 }
 
 pub struct Mt5BridgeState {
     cache: Arc<Mutex<Mt5Cache>>,
-    listener_started: AtomicBool,
+    listener_control: Mutex<Option<(u16, Arc<AtomicBool>, tauri::async_runtime::JoinHandle<()>)>>,
+    app_handle: Mutex<Option<AppHandle>>,
 }
 
 impl Mt5BridgeState {
     pub fn new() -> Self {
         Self {
             cache: Arc::new(Mutex::new(Mt5Cache::default())),
-            listener_started: AtomicBool::new(false),
+            listener_control: Mutex::new(None),
+            app_handle: Mutex::new(None),
+        }
+    }
+
+    pub fn set_app_handle(&self, app: AppHandle) {
+        if let Ok(mut guard) = self.app_handle.lock() {
+            *guard = Some(app);
+        }
+    }
+
+    fn get_app_handle(&self) -> Option<AppHandle> {
+        self.app_handle.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+const MAX_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
+/// Batas koneksi paralel listener MT5 (EA hanya butuh beberapa koneksi singkat).
+const MAX_MT5_CONCURRENT_CONNECTIONS: usize = 8;
+
+#[derive(Debug, Clone)]
+pub struct ParsedHttpRequest {
+    pub method: String,
+    pub path: String,
+    pub token: String,
+    /// Header `Origin` mentah; kosong bila tidak ada (EA MT5 `WebRequest` tidak mengirimnya).
+    pub origin: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct HttpReadError {
+    pub status_code: u16,
+    pub message: String,
+}
+
+/// Membaca satu request HTTP lengkap dari stream async hingga batas header `\r\n\r\n` dan panjang `Content-Length`.
+pub async fn read_http_request<R: AsyncReadExt + Unpin>(
+    reader: &mut R,
+) -> Result<ParsedHttpRequest, HttpReadError> {
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        if raw.len() >= MAX_HTTP_HEADER_BYTES {
+            return Err(HttpReadError {
+                status_code: 431,
+                message: "Request header terlalu besar".to_string(),
+            });
+        }
+        let n = tokio::time::timeout(std::time::Duration::from_secs(5), reader.read(&mut chunk))
+            .await
+            .map_err(|_| HttpReadError {
+                status_code: 408,
+                message: "Timeout membaca header HTTP".to_string(),
+            })?
+            .map_err(|e| HttpReadError {
+                status_code: 400,
+                message: format!("Gagal membaca socket: {}", e),
+            })?;
+        if n == 0 {
+            return Err(HttpReadError {
+                status_code: 400,
+                message: "Koneksi ditutup sebelum header selesai".to_string(),
+            });
+        }
+        raw.extend_from_slice(&chunk[..n]);
+    };
+
+    let head_str = String::from_utf8_lossy(&raw[..header_end]);
+    let mut lines = head_str.lines();
+    let first_line = lines.next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_ascii_uppercase();
+    let path = parts.next().unwrap_or("").to_string();
+    if method.is_empty() || path.is_empty() {
+        return Err(HttpReadError {
+            status_code: 400,
+            message: "Baris request HTTP tidak valid".to_string(),
+        });
+    }
+
+    let mut token = String::new();
+    let mut origin = String::new();
+    let mut content_length: usize = 0;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("X-Trawangan-Token") {
+                token = val.to_string();
+            } else if key.eq_ignore_ascii_case("Origin") {
+                origin = val.to_string();
+            } else if key.eq_ignore_ascii_case("Content-Length") {
+                content_length = val.parse::<usize>().map_err(|_| HttpReadError {
+                    status_code: 400,
+                    message: "Header Content-Length tidak valid".to_string(),
+                })?;
+            }
+        }
+    }
+
+    if content_length > MAX_HTTP_BODY_BYTES {
+        return Err(HttpReadError {
+            status_code: 413,
+            message: format!("Payload melebihi batas maksimum {} byte", MAX_HTTP_BODY_BYTES),
+        });
+    }
+
+    let body_start = header_end + 4;
+    let mut body_bytes = raw[body_start..].to_vec();
+    while body_bytes.len() < content_length {
+        let remaining = content_length - body_bytes.len();
+        let to_read = remaining.min(65536);
+        let mut body_chunk = vec![0u8; to_read];
+        let n = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            reader.read(&mut body_chunk),
+        )
+        .await
+        .map_err(|_| HttpReadError {
+            status_code: 408,
+            message: "Timeout membaca body HTTP".to_string(),
+        })?
+        .map_err(|e| HttpReadError {
+            status_code: 400,
+            message: format!("Gagal membaca body HTTP: {}", e),
+        })?;
+        if n == 0 {
+            return Err(HttpReadError {
+                status_code: 400,
+                message: "Body HTTP terpotong sebelum Content-Length terpenuhi".to_string(),
+            });
+        }
+        body_bytes.extend_from_slice(&body_chunk[..n]);
+    }
+    body_bytes.truncate(content_length);
+
+    Ok(ParsedHttpRequest {
+        method,
+        path,
+        token,
+        origin,
+        body: String::from_utf8_lossy(&body_bytes).into_owned(),
+    })
+}
+
+fn format_mt5_ack_error(ack: &Mt5CommandAck) -> String {
+    let code_prefix = ack
+        .retcode
+        .map(|c| format!(" [{}]", c))
+        .unwrap_or_default();
+    let msg = if ack.message.trim().is_empty() {
+        "Eksekusi ditolak oleh terminal MT5".to_string()
+    } else {
+        ack.message.trim().to_string()
+    };
+    format!("MT5 Error{}: {}", code_prefix, msg)
+}
+
+fn next_mt5_cmd_id(prefix: &str) -> String {
+    let seq = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let ts = chrono::Utc::now().timestamp_millis();
+    format!("{}-{}-{}", prefix, ts, seq)
+}
+
+/// Mengirim perintah ke antrean EA MT5 dan menunggu ACK asli melalui kanal `oneshot`.
+async fn dispatch_mt5_command_with_ack(
+    cache: &Arc<Mutex<Mt5Cache>>,
+    mut cmd: serde_json::Value,
+    timeout_ms: u64,
+) -> Result<Mt5CommandAck, String> {
+    let cmd_id = next_mt5_cmd_id("mt5cmd");
+    if let Some(obj) = cmd.as_object_mut() {
+        obj.insert("cmdId".to_string(), serde_json::Value::String(cmd_id.clone()));
+        obj.insert("queueId".to_string(), serde_json::Value::String(cmd_id.clone()));
+    }
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut guard = cache.lock().map_err(|e| e.to_string())?;
+        guard.pending_acks.insert(cmd_id.clone(), tx);
+        guard.pending_commands.push_back(cmd);
+    }
+
+    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), rx).await {
+        Ok(Ok(ack)) => {
+            if ack.ok {
+                Ok(ack)
+            } else {
+                Err(format_mt5_ack_error(&ack))
+            }
+        }
+        Ok(Err(_)) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.pending_acks.remove(&cmd_id);
+            }
+            Err("Kanal konfirmasi MT5 terputus sebelum ACK diterima.".to_string())
+        }
+        Err(_) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.pending_acks.remove(&cmd_id);
+            }
+            Err("Timeout menunggu konfirmasi (ACK) dari EA TrawanganMT5Bridge.mq5. Pastikan terminal MT5 aktif dan Algo Trading menyala hijau.".to_string())
         }
     }
 }
 
-fn ensure_mt5_loopback_listener(state: &Mt5BridgeState, token: &str) {
+/// Meminta candle historis (`CopyRates`) dari EA MT5 melalui antrean perintah `RATES` dan menunggu hasil via `POST /mt5-rates`.
+async fn fetch_mt5_candles_from_cache(
+    cache: &Arc<Mutex<Mt5Cache>>,
+    symbol: &str,
+    timeframe: &str,
+    limit: usize,
+    timeout_ms: u64,
+) -> Result<Vec<crate::db::Candle>, String> {
+    let clean_sym = symbol.trim();
+    if clean_sym.is_empty() {
+        return Err("Simbol MT5 kosong.".to_string());
+    }
+    let cmd_id = next_mt5_cmd_id("mt5rates");
+    let cmd = serde_json::json!({
+        "action": "RATES",
+        "cmdId": cmd_id,
+        "symbol": clean_sym,
+        "timeframe": timeframe.trim(),
+        "count": limit.clamp(1, 5000),
+    });
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut guard = cache.lock().map_err(|e| e.to_string())?;
+        guard.pending_rates.insert(cmd_id.clone(), tx);
+        guard.pending_commands.push_back(cmd);
+    }
+
+    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), rx).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(_)) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.pending_rates.remove(&cmd_id);
+            }
+            Err("Kanal data candle MT5 terputus.".to_string())
+        }
+        Err(_) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.pending_rates.remove(&cmd_id);
+            }
+            Err(format!(
+                "Timeout mengambil candle MT5 untuk {}. Pastikan EA TrawanganMT5Bridge aktif di chart MT5.",
+                clean_sym
+            ))
+        }
+    }
+}
+
+/// Perbandingan constant-time agar panjang prefiks token yang cocok tidak bocor lewat timing.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = usize::from(a.len() != b.len());
+    let max = a.len().max(b.len());
+    for i in 0..max {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= (x ^ y) as usize;
+    }
+    diff == 0
+}
+
+/// Otorisasi request bridge MT5 (fail-closed): tolak bila `Origin` browser ada, token belum di-set, atau token salah.
+fn authorize_mt5_request(expected_token: &str, token_header: &str, origin: &str) -> Result<(), (&'static str, String)> {
+    // EA MT5 tidak pernah mengirim Origin; keberadaannya berarti request dari browser (CSRF / DNS-rebinding).
+    if !origin.trim().is_empty() {
+        return Err((
+            "HTTP/1.1 403 Forbidden",
+            serde_json::json!({ "error": "Browser origin is not allowed" }).to_string(),
+        ));
+    }
+    if expected_token.is_empty() {
+        return Err((
+            "HTTP/1.1 401 Unauthorized",
+            serde_json::json!({ "error": "MT5 bridge token is not configured" }).to_string(),
+        ));
+    }
+    if !constant_time_eq(token_header.as_bytes(), expected_token.as_bytes()) {
+        return Err((
+            "HTTP/1.1 401 Unauthorized",
+            serde_json::json!({ "error": "Invalid X-Trawangan-Token" }).to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Memproses satu request HTTP dari EA MT5 secara terpusat (dipakai oleh listener TCP dan unit test).
+fn process_mt5_http_request(
+    cache_ref: &Arc<Mutex<Mt5Cache>>,
+    app_handle: Option<&AppHandle>,
+    method: &str,
+    path: &str,
+    token_header: &str,
+    origin: &str,
+    body: &str,
+) -> (&'static str, String) {
+    let route_path = path.split('?').next().unwrap_or(path);
+    if method != "POST" {
+        return (
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "service": "trawangan-mt5-bridge", "ok": true }).to_string(),
+        );
+    }
+
+    // Validasi token lokal untuk seluruh endpoint POST
+    {
+        let guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(resp) = authorize_mt5_request(&guard.expected_token, token_header, origin) {
+            return resp;
+        }
+    }
+
+    match route_path {
+        "/mt5-sync" => {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+                return (
+                    "HTTP/1.1 400 Bad Request",
+                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
+                );
+            };
+            let mut guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
+            guard.last_seen_ms = chrono::Utc::now().timestamp_millis();
+            guard.summary = Some(BrokerAccountSummary {
+                broker_id: "mt5".to_string(),
+                connected: true,
+                currency: val
+                    .get("currency")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("USD")
+                    .to_string(),
+                balance: val.get("balance").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                equity: val.get("equity").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                available_margin: val
+                    .get("freeMargin")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0),
+                server_info: val
+                    .get("server")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("MT5 Local EA Bridge")
+                    .to_string(),
+            });
+            if let Some(arr) = val.get("positions").and_then(|v| v.as_array()) {
+                guard.positions = parse_mt5_positions(arr);
+            }
+            if let Some(arr) = val.get("orders").and_then(|v| v.as_array()) {
+                guard.orders = parse_mt5_orders(arr);
+            }
+            let watch_list: Vec<serde_json::Value> = guard
+                .watch_symbols
+                .iter()
+                .map(|s| serde_json::Value::String(s.clone()))
+                .collect();
+            let mut next_cmd = guard
+                .pending_commands
+                .pop_front()
+                .unwrap_or_else(|| serde_json::json!({ "ok": true }));
+            if let Some(obj) = next_cmd.as_object_mut() {
+                obj.insert("watchSymbols".to_string(), serde_json::Value::Array(watch_list));
+            }
+            ("HTTP/1.1 200 OK", next_cmd.to_string())
+        }
+        "/mt5-ack" => {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+                return (
+                    "HTTP/1.1 400 Bad Request",
+                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
+                );
+            };
+            let cmd_id = pick_json_string(&val, &["cmdId", "queueId", "cmd_id"]);
+            if cmd_id.is_empty() {
+                return (
+                    "HTTP/1.1 400 Bad Request",
+                    serde_json::json!({ "error": "Missing cmdId" }).to_string(),
+                );
+            }
+            let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            let ticket_raw = pick_json_string(&val, &["ticket", "orderId", "deal"]);
+            let ticket = if ticket_raw.is_empty() || ticket_raw == "0" {
+                None
+            } else {
+                Some(ticket_raw)
+            };
+            let retcode = val.get("retcode").and_then(|v| v.as_i64());
+            let message = pick_json_string(&val, &["message", "error"]);
+            let ack = Mt5CommandAck {
+                cmd_id: cmd_id.clone(),
+                ok,
+                ticket,
+                retcode,
+                message,
+            };
+            let tx = {
+                let mut guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
+                guard.last_seen_ms = chrono::Utc::now().timestamp_millis();
+                guard.pending_acks.remove(&cmd_id)
+            };
+            if let Some(sender) = tx {
+                let _ = sender.send(ack);
+            }
+            ("HTTP/1.1 200 OK", serde_json::json!({ "ok": true }).to_string())
+        }
+        "/mt5-symbols" => {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+                return (
+                    "HTTP/1.1 400 Bad Request",
+                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
+                );
+            };
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let mut parsed = Vec::new();
+            if let Some(arr) = val.get("symbols").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let sym = pick_json_string(item, &["symbol", "name"]);
+                    if sym.is_empty() {
+                        continue;
+                    }
+                    parsed.push(Mt5MarketWatchSymbol {
+                        symbol: sym,
+                        description: pick_json_string(item, &["description", "desc"]),
+                        digits: item.get("digits").and_then(|v| v.as_u64()).unwrap_or(5) as u32,
+                        point: pick_json_f64(item, &["point"]).unwrap_or(0.00001),
+                        tick_size: pick_json_f64(item, &["tickSize", "tick_size"]).unwrap_or(0.00001),
+                        bid: pick_json_f64(item, &["bid"]).unwrap_or(0.0),
+                        ask: pick_json_f64(item, &["ask"]).unwrap_or(0.0),
+                        spread: item.get("spread").and_then(|v| v.as_i64()).unwrap_or(0),
+                        updated_at_ms: now_ms,
+                    });
+                }
+            }
+            let count = parsed.len();
+            let mut guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
+            guard.last_seen_ms = now_ms;
+            guard.symbols = parsed;
+            (
+                "HTTP/1.1 200 OK",
+                serde_json::json!({ "ok": true, "count": count }).to_string(),
+            )
+        }
+        "/mt5-rates" => {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+                return (
+                    "HTTP/1.1 400 Bad Request",
+                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
+                );
+            };
+            let cmd_id = pick_json_string(&val, &["cmdId", "queueId", "cmd_id"]);
+            if cmd_id.is_empty() {
+                return (
+                    "HTTP/1.1 400 Bad Request",
+                    serde_json::json!({ "error": "Missing cmdId" }).to_string(),
+                );
+            }
+            let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(true);
+            let err_msg = pick_json_string(&val, &["message", "error"]);
+            let result = if !ok {
+                Err(if err_msg.is_empty() {
+                    "Gagal mengambil data CopyRates dari MT5".to_string()
+                } else {
+                    err_msg
+                })
+            } else {
+                let mut candles = Vec::new();
+                if let Some(arr) = val.get("bars").and_then(|v| v.as_array()) {
+                    for b in arr {
+                        let raw_time = b.get("time").and_then(|v| v.as_i64()).unwrap_or(0);
+                        if raw_time <= 0 {
+                            continue;
+                        }
+                        let time_ms = if raw_time < 10_000_000_000 {
+                            raw_time * 1000
+                        } else {
+                            raw_time
+                        };
+                        let open = pick_json_f64(b, &["open"]).unwrap_or(0.0);
+                        let high = pick_json_f64(b, &["high"]).unwrap_or(open);
+                        let low = pick_json_f64(b, &["low"]).unwrap_or(open);
+                        let close = pick_json_f64(b, &["close"]).unwrap_or(open);
+                        let volume = pick_json_f64(b, &["volume", "tickVolume"]).unwrap_or(0.0);
+                        candles.push(crate::db::Candle {
+                            time: time_ms,
+                            open,
+                            high,
+                            low,
+                            close,
+                            volume,
+                        });
+                    }
+                }
+                candles.sort_by_key(|c| c.time);
+                Ok(candles)
+            };
+            let tx = {
+                let mut guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
+                guard.last_seen_ms = chrono::Utc::now().timestamp_millis();
+                guard.pending_rates.remove(&cmd_id)
+            };
+            if let Some(sender) = tx {
+                let _ = sender.send(result);
+            }
+            ("HTTP/1.1 200 OK", serde_json::json!({ "ok": true }).to_string())
+        }
+        "/mt5-ticks" => {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+                return (
+                    "HTTP/1.1 400 Bad Request",
+                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
+                );
+            };
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let mut ticks = Vec::new();
+            if let Some(arr) = val.get("ticks").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let sym = pick_json_string(item, &["symbol"]);
+                    if sym.is_empty() {
+                        continue;
+                    }
+                    let raw_time = item
+                        .get("timeMs")
+                        .or_else(|| item.get("time_ms"))
+                        .or_else(|| item.get("time"))
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(now_ms);
+                    let time_ms = if raw_time > 0 && raw_time < 10_000_000_000 {
+                        raw_time * 1000
+                    } else {
+                        raw_time
+                    };
+                    let bid = pick_json_f64(item, &["bid"]).unwrap_or(0.0);
+                    let ask = pick_json_f64(item, &["ask"]).unwrap_or(bid);
+                    let last = pick_json_f64(item, &["last"]).unwrap_or(bid);
+                    let volume = pick_json_f64(item, &["volume"]).unwrap_or(0.0);
+                    ticks.push(Mt5TickPayload {
+                        symbol: sym,
+                        time_ms,
+                        bid,
+                        ask,
+                        last,
+                        volume,
+                    });
+                }
+            }
+            {
+                let mut guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
+                guard.last_seen_ms = now_ms;
+                for tick in &ticks {
+                    if let Some(existing) = guard.symbols.iter_mut().find(|s| s.symbol == tick.symbol)
+                    {
+                        if tick.bid > 0.0 {
+                            existing.bid = tick.bid;
+                        }
+                        if tick.ask > 0.0 {
+                            existing.ask = tick.ask;
+                        }
+                        existing.updated_at_ms = now_ms;
+                    }
+                }
+            }
+            if let Some(app) = app_handle {
+                for tick in &ticks {
+                    let _ = app.emit("mt5-tick", tick);
+                }
+            }
+            (
+                "HTTP/1.1 200 OK",
+                serde_json::json!({ "ok": true, "count": ticks.len() }).to_string(),
+            )
+        }
+        _ => (
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "service": "trawangan-mt5-bridge", "ok": true }).to_string(),
+        ),
+    }
+}
+
+fn ensure_mt5_loopback_listener(state: &Mt5BridgeState, token: &str, endpoint_url: &str) {
     if let Ok(mut guard) = state.cache.lock() {
         guard.expected_token = token.to_string();
     }
-    if state
-        .listener_started
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
+    let Some((_, port)) = parse_local_mt5_loopback(endpoint_url) else {
         return;
+    };
+
+    let mut ctrl = state.listener_control.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((active_port, alive, handle)) = ctrl.take() {
+        if active_port == port && alive.load(Ordering::SeqCst) {
+            *ctrl = Some((active_port, alive, handle));
+            return;
+        }
+        alive.store(false, Ordering::SeqCst);
+        handle.abort();
     }
 
     let cache = Arc::clone(&state.cache);
-    tauri::async_runtime::spawn(async move {
-        let Ok(listener) = TcpListener::bind("127.0.0.1:15555").await else {
+    let app_opt = state.get_app_handle();
+    let bind_addr = format!("127.0.0.1:{}", port);
+    let alive = Arc::new(AtomicBool::new(true));
+    let alive_task = Arc::clone(&alive);
+
+    let join_handle = tauri::async_runtime::spawn(async move {
+        let Ok(listener) = TcpListener::bind(&bind_addr).await else {
+            eprintln!("[MT5 Bridge] Gagal bind loopback listener di {}", bind_addr);
+            alive_task.store(false, Ordering::SeqCst);
             return;
         };
+        // Batasi koneksi paralel agar alokasi body (hingga 8 MiB per koneksi) tidak menumpuk (ADR-0003).
+        let conn_limit = Arc::new(tokio::sync::Semaphore::new(MAX_MT5_CONCURRENT_CONNECTIONS));
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
                 continue;
             };
-            let cache_ref = Arc::clone(&cache);
-            tokio::spawn(async move {
-                let mut buf = vec![0u8; 32768];
-                let Ok(n) = socket.read(&mut buf).await else {
-                    return;
-                };
-                if n == 0 {
-                    return;
-                }
-                let raw = String::from_utf8_lossy(&buf[..n]);
-                let Some((head, body)) = raw.split_once("\r\n\r\n") else {
+            let Ok(permit) = Arc::clone(&conn_limit).try_acquire_owned() else {
+                // Kapasitas penuh: balas 503 singkat lalu tutup tanpa membaca body.
+                tokio::spawn(async move {
                     let _ = socket
-                        .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                        .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                         .await;
-                    return;
+                });
+                continue;
+            };
+            let cache_ref = Arc::clone(&cache);
+            let app_ref = app_opt.clone();
+            tokio::spawn(async move {
+                let _permit = permit; // dilepas otomatis saat task selesai
+                let req = match read_http_request(&mut socket).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let status = match e.status_code {
+                            413 => "HTTP/1.1 413 Payload Too Large",
+                            408 => "HTTP/1.1 408 Request Timeout",
+                            _ => "HTTP/1.1 400 Bad Request",
+                        };
+                        let err_json = serde_json::json!({ "error": e.message }).to_string();
+                        let resp = format!(
+                            "{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            status,
+                            err_json.len(),
+                            err_json
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                        return;
+                    }
                 };
 
-                let first_line = head.lines().next().unwrap_or("");
-                let mut token_header = String::new();
-                for line in head.lines().skip(1) {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("X-Trawangan-Token") {
-                            token_header = v.trim().to_string();
-                        }
-                    }
-                }
-
-                let (status_line, resp_json) = if first_line.starts_with("POST /mt5-sync") {
-                    let mut guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
-                    if !guard.expected_token.is_empty() && token_header != guard.expected_token {
-                        (
-                            "HTTP/1.1 401 Unauthorized",
-                            serde_json::json!({ "error": "Invalid X-Trawangan-Token" }).to_string(),
-                        )
-                    } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) {
-                        guard.last_seen_ms = chrono::Utc::now().timestamp_millis();
-                        guard.summary = Some(BrokerAccountSummary {
-                            broker_id: "mt5".to_string(),
-                            connected: true,
-                            currency: val
-                                .get("currency")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("USD")
-                                .to_string(),
-                            balance: val.get("balance").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                            equity: val.get("equity").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                            available_margin: val
-                                .get("freeMargin")
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(0.0),
-                            server_info: val
-                                .get("server")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("MT5 Local EA Bridge")
-                                .to_string(),
-                        });
-                        if let Some(arr) = val.get("positions").and_then(|v| v.as_array()) {
-                            guard.positions = arr
-                                .iter()
-                                .map(|p| BrokerPositionItem {
-                                    id: p
-                                        .get("ticket")
-                                        .map(|v| v.to_string().trim_matches('"').to_string())
-                                        .unwrap_or_default(),
-                                    symbol: p
-                                        .get("symbol")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("")
-                                        .to_string(),
-                                    side: p
-                                        .get("side")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("LONG")
-                                        .to_string(),
-                                    size: p.get("volume").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                                    entry_price: p
-                                        .get("priceOpen")
-                                        .and_then(|v| v.as_f64())
-                                        .unwrap_or(0.0),
-                                    unrealized_pnl: p
-                                        .get("profit")
-                                        .and_then(|v| v.as_f64())
-                                        .unwrap_or(0.0),
-                                    leverage: None,
-                                })
-                                .collect();
-                        }
-                        if let Some(arr) = val.get("orders").and_then(|v| v.as_array()) {
-                            guard.orders = arr
-                                .iter()
-                                .map(|o| BrokerOpenOrderItem {
-                                    order_id: o
-                                        .get("ticket")
-                                        .map(|v| v.to_string().trim_matches('"').to_string())
-                                        .unwrap_or_default(),
-                                    symbol: o
-                                        .get("symbol")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("")
-                                        .to_string(),
-                                    side: o
-                                        .get("side")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("BUY")
-                                        .to_string(),
-                                    order_type: o
-                                        .get("type")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("LIMIT")
-                                        .to_string(),
-                                    price: o.get("price").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                                    quantity: o
-                                        .get("volume")
-                                        .and_then(|v| v.as_f64())
-                                        .unwrap_or(0.0),
-                                })
-                                .collect();
-                        }
-                        let next_cmd = guard
-                            .pending_commands
-                            .pop_front()
-                            .unwrap_or_else(|| serde_json::json!({ "ok": true }));
-                        ("HTTP/1.1 200 OK", next_cmd.to_string())
-                    } else {
-                        (
-                            "HTTP/1.1 400 Bad Request",
-                            serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
-                        )
-                    }
-                } else {
-                    (
-                        "HTTP/1.1 200 OK",
-                        serde_json::json!({ "service": "trawangan-mt5-bridge", "ok": true })
-                            .to_string(),
-                    )
-                };
+                let (status_line, resp_json) = process_mt5_http_request(
+                    &cache_ref,
+                    app_ref.as_ref(),
+                    &req.method,
+                    &req.path,
+                    &req.token,
+                    &req.origin,
+                    &req.body,
+                );
 
                 let resp = format!(
                     "{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -210,13 +746,38 @@ fn ensure_mt5_loopback_listener(state: &Mt5BridgeState, token: &str) {
             });
         }
     });
+    *ctrl = Some((port, alive, join_handle));
+}
+
+const DEFAULT_MT5_BRIDGE_PORT: u16 = 15555;
+
+/// Mengurai endpoint MT5 lokal menjadi pasangan `(host_loopback, port)` jika mengarah ke loopback.
+pub fn parse_local_mt5_loopback(endpoint: &str) -> Option<(String, u16)> {
+    let trimmed = endpoint.trim();
+    if trimmed.is_empty() {
+        return Some(("127.0.0.1".to_string(), DEFAULT_MT5_BRIDGE_PORT));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let without_scheme = lower.strip_prefix("http://")?;
+    let authority = without_scheme.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return None;
+    }
+    let (host, port) = if let Some((h, p_str)) = authority.split_once(':') {
+        let port = p_str.parse::<u16>().ok().filter(|p| *p > 0)?;
+        (h, port)
+    } else {
+        (authority, DEFAULT_MT5_BRIDGE_PORT)
+    };
+    if host == "127.0.0.1" || host == "localhost" {
+        Some(("127.0.0.1".to_string(), port))
+    } else {
+        None
+    }
 }
 
 fn is_local_mt5_loopback(endpoint: &str) -> bool {
-    let trimmed = endpoint.trim();
-    trimmed.is_empty()
-        || trimmed.starts_with("http://127.0.0.1:15555")
-        || trimmed.starts_with("http://localhost:15555")
+    parse_local_mt5_loopback(endpoint).is_some()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +820,12 @@ pub struct BrokerPositionItem {
     pub entry_price: f64,
     pub unrealized_pnl: f64,
     pub leverage: Option<u32>,
+    #[serde(default)]
+    pub current_price: Option<f64>,
+    #[serde(default)]
+    pub stop_loss: Option<f64>,
+    #[serde(default)]
+    pub take_profit: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -269,6 +836,142 @@ pub struct BrokerOpenOrderItem {
     pub order_type: String, // "LIMIT" | "MARKET" | "STOP"
     pub price: f64,
     pub quantity: f64,
+    #[serde(default)]
+    pub stop_loss: Option<f64>,
+    #[serde(default)]
+    pub take_profit: Option<f64>,
+}
+
+const MT5_HEARTBEAT_STALE_MS: i64 = 10_000;
+
+fn pick_json_string(obj: &serde_json::Value, keys: &[&str]) -> String {
+    for k in keys {
+        if let Some(val) = obj.get(*k) {
+            if let Some(s) = val.as_str() {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
+            } else if val.is_u64() || val.is_i64() {
+                return val.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+fn pick_json_f64(obj: &serde_json::Value, keys: &[&str]) -> Option<f64> {
+    for k in keys {
+        if let Some(val) = obj.get(*k) {
+            if let Some(n) = val.as_f64() {
+                if n.is_finite() {
+                    return Some(n);
+                }
+            } else if let Some(s) = val.as_str() {
+                if let Ok(n) = s.trim().parse::<f64>() {
+                    if n.is_finite() {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_leverage_opt(obj: &serde_json::Value) -> Option<u32> {
+    let val = obj.get("leverage")?;
+    if let Some(n) = val.as_u64() {
+        return u32::try_from(n).ok();
+    }
+    if let Some(s) = val.as_str() {
+        let cleaned = s.trim().trim_end_matches(['x', 'X']).trim();
+        return cleaned.parse::<u32>().ok();
+    }
+    None
+}
+
+fn normalize_position_side(raw: &str) -> String {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "SELL" | "SHORT" | "1" => "SHORT".to_string(),
+        _ => "LONG".to_string(),
+    }
+}
+
+fn normalize_order_side(raw: &str) -> String {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "SELL" | "SHORT" | "1" => "SELL".to_string(),
+        _ => "BUY".to_string(),
+    }
+}
+
+/// Mengurai array posisi MT5 dengan dukungan field kanonikal (`ticket`, `volume`, `priceOpen`, `priceCurrent`, `profit`, `sl`, `tp`) dan alias kompatibilitas lama.
+pub fn parse_mt5_positions(arr: &[serde_json::Value]) -> Vec<BrokerPositionItem> {
+    arr.iter()
+        .map(|p| {
+            let symbol = pick_json_string(p, &["symbol"]);
+            let side = normalize_position_side(&pick_json_string(p, &["side", "type"]));
+            let mut id = pick_json_string(p, &["ticket", "id", "positionId"]);
+            if id.is_empty() && !symbol.is_empty() {
+                id = format!("{}:{}", symbol, side);
+            }
+            BrokerPositionItem {
+                id,
+                symbol,
+                side,
+                size: pick_json_f64(p, &["volume", "size", "lots"]).unwrap_or(0.0),
+                entry_price: pick_json_f64(p, &["priceOpen", "entryPrice", "price"]).unwrap_or(0.0),
+                unrealized_pnl: pick_json_f64(p, &["profit", "unrealizedPnl"]).unwrap_or(0.0),
+                leverage: parse_leverage_opt(p),
+                current_price: pick_json_f64(p, &["priceCurrent", "markPrice", "currentPrice"]),
+                stop_loss: pick_json_f64(p, &["sl", "stopLoss"]).filter(|v| *v > 0.0),
+                take_profit: pick_json_f64(p, &["tp", "takeProfit"]).filter(|v| *v > 0.0),
+            }
+        })
+        .collect()
+}
+
+/// Mengurai array pending order MT5 dengan dukungan field kanonikal (`ticket`, `type`, `volume`, `price`, `sl`, `tp`) dan alias kompatibilitas lama.
+pub fn parse_mt5_orders(arr: &[serde_json::Value]) -> Vec<BrokerOpenOrderItem> {
+    arr.iter()
+        .map(|o| {
+            let order_type = pick_json_string(o, &["type", "orderType"]);
+            let side = normalize_order_side(&pick_json_string(o, &["side"]));
+            BrokerOpenOrderItem {
+                order_id: pick_json_string(o, &["ticket", "orderId", "id"]),
+                symbol: pick_json_string(o, &["symbol"]),
+                side,
+                order_type: if order_type.is_empty() {
+                    "LIMIT".to_string()
+                } else {
+                    order_type.to_ascii_uppercase()
+                },
+                price: pick_json_f64(o, &["price", "priceOpen"]).unwrap_or(0.0),
+                quantity: pick_json_f64(o, &["volume", "quantity", "size"]).unwrap_or(0.0),
+                stop_loss: pick_json_f64(o, &["sl", "stopLoss"]).filter(|v| *v > 0.0),
+                take_profit: pick_json_f64(o, &["tp", "takeProfit"]).filter(|v| *v > 0.0),
+            }
+        })
+        .collect()
+}
+
+/// Menyusun snapshot akun MT5 dengan penjaga kedaluwarsa heartbeat (`> 10_000ms` -> `connected = false`).
+fn resolve_mt5_account_snapshot(
+    cache: &Mt5Cache,
+    now_ms: i64,
+    port: u16,
+) -> Result<(BrokerAccountSummary, Vec<BrokerPositionItem>, Vec<BrokerOpenOrderItem>), String> {
+    let mut summary = cache.summary.clone().ok_or_else(|| {
+        format!(
+            "Belum ada heartbeat dari EA TrawanganMT5Bridge.mq5 di 127.0.0.1:{}.",
+            port
+        )
+    })?;
+    if cache.last_seen_ms <= 0 || now_ms.saturating_sub(cache.last_seen_ms) > MT5_HEARTBEAT_STALE_MS
+    {
+        summary.connected = false;
+    }
+    Ok((summary, cache.positions.clone(), cache.orders.clone()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -531,10 +1234,12 @@ pub fn list_broker_configs(db: State<'_, DbState>) -> Result<Vec<BrokerConfigPub
 
 #[tauri::command]
 pub fn save_broker_credentials(
+    app: AppHandle,
     db: State<'_, DbState>,
     mt5_state: State<'_, Mt5BridgeState>,
     input: SaveBrokerCredentialsInput,
 ) -> Result<BrokerConfigPublic, String> {
+    mt5_state.set_app_handle(app);
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
     ensure_broker_table(&conn).map_err(|e| e.to_string())?;
 
@@ -589,7 +1294,7 @@ pub fn save_broker_credentials(
         } else {
             input.api_secret.trim().to_string()
         };
-        ensure_mt5_loopback_listener(mt5_state.inner(), &plain_token);
+        ensure_mt5_loopback_listener(mt5_state.inner(), &plain_token, &endpoint);
     }
     conn.execute(
         "INSERT OR REPLACE INTO broker_credentials
@@ -840,26 +1545,31 @@ async fn fetch_account_summary_internal(
 
 #[tauri::command]
 pub async fn verify_broker_connection(
+    app: AppHandle,
     db: State<'_, DbState>,
     mt5_state: State<'_, Mt5BridgeState>,
     broker_id: String,
 ) -> Result<BrokerAccountSummary, String> {
+    mt5_state.set_app_handle(app);
     let cfg = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         load_stored_broker(&conn, &broker_id)?
     };
 
     let summary = if broker_id == "mt5" && is_local_mt5_loopback(&cfg.endpoint_url) {
-        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain);
+        let port = parse_local_mt5_loopback(&cfg.endpoint_url)
+            .map(|(_, p)| p)
+            .unwrap_or(DEFAULT_MT5_BRIDGE_PORT);
+        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
         let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
         let now = chrono::Utc::now().timestamp_millis();
         match &guard.summary {
             Some(s) if now - guard.last_seen_ms <= 20_000 => s.clone(),
             _ => {
-                return Err(
-                    "Listener MT5 aktif di 127.0.0.1:15555, tetapi EA TrawanganMT5Bridge.mq5 belum mengirim heartbeat. Pastikan EA sudah dipasang di chart MT5 & Algo Trading berwarna hijau."
-                        .to_string(),
-                )
+                return Err(format!(
+                    "Listener MT5 aktif di 127.0.0.1:{}, tetapi EA TrawanganMT5Bridge.mq5 belum mengirim heartbeat. Pastikan EA sudah dipasang di chart MT5 & Algo Trading berwarna hijau.",
+                    port
+                ))
             }
         }
     } else {
@@ -881,10 +1591,12 @@ pub async fn verify_broker_connection(
 
 #[tauri::command]
 pub async fn get_broker_account_state(
+    app: AppHandle,
     db: State<'_, DbState>,
     mt5_state: State<'_, Mt5BridgeState>,
     broker_id: String,
 ) -> Result<(BrokerAccountSummary, Vec<BrokerPositionItem>, Vec<BrokerOpenOrderItem>), String> {
+    mt5_state.set_app_handle(app);
     let cfg = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         load_stored_broker(&conn, &broker_id)?
@@ -894,12 +1606,13 @@ pub async fn get_broker_account_state(
     }
 
     if broker_id == "mt5" && is_local_mt5_loopback(&cfg.endpoint_url) {
-        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain);
+        let port = parse_local_mt5_loopback(&cfg.endpoint_url)
+            .map(|(_, p)| p)
+            .unwrap_or(DEFAULT_MT5_BRIDGE_PORT);
+        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
         let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
-        let summary = guard.summary.clone().ok_or_else(|| {
-            "Belum ada heartbeat dari EA TrawanganMT5Bridge.mq5 di 127.0.0.1:15555.".to_string()
-        })?;
-        return Ok((summary, guard.positions.clone(), guard.orders.clone()));
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        return resolve_mt5_account_snapshot(&guard, now_ms, port);
     }
 
     let summary = fetch_account_summary_internal(&broker_id, &cfg).await?;
@@ -956,6 +1669,9 @@ pub async fn get_broker_account_state(
                             entry_price: entry,
                             unrealized_pnl: pnl,
                             leverage: lev,
+                            current_price: None,
+                            stop_loss: None,
+                            take_profit: None,
                         });
                     }
                 }
@@ -991,6 +1707,8 @@ pub async fn get_broker_account_state(
                             .and_then(|v| v.as_str())
                             .and_then(|s| s.parse().ok())
                             .unwrap_or(0.0),
+                        stop_loss: None,
+                        take_profit: None,
                     });
                 }
             }
@@ -1009,35 +1727,10 @@ pub async fn get_broker_account_state(
         {
             if let Ok(json) = resp.json::<serde_json::Value>().await {
                 if let Some(arr) = json.get("positions").and_then(|v| v.as_array()) {
-                    for p in arr {
-                        positions.push(BrokerPositionItem {
-                            id: p
-                                .get("ticket")
-                                .map(|v| v.to_string().trim_matches('"').to_string())
-                                .unwrap_or_default(),
-                            symbol: p.get("symbol").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                            side: p.get("side").and_then(|v| v.as_str()).unwrap_or("LONG").to_string(),
-                            size: p.get("volume").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                            entry_price: p.get("priceOpen").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                            unrealized_pnl: p.get("profit").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                            leverage: None,
-                        });
-                    }
+                    positions = parse_mt5_positions(arr);
                 }
                 if let Some(arr) = json.get("orders").and_then(|v| v.as_array()) {
-                    for o in arr {
-                        open_orders.push(BrokerOpenOrderItem {
-                            order_id: o
-                                .get("ticket")
-                                .map(|v| v.to_string().trim_matches('"').to_string())
-                                .unwrap_or_default(),
-                            symbol: o.get("symbol").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                            side: o.get("side").and_then(|v| v.as_str()).unwrap_or("BUY").to_string(),
-                            order_type: o.get("type").and_then(|v| v.as_str()).unwrap_or("LIMIT").to_string(),
-                            price: o.get("price").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                            quantity: o.get("volume").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                        });
-                    }
+                    open_orders = parse_mt5_orders(arr);
                 }
             }
         }
@@ -1203,12 +1896,19 @@ pub async fn place_manual_broker_order(
             })
         }
         "mt5" => {
+            if (order_type == "LIMIT" || order_type == "STOP")
+                && req.price.filter(|p| *p > 0.0).is_none()
+            {
+                return Err(format!("Harga {} wajib lebih besar dari 0.", order_type));
+            }
             if is_local_mt5_loopback(&cfg.endpoint_url) {
-                ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain);
-                let queue_id = format!("MT5-Q-{}", chrono::Utc::now().timestamp_millis());
+                ensure_mt5_loopback_listener(
+                    mt5_state.inner(),
+                    &cfg.api_secret_plain,
+                    &cfg.endpoint_url,
+                );
                 let cmd = serde_json::json!({
                     "action": "ORDER",
-                    "queueId": queue_id,
                     "symbol": req.symbol.trim(),
                     "side": side,
                     "orderType": order_type,
@@ -1217,17 +1917,18 @@ pub async fn place_manual_broker_order(
                     "sl": req.stop_loss.unwrap_or(0.0),
                     "tp": req.take_profit.unwrap_or(0.0),
                 });
-                let mut guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
-                guard.pending_commands.push_back(cmd);
+                let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
+                let ticket = ack.ticket.unwrap_or_else(|| ack.cmd_id.clone());
                 return Ok(ManualOrderResponse {
                     success: true,
-                    order_id: queue_id.clone(),
+                    order_id: ticket.clone(),
                     message: format!(
-                        "Perintah order {} {} Lot {} dikirim ke antrean EA MT5 ({}).",
+                        "Order {} {} {} Lot {} berhasil dieksekusi MT5 (Ticket #{}).",
                         side,
+                        order_type,
                         req.quantity,
                         req.symbol.trim(),
-                        queue_id
+                        ticket
                     ),
                 });
             }
@@ -1313,17 +2014,21 @@ pub async fn cancel_manual_broker_order(
         }
         "mt5" => {
             if is_local_mt5_loopback(&cfg.endpoint_url) {
-                ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain);
+                ensure_mt5_loopback_listener(
+                    mt5_state.inner(),
+                    &cfg.api_secret_plain,
+                    &cfg.endpoint_url,
+                );
                 let cmd = serde_json::json!({
                     "action": "CANCEL",
                     "ticket": order_id,
                     "symbol": symbol.trim(),
                 });
-                let mut guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
-                guard.pending_commands.push_back(cmd);
+                let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
                 return Ok(format!(
-                    "Perintah tutup/batal tiket MT5 #{} dikirim ke antrean EA MT5.",
-                    order_id
+                    "Tiket MT5 #{} dibatalkan ({}).",
+                    ack.ticket.unwrap_or(order_id),
+                    if ack.message.is_empty() { "OK" } else { &ack.message }
                 ));
             }
             let base = cfg.endpoint_url.trim().trim_end_matches('/');
@@ -1341,5 +2046,770 @@ pub async fn cancel_manual_broker_order(
             Ok(format!("Tiket MT5 #{} ditutup/dibatalkan.", order_id))
         }
         _ => Err("Pembatalan order untuk broker ini silakan lakukan via pasangan order berlawanan atau terminal.".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn close_manual_broker_position(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+    symbol: String,
+    position_id: String,
+    side: String,
+    volume: Option<f64>,
+) -> Result<ManualOrderResponse, String> {
+    let cfg = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        load_stored_broker(&conn, &broker_id)?
+    };
+    if !cfg.is_verified {
+        return Err("Broker belum terverifikasi.".to_string());
+    }
+    let close_vol = volume.filter(|v| *v > 0.0).unwrap_or(0.0);
+
+    match broker_id.as_str() {
+        "mt5" => {
+            if is_local_mt5_loopback(&cfg.endpoint_url) {
+                ensure_mt5_loopback_listener(
+                    mt5_state.inner(),
+                    &cfg.api_secret_plain,
+                    &cfg.endpoint_url,
+                );
+                let cmd = serde_json::json!({
+                    "action": "CLOSE",
+                    "ticket": position_id.trim(),
+                    "symbol": symbol.trim(),
+                    "volume": close_vol,
+                });
+                let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
+                let ticket = ack.ticket.unwrap_or_else(|| position_id.clone());
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: ticket.clone(),
+                    message: if close_vol > 0.0 {
+                        format!(
+                            "Posisi MT5 #{} ({}) ditutup parsial {} Lot.",
+                            ticket,
+                            symbol.trim(),
+                            close_vol
+                        )
+                    } else {
+                        format!("Posisi MT5 #{} ({}) ditutup penuh.", ticket, symbol.trim())
+                    },
+                });
+            }
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let base = cfg.endpoint_url.trim().trim_end_matches('/');
+            let resp = client
+                .post(format!("{}/close", base))
+                .header("X-Trawangan-Token", &cfg.api_secret_plain)
+                .json(&serde_json::json!({
+                    "ticket": position_id.trim(),
+                    "symbol": symbol.trim(),
+                    "volume": close_vol,
+                }))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                let txt = resp.text().await.unwrap_or_default();
+                return Err(format!("Gagal menutup posisi MT5: {}", txt));
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: position_id,
+                message: format!("Posisi {} ditutup.", symbol.trim()),
+            })
+        }
+        "binance" if cfg.market_mode != "spot" => {
+            if close_vol <= 0.0 {
+                return Err("Volume penutupan posisi wajib lebih besar dari 0.".to_string());
+            }
+            let sym = clean_exchange_symbol(&symbol);
+            let close_side = if side.trim().eq_ignore_ascii_case("LONG")
+                || side.trim().eq_ignore_ascii_case("BUY")
+            {
+                "SELL"
+            } else {
+                "BUY"
+            };
+            let ts = chrono::Utc::now().timestamp_millis();
+            let q = format!(
+                "symbol={}&side={}&type=MARKET&quantity={}&reduceOnly=true&timestamp={}&recvWindow=5000",
+                sym, close_side, close_vol, ts
+            );
+            let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let resp = client
+                .post(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q, sig))
+                .header("X-MBX-APIKEY", &cfg.api_key)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = resp.status();
+            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Close gagal");
+                return Err(format!("Binance Close Error: {}", msg));
+            }
+            let oid = json
+                .get("orderId")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or(position_id);
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: oid,
+                message: format!("Posisi {} ditutup ({} {}).", sym, close_vol, close_side),
+            })
+        }
+        _ => Err("Penutupan posisi satu-klik untuk broker ini belum didukung; gunakan order berlawanan atau terminal broker.".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn modify_manual_broker_position(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+    symbol: String,
+    position_id: String,
+    sl: Option<f64>,
+    tp: Option<f64>,
+) -> Result<ManualOrderResponse, String> {
+    let cfg = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        load_stored_broker(&conn, &broker_id)?
+    };
+    if !cfg.is_verified {
+        return Err("Broker belum terverifikasi.".to_string());
+    }
+    if broker_id != "mt5" {
+        return Err("Modify SL/TP posisi saat ini hanya didukung untuk MT5.".to_string());
+    }
+
+    let next_sl = sl.filter(|v| *v > 0.0).unwrap_or(0.0);
+    let next_tp = tp.filter(|v| *v > 0.0).unwrap_or(0.0);
+    if is_local_mt5_loopback(&cfg.endpoint_url) {
+        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
+        let cmd = serde_json::json!({
+            "action": "MODIFY",
+            "ticket": position_id.trim(),
+            "symbol": symbol.trim(),
+            "sl": next_sl,
+            "tp": next_tp,
+        });
+        let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
+        let ticket = ack.ticket.unwrap_or_else(|| position_id.clone());
+        return Ok(ManualOrderResponse {
+            success: true,
+            order_id: ticket.clone(),
+            message: format!(
+                "SL/TP posisi MT5 #{} ({}) diperbarui (SL: {}, TP: {}).",
+                ticket,
+                symbol.trim(),
+                next_sl,
+                next_tp
+            ),
+        });
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let base = cfg.endpoint_url.trim().trim_end_matches('/');
+    let resp = client
+        .post(format!("{}/modify", base))
+        .header("X-Trawangan-Token", &cfg.api_secret_plain)
+        .json(&serde_json::json!({
+            "ticket": position_id.trim(),
+            "symbol": symbol.trim(),
+            "sl": next_sl,
+            "tp": next_tp,
+        }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        let txt = resp.text().await.unwrap_or_default();
+        return Err(format!("Gagal memodifikasi SL/TP MT5: {}", txt));
+    }
+    Ok(ManualOrderResponse {
+        success: true,
+        order_id: position_id,
+        message: format!("SL/TP posisi {} diperbarui.", symbol.trim()),
+    })
+}
+
+#[tauri::command]
+pub fn get_mt5_symbols(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+) -> Result<Vec<Mt5MarketWatchSymbol>, String> {
+    mt5_state.set_app_handle(app);
+    if let Ok(conn) = db.conn.lock() {
+        if let Ok(cfg) = load_stored_broker(&conn, "mt5") {
+            if is_local_mt5_loopback(&cfg.endpoint_url) {
+                ensure_mt5_loopback_listener(
+                    mt5_state.inner(),
+                    &cfg.api_secret_plain,
+                    &cfg.endpoint_url,
+                );
+            }
+        }
+    }
+    let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
+    Ok(guard.symbols.clone())
+}
+
+#[tauri::command]
+pub async fn fetch_mt5_candles(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    symbol: String,
+    timeframe: String,
+    limit: Option<usize>,
+) -> Result<Vec<crate::db::Candle>, String> {
+    mt5_state.set_app_handle(app);
+    if let Ok(conn) = db.conn.lock() {
+        if let Ok(cfg) = load_stored_broker(&conn, "mt5") {
+            if is_local_mt5_loopback(&cfg.endpoint_url) {
+                ensure_mt5_loopback_listener(
+                    mt5_state.inner(),
+                    &cfg.api_secret_plain,
+                    &cfg.endpoint_url,
+                );
+            }
+        }
+    }
+    let clean_sym = symbol.trim().strip_prefix("mt5:").or_else(|| symbol.trim().strip_prefix("MT5:")).unwrap_or(symbol.trim());
+    fetch_mt5_candles_from_cache(
+        &mt5_state.cache,
+        clean_sym,
+        &timeframe,
+        limit.unwrap_or(500),
+        10_000,
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn set_mt5_watch_symbols(
+    app: AppHandle,
+    mt5_state: State<'_, Mt5BridgeState>,
+    symbols: Vec<String>,
+) -> Result<(), String> {
+    mt5_state.set_app_handle(app);
+    let mut guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
+    guard.watch_symbols = symbols
+        .into_iter()
+        .map(|s| {
+            let trimmed = s.trim();
+            trimmed
+                .strip_prefix("mt5:")
+                .or_else(|| trimmed.strip_prefix("MT5:"))
+                .unwrap_or(trimmed)
+                .to_string()
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Helper tes: request sah EA MT5 (tanpa header Origin).
+    fn call_mt5(
+        cache: &Arc<Mutex<Mt5Cache>>,
+        app: Option<&AppHandle>,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: &str,
+    ) -> (&'static str, String) {
+        process_mt5_http_request(cache, app, method, path, token, "", body)
+    }
+
+    #[test]
+    fn test_slice1_dynamic_loopback_port_parsing_and_guard() {
+        assert_eq!(parse_local_mt5_loopback(""), Some(("127.0.0.1".to_string(), 15555)));
+        assert_eq!(
+            parse_local_mt5_loopback("http://127.0.0.1:16555"),
+            Some(("127.0.0.1".to_string(), 16555))
+        );
+        assert_eq!(
+            parse_local_mt5_loopback("http://localhost:17001/"),
+            Some(("127.0.0.1".to_string(), 17001))
+        );
+        assert_eq!(
+            parse_local_mt5_loopback("http://127.0.0.1"),
+            Some(("127.0.0.1".to_string(), 15555))
+        );
+        assert_eq!(parse_local_mt5_loopback("http://192.168.1.50:15555"), None);
+        assert_eq!(parse_local_mt5_loopback("https://example.com:15555"), None);
+
+        assert!(is_local_mt5_loopback("http://127.0.0.1:16555"));
+        assert!(is_local_mt5_loopback("http://localhost:17001"));
+        assert!(!is_local_mt5_loopback("http://10.0.0.2:15555"));
+    }
+
+    #[tokio::test]
+    async fn test_slice2_http_parser_reads_split_headers_and_full_content_length_body() {
+        let large_payload = format!(
+            "{{\"pad\":\"{}\",\"balance\":12500.5}}",
+            "A".repeat(45_000)
+        );
+        let raw_req = format!(
+            "POST /mt5-sync HTTP/1.1\r\nHost: 127.0.0.1:16555\r\nx-trawangan-token: secret-123\r\ncontent-length: {}\r\n\r\n{}",
+            large_payload.len(),
+            large_payload
+        );
+
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        let write_task = tokio::spawn(async move {
+            let bytes = raw_req.as_bytes();
+            // Kirim header terpecah dan body dalam banyak chunk kecil (< 32KB dan > 32KB total)
+            for chunk in bytes.chunks(19) {
+                client.write_all(chunk).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+            client.shutdown().await.unwrap();
+        });
+
+        let parsed = read_http_request(&mut server).await.expect("Harus berhasil membaca body > 32KB");
+        write_task.await.unwrap();
+
+        assert_eq!(parsed.method, "POST");
+        assert_eq!(parsed.path, "/mt5-sync");
+        assert_eq!(parsed.token, "secret-123");
+        assert_eq!(parsed.body, large_payload);
+    }
+
+    #[tokio::test]
+    async fn test_slice2_http_parser_rejects_oversized_content_length() {
+        let raw_req = format!(
+            "POST /mt5-rates HTTP/1.1\r\nContent-Length: {}\r\n\r\n{{}}",
+            9 * 1024 * 1024
+        );
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        client.write_all(raw_req.as_bytes()).await.unwrap();
+        let err = read_http_request(&mut server).await.unwrap_err();
+        assert_eq!(err.status_code, 413);
+    }
+
+    #[test]
+    fn test_slice3_json_alignment_canonical_and_legacy_aliases() {
+        let positions_val = serde_json::json!([
+            {
+                "ticket": 987654321u64,
+                "symbol": "XAUUSDm",
+                "side": "BUY",
+                "volume": 0.15,
+                "priceOpen": 2650.25,
+                "priceCurrent": 2654.80,
+                "profit": 68.25,
+                "sl": 2642.0,
+                "tp": 2670.0,
+                "leverage": "200x"
+            },
+            {
+                "id": "legacy-2",
+                "symbol": "EURUSD",
+                "side": "SHORT",
+                "size": 0.5,
+                "entryPrice": 1.0850,
+                "markPrice": 1.0830,
+                "unrealizedPnl": 100.0,
+                "leverage": 100
+            }
+        ]);
+        let parsed_pos = parse_mt5_positions(positions_val.as_array().unwrap());
+        assert_eq!(parsed_pos.len(), 2);
+        assert_eq!(parsed_pos[0].id, "987654321");
+        assert_eq!(parsed_pos[0].symbol, "XAUUSDm");
+        assert_eq!(parsed_pos[0].side, "LONG");
+        assert!((parsed_pos[0].size - 0.15).abs() < 1e-9);
+        assert!((parsed_pos[0].entry_price - 2650.25).abs() < 1e-9);
+        assert_eq!(parsed_pos[0].current_price, Some(2654.80));
+        assert!((parsed_pos[0].unrealized_pnl - 68.25).abs() < 1e-9);
+        assert_eq!(parsed_pos[0].stop_loss, Some(2642.0));
+        assert_eq!(parsed_pos[0].take_profit, Some(2670.0));
+        assert_eq!(parsed_pos[0].leverage, Some(200));
+
+        assert_eq!(parsed_pos[1].id, "legacy-2");
+        assert_eq!(parsed_pos[1].side, "SHORT");
+        assert!((parsed_pos[1].size - 0.5).abs() < 1e-9);
+        assert!((parsed_pos[1].entry_price - 1.0850).abs() < 1e-9);
+        assert_eq!(parsed_pos[1].current_price, Some(1.0830));
+        assert!((parsed_pos[1].unrealized_pnl - 100.0).abs() < 1e-9);
+        assert_eq!(parsed_pos[1].leverage, Some(100));
+
+        let orders_val = serde_json::json!([
+            {
+                "ticket": 112233u64,
+                "symbol": "XAUUSDm",
+                "side": "SELL",
+                "type": "STOP",
+                "price": 2640.0,
+                "volume": 0.1,
+                "sl": 2650.0,
+                "tp": 2620.0
+            },
+            {
+                "orderId": "ord-legacy",
+                "symbol": "GBPUSD",
+                "side": "LONG",
+                "orderType": "LIMIT",
+                "price": 1.2500,
+                "quantity": 0.25
+            }
+        ]);
+        let parsed_ord = parse_mt5_orders(orders_val.as_array().unwrap());
+        assert_eq!(parsed_ord.len(), 2);
+        assert_eq!(parsed_ord[0].order_id, "112233");
+        assert_eq!(parsed_ord[0].side, "SELL");
+        assert_eq!(parsed_ord[0].order_type, "STOP");
+        assert!((parsed_ord[0].quantity - 0.1).abs() < 1e-9);
+        assert_eq!(parsed_ord[0].stop_loss, Some(2650.0));
+        assert_eq!(parsed_ord[0].take_profit, Some(2620.0));
+
+        assert_eq!(parsed_ord[1].order_id, "ord-legacy");
+        assert_eq!(parsed_ord[1].side, "BUY");
+        assert_eq!(parsed_ord[1].order_type, "LIMIT");
+        assert!((parsed_ord[1].quantity - 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_slice3_heartbeat_staleness_guard() {
+        let mut cache = Mt5Cache::default();
+        cache.last_seen_ms = 100_000;
+        cache.summary = Some(BrokerAccountSummary {
+            broker_id: "mt5".to_string(),
+            connected: true,
+            currency: "USD".to_string(),
+            balance: 5000.0,
+            equity: 5120.0,
+            available_margin: 4800.0,
+            server_info: "Exness-MT5Real".to_string(),
+        });
+
+        let (fresh, _, _) = resolve_mt5_account_snapshot(&cache, 108_000, 16555).unwrap();
+        assert!(fresh.connected, "Heartbeat <= 10s harus tetap connected=true");
+
+        let (stale, _, _) = resolve_mt5_account_snapshot(&cache, 110_001, 16555).unwrap();
+        assert!(!stale.connected, "Heartbeat > 10s harus otomatis menjadi connected=false");
+
+        let empty_cache = Mt5Cache::default();
+        let err = resolve_mt5_account_snapshot(&empty_cache, 110_001, 16555).unwrap_err();
+        assert!(err.contains("16555"), "Pesan error harus memakai port dinamis, bukan 15555: {}", err);
+    }
+
+    #[tokio::test]
+    async fn test_slice4_ack_channel_success_error_and_timeout() {
+        let cache = Arc::new(Mutex::new(Mt5Cache {
+            expected_token: "tok-1".to_string(),
+            ..Default::default()
+        }));
+
+        // 1. Sukses ACK melalui POST /mt5-ack
+        let cache_clone = Arc::clone(&cache);
+        let ack_future = dispatch_mt5_command_with_ack(
+            &cache,
+            serde_json::json!({ "action": "ORDER", "symbol": "XAUUSDm", "side": "BUY" }),
+            2000,
+        );
+        let sim_ea = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            let (status, sync_resp) = call_mt5(
+                &cache_clone,
+                None,
+                "POST",
+                "/mt5-sync",
+                "tok-1",
+                r#"{"currency":"USD","server":"Exness","balance":1000,"equity":1000,"freeMargin":900,"positions":[],"orders":[]}"#,
+            );
+            assert_eq!(status, "HTTP/1.1 200 OK");
+            let sync_val: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+            let cmd_id = sync_val["cmdId"].as_str().unwrap().to_string();
+
+            let ack_body = serde_json::json!({
+                "cmdId": cmd_id,
+                "ok": true,
+                "ticket": "55443322",
+                "retcode": 10009,
+                "message": "Request executed"
+            })
+            .to_string();
+            let (ack_status, _) = call_mt5(
+                &cache_clone,
+                None,
+                "POST",
+                "/mt5-ack",
+                "tok-1",
+                &ack_body,
+            );
+            assert_eq!(ack_status, "HTTP/1.1 200 OK");
+        });
+
+        let ack = ack_future.await.expect("ACK sukses harus diterima");
+        sim_ea.await.unwrap();
+        assert!(ack.ok);
+        assert_eq!(ack.ticket.as_deref(), Some("55443322"));
+        assert_eq!(ack.retcode, Some(10009));
+
+        // 2. Pesan error asli MT5
+        let cache_err = Arc::clone(&cache);
+        let err_future = dispatch_mt5_command_with_ack(
+            &cache,
+            serde_json::json!({ "action": "ORDER", "symbol": "XAUUSDm", "side": "BUY" }),
+            2000,
+        );
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            let (_, sync_resp) = call_mt5(
+                &cache_err,
+                None,
+                "POST",
+                "/mt5-sync",
+                "tok-1",
+                r#"{"balance":1000,"equity":1000,"freeMargin":900}"#,
+            );
+            let cmd_id = serde_json::from_str::<serde_json::Value>(&sync_resp).unwrap()["cmdId"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let ack_body = serde_json::json!({
+                "cmdId": cmd_id,
+                "ok": false,
+                "retcode": 10018,
+                "message": "Market closed"
+            })
+            .to_string();
+            call_mt5(&cache_err, None, "POST", "/mt5-ack", "tok-1", &ack_body);
+        });
+
+        let err_msg = err_future.await.unwrap_err();
+        assert!(err_msg.contains("10018"), "Harus memuat retcode asli MT5: {}", err_msg);
+        assert!(err_msg.contains("Market closed"), "Harus memuat pesan error asli MT5: {}", err_msg);
+
+        // 3. Timeout membersihkan pending_acks
+        let timeout_err = dispatch_mt5_command_with_ack(
+            &cache,
+            serde_json::json!({ "action": "CANCEL", "ticket": "123" }),
+            40,
+        )
+        .await
+        .unwrap_err();
+        assert!(timeout_err.to_lowercase().contains("timeout"));
+        assert!(cache.lock().unwrap().pending_acks.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_slice4_mt5_symbols_rates_ticks_and_watch_symbols_endpoints() {
+        let cache = Arc::new(Mutex::new(Mt5Cache {
+            expected_token: "tok-2".to_string(),
+            ..Default::default()
+        }));
+
+        // 1. MarketWatch symbol sync mempertahankan huruf kecil 'm' pada XAUUSDm
+        let sym_payload = serde_json::json!({
+            "symbols": [
+                {
+                    "symbol": "XAUUSDm",
+                    "description": "Gold vs US Dollar (Micro)",
+                    "digits": 2,
+                    "point": 0.01,
+                    "tickSize": 0.01,
+                    "bid": 2651.25,
+                    "ask": 2651.55
+                }
+            ]
+        })
+        .to_string();
+        let (st_sym, _) =
+            call_mt5(&cache, None, "POST", "/mt5-symbols", "tok-2", &sym_payload);
+        assert_eq!(st_sym, "HTTP/1.1 200 OK");
+        let syms = cache.lock().unwrap().symbols.clone();
+        assert_eq!(syms.len(), 1);
+        assert_eq!(syms[0].symbol, "XAUUSDm");
+        assert_eq!(syms[0].digits, 2);
+
+        // 2. watchSymbols dikembalikan pada /mt5-sync
+        cache.lock().unwrap().watch_symbols.insert("XAUUSDm".to_string());
+        let (_, sync_resp) = call_mt5(
+            &cache,
+            None,
+            "POST",
+            "/mt5-sync",
+            "tok-2",
+            r#"{"balance":1000,"equity":1000,"freeMargin":900}"#,
+        );
+        let sync_val: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+        assert_eq!(sync_val["watchSymbols"][0], "XAUUSDm");
+
+        // 3. Historical OHLCV via RATES -> POST /mt5-rates
+        let cache_rates = Arc::clone(&cache);
+        let rates_future = fetch_mt5_candles_from_cache(&cache, "XAUUSDm", "15m", 2, 2000);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            let (_, sync_resp) = call_mt5(
+                &cache_rates,
+                None,
+                "POST",
+                "/mt5-sync",
+                "tok-2",
+                r#"{"balance":1000,"equity":1000,"freeMargin":900}"#,
+            );
+            let sync_val: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+            assert_eq!(sync_val["action"], "RATES");
+            assert_eq!(sync_val["symbol"], "XAUUSDm");
+            let cmd_id = sync_val["cmdId"].as_str().unwrap();
+            let rates_payload = serde_json::json!({
+                "cmdId": cmd_id,
+                "ok": true,
+                "bars": [
+                    { "time": 1700000000000i64, "open": 2650.0, "high": 2652.0, "low": 2649.5, "close": 2651.0, "volume": 120.0 },
+                    { "time": 1700000900000i64, "open": 2651.0, "high": 2653.0, "low": 2650.5, "close": 2652.5, "volume": 95.0 }
+                ]
+            })
+            .to_string();
+            let (st_r, _) = call_mt5(
+                &cache_rates,
+                None,
+                "POST",
+                "/mt5-rates",
+                "tok-2",
+                &rates_payload,
+            );
+            assert_eq!(st_r, "HTTP/1.1 200 OK");
+        });
+
+        let candles = rates_future.await.expect("Candle historis MT5 harus berhasil");
+        assert_eq!(candles.len(), 2);
+        assert!((candles[1].close - 2652.5).abs() < 1e-9);
+
+        // 4. POST /mt5-ticks memperbarui bid/ask simbol dan mempertahankan case XAUUSDm
+        let tick_payload = serde_json::json!({
+            "ticks": [
+                { "symbol": "XAUUSDm", "timeMs": 1700000905000i64, "bid": 2655.10, "ask": 2655.40, "last": 2655.10, "volume": 3.0 }
+            ]
+        })
+        .to_string();
+        let (st_t, _) =
+            call_mt5(&cache, None, "POST", "/mt5-ticks", "tok-2", &tick_payload);
+        assert_eq!(st_t, "HTTP/1.1 200 OK");
+        let updated = cache.lock().unwrap().symbols[0].clone();
+        assert!((updated.bid - 2655.10).abs() < 1e-9);
+        assert!((updated.ask - 2655.40).abs() < 1e-9);
+    }
+
+    fn auth_cache(token: &str) -> Arc<Mutex<Mt5Cache>> {
+        Arc::new(Mutex::new(Mt5Cache {
+            expected_token: token.to_string(),
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn test_auth_fail_closed_empty_token_rejects_all_mutation_endpoints() {
+        let cache = auth_cache("");
+        for path in ["/mt5-sync", "/mt5-ack", "/mt5-symbols", "/mt5-rates", "/mt5-ticks"] {
+            let (st, _) = call_mt5(&cache, None, "POST", path, "", "{}");
+            assert_eq!(st, "HTTP/1.1 401 Unauthorized", "{} harus ditolak saat token kosong", path);
+            let (st2, _) = call_mt5(&cache, None, "POST", path, "apa-saja", "{}");
+            assert_eq!(st2, "HTTP/1.1 401 Unauthorized");
+        }
+        assert!(cache.lock().unwrap().summary.is_none());
+    }
+
+    #[test]
+    fn test_auth_wrong_token_rejected_and_correct_token_passes() {
+        let cache = auth_cache("rahasia-1");
+        let (bad, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "rahasia-2", r#"{"balance":1}"#);
+        assert_eq!(bad, "HTTP/1.1 401 Unauthorized");
+        let (prefix, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "rahasia", r#"{"balance":1}"#);
+        assert_eq!(prefix, "HTTP/1.1 401 Unauthorized");
+        let (ok, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "rahasia-1", r#"{"balance":1}"#);
+        assert_eq!(ok, "HTTP/1.1 200 OK");
+    }
+
+    #[test]
+    fn test_auth_browser_origin_rejected_even_with_valid_token() {
+        let cache = auth_cache("rahasia-1");
+        let (st, body) = process_mt5_http_request(
+            &cache,
+            None,
+            "POST",
+            "/mt5-sync",
+            "rahasia-1",
+            "https://evil.example",
+            r#"{"balance":1}"#,
+        );
+        assert_eq!(st, "HTTP/1.1 403 Forbidden");
+        assert!(body.contains("origin"));
+        assert!(cache.lock().unwrap().summary.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_http_parser_captures_origin_header() {
+        let raw = "POST /mt5-sync HTTP/1.1\r\nOrigin: http://evil.example\r\nContent-Length: 2\r\n\r\n{}";
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        client.write_all(raw.as_bytes()).await.unwrap();
+        let parsed = read_http_request(&mut server).await.unwrap();
+        assert_eq!(parsed.origin, "http://evil.example");
+    }
+
+    #[test]
+    fn test_constant_time_eq_semantics() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+        assert!(!constant_time_eq(b"", b"a"));
+    }
+
+    /// Kontrak #237: payload `/mt5-sync` persis seperti keluaran StringFormat EA, lalu CLOSE parsial sampai ke EA.
+    #[test]
+    fn test_contract_ea_sync_payload_and_partial_close_command_reach_ea() {
+        let cache = auth_cache("tok-c");
+        let ea_body = r#"{"currency":"USD","server":"Exness","balance":1000.00,"equity":1010.50,"freeMargin":900.00,
+          "positions":[{"ticket":987654321,"symbol":"XAUUSDm","side":"SHORT","volume":0.2000,"priceOpen":2650.250000,"priceCurrent":2640.000000,"profit":20.50,"sl":2660.000000,"tp":0.000000,"leverage":200}],
+          "orders":[{"ticket":112233,"symbol":"EURUSD","side":"BUY","type":"LIMIT","price":1.085000,"volume":0.1000,"sl":0.000000,"tp":1.100000}]}"#;
+        let (st, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-c", ea_body);
+        assert_eq!(st, "HTTP/1.1 200 OK");
+        {
+            let g = cache.lock().unwrap();
+            assert_eq!(g.positions[0].id, "987654321");
+            assert_eq!(g.positions[0].side, "SHORT");
+            assert!((g.positions[0].size - 0.2).abs() < 1e-9);
+            assert!((g.positions[0].unrealized_pnl - 20.5).abs() < 1e-9);
+            assert_eq!(g.positions[0].stop_loss, Some(2660.0));
+            assert_eq!(g.positions[0].take_profit, None, "tp 0 berarti tidak diset");
+            assert_eq!(g.orders[0].order_id, "112233");
+            assert_eq!(g.orders[0].order_type, "LIMIT");
+            assert_eq!(g.orders[0].side, "BUY");
+            assert_eq!(g.orders[0].take_profit, Some(1.1));
+        }
+
+        // Perintah CLOSE parsial yang diantre harus terkirim ke EA dengan ticket string + volume parsial.
+        cache.lock().unwrap().pending_commands.push_back(serde_json::json!({
+            "action": "CLOSE", "ticket": "987654321", "symbol": "XAUUSDm", "volume": 0.05, "cmdId": "c-1"
+        }));
+        let (_, resp) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-c", r#"{"balance":1}"#);
+        // EA mendeteksi aksi lewat pencarian substring ini.
+        assert!(resp.contains("\"action\":\"CLOSE\""), "resp: {}", resp);
+        let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
+        assert_eq!(v["ticket"], "987654321");
+        assert!((v["volume"].as_f64().unwrap() - 0.05).abs() < 1e-9);
     }
 }
