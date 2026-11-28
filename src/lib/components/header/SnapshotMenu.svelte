@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Camera, Copy, Download, SlidersHorizontal, ChevronDown, Check } from '@lucide/svelte';
+  import { Camera, Copy, Download, FileSpreadsheet, SlidersHorizontal, ChevronDown, Check } from '@lucide/svelte';
   import type { SnapshotScaleMultiplier } from '../../types/market';
   import { calculateCompositeDimensions } from '../../services/chartSnapshotService';
   import { tr } from '../../i18n';
@@ -7,6 +7,7 @@
   interface Props {
     onRequestQuickCopySnapshot?: () => void;
     onRequestQuickDownloadSnapshot?: () => void;
+    onExportCsv?: () => void;
     onOpenSnapshotPreview?: () => void;
     currentScaleMultiplier?: SnapshotScaleMultiplier;
     onScaleMultiplierChange?: (scale: SnapshotScaleMultiplier) => void;
@@ -17,6 +18,7 @@
   let {
     onRequestQuickCopySnapshot,
     onRequestQuickDownloadSnapshot,
+    onExportCsv,
     onOpenSnapshotPreview,
     currentScaleMultiplier = 2,
     onScaleMultiplierChange,
@@ -80,6 +82,11 @@
   function handleOpenPreview() {
     showMenu = false;
     onOpenSnapshotPreview?.();
+  }
+
+  function handleExportCsv() {
+    showMenu = false;
+    onExportCsv?.();
   }
 </script>
 
@@ -174,7 +181,25 @@
 
         <div class="dropdown-divider"></div>
 
-        <!-- 4. Pratinjau & Kustomisasi -->
+        <!-- 4. Ekspor Data OHLCV ke CSV (#243) -->
+        {#if onExportCsv}
+          <button
+            type="button"
+            class="menu-item-btn"
+            onclick={handleExportCsv}
+            disabled={isProcessing}
+            title={$tr('Ekspor data candle OHLCV chart aktif dadi file .csv', 'Ekspor data candle OHLCV grafik aktif ke file .csv', 'Export active chart OHLCV candle data to .csv')}
+          >
+            <div class="item-left">
+              <FileSpreadsheet size={13} class="item-icon text-muted" />
+              <div class="item-text">
+                <span class="item-title">{$tr('Ekspor Data (.csv)', 'Ekspor Data (.csv)', 'Export Data (.csv)')}</span>
+              </div>
+            </div>
+          </button>
+        {/if}
+
+        <!-- 5. Pratinjau & Kustomisasi -->
         <button
           type="button"
           class="menu-item-btn preview-btn"

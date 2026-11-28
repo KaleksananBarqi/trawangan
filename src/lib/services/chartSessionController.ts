@@ -49,7 +49,9 @@ import {
   timelineMarksController
 } from './timelineMarksController';
 import { pineAlertBridge } from './pineAlertBridge';
+import { normalizeValidCandles } from './chartCsvExportService';
 import {
+  type Candle,
   type Timeframe,
   type MultiChartSyncConfig,
   type ThemePresetId,
@@ -1617,6 +1619,30 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   /**
+   * Mengekstrak array bar mentah dari objek chart Vela secara defensif.
+   */
+  private extractChartBars(chart: any): any[] | undefined {
+    const native = chart?.renderer?.renderer || chart?.renderer;
+    const rawBars =
+      chart?.orchestrator?.rawBars ??
+      chart?.orchestrator?.bars ??
+      native?.bars ??
+      chart?.bars ??
+      (typeof chart?.getBars === 'function' ? chart.getBars() : undefined);
+    return Array.isArray(rawBars) && rawBars.length > 0 ? rawBars : undefined;
+  }
+
+  /**
+   * Mengembalikan daftar candle OHLCV aktif pada sel target untuk ekspor CSV maupun inspeksi data.
+   */
+  public getActiveBars(cell?: any): Candle[] {
+    const targetCell = this.resolveTargetCell(cell);
+    const chart = targetCell?.chart || targetCell?.inner;
+    const rawBars = this.extractChartBars(chart);
+    return rawBars ? normalizeValidCandles(rawBars) : [];
+  }
+
+  /**
    * Mengambil snapshot posisi scroll historis (visibleRange) beserta penanda apakah chart berada di ujung live (K2).
    */
   public getVisibleRangeSnapshot(cell?: any): VisibleRangeSnapshot | null {
@@ -1637,16 +1663,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       return pending ? { ...pending } : null;
     }
 
-    let bars: any[] | undefined;
-    const rawBars =
-      chart?.orchestrator?.rawBars ??
-      chart?.orchestrator?.bars ??
-      native?.bars ??
-      chart?.bars ??
-      (typeof chart?.getBars === 'function' ? chart.getBars() : undefined);
-    if (Array.isArray(rawBars) && rawBars.length > 0) {
-      bars = rawBars;
-    }
+    const bars = this.extractChartBars(chart);
 
     let atLiveEdge = true;
     if (bars && bars.length >= 2) {

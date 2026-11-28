@@ -21,7 +21,7 @@
   import ShortcutCheatsheetModal from '../lib/components/ShortcutCheatsheetModal.svelte';
   import DrawByHoldingModal from '../lib/components/DrawByHoldingModal.svelte';
   import StartupTutorialModal from '../lib/components/StartupTutorialModal.svelte';
-  import { setAppLanguage } from '../lib/i18n';
+  import { setAppLanguage, tr } from '../lib/i18n';
   import type {
     TradePlanActivationRequest,
     ApplyPlanFromTabOptions,
@@ -48,6 +48,11 @@
     type SnapshotMetadata,
     type SnapshotOptions
   } from '../lib/services/chartSnapshotService';
+  import {
+    buildOhlcvCsv,
+    buildCsvFilename,
+    saveCsvToFile
+  } from '../lib/services/chartCsvExportService';
   import { alertService } from '../lib/services/alertService';
   import { workspaceShellService, type WorkspaceShellState } from '../lib/services/workspaceShellService';
   import { hydrateDrawingToolsFromPersistence } from '../lib/services/drawingToolsService';
@@ -2012,6 +2017,60 @@
     isSnapshotPreviewOpen = true;
     addSystemLog('Membuka dialog pratinjau snapshot...', 'info');
   }
+
+  async function handleExportCsv() {
+    const bars = sessionController?.getActiveBars() ?? [];
+    if (bars.length === 0) {
+      snapshotToast = {
+        visible: true,
+        type: 'error',
+        message: $tr(
+          'Data lilin chart durung siap diekspor dadi CSV.',
+          'Data candle grafik belum tersedia untuk diekspor ke CSV.',
+          'Chart candle data is not ready for CSV export.'
+        ),
+        timestamp: Date.now(),
+      };
+      return;
+    }
+
+    try {
+      const csvContent = buildOhlcvCsv(bars);
+      const filename = buildCsvFilename(activeSymbol, activeTimeframe, activeProviderId);
+      const saveRes = await saveCsvToFile(csvContent, filename, appSettings.snapshotDirectory);
+      addSystemLog(`Data OHLCV (${bars.length} bar) diekspor ke: ${saveRes.filePath || filename}`, 'success');
+      snapshotToast = {
+        visible: true,
+        type: 'saved',
+        message: saveRes.isFallback
+          ? $tr(
+              `CSV (${bars.length} bar) diundhuh nang ${saveRes.filePath}`,
+              `CSV (${bars.length} bar) diunduh ke ${saveRes.filePath}`,
+              `CSV (${bars.length} bars) downloaded to ${saveRes.filePath}`
+            )
+          : $tr(
+              `CSV (${bars.length} bar) disimpen nang ${saveRes.filePath}`,
+              `CSV (${bars.length} bar) disimpan di ${saveRes.filePath}`,
+              `CSV (${bars.length} bars) saved to ${saveRes.filePath}`
+            ),
+        timestamp: Date.now(),
+      };
+    } catch (err: any) {
+      console.error('[CSV Export] Gagal mengekspor data OHLCV:', err);
+      snapshotToast = {
+        visible: true,
+        type: 'error',
+        message:
+          err?.message ||
+          $tr(
+            'Gagal ngekspor data chart nang CSV.',
+            'Gagal mengekspor data grafik ke CSV.',
+            'Failed to export chart data to CSV.'
+          ),
+        timestamp: Date.now(),
+      };
+    }
+  }
 </script>
 
 <div class="app-layout">
@@ -2061,6 +2120,7 @@
     onCustomTimeframesChange={(customs) => handleUpdateSettings({ customTimeframes: customs })}
     onRequestQuickCopySnapshot={handleQuickCopySnapshot}
     onRequestQuickDownloadSnapshot={handleQuickDownloadSnapshot}
+    onExportCsv={handleExportCsv}
     onOpenSnapshotPreview={handleOpenSnapshotPreview}
     snapshotScaleMultiplier={appSettings.snapshotScaleMultiplier ?? 2}
     onSnapshotScaleMultiplierChange={(multiplier) => handleUpdateSettings({ snapshotScaleMultiplier: multiplier })}

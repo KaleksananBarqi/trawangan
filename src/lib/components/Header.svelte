@@ -71,6 +71,7 @@
     onOpenSymbolSearch?: () => void;
     onRequestQuickCopySnapshot?: () => void;
     onRequestQuickDownloadSnapshot?: () => void;
+    onExportCsv?: () => void;
     onOpenSnapshotPreview?: () => void;
     snapshotScaleMultiplier?: import('../types/market').SnapshotScaleMultiplier;
     onSnapshotScaleMultiplierChange?: (
@@ -136,6 +137,7 @@
     onOpenSymbolSearch,
     onRequestQuickCopySnapshot,
     onRequestQuickDownloadSnapshot,
+    onExportCsv,
     onOpenSnapshotPreview,
     snapshotScaleMultiplier,
     onSnapshotScaleMultiplierChange,
@@ -471,6 +473,7 @@
       <SnapshotMenu
         {onRequestQuickCopySnapshot}
         {onRequestQuickDownloadSnapshot}
+        {onExportCsv}
         {onOpenSnapshotPreview}
         currentScaleMultiplier={snapshotScaleMultiplier}
         onScaleMultiplierChange={onSnapshotScaleMultiplierChange}
