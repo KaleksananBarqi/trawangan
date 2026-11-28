@@ -1,4 +1,4 @@
-// Modul Native Updater untuk deteksi lingkungan instalasi dan pembaruan paket Linux (.rpm / .deb)
+// Modul Native Updater untuk deteksi lingkungan instalasi dan pembaruan paket Linux (.rpm / .deb / .pkg.tar.zst)
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::env;
@@ -20,6 +20,7 @@ pub enum InstallKind {
     Appimage,
     Rpm,
     Deb,
+    Pacman,
     Flatpak,
     Dev,
     LinuxUnknown,
@@ -33,6 +34,7 @@ pub enum PackageManagerKind {
     Zypper,
     Rpm,
     AptGet,
+    Pacman,
     Flatpak,
 }
 
@@ -87,10 +89,15 @@ fn command_exists(cmd: &str) -> bool {
     env::split_paths(&path_var).any(|dir| dir.join(cmd).is_file())
 }
 
-/// Menebak format paket distro Linux dari `/etc/os-release` dan ketersediaan package manager.
-fn infer_linux_distro_format() -> InstallKind {
-    if let Ok(os_release) = fs::read_to_string("/etc/os-release") {
-        let lower = os_release.to_lowercase();
+/// Menebak format paket distro Linux berdasarkan isi `/etc/os-release` dan ketersediaan biner package manager.
+pub(crate) fn infer_linux_distro_format_from_inputs(
+    os_release: Option<&str>,
+    has_rpm_tools: bool,
+    has_deb_tools: bool,
+    has_pacman: bool,
+) -> InstallKind {
+    if let Some(raw) = os_release {
+        let lower = raw.to_lowercase();
         if lower.contains("fedora")
             || lower.contains("rhel")
             || lower.contains("centos")
@@ -104,14 +111,35 @@ fn infer_linux_distro_format() -> InstallKind {
         if lower.contains("debian") || lower.contains("ubuntu") || lower.contains("pop") || lower.contains("mint") {
             return InstallKind::Deb;
         }
+        // Cek token utuh agar tidak salah cocok pada kata seperti "search"
+        let is_arch_family = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|tok| matches!(tok, "arch" | "archlinux" | "manjaro" | "endeavouros" | "cachyos" | "garuda"));
+        if is_arch_family {
+            return InstallKind::Pacman;
+        }
     }
-    if command_exists("dnf") || command_exists("zypper") || command_exists("rpm") {
+    if has_rpm_tools {
         return InstallKind::Rpm;
     }
-    if command_exists("apt-get") || command_exists("dpkg") {
+    if has_deb_tools {
         return InstallKind::Deb;
     }
+    if has_pacman {
+        return InstallKind::Pacman;
+    }
     InstallKind::Appimage
+}
+
+/// Menebak format paket distro Linux dari `/etc/os-release` dan ketersediaan package manager.
+fn infer_linux_distro_format() -> InstallKind {
+    let os_release = fs::read_to_string("/etc/os-release").ok();
+    infer_linux_distro_format_from_inputs(
+        os_release.as_deref(),
+        command_exists("dnf") || command_exists("zypper") || command_exists("rpm"),
+        command_exists("apt-get") || command_exists("dpkg"),
+        command_exists("pacman"),
+    )
 }
 
 /// Memilih perintah package manager terbaik yang tersedia di sistem Linux.
@@ -121,6 +149,7 @@ fn pick_package_manager_kind(
     has_zypper: bool,
     has_rpm: bool,
     has_apt: bool,
+    has_pacman: bool,
 ) -> Option<PackageManagerKind> {
     match kind {
         InstallKind::Rpm => {
@@ -135,11 +164,12 @@ fn pick_package_manager_kind(
             }
         }
         InstallKind::Deb => has_apt.then_some(PackageManagerKind::AptGet),
+        InstallKind::Pacman => has_pacman.then_some(PackageManagerKind::Pacman),
         _ => None,
     }
 }
 
-/// Menyusun argumen `pkexec` untuk memasang paket lokal `.rpm` atau `.deb`.
+/// Menyusun argumen `pkexec` untuk memasang paket lokal `.rpm`, `.deb`, atau `.pkg.tar.zst`.
 pub(crate) fn build_linux_install_args(
     kind: InstallKind,
     package_path: &str,
@@ -147,8 +177,9 @@ pub(crate) fn build_linux_install_args(
     has_zypper: bool,
     has_rpm: bool,
     has_apt: bool,
+    has_pacman: bool,
 ) -> Option<Vec<String>> {
-    let pm = pick_package_manager_kind(kind, has_dnf, has_zypper, has_rpm, has_apt)?;
+    let pm = pick_package_manager_kind(kind, has_dnf, has_zypper, has_rpm, has_apt, has_pacman)?;
     let args = match pm {
         PackageManagerKind::Dnf => vec!["dnf".into(), "install".into(), "-y".into(), package_path.into()],
         PackageManagerKind::Zypper => vec![
@@ -160,12 +191,13 @@ pub(crate) fn build_linux_install_args(
         ],
         PackageManagerKind::Rpm => vec!["rpm".into(), "-Uvh".into(), "--replacepkgs".into(), package_path.into()],
         PackageManagerKind::AptGet => vec!["apt-get".into(), "install".into(), "-y".into(), package_path.into()],
+        PackageManagerKind::Pacman => vec!["pacman".into(), "-U".into(), "--noconfirm".into(), package_path.into()],
         PackageManagerKind::Flatpak => return None,
     };
     Some(args)
 }
 
-/// Memeriksa apakah path biner saat ini dimiliki oleh paket RPM atau DEB.
+/// Memeriksa apakah path biner saat ini dimiliki oleh paket RPM, DEB, atau Pacman (Arch).
 #[cfg(target_os = "linux")]
 fn detect_linux_package_owner(exe_path: &Path) -> Option<InstallKind> {
     let mut candidates = vec![exe_path.to_path_buf()];
@@ -190,6 +222,13 @@ fn detect_linux_package_owner(exe_path: &Path) -> Option<InstallKind> {
             if let Ok(out) = Command::new("dpkg").args(["-S", path_str]).output() {
                 if out.status.success() {
                     return Some(InstallKind::Deb);
+                }
+            }
+        }
+        if command_exists("pacman") {
+            if let Ok(out) = Command::new("pacman").args(["-Qo", path_str]).output() {
+                if out.status.success() {
+                    return Some(InstallKind::Pacman);
                 }
             }
         }
@@ -273,6 +312,7 @@ pub fn detect_install_environment() -> InstallEnvironment {
                     command_exists("zypper"),
                     command_exists("rpm"),
                     command_exists("apt-get"),
+                    command_exists("pacman"),
                 );
                 return InstallEnvironment {
                     os,
@@ -321,10 +361,21 @@ pub(crate) fn validate_package_filename(name: &str) -> Result<(), String> {
     if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
         return Err("Nama berkas paket pembaruan tidak valid.".to_string());
     }
-    if !(name.ends_with(".rpm") || name.ends_with(".deb")) {
+    if !(name.ends_with(".rpm") || name.ends_with(".deb") || name.ends_with(".pkg.tar.zst")) {
         return Err("Format paket Linux tidak didukung untuk instalasi native.".to_string());
     }
     Ok(())
+}
+
+/// Menentukan `InstallKind` dari ekstensi berkas paket Linux terverifikasi.
+pub(crate) fn detect_install_kind_from_package_path(path: &str) -> InstallKind {
+    if path.ends_with(".rpm") {
+        InstallKind::Rpm
+    } else if path.ends_with(".pkg.tar.zst") {
+        InstallKind::Pacman
+    } else {
+        InstallKind::Deb
+    }
 }
 
 /// Mem-parsing berkas `SHA256SUMS.txt` untuk menemukan digest hex 64-karakter milik aset tertentu.
@@ -556,7 +607,7 @@ pub fn open_local_installer_fallback(file_path: String) -> Result<(), String> {
     spawn_xdg_open(&target)
 }
 
-/// Memasang paket `.rpm` atau `.deb` yang telah terverifikasi via `pkexec` lalu me-restart aplikasi.
+/// Memasang paket `.rpm`, `.deb`, atau `.pkg.tar.zst` yang telah terverifikasi via `pkexec` lalu me-restart aplikasi.
 #[tauri::command]
 pub async fn install_linux_package_and_relaunch(
     app: AppHandle,
@@ -564,11 +615,7 @@ pub async fn install_linux_package_and_relaunch(
 ) -> Result<InstallPackageResult, String> {
     let target = validate_staged_package_path(&file_path)?;
     let target_str = target.to_string_lossy().to_string();
-    let kind = if target_str.ends_with(".rpm") {
-        InstallKind::Rpm
-    } else {
-        InstallKind::Deb
-    };
+    let kind = detect_install_kind_from_package_path(&target_str);
 
     if !command_exists("pkexec") {
         spawn_xdg_open(&target).map_err(|e| format!("pkexec tidak tersedia dan {}", e))?;
@@ -585,6 +632,7 @@ pub async fn install_linux_package_and_relaunch(
         command_exists("zypper"),
         command_exists("rpm"),
         command_exists("apt-get"),
+        command_exists("pacman"),
     )
     .ok_or_else(|| "Package manager yang cocok untuk paket Linux ini tidak ditemukan.".to_string())?;
 
@@ -665,6 +713,7 @@ INVALIDHASH  trawangan_0.49.0_amd64.AppImage
 
         assert!(validate_package_filename("trawangan-0.49.0-1.x86_64.rpm").is_ok());
         assert!(validate_package_filename("trawangan_0.49.0_amd64.deb").is_ok());
+        assert!(validate_package_filename("trawangan-bin-0.58.1-1-x86_64.pkg.tar.zst").is_ok());
         assert!(validate_package_filename("../evil.rpm").is_err());
         assert!(validate_package_filename("foo/bar.rpm").is_err());
         assert!(validate_package_filename("trawangan.exe").is_err());
@@ -672,10 +721,12 @@ INVALIDHASH  trawangan_0.49.0_amd64.AppImage
 
     #[test]
     fn test_build_linux_install_args_priority() {
-        let fedora_args = build_linux_install_args(InstallKind::Rpm, "/tmp/pkg.rpm", true, false, true, false).unwrap();
+        let fedora_args =
+            build_linux_install_args(InstallKind::Rpm, "/tmp/pkg.rpm", true, false, true, false, false).unwrap();
         assert_eq!(fedora_args, vec!["dnf", "install", "-y", "/tmp/pkg.rpm"]);
 
-        let suse_args = build_linux_install_args(InstallKind::Rpm, "/tmp/pkg.rpm", false, true, true, false).unwrap();
+        let suse_args =
+            build_linux_install_args(InstallKind::Rpm, "/tmp/pkg.rpm", false, true, true, false, false).unwrap();
         assert_eq!(
             suse_args,
             vec![
@@ -688,12 +739,85 @@ INVALIDHASH  trawangan_0.49.0_amd64.AppImage
         );
 
         let generic_rpm =
-            build_linux_install_args(InstallKind::Rpm, "/tmp/pkg.rpm", false, false, true, false).unwrap();
+            build_linux_install_args(InstallKind::Rpm, "/tmp/pkg.rpm", false, false, true, false, false).unwrap();
         assert_eq!(generic_rpm, vec!["rpm", "-Uvh", "--replacepkgs", "/tmp/pkg.rpm"]);
 
-        let deb_args = build_linux_install_args(InstallKind::Deb, "/tmp/pkg.deb", false, false, false, true).unwrap();
+        let deb_args =
+            build_linux_install_args(InstallKind::Deb, "/tmp/pkg.deb", false, false, false, true, false).unwrap();
         assert_eq!(deb_args, vec!["apt-get", "install", "-y", "/tmp/pkg.deb"]);
 
-        assert!(build_linux_install_args(InstallKind::Deb, "/tmp/pkg.deb", true, false, false, false).is_none());
+        let pacman_args = build_linux_install_args(
+            InstallKind::Pacman,
+            "/tmp/pkg.pkg.tar.zst",
+            false,
+            false,
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            pacman_args,
+            vec!["pacman", "-U", "--noconfirm", "/tmp/pkg.pkg.tar.zst"]
+        );
+
+        assert!(
+            build_linux_install_args(InstallKind::Deb, "/tmp/pkg.deb", true, false, false, false, false).is_none()
+        );
+        assert!(build_linux_install_args(
+            InstallKind::Pacman,
+            "/tmp/pkg.pkg.tar.zst",
+            false,
+            false,
+            false,
+            true,
+            false
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn test_infer_linux_distro_format_arch_and_derivatives() {
+        for distro in [
+            "ID=arch\nNAME=\"Arch Linux\"\n",
+            "ID=manjaro\nID_LIKE=arch\n",
+            "ID=endeavouros\nID_LIKE=arch\n",
+            "ID=cachyos\nID_LIKE=arch\n",
+            "ID=garuda\nID_LIKE=arch\n",
+        ] {
+            assert_eq!(
+                infer_linux_distro_format_from_inputs(Some(distro), false, false, false),
+                InstallKind::Pacman
+            );
+        }
+
+        assert_eq!(
+            infer_linux_distro_format_from_inputs(None, false, false, true),
+            InstallKind::Pacman
+        );
+        assert_eq!(
+            infer_linux_distro_format_from_inputs(Some("ID=fedora\n"), false, false, false),
+            InstallKind::Rpm
+        );
+        assert_eq!(
+            infer_linux_distro_format_from_inputs(Some("ID=ubuntu\nID_LIKE=debian\n"), false, false, false),
+            InstallKind::Deb
+        );
+    }
+
+    #[test]
+    fn test_detect_install_kind_from_package_path() {
+        assert_eq!(
+            detect_install_kind_from_package_path("/tmp/trawangan-0.58.1-1.x86_64.rpm"),
+            InstallKind::Rpm
+        );
+        assert_eq!(
+            detect_install_kind_from_package_path("/tmp/trawangan-bin-0.58.1-1-x86_64.pkg.tar.zst"),
+            InstallKind::Pacman
+        );
+        assert_eq!(
+            detect_install_kind_from_package_path("/tmp/trawangan_0.58.1_amd64.deb"),
+            InstallKind::Deb
+        );
     }
 }

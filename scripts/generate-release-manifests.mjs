@@ -8,7 +8,8 @@ import path from 'node:path';
 
 const RELEASE_DOWNLOAD_BASE = 'https://github.com/KaleksananBarqi/trawangan/releases/download';
 
-const INSTALLER_EXTENSIONS = ['.exe', '.msi', '.dmg', '.app.tar.gz', '.AppImage', '.deb', '.rpm'];
+const INSTALLER_EXTENSIONS = ['.exe', '.msi', '.dmg', '.app.tar.gz', '.AppImage', '.deb', '.rpm', '.pkg.tar.zst'];
+const AUXILIARY_RELEASE_FILES = new Set(['PKGBUILD', '.SRCINFO']);
 
 /**
  * @typedef {{ fileName: string; signature: string }} SignedAssetEntry
@@ -147,18 +148,13 @@ function parseCliArgs(argv) {
   return args;
 }
 
-function main() {
-  const args = parseCliArgs(process.argv.slice(2));
-  const tag = args.tag;
-  const inputDir = args.input;
-  const outputDir = args.output;
-  const notesFile = args['notes-file'];
-
-  if (!tag || !inputDir || !outputDir) {
-    console.error('Penggunaan: node generate-release-manifests.mjs --tag <vX.Y.Z> --input <dir> --output <dir> [--notes-file <file>]');
-    process.exit(1);
-  }
-
+/**
+ * Mengumpulkan seluruh biner installer, signature `.sig`, serta metadata AUR (`PKGBUILD`, `.SRCINFO`)
+ * dari direktori input lalu menghasilkan `latest.json` dan `SHA256SUMS.txt` di `outputDir`.
+ * @param {{ tag: string; inputDir: string; outputDir: string; notesFile?: string }} params
+ * @returns {{ installerCount: number; signedCount: number; auxiliaryCount: number }}
+ */
+export function generateReleaseManifests({ tag, inputDir, outputDir, notesFile }) {
   fs.mkdirSync(outputDir, { recursive: true });
   const allFiles = walkFiles(inputDir);
 
@@ -168,10 +164,12 @@ function main() {
   const sigFiles = [];
   /** @type {string[]} */
   const installerPaths = [];
+  let auxiliaryCount = 0;
 
   for (const filePath of allFiles) {
     const fileName = path.basename(filePath);
-    if (!isInstallerAsset(fileName) && !fileName.endsWith('.sig')) continue;
+    const isAuxiliary = AUXILIARY_RELEASE_FILES.has(fileName);
+    if (!isInstallerAsset(fileName) && !fileName.endsWith('.sig') && !isAuxiliary) continue;
     if (copiedNames.has(fileName)) continue;
 
     const destPath = path.join(outputDir, fileName);
@@ -180,6 +178,8 @@ function main() {
 
     if (fileName.endsWith('.sig')) {
       sigFiles.push(destPath);
+    } else if (isAuxiliary) {
+      auxiliaryCount += 1;
     } else {
       installerPaths.push(destPath);
     }
@@ -206,7 +206,35 @@ function main() {
   }));
   fs.writeFileSync(path.join(outputDir, 'SHA256SUMS.txt'), formatSha256Sums(checksumEntries), 'utf8');
 
-  console.log(`Manifest generated: ${installerPaths.length} installer, ${signedAssets.length} signed updater artifact.`);
+  return {
+    installerCount: installerPaths.length,
+    signedCount: signedAssets.length,
+    auxiliaryCount,
+  };
+}
+
+function main() {
+  const args = parseCliArgs(process.argv.slice(2));
+  const tag = args.tag;
+  const inputDir = args.input;
+  const outputDir = args.output;
+  const notesFile = args['notes-file'];
+
+  if (!tag || !inputDir || !outputDir) {
+    console.error('Penggunaan: node generate-release-manifests.mjs --tag <vX.Y.Z> --input <dir> --output <dir> [--notes-file <file>]');
+    process.exit(1);
+  }
+
+  const { installerCount, signedCount, auxiliaryCount } = generateReleaseManifests({
+    tag,
+    inputDir,
+    outputDir,
+    notesFile,
+  });
+
+  console.log(
+    `Manifest generated: ${installerCount} installer, ${signedCount} signed updater artifact, ${auxiliaryCount} metadata AUR.`
+  );
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
