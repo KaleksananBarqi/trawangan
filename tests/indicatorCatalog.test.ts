@@ -174,6 +174,16 @@ describe('Unified Indicator Catalog & 76 Native Indicators Suite (#194)', () => 
       assert.ok(!searchRsi.some((i) => i.nativeType === 'standard-deviation'));
     });
 
+    test('pencarian kata kunci bahasa Indonesia ("fraktal", "fraktal williams") menemukan Williams Fractal (#241)', () => {
+      const all = catalogService.getAllIndicators();
+
+      const byFraktal = catalogService.filterIndicators(all, { searchQuery: 'fraktal' });
+      assert.ok(byFraktal.some((i) => i.nativeType === 'williams-fractal'), 'Query "fraktal" harus menemukan williams-fractal');
+
+      const byFraktalWilliams = catalogService.filterIndicators(all, { searchQuery: 'fraktal williams' });
+      assert.ok(byFraktalWilliams.some((i) => i.nativeType === 'williams-fractal'), 'Query "fraktal williams" harus menemukan williams-fractal');
+    });
+
     test('filter jenis (kind): memisahkan native vs pine', () => {
       const all = catalogService.getAllIndicators();
 

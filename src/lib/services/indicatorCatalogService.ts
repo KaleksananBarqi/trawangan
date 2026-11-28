@@ -448,27 +448,32 @@ export class IndicatorCatalogService {
         return false;
       }
 
-      // 4. Pencarian teks real-time
+      // 4. Pencarian teks real-time (mendukung multi-token lintas judul & deskripsi)
       if (query !== '') {
-        const titleMatch = item.title.toLowerCase().includes(query);
-        const shortTitleMatch = item.shortTitle ? item.shortTitle.toLowerCase().includes(query) : false;
-        const catMatch = item.category.toLowerCase().includes(query);
-        const idMatch = item.id.toLowerCase().includes(query);
-        const nativeTypeMatch = item.nativeType ? item.nativeType.toLowerCase().includes(query) : false;
+        const tokens = query.split(/\s+/).filter(Boolean);
+        const matchesToken = (token: string): boolean => {
+          const titleMatch = item.title.toLowerCase().includes(token);
+          const shortTitleMatch = item.shortTitle ? item.shortTitle.toLowerCase().includes(token) : false;
+          const catMatch = item.category.toLowerCase().includes(token);
+          const idMatch = item.id.toLowerCase().includes(token);
+          const nativeTypeMatch = item.nativeType ? item.nativeType.toLowerCase().includes(token) : false;
 
-        // Pencarian deskripsi menggunakan word boundary untuk menghindari false positive (mis. 'rsi' di 'dispersi')
-        let descMatch = false;
-        if (item.description) {
-          try {
-            const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const wordRegex = new RegExp(`(?:^|\\s|[(\\[{\",.:;!?-])${escaped}(?:$|\\s|[)\\]}\",.:;!?-])`, 'i');
-            descMatch = wordRegex.test(item.description);
-          } catch (_) {
-            descMatch = item.description.toLowerCase().includes(query);
+          // Pencarian deskripsi menggunakan word boundary untuk menghindari false positive (mis. 'rsi' di 'dispersi')
+          let descMatch = false;
+          if (item.description) {
+            try {
+              const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const wordRegex = new RegExp(`(?:^|\\s|[(\\[{\",.:;!?-])${escaped}(?:$|\\s|[)\\]}\",.:;!?-])`, 'i');
+              descMatch = wordRegex.test(item.description);
+            } catch (_) {
+              descMatch = item.description.toLowerCase().includes(token);
+            }
           }
-        }
 
-        if (!titleMatch && !shortTitleMatch && !catMatch && !idMatch && !nativeTypeMatch && !descMatch) {
+          return titleMatch || shortTitleMatch || catMatch || idMatch || nativeTypeMatch || descMatch;
+        };
+
+        if (!tokens.every(matchesToken)) {
           return false;
         }
       }
