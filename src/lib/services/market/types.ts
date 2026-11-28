@@ -83,6 +83,7 @@ export interface IMarketFeedService {
     query: string,
     options?: SearchSymbolsOptions | SearchFilterType
   ): MarketSearchResult[];
+  ensureIdxCatalogLoaded?(): Promise<void>;
 
   // ─── Manajemen Provider ───
   getActiveProviderId(): Promise<string>;
