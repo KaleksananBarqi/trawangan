@@ -5,7 +5,7 @@
  * 1. Penguraian (parsing) dan identifikasi instrumen perdagangan (spot, perp, futures).
  * 2. Normalisasi string simbol untuk pencocokan multi-sumber (drawing, trading plan, alert, dan overlay harga).
  * 3. Resolusi kunci penyimpanan drawing kanonikal yang bebas inkonsistensi casing.
- * 4. Resolusi format simbol Vela sesuai bursa aktif (Indodax, Hyperliquid, Coinbase, Bitunix, Binance).
+ * 4. Resolusi format simbol Vela sesuai bursa aktif (Indodax, Hyperliquid, Coinbase, Bitunix, Bybit, Binance).
  * 5. Guard routing bursa otomatis berdasarkan karakteristik simbol dan provider hint.
  */
 
@@ -447,7 +447,7 @@ export function resolveVelaSymbolKey(sym: string, pId: string): string {
     return `${toVelaProviderId(p)}:${clean.toUpperCase()}`;
   }
 
-  const resolvedVenue = p === 'bitunix' ? 'bitunix' : 'binance';
+  const resolvedVenue = p === 'bitunix' ? 'bitunix' : p === 'bybit' ? 'bybit' : 'binance';
   const compact = clean.replace(/[\s\/\-_]/g, '').toUpperCase();
   const isPerp = compact.endsWith('.P');
   const bare = compact.replace(/\.P$/i, '');
@@ -476,6 +476,7 @@ export function routeVenueForSymbol(
   if (hint) {
     if (hint.includes('indodax') || hint === 'indodax') return 'indodax';
     if (hint.includes('bitunix') || hint === 'bitunix') return 'bitunix';
+    if (hint.includes('bybit') || hint === 'bybit') return 'bybit';
     if (hint.includes('binance') || hint === 'binance') return 'binance';
     if (hint.includes('hyperliquid') || hint === 'hyperliquid') return 'hyperliquid';
     if (hint.includes('coinbase') || hint === 'coinbase') return 'coinbase';

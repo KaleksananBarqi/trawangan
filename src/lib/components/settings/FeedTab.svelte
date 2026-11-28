@@ -23,6 +23,7 @@
 
   let providersList = $state<ProviderConfig[]>([]);
   let selectedProviderId = $state('binance');
+  let connectionStatus = $state(marketFeed.getConnectionStatus());
   let showCustomForm = $state(false);
   let customName = $state('');
   let customRestUrl = $state('');
@@ -49,19 +50,33 @@
   });
 
   $effect(() => {
+    return marketFeed.onConnectionChange((status) => {
+      connectionStatus = status;
+    });
+  });
+
+  let bybitConnectionState = $derived.by(() => {
+    if (selectedProviderId === 'bybit' && connectionStatus.providerId === 'bybit') {
+      return connectionStatus.state;
+    }
+    return marketFeed.isProviderBlocked('bybit') ? 'blocked' : 'connected';
+  });
+
+  $effect(() => {
     if (activeProviderId) {
       selectedProviderId = activeProviderId;
     }
   });
 
   let customProviders = $derived(
-    providersList.filter((p) => !['binance', 'indodax', 'bitunix', 'hyperliquid', 'coinbase', 'macro'].includes(p.id))
+    providersList.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'hyperliquid', 'coinbase', 'macro'].includes(p.id))
   );
 
   let selectedProviderName = $derived.by(() => {
     if (selectedProviderId === 'binance') return 'Binance Official Public';
     if (selectedProviderId === 'indodax') return 'Indodax Official Spot (IDR)';
     if (selectedProviderId === 'bitunix') return 'Bitunix Futures (USDT-M)';
+    if (selectedProviderId === 'bybit') return 'Bybit Official (Spot & Perp)';
     if (selectedProviderId === 'hyperliquid') return 'Hyperliquid DEX Perpetuals';
     if (selectedProviderId === 'coinbase') return 'Coinbase Exchange Spot';
     const custom = providersList.find((p) => p.id === selectedProviderId);
@@ -250,6 +265,52 @@
       <div class="card-meta">
         <span class="meta-pill">Futures Perp</span>
         <span class="meta-pill highlight">Trawangan Feed</span>
+      </div>
+    </button>
+
+    <!-- Kartu Preset Resmi Bybit Spot & Linear Perpetual -->
+    <button
+      type="button"
+      class="provider-card {selectedProviderId === 'bybit' ? 'selected' : ''}"
+      onclick={() => handleSwitchProvider('bybit')}
+    >
+      <div class="card-header">
+        <div class="brand-box">
+          <div class="avatar bybit">BY</div>
+          <div>
+            <div class="brand-title">Bybit Official</div>
+            <div class="brand-subtitle">Spot &amp; Linear Perp (v5)</div>
+          </div>
+        </div>
+        {#if selectedProviderId === 'bybit'}
+          {#if bybitConnectionState === 'blocked'}
+            <span class="badge-status blocked">{$tr('Ketahan', 'Terhambat', 'Blocked')}</span>
+          {:else if bybitConnectionState === 'stalled'}
+            <span class="badge-status stalled">{$tr('Sendhet', 'Tersendat', 'Stalled')}</span>
+          {:else}
+            <span class="badge-active"><Check size={11} /> {$tr('Urip', 'Aktif', 'Active')}</span>
+          {/if}
+        {:else}
+          <span class="badge-choose">{$tr('Pilih', 'Pilih', 'Select')}</span>
+        {/if}
+      </div>
+      <p class="card-caption">
+        {$tr('Feed publik Bybit v5 gawe pasar Spot lan Linear Perpetual langsung via REST lan WebSocket tanpa API key.', 'Feed publik Bybit API v5 untuk pasar Spot dan Linear Perpetual via REST dan WebSocket tanpa API key.', 'Public Bybit v5 API feed for Spot and Linear Perpetual markets via REST and WebSocket with zero API key setup.')}
+      </p>
+      <div class="card-meta">
+        <span class="meta-pill">Spot &amp; Perp</span>
+        <span class="meta-pill highlight">Public v5 WS</span>
+        {#if selectedProviderId === 'bybit'}
+          {#if bybitConnectionState === 'blocked'}
+            <span class="meta-pill status-danger">{$tr('Koneksi Ketahan', 'Koneksi Terhambat', 'Connection Blocked')}</span>
+          {:else if bybitConnectionState === 'stalled'}
+            <span class="meta-pill status-warn">{$tr('Koneksi Sendhet', 'Koneksi Tersendat', 'Connection Stalled')}</span>
+          {:else}
+            <span class="meta-pill highlight">{$tr('Nyambung', 'Terhubung', 'Connected')}</span>
+          {/if}
+        {:else if bybitConnectionState === 'blocked'}
+          <span class="meta-pill status-danger">{$tr('Ketahan', 'Terhambat', 'Blocked')}</span>
+        {/if}
       </div>
     </button>
 
@@ -590,6 +651,7 @@
   .avatar.binance { background-color: #F0B90B; color: #000; }
   .avatar.indodax { background-color: #2563EB; color: #fff; }
   .avatar.bitunix { background-color: #06B6D4; color: #000; }
+  .avatar.bybit { background-color: #F7A600; color: #000; }
   .avatar.hyperliquid { background-color: #50E3C2; color: #000; }
   .avatar.coinbase { background-color: #0052FF; color: #fff; }
 
@@ -617,6 +679,29 @@
     border: 1px solid rgba(63, 185, 80, 0.3);
   }
 
+  .badge-status {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+  }
+
+  .badge-status.stalled {
+    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 15%, transparent);
+    color: var(--status-warn, #FBBF24);
+    border-color: color-mix(in srgb, var(--status-warn, #FBBF24) 32%, transparent);
+  }
+
+  .badge-status.blocked {
+    background-color: color-mix(in srgb, var(--status-danger, #FF4466) 15%, transparent);
+    color: var(--status-danger, #FF4466);
+    border-color: color-mix(in srgb, var(--status-danger, #FF4466) 32%, transparent);
+  }
+
   .badge-choose {
     font-size: 10px;
     color: var(--text-dim, #6e7681);
@@ -637,6 +722,7 @@
   .card-meta {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 4px;
   }
 
@@ -651,6 +737,16 @@
   .meta-pill.highlight {
     color: #3fb950;
     background-color: rgba(63, 185, 80, 0.1);
+  }
+
+  .meta-pill.status-warn {
+    color: var(--status-warn, #FBBF24);
+    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 12%, transparent);
+  }
+
+  .meta-pill.status-danger {
+    color: var(--status-danger, #FF4466);
+    background-color: color-mix(in srgb, var(--status-danger, #FF4466) 12%, transparent);
   }
 
   .custom-section {

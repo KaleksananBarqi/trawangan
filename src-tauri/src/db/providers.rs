@@ -55,6 +55,13 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
             0,
         ),
         (
+            "bybit",
+            "Bybit Official (Spot & Perp)",
+            "https://api.bybit.com",
+            "wss://stream.bybit.com/v5/public/linear",
+            0,
+        ),
+        (
             "hyperliquid",
             "Hyperliquid DEX Perpetuals",
             "https://api.hyperliquid.xyz",
@@ -133,4 +140,26 @@ pub fn set_active_provider(conn: &Connection, id: &str) -> Result<()> {
 pub fn delete_provider(conn: &Connection, id: &str) -> Result<()> {
     conn.execute("DELETE FROM providers WHERE id = ?1", params![id])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_seed_defaults_contains_bybit_matching_ts_defaults() {
+        let conn = Connection::open_in_memory().unwrap();
+        create_table(&conn).unwrap();
+        seed_defaults(&conn).unwrap();
+
+        let providers = get_providers(&conn).unwrap();
+        let bybit = providers
+            .iter()
+            .find(|p| p.id == "bybit")
+            .expect("bybit harus ada di seed_defaults");
+        assert_eq!(bybit.name, "Bybit Official (Spot & Perp)");
+        assert_eq!(bybit.rest_url, "https://api.bybit.com");
+        assert_eq!(bybit.ws_url, "wss://stream.bybit.com/v5/public/linear");
+        assert!(!bybit.is_active);
+    }
 }

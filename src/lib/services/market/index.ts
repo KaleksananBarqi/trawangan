@@ -14,6 +14,7 @@ import type {
 import { BinanceAdapter } from './adapters/binanceAdapter';
 import { IndodaxAdapter } from './adapters/indodaxAdapter';
 import { BitunixAdapter } from './adapters/bitunixAdapter';
+import { BybitAdapter } from './adapters/bybitAdapter';
 import { HyperliquidAdapter } from './adapters/hyperliquidAdapter';
 import { CoinbaseAdapter } from './adapters/coinbaseAdapter';
 import { CustomFeedAdapter } from './adapters/customAdapter';
@@ -29,6 +30,65 @@ import { canonicalizeMacroIndexSymbol, isMacroProviderAlias } from '../macroInde
 import { sharedMacroBasketCoordinator } from '../macroBasketCoordinator';
 import { storage } from '../persistence';
 import type { IPersistenceService } from '../persistence/types';
+
+export interface LocalizedFeedCopy {
+  jv: string;
+  id: string;
+  en: string;
+}
+
+/**
+ * Menyusun judul status koneksi Feed Connection Guard dalam lokalisasi Arekan, Indonesia, dan English.
+ */
+export function getFeedConnectionHeadline(
+  status: Pick<FeedConnectionStatus, 'providerId' | 'state'>
+): LocalizedFeedCopy {
+  const providerLabel = (status.providerId || 'feed').trim().toUpperCase();
+  if (status.state === 'blocked') {
+    return {
+      jv: `Koneksi feed menyang ${providerLabel} ketahan (kemungkinan diblokir ISP).`,
+      id: `Koneksi feed ke ${providerLabel} terhambat (kemungkinan diblokir ISP).`,
+      en: `Feed connection to ${providerLabel} is blocked (possible ISP block).`,
+    };
+  }
+  if (status.state === 'stalled') {
+    return {
+      jv: `Koneksi feed menyang ${providerLabel} lagi sendhet.`,
+      id: `Koneksi feed ke ${providerLabel} tersendat.`,
+      en: `Feed connection to ${providerLabel} is stalled.`,
+    };
+  }
+  return {
+    jv: `Koneksi feed menyang ${providerLabel} nyambung normal.`,
+    id: `Koneksi feed ke ${providerLabel} terhubung normal.`,
+    en: `Feed connection to ${providerLabel} is connected.`,
+  };
+}
+
+/**
+ * Menyusun saran aksi terlokalisasi saat Feed Connection Guard terganggu.
+ * Untuk Binance, menyarankan DNS alternatif seperti Cloudflare (1.1.1.1) selain opsi beralih bursa.
+ */
+export function getFeedConnectionActionHint(
+  status: Pick<FeedConnectionStatus, 'providerId' | 'state'>
+): LocalizedFeedCopy {
+  const isBinance = (status.providerId || '').trim().toLowerCase() === 'binance';
+  const isInterrupted = status.state === 'blocked' || status.state === 'stalled';
+
+  if (isBinance && isInterrupted) {
+    return {
+      jv: 'Coba ganti DNS nganggo alternatif kaya Cloudflare (1.1.1.1), ngalih menyang Indodax, utawa coba maneh.',
+      id: 'Coba ganti DNS ke alternatif seperti Cloudflare (1.1.1.1), beralih ke Indodax, atau coba lagi.',
+      en: 'Try switching to an alternative DNS such as Cloudflare (1.1.1.1), switching to Indodax, or retrying.',
+    };
+  }
+
+  return {
+    jv: 'Arep ngalih menyang Indodax utawa coba maneh?',
+    id: 'Ingin beralih ke Indodax atau coba lagi?',
+    en: 'Switch to Indodax or try again?',
+  };
+}
 
 /**
  * Memecah simbol pair (baik ber-prefix 'provider:symbol' atau raw) dan menginfer bursa target
@@ -121,6 +181,7 @@ export class MarketFeedService implements IMarketFeedService {
     this.registerAdapter(new BinanceAdapter());
     this.registerAdapter(new IndodaxAdapter());
     this.registerAdapter(new BitunixAdapter());
+    this.registerAdapter(new BybitAdapter());
     this.registerAdapter(new HyperliquidAdapter());
     this.registerAdapter(new CoinbaseAdapter());
     this.registerAdapter(new MockMarketAdapter());
@@ -195,7 +256,9 @@ export class MarketFeedService implements IMarketFeedService {
     let effectiveErrors = this.consecutiveErrors;
     let effectiveMessage: string | undefined =
       this.connectionState === 'blocked'
-        ? `Koneksi feed ke ${this.activeProviderId.toUpperCase()} terhambat (kemungkinan diblokir ISP).`
+        ? this.activeProviderId.toLowerCase() === 'binance'
+          ? 'Koneksi feed ke BINANCE terhambat (kemungkinan diblokir ISP). Coba gunakan DNS Cloudflare (1.1.1.1) atau beralih ke bursa cadangan.'
+          : `Koneksi feed ke ${this.activeProviderId.toUpperCase()} terhambat (kemungkinan diblokir ISP).`
         : undefined;
 
     // Agregasikan status kesehatan dari stream candle aktif agar gangguan WebSocket/candle ikut terlihat

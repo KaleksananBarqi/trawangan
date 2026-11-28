@@ -54,6 +54,19 @@ describe('Tiket #68: Exchange-Aware Watchlist Data Model and Utilities', () => {
     assert.equal(formatWatchlistEntry('bitunix:BTCUSDT', 'bitunix'), 'bitunix:BTCUSDT');
     assert.equal(formatWatchlistEntry('BTCUSDT', 'Binance Official Public'), 'binance:BTCUSDT');
     assert.equal(formatWatchlistEntry('BTCIDR', 'indodax'), 'indodax:BTCIDR');
+    assert.equal(formatWatchlistEntry('BTCUSDT', 'Bybit Spot'), 'bybit:BTCUSDT');
+    assert.equal(formatWatchlistEntry('BTCUSDT.P', 'Bybit Perpetual'), 'bybit:BTCUSDT.P');
+  });
+
+  it('3b. Memungkinkan entri Bybit Spot dan Perpetual tersimpan terisolasi dari Binance', () => {
+    const items = ['binance:BTCUSDT', 'bybit:BTCUSDT', 'bybit:BTCUSDT.P'];
+    assert.deepEqual(parseWatchlistEntry('bybit:BTCUSDT.P'), {
+      providerId: 'bybit',
+      symbol: 'BTCUSDT.P',
+    });
+    assert.equal(isSymbolInWatchlist(items, 'BTCUSDT', 'Bybit Spot'), true);
+    assert.equal(isSymbolInWatchlist(items, 'BTCUSDT.P', 'Bybit Perpetual'), true);
+    assert.equal(isSymbolInWatchlist(items, 'BTCUSDT.P', 'binance'), false);
   });
 
   it('4. Memungkinkan koin BTC yang sama dari Binance dan Bitunix berada dalam satu watchlist tanpa tumpang tindih', () => {

@@ -27,7 +27,12 @@
   import { resolveAlertLineTone } from '../services/alertLineStyleHelper';
   import { dedupeByKey } from '../utils/dedupeByKey';
   import { dataWindowService } from '../services/dataWindowService';
-  import { marketFeed } from '../services/market';
+  import {
+    marketFeed,
+    getFeedConnectionHeadline,
+    getFeedConnectionActionHint,
+  } from '../services/market';
+  import { tr } from '../i18n';
   import { replaySession } from '../services/replay';
   import { getTimeframeDurationMs } from '../services/replay/historicalRange';
   import { findNearestOhlcPoint } from '../services/priceSnapService';
@@ -1264,22 +1269,20 @@
   {/if}
 
   {#if (feedConnectionStatus.state === 'blocked' || feedConnectionStatus.state === 'stalled') && !isDismissedConnectionWarning}
+    {@const feedWarningHeadline = getFeedConnectionHeadline(feedConnectionStatus)}
+    {@const feedWarningHint = getFeedConnectionActionHint(feedConnectionStatus)}
     <div class="feed-connection-warning-banner obsidian-card" role="alert">
       <div class="warning-left">
         <WifiOff size={16} class="warning-icon" />
         <span class="warning-text">
-          {#if feedConnectionStatus.message}
-            {feedConnectionStatus.message}
-          {:else}
-            Koneksi feed ke <b>{feedConnectionStatus.providerId.toUpperCase()}</b> {feedConnectionStatus.state === 'blocked' ? 'terhambat (diblokir ISP)' : 'tersendat'}.
-          {/if}
-          Ingin beralih ke Indodax atau coba lagi?
+          {$tr(feedWarningHeadline.jv, feedWarningHeadline.id, feedWarningHeadline.en)}
+          {$tr(feedWarningHint.jv, feedWarningHint.id, feedWarningHint.en)}
         </span>
       </div>
       <div class="warning-actions">
-        <button type="button" class="btn-switch-indodax" onclick={() => { marketFeed.setActiveProvider('indodax'); onActiveCellChange?.({ symbol: symbol.toUpperCase().endsWith('IDR') ? symbol : 'BTCIDR', timeframe, providerId: 'indodax' }); }}>Beralih ke Indodax</button>
-        <button type="button" class="btn-retry-feed" onclick={handleRetryFeedConnection}>Coba Ulang</button>
-        <button type="button" class="btn-dismiss-warning" title="Tutup" onclick={() => (isDismissedConnectionWarning = true)}><X size={14} /></button>
+        <button type="button" class="btn-switch-indodax" onclick={() => { marketFeed.setActiveProvider('indodax'); onActiveCellChange?.({ symbol: symbol.toUpperCase().endsWith('IDR') ? symbol : 'BTCIDR', timeframe, providerId: 'indodax' }); }}>{$tr('Ngalih menyang Indodax', 'Beralih ke Indodax', 'Switch to Indodax')}</button>
+        <button type="button" class="btn-retry-feed" onclick={handleRetryFeedConnection}>{$tr('Coba Maneh', 'Coba Ulang', 'Retry')}</button>
+        <button type="button" class="btn-dismiss-warning" title={$tr('Tutup', 'Tutup', 'Dismiss')} onclick={() => (isDismissedConnectionWarning = true)}><X size={14} /></button>
       </div>
     </div>
   {/if}

@@ -4,10 +4,11 @@
 // persistent price line guard, dan pembersihan memori.
 
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
-import { BinanceProvider } from '@luxalgo/vela/providers/binance';
+import { createBinanceFallbackProvider } from './binanceFallbackProvider';
 import { HyperliquidProvider } from '@luxalgo/vela/providers/hyperliquid';
 import { CoinbaseProvider } from '@luxalgo/vela/providers/coinbase';
 import { BitunixProvider } from './bitunixProvider';
+import { BybitProvider } from './bybitProvider';
 import { IndodaxProvider } from './indodaxProvider';
 import { YahooFinanceProvider } from './yahooFinanceProvider';
 import { MacroIndexProvider } from './macroIndexProvider';
@@ -1165,11 +1166,12 @@ export class ChartSessionController implements WorkspaceChartPort {
     const velaSym = resolveVelaSymbol(this.symbol, this.providerId);
     const knownCustomConfigs = this.getKnownCustomConfigs();
     const rawProviderFactories: Record<string, () => any> = {
-      binance: () => new BinanceProvider(),
+      binance: () => createBinanceFallbackProvider(),
       indodax: () => new IndodaxProvider({ healthSink: this.feedHealthSink }),
       hyperliquid: () => new HyperliquidProvider(),
       coinbase: () => new CoinbaseProvider(),
       bitunix: () => new BitunixProvider({ healthSink: this.feedHealthSink }),
+      bybit: () => new BybitProvider({ healthSink: this.feedHealthSink }),
       yahoo: () => new YahooFinanceProvider({ healthSink: this.feedHealthSink, session: this.session }),
       macro: () => new MacroIndexProvider({ healthSink: this.feedHealthSink }),
     };
