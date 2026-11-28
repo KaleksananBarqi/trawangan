@@ -360,7 +360,13 @@ export function parseTimeframeToMs(tf?: string): number {
     return num * 3600 * 1000;
   }
 
-  // 5. Menit
+  // 5. Detik (sub-minute: '1s', '5s', '15s', '30s', '15S')
+  if (/^\d+s$/.test(lower)) {
+    const num = parseInt(lower, 10) || 1;
+    return num * 1000;
+  }
+
+  // 6. Menit
   if (lower.endsWith('m')) {
     const num = parseInt(lower, 10) || 1;
     return num * 60 * 1000;

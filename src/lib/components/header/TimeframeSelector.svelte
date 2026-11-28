@@ -1,10 +1,16 @@
 <script lang="ts">
   import { Plus, Clock, X, Star, Trash2, RotateCcw } from '@lucide/svelte';
   import type { Timeframe } from '../../types/market';
-  import { sortTimeframes } from '../../utils/timeframeAdapter';
+  import {
+    isSubMinuteTimeframe,
+    sortTimeframes,
+    supportsSubMinuteTimeframe,
+  } from '../../utils/timeframeAdapter';
+  import { tr } from '../../i18n';
 
   interface Props {
     activeTimeframe: Timeframe;
+    activeProviderId?: string;
     favoriteTimeframes?: Timeframe[];
     customTimeframes?: string[];
     onTimeframeChange: (tf: Timeframe) => void;
@@ -14,6 +20,7 @@
 
   let {
     activeTimeframe,
+    activeProviderId = 'binance',
     favoriteTimeframes = ['1m', '5m', '15m', '1h', '4h', '1D'],
     customTimeframes = [],
     onTimeframeChange,
@@ -22,42 +29,62 @@
   }: Props = $props();
 
   const sortedFavoriteTimeframes = $derived(sortTimeframes(favoriteTimeframes));
+  const isSubMinuteSupported = $derived(supportsSubMinuteTimeframe(activeProviderId));
 
-  const STANDARD_TIMEFRAME_GROUPS = [
+  const STANDARD_TIMEFRAME_GROUPS = $derived([
     {
-      group: 'Menit',
+      group: $tr('Detik', 'Detik', 'Seconds'),
+      isSubMinuteGroup: true,
       items: [
-        { id: '1m', label: '1m', desc: '1 Menit' },
-        { id: '3m', label: '3m', desc: '3 Menit' },
-        { id: '5m', label: '5m', desc: '5 Menit' },
-        { id: '15m', label: '15m', desc: '15 Menit' },
-        { id: '30m', label: '30m', desc: '30 Menit' },
-        { id: '45m', label: '45m', desc: '45 Menit' },
+        { id: '1s', label: '1s', desc: $tr('1 Detik', '1 Detik', '1 Second') },
+        { id: '5s', label: '5s', desc: $tr('5 Detik', '5 Detik', '5 Seconds') },
+        { id: '15s', label: '15s', desc: $tr('15 Detik', '15 Detik', '15 Seconds') },
+        { id: '30s', label: '30s', desc: $tr('30 Detik', '30 Detik', '30 Seconds') },
       ],
     },
     {
-      group: 'Jam',
+      group: $tr('Menit', 'Menit', 'Minutes'),
+      isSubMinuteGroup: false,
       items: [
-        { id: '1h', label: '1h', desc: '1 Jam' },
-        { id: '2h', label: '2h', desc: '2 Jam' },
-        { id: '4h', label: '4h', desc: '4 Jam' },
-        { id: '6h', label: '6h', desc: '6 Jam' },
-        { id: '12h', label: '12h', desc: '12 Jam' },
+        { id: '1m', label: '1m', desc: $tr('1 Menit', '1 Menit', '1 Minute') },
+        { id: '3m', label: '3m', desc: $tr('3 Menit', '3 Menit', '3 Minutes') },
+        { id: '5m', label: '5m', desc: $tr('5 Menit', '5 Menit', '5 Minutes') },
+        { id: '15m', label: '15m', desc: $tr('15 Menit', '15 Menit', '15 Minutes') },
+        { id: '30m', label: '30m', desc: $tr('30 Menit', '30 Menit', '30 Minutes') },
+        { id: '45m', label: '45m', desc: $tr('45 Menit', '45 Menit', '45 Minutes') },
       ],
     },
     {
-      group: 'Hari & Pekan',
+      group: $tr('Jam', 'Jam', 'Hours'),
+      isSubMinuteGroup: false,
       items: [
-        { id: '1D', label: '1D', desc: '1 Hari' },
-        { id: '1W', label: '1W', desc: '1 Pekan' },
-        { id: '1M', label: '1M', desc: '1 Bulan' },
+        { id: '1h', label: '1h', desc: $tr('1 Jam', '1 Jam', '1 Hour') },
+        { id: '2h', label: '2h', desc: $tr('2 Jam', '2 Jam', '2 Hours') },
+        { id: '4h', label: '4h', desc: $tr('4 Jam', '4 Jam', '4 Hours') },
+        { id: '6h', label: '6h', desc: $tr('6 Jam', '6 Jam', '6 Hours') },
+        { id: '12h', label: '12h', desc: $tr('12 Jam', '12 Jam', '12 Hours') },
       ],
     },
-  ];
+    {
+      group: $tr('Dino & Minggu', 'Hari & Pekan', 'Days & Weeks'),
+      isSubMinuteGroup: false,
+      items: [
+        { id: '1D', label: '1D', desc: $tr('1 Dino', '1 Hari', '1 Day') },
+        { id: '1W', label: '1W', desc: $tr('1 Minggu', '1 Pekan', '1 Week') },
+        { id: '1M', label: '1M', desc: $tr('1 Sasi', '1 Bulan', '1 Month') },
+      ],
+    },
+  ]);
 
   let showTimeframeEditor = $state(false);
   let customTfNumber = $state<string | number>('');
-  let customTfUnit = $state<'m' | 'h' | 'D'>('m');
+  let customTfUnit = $state<'s' | 'm' | 'h' | 'D'>('m');
+
+  $effect(() => {
+    if (!isSubMinuteSupported && customTfUnit === 's') {
+      customTfUnit = 'm';
+    }
+  });
 
   function toggleFavoriteTimeframe(tf: Timeframe) {
     if (favoriteTimeframes.includes(tf)) {
@@ -74,6 +101,7 @@
     e?.preventDefault();
     const num = parseInt(String(customTfNumber).trim(), 10);
     if (isNaN(num) || num <= 0) return;
+    if (customTfUnit === 's' && !isSubMinuteSupported) return;
     const newTf = `${num}${customTfUnit}`;
 
     if (!customTimeframes.includes(newTf)) {
@@ -120,9 +148,13 @@
 <div class="timeframe-section">
   <div class="timeframe-bar">
     {#each sortedFavoriteTimeframes as tf}
+      {@const isBlockedSubMin = isSubMinuteTimeframe(tf) && !isSubMinuteSupported}
       <button
-        class="tf-btn mono-nums {activeTimeframe === tf ? 'active' : ''}"
-        title="Ganti timeframe ke {tf}"
+        class="tf-btn mono-nums {activeTimeframe === tf ? 'active' : ''} {isBlockedSubMin ? 'subminute-disabled' : ''}"
+        disabled={isBlockedSubMin}
+        title={isBlockedSubMin
+          ? $tr('Timeframe detik mung didhukung Binance & Hyperliquid', 'Timeframe detik hanya didukung Binance & Hyperliquid', 'Sub-minute timeframes are only supported on Binance & Hyperliquid')
+          : $tr(`Ganti timeframe nang ${tf}`, `Ganti timeframe ke ${tf}`, `Switch timeframe to ${tf}`)}
         onclick={() => onTimeframeChange(tf)}
       >
         {tf}
@@ -177,17 +209,30 @@
       <!-- Daftar Kategori Timeframe Standar -->
       <div class="tf-scroll-list">
         {#each STANDARD_TIMEFRAME_GROUPS as group}
+          {@const groupBlocked = group.isSubMinuteGroup && !isSubMinuteSupported}
           <div class="tf-group-block">
-            <span class="tf-group-label">{group.group.toUpperCase()}</span>
+            <div class="tf-group-header">
+              <span class="tf-group-label">{group.group.toUpperCase()}</span>
+              {#if groupBlocked}
+                <span class="tf-provider-hint" title={$tr('Timeframe detik mung didhukung Binance & Hyperliquid', 'Timeframe detik hanya didukung Binance & Hyperliquid', 'Sub-minute timeframes are only supported on Binance & Hyperliquid')}>
+                  {$tr('Binance / Hyperliquid wae', 'Khusus Binance / Hyperliquid', 'Binance / Hyperliquid only')}
+                </span>
+              {/if}
+            </div>
             <div class="tf-group-items">
               {#each group.items as item}
                 {@const isStarred = favoriteTimeframes.includes(item.id)}
                 {@const isCurrent = activeTimeframe === item.id}
-                <div class="tf-row {isCurrent ? 'active-row' : ''}">
+                {@const itemDisabled = isSubMinuteTimeframe(item.id) && !isSubMinuteSupported}
+                <div class="tf-row {isCurrent ? 'active-row' : ''} {itemDisabled ? 'disabled-row' : ''}">
                   <button
                     class="tf-row-select"
-                    title="Ganti ke {item.label} ({item.desc})"
+                    disabled={itemDisabled}
+                    title={itemDisabled
+                      ? $tr('Timeframe detik mung didhukung Binance & Hyperliquid', 'Timeframe detik hanya didukung Binance & Hyperliquid', 'Sub-minute timeframes are only supported on Binance & Hyperliquid')
+                      : $tr(`Ganti nang ${item.label} (${item.desc})`, `Ganti ke ${item.label} (${item.desc})`, `Switch to ${item.label} (${item.desc})`)}
                     onclick={() => {
+                      if (itemDisabled) return;
                       onTimeframeChange(item.id);
                       showTimeframeEditor = false;
                     }}
@@ -199,7 +244,7 @@
                   </button>
                   <button
                     class="tf-star-toggle {isStarred ? 'starred' : ''}"
-                    title={isStarred ? 'Hapus dari bilah atas' : 'Sematkan ke bilah atas'}
+                    title={isStarred ? $tr('Busek teko bilah nduwur', 'Hapus dari bilah atas', 'Remove from top bar') : $tr('Sematno nang bilah nduwur', 'Sematkan ke bilah atas', 'Pin to top bar')}
                     onclick={() => toggleFavoriteTimeframe(item.id)}
                   >
                     <Star
@@ -217,16 +262,21 @@
         <!-- Kategori Kustom Jika Ada -->
         {#if customTimeframes && customTimeframes.length > 0}
           <div class="tf-group-block">
-            <span class="tf-group-label">KUSTOM PENGGUNA</span>
+            <span class="tf-group-label">{$tr('KUSTOM PANGANGGO', 'KUSTOM PENGGUNA', 'CUSTOM')}</span>
             <div class="tf-group-items">
               {#each customTimeframes as ctf}
                 {@const isStarred = favoriteTimeframes.includes(ctf)}
                 {@const isCurrent = activeTimeframe === ctf}
-                <div class="tf-row {isCurrent ? 'active-row' : ''}">
+                {@const customDisabled = isSubMinuteTimeframe(ctf) && !isSubMinuteSupported}
+                <div class="tf-row {isCurrent ? 'active-row' : ''} {customDisabled ? 'disabled-row' : ''}">
                   <button
                     class="tf-row-select"
-                    title="Ganti ke {ctf}"
+                    disabled={customDisabled}
+                    title={customDisabled
+                      ? $tr('Timeframe detik mung didhukung Binance & Hyperliquid', 'Timeframe detik hanya didukung Binance & Hyperliquid', 'Sub-minute timeframes are only supported on Binance & Hyperliquid')
+                      : $tr(`Ganti nang ${ctf}`, `Ganti ke ${ctf}`, `Switch to ${ctf}`)}
                     onclick={() => {
+                      if (customDisabled) return;
                       onTimeframeChange(ctf);
                       showTimeframeEditor = false;
                     }}
@@ -234,7 +284,7 @@
                     <span class="tf-pill-id mono-nums {isCurrent ? 'current-tf' : ''}">
                       {ctf}
                     </span>
-                    <span class="tf-row-desc">Interval Kustom</span>
+                    <span class="tf-row-desc">{$tr('Interval Kustom', 'Interval Kustom', 'Custom Interval')}</span>
                   </button>
                   <button
                     class="tf-star-toggle {isStarred ? 'starred' : ''}"
@@ -263,46 +313,57 @@
 
       <!-- Form Tambah Timeframe Kustom Baru -->
       <div class="tf-custom-builder">
-        <span class="sub-label">Buat Timeframe Baru:</span>
+        <span class="sub-label">{$tr('Gawe Timeframe Anyar:', 'Buat Timeframe Baru:', 'Create Custom Timeframe:')}</span>
         <form class="custom-builder-form" onsubmit={handleAddCustomTimeframe}>
           <input
             type="number"
             min="1"
             max="1000"
-            placeholder="Nilai..."
+            placeholder={$tr('Angka...', 'Nilai...', 'Value...')}
             bind:value={customTfNumber}
             class="custom-num-input mono-nums"
           />
           <div class="unit-selector">
             <button
               type="button"
+              class="unit-btn {customTfUnit === 's' ? 'active' : ''}"
+              disabled={!isSubMinuteSupported}
+              title={!isSubMinuteSupported
+                ? $tr('Timeframe detik mung didhukung Binance & Hyperliquid', 'Timeframe detik hanya didukung Binance & Hyperliquid', 'Sub-minute timeframes are only supported on Binance & Hyperliquid')
+                : $tr('Satuan Detik', 'Satuan Detik', 'Seconds')}
+              onclick={() => (customTfUnit = 's')}
+            >
+              {$tr('Detik', 'Detik', 'Sec')}
+            </button>
+            <button
+              type="button"
               class="unit-btn {customTfUnit === 'm' ? 'active' : ''}"
               onclick={() => (customTfUnit = 'm')}
             >
-              Menit
+              {$tr('Menit', 'Menit', 'Min')}
             </button>
             <button
               type="button"
               class="unit-btn {customTfUnit === 'h' ? 'active' : ''}"
               onclick={() => (customTfUnit = 'h')}
             >
-              Jam
+              {$tr('Jam', 'Jam', 'Hr')}
             </button>
             <button
               type="button"
               class="unit-btn {customTfUnit === 'D' ? 'active' : ''}"
               onclick={() => (customTfUnit = 'D')}
             >
-              Hari
+              {$tr('Dino', 'Hari', 'Day')}
             </button>
           </div>
           <button
             type="submit"
             class="custom-add-submit-btn"
-            disabled={!customTfNumber || Number(customTfNumber) <= 0}
+            disabled={!customTfNumber || Number(customTfNumber) <= 0 || (customTfUnit === 's' && !isSubMinuteSupported)}
           >
             <Plus size={11} />
-            <span>Tambah</span>
+            <span>{$tr('Tambah', 'Tambah', 'Add')}</span>
           </button>
         </form>
       </div>
@@ -625,6 +686,40 @@
   .unit-btn.active {
     background-color: var(--bg-panel);
     color: var(--brand-primary);
+  }
+
+  .unit-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .tf-btn.subminute-disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .tf-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .tf-provider-hint {
+    font-size: 9px;
+    color: var(--text-dim);
+    background-color: var(--bg-darkest);
+    border: 1px solid var(--border-hairline);
+    border-radius: 3px;
+    padding: 1px 5px;
+  }
+
+  .tf-row.disabled-row {
+    opacity: 0.45;
+  }
+
+  .tf-row-select:disabled {
+    cursor: not-allowed;
   }
 
   .custom-add-submit-btn {

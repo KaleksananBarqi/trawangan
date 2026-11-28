@@ -14,21 +14,28 @@ import type { Timeframe } from '../types/market';
  */
 export function toVelaTimeframe(tf: string): string {
   if (!tf) return '15m';
+  const trimmed = tf.trim();
+
+  // Timeframe sub-menit pada Vela core menggunakan huruf kapital ('1S', '5S', '15S', '30S')
+  const secMatch = /^(\d+)[sS]$/.exec(trimmed);
+  if (secMatch) {
+    return `${secMatch[1]}S`;
+  }
 
   // Kasus kritis: 1M (Bulanan) harus dipetakan ke 'M' agar Vela tidak menormalisasinya menjadi 1 menit
-  if (tf === '1M' || tf === '1mo' || tf === 'M') {
+  if (trimmed === '1M' || trimmed === '1mo' || trimmed === 'M') {
     return 'M';
   }
 
-  if (tf === '1D' || tf === 'D') {
+  if (trimmed === '1D' || trimmed === 'D') {
     return 'D';
   }
 
-  if (tf === '1W' || tf === 'W') {
+  if (trimmed === '1W' || trimmed === 'W') {
     return 'W';
   }
 
-  return tf;
+  return trimmed;
 }
 
 /**
@@ -36,16 +43,23 @@ export function toVelaTimeframe(tf: string): string {
  */
 export function fromVelaTimeframe(tf: string): string {
   if (!tf) return '15m';
+  const trimmed = tf.trim();
 
-  if (tf === 'M' || tf === '1mo' || tf === '1M') {
+  // Kembalikan format sub-menit kanonikal Vela ('1S', '5S', '15S', '30S') ke huruf kecil ('1s'..'30s')
+  const secMatch = /^(\d+)[sS]$/.exec(trimmed);
+  if (secMatch) {
+    return `${secMatch[1]}s`;
+  }
+
+  if (trimmed === 'M' || trimmed === '1mo' || trimmed === '1M') {
     return '1M';
   }
 
-  if (tf === 'D' || tf === '1D') {
+  if (trimmed === 'D' || trimmed === '1D') {
     return '1D';
   }
 
-  if (tf === 'W' || tf === '1W') {
+  if (trimmed === 'W' || trimmed === '1W') {
     return '1W';
   }
 
@@ -66,11 +80,11 @@ export function fromVelaTimeframe(tf: string): string {
     '720': '12h',
   };
 
-  if (minuteMap[tf]) {
-    return minuteMap[tf];
+  if (minuteMap[trimmed]) {
+    return minuteMap[trimmed];
   }
 
-  return tf;
+  return trimmed;
 }
 
 const BYBIT_INTERVAL_MAP: Record<string, string> = {
@@ -123,6 +137,12 @@ export function toExchangeInterval(tf: string, providerId = 'binance'): string {
     return '1M';
   }
 
+  // Interval detik untuk bursa kripto (lowercase '1s', '5s', '15s', '30s')
+  const secMatch = /^(\d+)[sS]$/.exec((tf || '').trim());
+  if (secMatch) {
+    return `${secMatch[1]}s`;
+  }
+
   if (tf === '1D' || tf === 'D') {
     return '1d';
   }
@@ -163,6 +183,7 @@ export function parseQuickTimeframeInput(raw: string): string {
   if (upper === 'D' || upper === '1D') return '1D';
   if (upper === 'W' || upper === '1W') return '1W';
   if (clean === 'M' || upper === '1M' || upper === '1MO' || upper === 'MO') return '1M';
+  if (upper === 'S' || upper === '1S') return '1s';
   if (clean === 'm') return '1m';
   if (upper === 'H' || upper === '1H') return '1h';
 
@@ -273,6 +294,8 @@ export function describeTimeframe(tf: string): string {
 
 
 const TIMEFRAME_UNIT_MINUTES: Record<string, number> = {
+  s: 1 / 60,
+  S: 1 / 60,
   m: 1,
   h: 60,
   D: 60 * 24,
@@ -281,11 +304,114 @@ const TIMEFRAME_UNIT_MINUTES: Record<string, number> = {
 };
 
 /**
+ * Daftar provider bursa yang mendukung timeframe sub-menit (< 1m) secara real-time.
+ */
+export const SUB_MINUTE_SUPPORTED_PROVIDERS = ['binance', 'hyperliquid'] as const;
+
+/**
+ * Mengecek apakah provider bursa mendukung timeframe sub-menit (1s, 5s, 15s, 30s).
+ */
+export function supportsSubMinuteTimeframe(providerId?: string | null): boolean {
+  const normalized = (providerId || '').trim().toLowerCase();
+  return normalized === 'binance' || normalized === 'hyperliquid';
+}
+
+/**
+ * Mengevaluasi apakah timeframe yang dipilih valid untuk provider aktif.
+ * Jika timeframe sub-menit (< 1m) dipakai pada provider non-sub-menit, kembalikan fallback aman ('1m').
+ */
+export function resolveSubMinuteGuard(
+  tf: string,
+  providerId?: string | null,
+  fallbackTf = '1m'
+): { allowed: boolean; effectiveTimeframe: string; fallbackApplied: boolean } {
+  const normalized = fromVelaTimeframe(tf);
+  if (isSubMinuteTimeframe(normalized) && !supportsSubMinuteTimeframe(providerId)) {
+    return {
+      allowed: false,
+      effectiveTimeframe: fallbackTf,
+      fallbackApplied: true,
+    };
+  }
+  return {
+    allowed: true,
+    effectiveTimeframe: tf,
+    fallbackApplied: false,
+  };
+}
+
+/**
+ * Mengonversi representasi timeframe standar maupun Vela ke durasi milidetik.
+ * Mengembalikan 0 jika format timeframe tidak dikenali.
+ */
+export function timeframeToMs(tf: string): number {
+  if (!tf) return 0;
+  const trimmed = tf.trim();
+  if (!trimmed) return 0;
+
+  if (trimmed === '1M' || trimmed === 'M' || trimmed.toLowerCase() === '1mo') {
+    return 30 * 24 * 3600 * 1000;
+  }
+
+  const secMatch = /^(\d+)[sS]$/.exec(trimmed);
+  if (secMatch) {
+    const val = parseInt(secMatch[1], 10);
+    return val > 0 ? val * 1000 : 0;
+  }
+
+  const minMatch = /^(\d+)m$/.exec(trimmed);
+  if (minMatch) {
+    const val = parseInt(minMatch[1], 10);
+    return val > 0 ? val * 60_000 : 0;
+  }
+
+  const hourMatch = /^(\d+)[hH]$/.exec(trimmed);
+  if (hourMatch) {
+    const val = parseInt(hourMatch[1], 10);
+    return val > 0 ? val * 3_600_000 : 0;
+  }
+
+  if (trimmed === 'D' || /^(\d+)[dD]$/.test(trimmed)) {
+    const dMatch = /^(\d+)[dD]$/.exec(trimmed);
+    const val = dMatch ? parseInt(dMatch[1], 10) : 1;
+    return val > 0 ? val * 86_400_000 : 0;
+  }
+
+  if (trimmed === 'W' || /^(\d+)[wW]$/.test(trimmed)) {
+    const wMatch = /^(\d+)[wW]$/.exec(trimmed);
+    const val = wMatch ? parseInt(wMatch[1], 10) : 1;
+    return val > 0 ? val * 7 * 86_400_000 : 0;
+  }
+
+  const moMatch = /^(\d+)(?:M|mo)$/i.exec(trimmed);
+  if (moMatch && (trimmed.endsWith('M') || trimmed.toLowerCase().endsWith('mo'))) {
+    const val = parseInt(moMatch[1], 10);
+    return val > 0 ? val * 30 * 86_400_000 : 0;
+  }
+
+  // Format angka menit mentah Vela ('1', '15', '60', '240')
+  if (/^\d+$/.test(trimmed)) {
+    const val = parseInt(trimmed, 10);
+    return val > 0 ? val * 60_000 : 0;
+  }
+
+  return 0;
+}
+
+/**
+ * Mengecek apakah timeframe berdurasi di bawah 1 menit (sub-minute, mis. 1s, 5s, 15s, 30s).
+ */
+export function isSubMinuteTimeframe(tf: string): boolean {
+  const ms = timeframeToMs(tf);
+  return ms > 0 && ms < 60_000;
+}
+
+/**
  * Konversi timeframe ke durasi dalam menit untuk keperluan pengurutan.
- * Case-sensitive: `m` = menit, `M` = bulan. Format tak dikenal -> Infinity.
+ * Case-sensitive: `m` = menit, `M` = bulan, `s`/`S` = detik. Format tak dikenal -> Infinity.
  */
 export function timeframeToMinutes(tf: string): number {
-  const match = /^(\d+)([mhDWM])$/.exec(tf);
+  const match = /^(\d+)([sSmhDWM])$/.exec(tf);
   if (!match) return Number.POSITIVE_INFINITY;
   return parseInt(match[1], 10) * TIMEFRAME_UNIT_MINUTES[match[2]];
 }

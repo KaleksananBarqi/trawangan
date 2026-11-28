@@ -1,12 +1,19 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { Clock, CornerDownLeft, X } from '@lucide/svelte';
-  import { parseQuickTimeframeInput, describeTimeframe } from '../utils/timeframeAdapter';
+  import {
+    parseQuickTimeframeInput,
+    describeTimeframe,
+    isSubMinuteTimeframe,
+    supportsSubMinuteTimeframe,
+  } from '../utils/timeframeAdapter';
+  import { tr } from '../i18n';
 
   interface Props {
     isOpen: boolean;
     initialInput?: string;
     currentTimeframe?: string;
+    activeProviderId?: string;
     onApply: (timeframe: string) => void;
     onClose: () => void;
   }
@@ -15,6 +22,7 @@
     isOpen = false,
     initialInput = '',
     currentTimeframe = '1m',
+    activeProviderId = 'binance',
     onApply,
     onClose,
   }: Props = $props();
@@ -25,6 +33,11 @@
   // Parse secara reaktif
   let parsedTimeframe = $derived(parseQuickTimeframeInput(inputValue || currentTimeframe));
   let description = $derived(describeTimeframe(inputValue || currentTimeframe));
+  let isSubMinuteBlocked = $derived(
+    Boolean(inputValue.trim()) &&
+      isSubMinuteTimeframe(parsedTimeframe) &&
+      !supportsSubMinuteTimeframe(activeProviderId)
+  );
 
   $effect(() => {
     if (isOpen) {
@@ -47,6 +60,9 @@
       return;
     }
     const resolvedTf = parseQuickTimeframeInput(val);
+    if (isSubMinuteTimeframe(resolvedTf) && !supportsSubMinuteTimeframe(activeProviderId)) {
+      return;
+    }
     onApply(resolvedTf);
     onClose();
   }
@@ -110,8 +126,9 @@
           <button
             type="button"
             class="apply-btn"
+            disabled={isSubMinuteBlocked}
             onclick={handleSubmit}
-            title="Terapkan Timeframe (Enter)"
+            title={$tr('Terapno Timeframe (Enter)', 'Terapkan Timeframe (Enter)', 'Apply Timeframe (Enter)')}
           >
             <CornerDownLeft size={16} />
           </button>
@@ -122,6 +139,15 @@
             <span class="preview-target mono-nums">{parsedTimeframe}</span>
             <span class="preview-desc">{description}</span>
           </div>
+          {#if isSubMinuteBlocked}
+            <div class="subminute-guard-hint">
+              {$tr(
+                'Timeframe detik (< 1m) mung didhukung Binance & Hyperliquid.',
+                'Timeframe detik (< 1m) hanya didukung Binance & Hyperliquid.',
+                'Sub-minute timeframes (< 1m) are only supported on Binance & Hyperliquid.'
+              )}
+            </div>
+          {/if}
         {/if}
       </div>
 
@@ -272,9 +298,24 @@
     transition: all 0.15s ease;
   }
 
-  .apply-btn:hover {
+  .apply-btn:hover:not(:disabled) {
     background: var(--color-primary, #38bdf8);
     color: #0f172a;
+  }
+
+  .apply-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .subminute-guard-hint {
+    font-size: 11px;
+    line-height: 1.35;
+    color: #fbbf24;
+    background: rgba(251, 191, 36, 0.1);
+    border: 1px solid rgba(251, 191, 36, 0.28);
+    border-radius: 6px;
+    padding: 5px 8px;
   }
 
   .preview-badge {

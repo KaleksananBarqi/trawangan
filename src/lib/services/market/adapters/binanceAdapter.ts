@@ -2,7 +2,15 @@
 import type { MarketProviderAdapter } from '../types';
 import type { Candle, TickerInfo, MarketSearchResult } from '../../../types/market';
 import { normalizeTicker, VERIFIED_CRYPTO_ASSETS } from '../constants';
-import { toExchangeInterval } from '../../../utils/timeframeAdapter';
+import {
+  isSubMinuteTimeframe,
+  timeframeToMs,
+  toExchangeInterval,
+} from '../../../utils/timeframeAdapter';
+import {
+  aggregateTradesToCandles,
+  resampleCandlesToBucketMs,
+} from '../../../utils/candleResampler';
 import { parseAdaptiveSymbol } from '../symbolSearchService';
 import { universalFetch } from '../../httpClient';
 
@@ -234,12 +242,21 @@ export class BinanceAdapter implements MarketProviderAdapter {
     return resultMap;
   }
 
-  async fetchCandles(symbol: string, interval: string, limit = 500): Promise<Candle[]> {
+  async fetchCandles(
+    symbol: string,
+    interval: string,
+    limit = 500,
+    range?: { from?: number; to?: number }
+  ): Promise<Candle[]> {
     const trimmedSym = (symbol || '').trim();
     const normalized = normalizeTicker(trimmedSym);
     const isPerp = normalized.endsWith('.P') || trimmedSym.toUpperCase().includes('.P');
     const cleanSymbol = normalized.replace(/\.P$/i, '').replace(/\.P/gi, '');
     const exchangeInterval = toExchangeInterval(interval, 'binance');
+
+    if (isSubMinuteTimeframe(exchangeInterval)) {
+      return this.fetchSubMinuteCandles(cleanSymbol, isPerp, exchangeInterval, limit, range);
+    }
 
     // Rust backend fetch_binance_klines hanya memanggil Spot (/api/v3/klines); kontrak .P langsung diarahkan ke fapi.binance.com
     if (this.isTauri() && !isPerp) {
@@ -289,6 +306,122 @@ export class BinanceAdapter implements MarketProviderAdapter {
       close: parseFloat(item[4]),
       volume: parseFloat(item[5]),
     }));
+  }
+
+  /**
+   * Mengambil data candle sub-menit (< 1m) tanpa menulis cache SQLite permanen:
+   * - Spot 1s: langsung dari `/api/v3/klines?interval=1s` via mirror Spot resmi
+   * - Spot 5s/15s/30s: resample dari klines `1s`
+   * - Futures `.P`: agregasi dari `/fapi/v1/aggTrades`
+   */
+  private async fetchSubMinuteCandles(
+    cleanSymbol: string,
+    isPerp: boolean,
+    exchangeInterval: string,
+    limit: number,
+    range?: { from?: number; to?: number }
+  ): Promise<Candle[]> {
+    const bucketMs = timeframeToMs(exchangeInterval);
+    if (bucketMs <= 0) return [];
+    const safeLimit = Math.max(1, Math.min(limit || 300, 1000));
+
+    if (isPerp) {
+      const params = new URLSearchParams({
+        symbol: cleanSymbol,
+        limit: '1000',
+      });
+      if (range?.to != null) {
+        params.set('endTime', String(Math.floor(range.to)));
+      }
+      if (range?.from != null) {
+        const end = range.to != null ? Math.floor(range.to) : Date.now();
+        // Binance aggTrades membatasi rentang startTime..endTime maksimal 1 jam
+        const clampedStart = Math.max(Math.floor(range.from), end - 3_600_000);
+        params.set('startTime', String(clampedStart));
+        if (range.to == null) {
+          params.set('endTime', String(end));
+        }
+      }
+
+      const res = await universalFetch(
+        `https://fapi.binance.com/fapi/v1/aggTrades?${params.toString()}`,
+        { timeoutMs: this.timeoutMs }
+      );
+      if (!res.ok) {
+        throw new Error(`Respon error dari Binance Futures aggTrades: ${res.status} ${res.statusText}`);
+      }
+      const rawTrades = await res.json();
+      if (!Array.isArray(rawTrades)) return [];
+
+      const trades = rawTrades.map((t: any) => ({
+        time: Number(t.T),
+        price: parseFloat(t.p),
+        quantity: parseFloat(t.q),
+      }));
+      const candles = aggregateTradesToCandles(trades, bucketMs);
+      return candles.length > safeLimit ? candles.slice(-safeLimit) : candles;
+    }
+
+    // Spot: fetch kline 1s native lalu resample bila bucketMs > 1000
+    const secRatio = Math.max(1, Math.round(bucketMs / 1000));
+    const needed1s = Math.min(3000, safeLimit * secRatio + (secRatio > 1 ? secRatio : 0));
+    const oneSecCandles: Candle[] = [];
+    let cursorEndTime = range?.to != null ? Math.floor(range.to) : undefined;
+    let remaining = needed1s;
+    let pages = 0;
+
+    while (remaining > 0 && pages < 3) {
+      pages++;
+      const chunkLimit = Math.min(1000, remaining);
+      const params = new URLSearchParams({
+        symbol: cleanSymbol,
+        interval: '1s',
+        limit: String(chunkLimit),
+      });
+      if (range?.from != null && pages === 1) {
+        params.set('startTime', String(Math.floor(range.from)));
+      }
+      if (cursorEndTime != null) {
+        params.set('endTime', String(cursorEndTime));
+      }
+
+      const raw = await fetchBinanceSpotJsonWithFallback<any[]>(
+        `/api/v3/klines?${params.toString()}`,
+        {
+          timeoutMs: this.timeoutMs,
+          validate: (data) => {
+            if (!Array.isArray(data)) {
+              throw new Error('Format respon Binance Spot 1s bukan array klines');
+            }
+          },
+        }
+      );
+
+      if (!raw || raw.length === 0) break;
+
+      const mapped: Candle[] = raw.map((item: any[]) => ({
+        time: Number(item[0]),
+        open: parseFloat(item[1]),
+        high: parseFloat(item[2]),
+        low: parseFloat(item[3]),
+        close: parseFloat(item[4]),
+        volume: parseFloat(item[5]),
+      }));
+      oneSecCandles.unshift(...mapped);
+      remaining -= mapped.length;
+
+      if (mapped.length < chunkLimit || range?.from != null) {
+        break;
+      }
+      cursorEndTime = mapped[0].time - 1;
+    }
+
+    const result =
+      bucketMs === 1000
+        ? resampleCandlesToBucketMs(oneSecCandles, 1000)
+        : resampleCandlesToBucketMs(oneSecCandles, bucketMs);
+
+    return result.length > safeLimit ? result.slice(-safeLimit) : result;
   }
 
   async searchSymbols(
