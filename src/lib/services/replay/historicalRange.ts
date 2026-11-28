@@ -24,6 +24,12 @@ export function getTimeframeDurationMs(timeframe: string): number {
     return 30 * 24 * 3600 * 1000;
   }
 
+  // Kasus Detik (sub-minute): 1s, 5s, 15s, 30s, 15S
+  const secondMatch = /^(\d+)s$/i.exec(tf);
+  if (secondMatch) {
+    return parseInt(secondMatch[1], 10) * 1000;
+  }
+
   // Kasus Menit: 1m, 3m, 5m, 15m (m kecil, case-sensitive)
   const minuteMatch = /^(\d+)m$/.exec(tf);
   if (minuteMatch) {

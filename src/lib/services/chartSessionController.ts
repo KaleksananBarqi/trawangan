@@ -5,7 +5,7 @@
 
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { createBinanceFallbackProvider } from './binanceFallbackProvider';
-import { HyperliquidProvider } from '@luxalgo/vela/providers/hyperliquid';
+import { createHyperliquidSubMinuteProvider } from './hyperliquidSubMinuteProvider';
 import { CoinbaseProvider } from '@luxalgo/vela/providers/coinbase';
 import { BitunixProvider } from './bitunixProvider';
 import { BybitProvider } from './bybitProvider';
@@ -1168,7 +1168,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     const rawProviderFactories: Record<string, () => any> = {
       binance: () => createBinanceFallbackProvider(),
       indodax: () => new IndodaxProvider({ healthSink: this.feedHealthSink }),
-      hyperliquid: () => new HyperliquidProvider(),
+      hyperliquid: () => createHyperliquidSubMinuteProvider(),
       coinbase: () => new CoinbaseProvider(),
       bitunix: () => new BitunixProvider({ healthSink: this.feedHealthSink }),
       bybit: () => new BybitProvider({ healthSink: this.feedHealthSink }),

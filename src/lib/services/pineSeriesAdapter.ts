@@ -10,7 +10,12 @@
 import { PineWorkerEngine, type PineWorkerOptions } from '@luxalgo/vela-pinets';
 import type { Candle } from '../types/market';
 import { resolveSymbolProvider, marketFeed } from './market';
-import { fromVelaTimeframe, parseQuickTimeframeInput, toExchangeInterval } from '../utils/timeframeAdapter';
+import {
+  fromVelaTimeframe,
+  isSubMinuteTimeframe,
+  parseQuickTimeframeInput,
+  toExchangeInterval,
+} from '../utils/timeframeAdapter';
 import { isTauriEnvironment } from '../utils/tauriEnv';
 import { canonicalizeMacroIndexSymbol } from './macroIndexCatalog';
 
@@ -282,28 +287,32 @@ export function createPineFetchSeriesAdapter(
 
     const tf = normalizeSeriesTimeframe(rawTimeframe);
     const exchangeInterval = toExchangeInterval(tf);
+    const skipSqliteCache = isSubMinuteTimeframe(tf);
     const cacheKey = `${parsed.providerId}:${parsed.cleanSymbol}:${tf}`;
     const requiredLimit = Math.max(100, Math.min(1000, range?.limit ?? 500));
 
     // ─── 1. Cek In-Memory Cache (Tier 1) ───
     const memHit = inMemoryCache.get(cacheKey);
     const now = Date.now();
-    if (memHit && now - memHit.fetchedAt < cacheTtlMs && memHit.bars.length > 0) {
+    const effectiveTtlMs = skipSqliteCache ? Math.min(cacheTtlMs, 5_000) : cacheTtlMs;
+    if (memHit && now - memHit.fetchedAt < effectiveTtlMs && memHit.bars.length > 0) {
       return applyRangeBounds(memHit.bars, range);
     }
 
-    // ─── 2. Cek SQLite Kline Cache (Tier 2) ───
+    // ─── 2. Cek SQLite Kline Cache (Tier 2, dilewati untuk timeframe < 1m agar DB tidak membengkak) ───
     let loadedFromSqlite: Candle[] = [];
     const providerSymbolKey = `${parsed.providerId}:${parsed.cleanSymbol}`;
-    try {
-      // Coba cari dengan format canonical `${providerId}:${cleanSymbol}` terlebih dahulu
-      loadedFromSqlite = await sqliteLoader(providerSymbolKey, tf, requiredLimit);
-      if (!loadedFromSqlite || loadedFromSqlite.length === 0) {
-        // Fallback coba cari bare cleanSymbol bila disimpan tanpa prefix
-        loadedFromSqlite = await sqliteLoader(parsed.cleanSymbol, tf, requiredLimit);
+    if (!skipSqliteCache) {
+      try {
+        // Coba cari dengan format canonical `${providerId}:${cleanSymbol}` terlebih dahulu
+        loadedFromSqlite = await sqliteLoader(providerSymbolKey, tf, requiredLimit);
+        if (!loadedFromSqlite || loadedFromSqlite.length === 0) {
+          // Fallback coba cari bare cleanSymbol bila disimpan tanpa prefix
+          loadedFromSqlite = await sqliteLoader(parsed.cleanSymbol, tf, requiredLimit);
+        }
+      } catch {
+        loadedFromSqlite = [];
       }
-    } catch {
-      loadedFromSqlite = [];
     }
 
     if (loadedFromSqlite && loadedFromSqlite.length > 0) {
@@ -325,10 +334,12 @@ export function createPineFetchSeriesAdapter(
     if (fetchedCandles && fetchedCandles.length > 0) {
       const bars = fetchedCandles.map(toOHLCVBar);
 
-      // Simpan ke SQLite cache untuk query berikutnya
-      void sqliteSaver(providerSymbolKey, tf, fetchedCandles).catch(() => {});
-      if (parsed.cleanSymbol !== providerSymbolKey) {
-        void sqliteSaver(parsed.cleanSymbol, tf, fetchedCandles).catch(() => {});
+      // Simpan ke SQLite cache hanya untuk timeframe >= 1m
+      if (!skipSqliteCache) {
+        void sqliteSaver(providerSymbolKey, tf, fetchedCandles).catch(() => {});
+        if (parsed.cleanSymbol !== providerSymbolKey) {
+          void sqliteSaver(parsed.cleanSymbol, tf, fetchedCandles).catch(() => {});
+        }
       }
 
       // Simpan ke memory cache

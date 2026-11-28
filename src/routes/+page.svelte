@@ -21,7 +21,7 @@
   import ShortcutCheatsheetModal from '../lib/components/ShortcutCheatsheetModal.svelte';
   import DrawByHoldingModal from '../lib/components/DrawByHoldingModal.svelte';
   import StartupTutorialModal from '../lib/components/StartupTutorialModal.svelte';
-  import { setAppLanguage, tr } from '../lib/i18n';
+  import { setAppLanguage, tr, trInstant } from '../lib/i18n';
   import type {
     TradePlanActivationRequest,
     ApplyPlanFromTabOptions,
@@ -147,7 +147,12 @@
     withAlpha,
     deriveSurfaceColor
   } from '../lib/utils/colorUtils';
-  import { getNextFavoriteTimeframe } from '../lib/utils/timeframeAdapter';
+  import {
+    getNextFavoriteTimeframe,
+    isSubMinuteTimeframe,
+    resolveSubMinuteGuard,
+    supportsSubMinuteTimeframe,
+  } from '../lib/utils/timeframeAdapter';
 
   import { Terminal, X, TrendingUp, Sparkles, Layers } from '@lucide/svelte';
   import { updateService } from '../lib/services/updateService';
@@ -758,9 +763,12 @@
     };
 
     const cycleFavoriteTimeframe = (direction: 1 | -1) => {
-      // Gunakan urutan durasi yang sama dengan bilah atas agar pintasan keyboard tidak melompat acak
+      // Gunakan urutan durasi yang sama dengan bilah atas dan lewati timeframe detik pada provider non-sub-minute
+      const eligibleFavorites = supportsSubMinuteTimeframe(activeProviderId)
+        ? appSettings.favoriteTimeframes
+        : appSettings.favoriteTimeframes?.filter((tf) => !isSubMinuteTimeframe(tf));
       const targetTf = getNextFavoriteTimeframe(
-        appSettings.favoriteTimeframes,
+        eligibleFavorites,
         activeTimeframe,
         direction
       );
@@ -1256,6 +1264,19 @@
   }
 
   function handleTimeframeChange(newTf: Timeframe) {
+    const guard = resolveSubMinuteGuard(newTf, activeProviderId);
+    if (!guard.allowed) {
+      addSystemLog(
+        trInstant(
+          `Timeframe ${newTf} mung didhukung Binance & Hyperliquid; dialihno menyang ${guard.effectiveTimeframe}.`,
+          `Timeframe ${newTf} hanya didukung Binance & Hyperliquid; dialihkan ke ${guard.effectiveTimeframe}.`,
+          `Timeframe ${newTf} is only supported on Binance & Hyperliquid; switched to ${guard.effectiveTimeframe}.`
+        ),
+        'warn'
+      );
+      activeTimeframe = guard.effectiveTimeframe as Timeframe;
+      return;
+    }
     activeTimeframe = newTf;
     addSystemLog(`Timeframe aktif: ${newTf}`, 'info');
   }
@@ -1464,6 +1485,19 @@
     activeProviderId = newProviderId;
     marketFeed.setActiveProvider(newProviderId);
     telemetryService.setActiveProvider(newProviderId);
+    const guard = resolveSubMinuteGuard(activeTimeframe, newProviderId);
+    if (!guard.allowed) {
+      activeTimeframe = guard.effectiveTimeframe as Timeframe;
+      sessionController?.setTimeframe(activeTimeframe);
+      addSystemLog(
+        trInstant(
+          `Provider ${newProviderId.toUpperCase()} durung ndhukung timeframe detik; timeframe otomatis bali menyang ${guard.effectiveTimeframe}.`,
+          `Provider ${newProviderId.toUpperCase()} belum mendukung timeframe detik; timeframe otomatis dialihkan ke ${guard.effectiveTimeframe}.`,
+          `Provider ${newProviderId.toUpperCase()} does not support sub-minute timeframes; switched to ${guard.effectiveTimeframe}.`
+        ),
+        'warn'
+      );
+    }
     addSystemLog(`Data provider beralih ke: ${newProviderId.toUpperCase()}`, 'success');
   }
 
@@ -2491,9 +2525,10 @@
     isOpen={isTimeframeQuickBarOpen}
     initialInput={timeframeQuickBarInitialInput}
     currentTimeframe={activeTimeframe}
+    {activeProviderId}
     onApply={(newTf) => {
       handleTimeframeChange(newTf as Timeframe);
-      sessionController?.setTimeframe(newTf as Timeframe);
+      sessionController?.setTimeframe(activeTimeframe);
     }}
     onClose={() => {
       isTimeframeQuickBarOpen = false;

@@ -35,6 +35,18 @@ use crate::db::{
 use crate::market::MarketService;
 use tauri::State;
 
+/// Mengecek apakah timeframe berdurasi sub-menit (< 1 menit, mis. 1s, 5s, 15s, 30s, 15S).
+/// Candle sub-menit tidak ditulis ke cache SQLite permanen agar ukuran DB tidak membengkak.
+fn is_sub_minute_timeframe(tf: &str) -> bool {
+    let trimmed = tf.trim();
+    if let Some(prefix) = trimmed.strip_suffix('s').or_else(|| trimmed.strip_suffix('S')) {
+        if let Ok(secs) = prefix.parse::<u64>() {
+            return secs > 0 && secs < 60;
+        }
+    }
+    false
+}
+
 #[tauri::command]
 pub async fn fetch_candles(
     db: State<'_, DbState>,
@@ -68,20 +80,26 @@ pub async fn fetch_candles(
         market.fetch_binance_klines(&symbol, &interval, candle_limit).await
     };
 
+    let skip_cache = is_sub_minute_timeframe(&interval);
+
     match fetched_candles {
         Ok(candles) => {
-            // Simpan ke SQLite cache di background thread
-            if let Ok(conn) = db.conn.lock() {
-                let _ = cache_candles(&conn, &symbol, &interval, &candles);
+            // Simpan ke SQLite cache hanya untuk timeframe >= 1m
+            if !skip_cache {
+                if let Ok(conn) = db.conn.lock() {
+                    let _ = cache_candles(&conn, &symbol, &interval, &candles);
+                }
             }
             Ok(candles)
         }
         Err(err) => {
-            // Jika koneksi gagal, coba fallback ke cache SQLite lokal
-            if let Ok(conn) = db.conn.lock() {
-                if let Ok(cached) = get_cached_candles(&conn, &symbol, &interval, candle_limit) {
-                    if !cached.is_empty() {
-                        return Ok(cached);
+            // Jika koneksi gagal, coba fallback ke cache SQLite lokal untuk timeframe >= 1m
+            if !skip_cache {
+                if let Ok(conn) = db.conn.lock() {
+                    if let Ok(cached) = get_cached_candles(&conn, &symbol, &interval, candle_limit) {
+                        if !cached.is_empty() {
+                            return Ok(cached);
+                        }
                     }
                 }
             }
@@ -604,6 +622,7 @@ pub fn load_cached_candles(
 }
 
 /// Menyimpan batch candle sintetis hasil agregasi frontend ke SQLite cache lokal.
+/// Melewati penyimpanan permanen untuk timeframe sub-menit (< 1m).
 #[tauri::command]
 pub fn store_cached_candles(
     db: State<'_, DbState>,
@@ -611,7 +630,7 @@ pub fn store_cached_candles(
     timeframe: String,
     candles: Vec<Candle>,
 ) -> Result<(), String> {
-    if candles.is_empty() {
+    if candles.is_empty() || is_sub_minute_timeframe(&timeframe) {
         return Ok(());
     }
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
@@ -743,6 +762,19 @@ mod tests {
 
         let _ = std::fs::remove_file(saved_path);
         let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn test_is_sub_minute_timeframe_detection() {
+        assert!(is_sub_minute_timeframe("1s"));
+        assert!(is_sub_minute_timeframe("5s"));
+        assert!(is_sub_minute_timeframe("15s"));
+        assert!(is_sub_minute_timeframe("30S"));
+        assert!(!is_sub_minute_timeframe("1m"));
+        assert!(!is_sub_minute_timeframe("15m"));
+        assert!(!is_sub_minute_timeframe("1h"));
+        assert!(!is_sub_minute_timeframe("1M"));
+        assert!(!is_sub_minute_timeframe("0s"));
     }
 }
 

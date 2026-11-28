@@ -396,6 +396,7 @@
 
     <TimeframeSelector
       {activeTimeframe}
+      {activeProviderId}
       {favoriteTimeframes}
       {customTimeframes}
       {onTimeframeChange}

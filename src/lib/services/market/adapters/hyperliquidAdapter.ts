@@ -2,7 +2,13 @@
 import type { MarketProviderAdapter } from '../types';
 import type { Candle, TickerInfo, MarketSearchResult } from '../../../types/market';
 import { VERIFIED_CRYPTO_ASSETS } from '../constants';
-import { fromVelaTimeframe, toExchangeInterval } from '../../../utils/timeframeAdapter';
+import {
+  fromVelaTimeframe,
+  isSubMinuteTimeframe,
+  timeframeToMs,
+  toExchangeInterval,
+} from '../../../utils/timeframeAdapter';
+import { aggregateTradesToCandles } from '../../../utils/candleResampler';
 import { universalFetch } from '../../httpClient';
 
 const HYPERLIQUID_INFO_URL = 'https://api.hyperliquid.xyz/info';
@@ -223,6 +229,11 @@ export class HyperliquidAdapter implements MarketProviderAdapter {
 
   async fetchCandles(symbol: string, interval: string, limit = 500): Promise<Candle[]> {
     const coin = normalizeHyperliquidCoin(symbol);
+    const stdInterval = fromVelaTimeframe(interval);
+    if (isSubMinuteTimeframe(stdInterval)) {
+      return this.fetchSubMinuteCandles(coin, stdInterval, limit);
+    }
+
     const hlInterval = mapHyperliquidInterval(interval);
     const intervalMs = INTERVAL_MS_MAP[hlInterval] ?? 900_000;
     const endTime = Date.now();
@@ -278,6 +289,48 @@ export class HyperliquidAdapter implements MarketProviderAdapter {
 
     const sorted = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
     return sorted.length > limit ? sorted.slice(-limit) : sorted;
+  }
+
+  /**
+   * Mengambil trade terbaru dari endpoint publik `recentTrades` Hyperliquid dan
+   * mengagregasikannya menjadi candle sub-menit (1s, 5s, 15s, 30s).
+   */
+  private async fetchSubMinuteCandles(
+    coin: string,
+    stdInterval: string,
+    limit = 500
+  ): Promise<Candle[]> {
+    const bucketMs = timeframeToMs(stdInterval);
+    if (bucketMs <= 0) return [];
+
+    const res = await universalFetch(HYPERLIQUID_INFO_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'recentTrades',
+        coin,
+      }),
+      timeoutMs: this.timeoutMs,
+    });
+
+    if (!res.ok) {
+      throw new Error(`Hyperliquid recentTrades HTTP ${res.status} ${res.statusText}`);
+    }
+
+    const raw = await res.json();
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+
+    const trades = raw.map((t: any) => ({
+      time: Number(t?.time ?? 0),
+      price: parseFloat(t?.px),
+      quantity: parseFloat(t?.sz ?? '0'),
+    }));
+
+    const candles = aggregateTradesToCandles(trades, bucketMs);
+    const safeLimit = Math.max(limit, 1);
+    return candles.length > safeLimit ? candles.slice(-safeLimit) : candles;
   }
 
   async searchSymbols(

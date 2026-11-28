@@ -28,6 +28,10 @@ export interface ProviderConfig {
 }
 
 export type StandardTimeframe =
+  | '1s'
+  | '5s'
+  | '15s'
+  | '30s'
   | '1m'
   | '3m'
   | '5m'
