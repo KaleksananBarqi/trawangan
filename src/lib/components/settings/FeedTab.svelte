@@ -23,6 +23,7 @@
 
   let providersList = $state<ProviderConfig[]>([]);
   let selectedProviderId = $state('binance');
+  let connectionStatus = $state(marketFeed.getConnectionStatus());
   let showCustomForm = $state(false);
   let customName = $state('');
   let customRestUrl = $state('');
@@ -46,6 +47,19 @@
 
   $effect(() => {
     loadProviders();
+  });
+
+  $effect(() => {
+    return marketFeed.onConnectionChange((status) => {
+      connectionStatus = status;
+    });
+  });
+
+  let bybitConnectionState = $derived.by(() => {
+    if (selectedProviderId === 'bybit' && connectionStatus.providerId === 'bybit') {
+      return connectionStatus.state;
+    }
+    return marketFeed.isProviderBlocked('bybit') ? 'blocked' : 'connected';
   });
 
   $effect(() => {
@@ -254,7 +268,7 @@
       </div>
     </button>
 
-    <!-- Bybit Official Spot & Linear Perpetual Preset Card -->
+    <!-- Kartu Preset Resmi Bybit Spot & Linear Perpetual -->
     <button
       type="button"
       class="provider-card {selectedProviderId === 'bybit' ? 'selected' : ''}"
@@ -269,7 +283,13 @@
           </div>
         </div>
         {#if selectedProviderId === 'bybit'}
-          <span class="badge-active"><Check size={11} /> {$tr('Urip', 'Aktif', 'Active')}</span>
+          {#if bybitConnectionState === 'blocked'}
+            <span class="badge-status blocked">{$tr('Ketahan', 'Terhambat', 'Blocked')}</span>
+          {:else if bybitConnectionState === 'stalled'}
+            <span class="badge-status stalled">{$tr('Sendhet', 'Tersendat', 'Stalled')}</span>
+          {:else}
+            <span class="badge-active"><Check size={11} /> {$tr('Urip', 'Aktif', 'Active')}</span>
+          {/if}
         {:else}
           <span class="badge-choose">{$tr('Pilih', 'Pilih', 'Select')}</span>
         {/if}
@@ -280,6 +300,17 @@
       <div class="card-meta">
         <span class="meta-pill">Spot &amp; Perp</span>
         <span class="meta-pill highlight">Public v5 WS</span>
+        {#if selectedProviderId === 'bybit'}
+          {#if bybitConnectionState === 'blocked'}
+            <span class="meta-pill status-danger">{$tr('Koneksi Ketahan', 'Koneksi Terhambat', 'Connection Blocked')}</span>
+          {:else if bybitConnectionState === 'stalled'}
+            <span class="meta-pill status-warn">{$tr('Koneksi Sendhet', 'Koneksi Tersendat', 'Connection Stalled')}</span>
+          {:else}
+            <span class="meta-pill highlight">{$tr('Nyambung', 'Terhubung', 'Connected')}</span>
+          {/if}
+        {:else if bybitConnectionState === 'blocked'}
+          <span class="meta-pill status-danger">{$tr('Ketahan', 'Terhambat', 'Blocked')}</span>
+        {/if}
       </div>
     </button>
 
@@ -648,6 +679,29 @@
     border: 1px solid rgba(63, 185, 80, 0.3);
   }
 
+  .badge-status {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+  }
+
+  .badge-status.stalled {
+    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 15%, transparent);
+    color: var(--status-warn, #FBBF24);
+    border-color: color-mix(in srgb, var(--status-warn, #FBBF24) 32%, transparent);
+  }
+
+  .badge-status.blocked {
+    background-color: color-mix(in srgb, var(--status-danger, #FF4466) 15%, transparent);
+    color: var(--status-danger, #FF4466);
+    border-color: color-mix(in srgb, var(--status-danger, #FF4466) 32%, transparent);
+  }
+
   .badge-choose {
     font-size: 10px;
     color: var(--text-dim, #6e7681);
@@ -668,6 +722,7 @@
   .card-meta {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 4px;
   }
 
@@ -682,6 +737,16 @@
   .meta-pill.highlight {
     color: #3fb950;
     background-color: rgba(63, 185, 80, 0.1);
+  }
+
+  .meta-pill.status-warn {
+    color: var(--status-warn, #FBBF24);
+    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 12%, transparent);
+  }
+
+  .meta-pill.status-danger {
+    color: var(--status-danger, #FF4466);
+    background-color: color-mix(in srgb, var(--status-danger, #FF4466) 12%, transparent);
   }
 
   .custom-section {

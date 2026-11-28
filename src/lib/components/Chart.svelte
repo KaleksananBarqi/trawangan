@@ -1275,11 +1275,7 @@
       <div class="warning-left">
         <WifiOff size={16} class="warning-icon" />
         <span class="warning-text">
-          {#if feedConnectionStatus.message && !feedConnectionStatus.message.startsWith('Koneksi feed ke ')}
-            {feedConnectionStatus.message}
-          {:else}
-            {$tr(feedWarningHeadline.jv, feedWarningHeadline.id, feedWarningHeadline.en)}
-          {/if}
+          {$tr(feedWarningHeadline.jv, feedWarningHeadline.id, feedWarningHeadline.en)}
           {$tr(feedWarningHint.jv, feedWarningHint.id, feedWarningHint.en)}
         </span>
       </div>

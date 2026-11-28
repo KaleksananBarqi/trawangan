@@ -369,7 +369,7 @@ export class BybitProvider {
               sourceKey,
               'bybit',
               state,
-              `Fallback REST Bybit ${parsed.displaySymbol} mengembalikan data kosong.`
+              `Bybit REST fallback returned empty kline data (${parsed.displaySymbol})`
             );
           }
           return;
@@ -397,7 +397,7 @@ export class BybitProvider {
             sourceKey,
             'bybit',
             state,
-            `Gagal menyinkronkan feed candle Bybit ${parsed.displaySymbol}: ${err?.message || 'Koneksi terputus'}`
+            `Bybit REST sync failed (${parsed.displaySymbol}): ${err?.message || 'Connection lost'}`
           );
         }
       } finally {
@@ -568,7 +568,7 @@ export class BybitProvider {
             })
           );
         } catch (err: any) {
-          handleDisconnect(`Gagal mengirim subscribe Bybit WS: ${err?.message || err}`);
+          handleDisconnect(`Bybit WS subscribe failed: ${err?.message || err}`);
           return;
         }
 
@@ -578,7 +578,7 @@ export class BybitProvider {
             lastPingSentAt = this.now();
             socket.send(JSON.stringify({ op: 'ping' }));
           } catch (_) {
-            handleDisconnect('Gagal mengirim ping heartbeat Bybit WS');
+            handleDisconnect('Bybit WS heartbeat ping failed');
           }
         }, pingIntervalMs);
         unrefTimer(pingTimer);
@@ -595,7 +595,7 @@ export class BybitProvider {
 
         if (pingTimedOut || sinceKline >= staleMs) {
           handleDisconnect(
-            `Stream Bybit WS (${parsed.displaySymbol} ${interval}) tidak menerima update selama ${sinceKline}ms; menyambung ulang...`
+            `Bybit WS stream (${parsed.displaySymbol} ${interval}) stalled for ${sinceKline}ms; reconnecting`
           );
         }
       }, watchdogStepMs);
@@ -621,12 +621,12 @@ export class BybitProvider {
 
       socket.onclose = () => {
         if (closed || ws !== socket) return;
-        handleDisconnect(`Koneksi WebSocket Bybit (${parsed.displaySymbol}) terputus.`);
+        handleDisconnect(`Bybit WS disconnected (${parsed.displaySymbol})`);
       };
 
       socket.onerror = () => {
         if (closed || ws !== socket) return;
-        handleDisconnect(`Error koneksi WebSocket Bybit (${parsed.displaySymbol}).`);
+        handleDisconnect(`Bybit WS connection error (${parsed.displaySymbol})`);
       };
     };
 

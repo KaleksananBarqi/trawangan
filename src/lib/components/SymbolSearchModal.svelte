@@ -904,9 +904,9 @@
   }
 
   .feed-badge.bybit {
-    background-color: rgba(247, 166, 0, 0.15);
-    color: #f7a600;
-    border: 1px solid rgba(247, 166, 0, 0.35);
+    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 14%, transparent);
+    color: var(--status-warn, #FBBF24);
+    border: 1px solid color-mix(in srgb, var(--status-warn, #FBBF24) 32%, transparent);
   }
 
   .feed-badge.binance {

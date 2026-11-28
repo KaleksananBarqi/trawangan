@@ -732,9 +732,9 @@
   }
 
   .venue-badge.bybit {
-    background-color: color-mix(in srgb, #f7a600 15%, transparent);
-    color: #f7a600;
-    border-color: color-mix(in srgb, #f7a600 35%, transparent);
+    background-color: color-mix(in srgb, var(--status-warn) 14%, transparent);
+    color: var(--status-warn);
+    border-color: color-mix(in srgb, var(--status-warn) 30%, transparent);
   }
 
   .venue-badge.indodax,
