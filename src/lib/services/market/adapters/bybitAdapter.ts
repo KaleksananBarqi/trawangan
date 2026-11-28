@@ -6,11 +6,11 @@ import { toExchangeInterval } from '../../../utils/timeframeAdapter';
 import { parseAdaptiveSymbol } from '../symbolSearchService';
 import { universalFetch } from '../../httpClient';
 
-const BYBIT_REST_BASE = 'https://api.bybit.com';
+export const BYBIT_REST_BASE = 'https://api.bybit.com';
 
-type BybitCategory = 'spot' | 'linear';
+export type BybitCategory = 'spot' | 'linear';
 
-interface ParsedBybitSymbol {
+export interface ParsedBybitSymbol {
   isPerp: boolean;
   cleanSymbol: string;
   category: BybitCategory;
@@ -20,7 +20,7 @@ interface ParsedBybitSymbol {
 /**
  * Mengurai simbol input menuju simbol bersih Bybit serta kategori v5 (`spot` atau `linear`).
  */
-function parseBybitSymbol(rawSymbol: string): ParsedBybitSymbol {
+export function parseBybitSymbol(rawSymbol: string): ParsedBybitSymbol {
   const normalized = normalizeTicker(rawSymbol);
   const isPerp = normalized.endsWith('.P');
   const cleanSymbol = normalized.replace(/\.P$/i, '');
@@ -30,6 +30,41 @@ function parseBybitSymbol(rawSymbol: string): ParsedBybitSymbol {
     category: isPerp ? 'linear' : 'spot',
     displaySymbol: isPerp ? `${cleanSymbol}.P` : cleanSymbol,
   };
+}
+
+/**
+ * Mengonversi daftar array kline mentah Bybit v5 menjadi array Candle terurut menaik (ascending).
+ */
+export function parseBybitKlineRows(list: unknown[]): Candle[] {
+  if (!Array.isArray(list) || list.length === 0) return [];
+
+  // Bybit v5 mengembalikan klines dalam urutan reverse-chronological (terbaru lebih dulu),
+  // sehingga wajib diurutkan menaik berdasarkan timestamp pembukaan lilin.
+  const byTime = new Map<number, Candle>();
+  for (const row of list) {
+    if (!Array.isArray(row) || row.length < 5) continue;
+    const time = Number(row[0]);
+    const open = parseFloat(row[1]);
+    const high = parseFloat(row[2]);
+    const low = parseFloat(row[3]);
+    const close = parseFloat(row[4]);
+    const volume = parseFloat(row[5] ?? '0') || 0;
+
+    if (
+      !Number.isFinite(time) ||
+      time <= 0 ||
+      !Number.isFinite(open) ||
+      !Number.isFinite(high) ||
+      !Number.isFinite(low) ||
+      !Number.isFinite(close)
+    ) {
+      continue;
+    }
+
+    byTime.set(time, { time, open, high, low, close, volume });
+  }
+
+  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
 }
 
 /**
@@ -182,33 +217,7 @@ export class BybitAdapter implements MarketProviderAdapter {
       throw new Error(`Respon error dari Bybit Kline API: ${json?.retCode ?? 'unknown'} ${json?.retMsg || ''}`);
     }
 
-    // Bybit v5 mengembalikan klines dalam urutan reverse-chronological (terbaru lebih dulu),
-    // sehingga wajib diurutkan menaik berdasarkan timestamp pembukaan lilin.
-    const byTime = new Map<number, Candle>();
-    for (const row of json.result.list) {
-      if (!Array.isArray(row) || row.length < 5) continue;
-      const time = Number(row[0]);
-      const open = parseFloat(row[1]);
-      const high = parseFloat(row[2]);
-      const low = parseFloat(row[3]);
-      const close = parseFloat(row[4]);
-      const volume = parseFloat(row[5] ?? '0') || 0;
-
-      if (
-        !Number.isFinite(time) ||
-        time <= 0 ||
-        !Number.isFinite(open) ||
-        !Number.isFinite(high) ||
-        !Number.isFinite(low) ||
-        !Number.isFinite(close)
-      ) {
-        continue;
-      }
-
-      byTime.set(time, { time, open, high, low, close, volume });
-    }
-
-    return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+    return parseBybitKlineRows(json.result.list);
   }
 
   async searchSymbols(

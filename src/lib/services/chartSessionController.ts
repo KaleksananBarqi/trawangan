@@ -8,6 +8,7 @@ import { BinanceProvider } from '@luxalgo/vela/providers/binance';
 import { HyperliquidProvider } from '@luxalgo/vela/providers/hyperliquid';
 import { CoinbaseProvider } from '@luxalgo/vela/providers/coinbase';
 import { BitunixProvider } from './bitunixProvider';
+import { BybitProvider } from './bybitProvider';
 import { IndodaxProvider } from './indodaxProvider';
 import { YahooFinanceProvider } from './yahooFinanceProvider';
 import { MacroIndexProvider } from './macroIndexProvider';
@@ -1170,6 +1171,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       hyperliquid: () => new HyperliquidProvider(),
       coinbase: () => new CoinbaseProvider(),
       bitunix: () => new BitunixProvider({ healthSink: this.feedHealthSink }),
+      bybit: () => new BybitProvider({ healthSink: this.feedHealthSink }),
       yahoo: () => new YahooFinanceProvider({ healthSink: this.feedHealthSink, session: this.session }),
       macro: () => new MacroIndexProvider({ healthSink: this.feedHealthSink }),
     };
