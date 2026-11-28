@@ -44,6 +44,30 @@ describe('Timeframe Adapter & TradingView Standardization', () => {
     assert.equal(toExchangeInterval('1W', 'binance'), '1w');
   });
 
+  it('3b. toExchangeInterval: memetakan interval klines REST API v5 untuk bursa Bybit', () => {
+    assert.equal(toExchangeInterval('1m', 'bybit'), '1');
+    assert.equal(toExchangeInterval('3m', 'bybit'), '3');
+    assert.equal(toExchangeInterval('5m', 'bybit'), '5');
+    assert.equal(toExchangeInterval('15m', 'bybit'), '15');
+    assert.equal(toExchangeInterval('30m', 'bybit'), '30');
+    assert.equal(toExchangeInterval('1h', 'bybit'), '60');
+    assert.equal(toExchangeInterval('2h', 'bybit'), '120');
+    assert.equal(toExchangeInterval('4h', 'bybit'), '240');
+    assert.equal(toExchangeInterval('6h', 'bybit'), '360');
+    assert.equal(toExchangeInterval('12h', 'bybit'), '720');
+    assert.equal(toExchangeInterval('1D', 'bybit'), 'D');
+    assert.equal(toExchangeInterval('1d', 'bybit'), 'D');
+    assert.equal(toExchangeInterval('D', 'bybit'), 'D');
+    assert.equal(toExchangeInterval('1W', 'bybit'), 'W');
+    assert.equal(toExchangeInterval('1w', 'bybit'), 'W');
+    assert.equal(toExchangeInterval('W', 'bybit'), 'W');
+    assert.equal(toExchangeInterval('1M', 'bybit'), 'M');
+    assert.equal(toExchangeInterval('1mo', 'bybit'), 'M');
+    assert.equal(toExchangeInterval('M', 'bybit'), 'M');
+    assert.equal(toExchangeInterval('60', 'bybit'), '60');
+    assert.equal(toExchangeInterval('240', 'bybit'), '240');
+  });
+
   it('4. isMonthlyTimeframe: mendeteksi timeframe bulanan secara akurat', () => {
     assert.equal(isMonthlyTimeframe('1M'), true);
     assert.equal(isMonthlyTimeframe('M'), true);

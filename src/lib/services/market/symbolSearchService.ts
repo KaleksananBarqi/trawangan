@@ -493,7 +493,7 @@ export class SymbolSearchEngine {
       if (rest) {
         if (
           exchange === 'all' &&
-          ['binance', 'bitunix', 'indodax', 'hyperliquid', 'coinbase', 'yahoo'].includes(prefix)
+          ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo'].includes(prefix)
         ) {
           exchange = prefix;
         }
@@ -571,21 +571,34 @@ export class SymbolSearchEngine {
     ) {
       const isBinanceAllowed = exchange === 'all' || exchange === 'binance';
       const isBitunixAllowed = exchange === 'all' || exchange === 'bitunix';
+      const isBybitAllowed = exchange === 'bybit';
       const isIndodaxAllowed = exchange === 'all' || exchange === 'indodax';
 
       if (parsedQuery.isQuoteExplicit) {
         // Kuotasi eksplisit (misal ETHBTC, BTCIDR, SOLUSDT, dsb.)
-        if (parsedQuery.quoteAsset === 'BTC' && isBinanceAllowed) {
+        if (parsedQuery.quoteAsset === 'BTC' && (isBinanceAllowed || isBybitAllowed)) {
           // Venue Capability Guard: Hanya Spot untuk kuotasi BTC (tidak ada futures .P)
           if (filterType === 'all' || filterType === 'spot') {
-            deduplicated.unshift({
-              symbol: `${parsedQuery.baseAsset}BTC`,
-              baseAsset: parsedQuery.baseAsset,
-              quoteAsset: 'BTC',
-              displayName: `${parsedQuery.baseAsset} / Bitcoin Spot`,
-              type: 'spot',
-              provider: 'Binance Spot',
-            });
+            if (isBybitAllowed) {
+              deduplicated.unshift({
+                symbol: `${parsedQuery.baseAsset}BTC`,
+                baseAsset: parsedQuery.baseAsset,
+                quoteAsset: 'BTC',
+                displayName: `${parsedQuery.baseAsset} / Bitcoin Spot`,
+                type: 'spot',
+                provider: 'Bybit Spot',
+              });
+            }
+            if (isBinanceAllowed) {
+              deduplicated.unshift({
+                symbol: `${parsedQuery.baseAsset}BTC`,
+                baseAsset: parsedQuery.baseAsset,
+                quoteAsset: 'BTC',
+                displayName: `${parsedQuery.baseAsset} / Bitcoin Spot`,
+                type: 'spot',
+                provider: 'Binance Spot',
+              });
+            }
           }
         } else if (parsedQuery.quoteAsset === 'IDR' && isIndodaxAllowed) {
           if (filterType === 'all' || filterType === 'spot') {
@@ -598,7 +611,27 @@ export class SymbolSearchEngine {
               provider: 'Indodax Spot',
             });
           }
-        } else if (parsedQuery.quoteAsset === 'USDT' && (isBinanceAllowed || isBitunixAllowed)) {
+        } else if (parsedQuery.quoteAsset === 'USDT' && (isBinanceAllowed || isBitunixAllowed || isBybitAllowed)) {
+          if (isBybitAllowed && (filterType === 'all' || filterType === 'perp')) {
+            deduplicated.unshift({
+              symbol: `${parsedQuery.baseAsset}USDT.P`,
+              baseAsset: parsedQuery.baseAsset,
+              quoteAsset: 'USDT',
+              displayName: `${parsedQuery.baseAsset} Perpetual Contract`,
+              type: 'perp',
+              provider: 'Bybit Perpetual',
+            });
+          }
+          if (isBybitAllowed && !parsedQuery.isPerp && (filterType === 'all' || filterType === 'spot')) {
+            deduplicated.unshift({
+              symbol: `${parsedQuery.baseAsset}USDT`,
+              baseAsset: parsedQuery.baseAsset,
+              quoteAsset: 'USDT',
+              displayName: `${parsedQuery.baseAsset} Spot Pair`,
+              type: 'spot',
+              provider: 'Bybit Spot',
+            });
+          }
           if (isBitunixAllowed && (filterType === 'all' || filterType === 'perp')) {
             deduplicated.unshift({
               symbol: `${parsedQuery.baseAsset}USDT.P`,
@@ -642,6 +675,28 @@ export class SymbolSearchEngine {
           }
         };
         if (cleanBase.length >= 2) {
+          if (isBybitAllowed && (quoteAsset === 'all' || quoteAsset === 'USDT')) {
+            if (filterType === 'all' || filterType === 'perp') {
+              insertFallback({
+                symbol: `${cleanBase}USDT.P`,
+                baseAsset: cleanBase,
+                quoteAsset: 'USDT',
+                displayName: `${cleanBase} Perpetual Contract`,
+                type: 'perp',
+                provider: 'Bybit Perpetual',
+              });
+            }
+            if (filterType === 'all' || filterType === 'spot') {
+              insertFallback({
+                symbol: `${cleanBase}USDT`,
+                baseAsset: cleanBase,
+                quoteAsset: 'USDT',
+                displayName: `${cleanBase} Spot Pair`,
+                type: 'spot',
+                provider: 'Bybit Spot',
+              });
+            }
+          }
           if (
             isBitunixAllowed &&
             (hasExplicitExchangePrefix || deduplicated.length === 0) &&

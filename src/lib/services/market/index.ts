@@ -14,6 +14,7 @@ import type {
 import { BinanceAdapter } from './adapters/binanceAdapter';
 import { IndodaxAdapter } from './adapters/indodaxAdapter';
 import { BitunixAdapter } from './adapters/bitunixAdapter';
+import { BybitAdapter } from './adapters/bybitAdapter';
 import { HyperliquidAdapter } from './adapters/hyperliquidAdapter';
 import { CoinbaseAdapter } from './adapters/coinbaseAdapter';
 import { CustomFeedAdapter } from './adapters/customAdapter';
@@ -121,6 +122,7 @@ export class MarketFeedService implements IMarketFeedService {
     this.registerAdapter(new BinanceAdapter());
     this.registerAdapter(new IndodaxAdapter());
     this.registerAdapter(new BitunixAdapter());
+    this.registerAdapter(new BybitAdapter());
     this.registerAdapter(new HyperliquidAdapter());
     this.registerAdapter(new CoinbaseAdapter());
     this.registerAdapter(new MockMarketAdapter());

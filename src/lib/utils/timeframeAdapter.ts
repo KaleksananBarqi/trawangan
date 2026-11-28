@@ -73,10 +73,52 @@ export function fromVelaTimeframe(tf: string): string {
   return tf;
 }
 
+const BYBIT_INTERVAL_MAP: Record<string, string> = {
+  '1m': '1',
+  '1': '1',
+  '3m': '3',
+  '3': '3',
+  '5m': '5',
+  '5': '5',
+  '15m': '15',
+  '15': '15',
+  '30m': '30',
+  '30': '30',
+  '1h': '60',
+  '60': '60',
+  '2h': '120',
+  '120': '120',
+  '4h': '240',
+  '240': '240',
+  '6h': '360',
+  '360': '360',
+  '12h': '720',
+  '720': '720',
+  '1D': 'D',
+  '1d': 'D',
+  'D': 'D',
+  '1W': 'W',
+  '1w': 'W',
+  'W': 'W',
+  '1M': 'M',
+  '1mo': 'M',
+  'M': 'M',
+};
+
 /**
- * Konversi timeframe ke interval resmi klines REST API bursa kripto (Binance / Bitunix)
+ * Konversi timeframe ke interval resmi klines REST API bursa kripto (Binance / Bitunix / Bybit)
  */
-export function toExchangeInterval(tf: string, _providerId = 'binance'): string {
+export function toExchangeInterval(tf: string, providerId = 'binance'): string {
+  const provider = (providerId || 'binance').trim().toLowerCase();
+  if (provider === 'bybit') {
+    const clean = (tf || '').trim();
+    if (BYBIT_INTERVAL_MAP[clean]) {
+      return BYBIT_INTERVAL_MAP[clean];
+    }
+    const std = fromVelaTimeframe(clean);
+    return BYBIT_INTERVAL_MAP[std] ?? '15';
+  }
+
   if (isMonthlyTimeframe(tf)) {
     return '1M';
   }

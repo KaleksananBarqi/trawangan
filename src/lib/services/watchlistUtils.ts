@@ -21,6 +21,7 @@ export function normalizeProviderId(rawProvider?: string): string {
   const clean = rawProvider.trim().toLowerCase();
   if (clean.includes('indodax') || clean === 'indodax') return 'indodax';
   if (clean.includes('bitunix') || clean === 'bitunix') return 'bitunix';
+  if (clean.includes('bybit') || clean === 'bybit') return 'bybit';
   if (clean.includes('binance') || clean === 'binance') return 'binance';
   if (clean.includes('hyperliquid') || clean === 'hyperliquid') return 'hyperliquid';
   if (clean.includes('coinbase') || clean === 'coinbase') return 'coinbase';
