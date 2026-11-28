@@ -15,6 +15,7 @@ export type InstallKind =
   | 'appimage'
   | 'rpm'
   | 'deb'
+  | 'pacman'
   | 'flatpak'
   | 'dev'
   | 'linux-unknown'
@@ -126,7 +127,14 @@ export function detectPlatform(): 'windows' | 'macos' | 'linux' {
 export function classifyAssetKind(name: string): AssetKind {
   if (name.endsWith('.exe') || name.endsWith('.msi')) return 'windows';
   if (name.endsWith('.dmg') || name.endsWith('.app.tar.gz')) return 'macos';
-  if (name.endsWith('.AppImage') || name.endsWith('.deb') || name.endsWith('.rpm')) return 'linux';
+  if (
+    name.endsWith('.AppImage') ||
+    name.endsWith('.deb') ||
+    name.endsWith('.rpm') ||
+    name.endsWith('.pkg.tar.zst')
+  ) {
+    return 'linux';
+  }
   return 'other';
 }
 
@@ -139,7 +147,7 @@ function matchesCpuArch(assetName: string, arch: string): boolean {
 }
 
 /**
- * Memilih aset paling relevan dengan memperhatikan jenis instalasi Linux (.rpm / .deb / .AppImage) dan arsitektur CPU.
+ * Memilih aset paling relevan dengan memperhatikan jenis instalasi Linux (.rpm / .deb / .pkg.tar.zst / .AppImage) dan arsitektur CPU.
  */
 export function selectMatchedAsset(
   assets: ReleaseAsset[],
@@ -169,17 +177,23 @@ export function selectMatchedAsset(
   }
 
   const preferredLinux =
-    env?.installKind === 'rpm' || env?.installKind === 'deb' || env?.installKind === 'appimage'
+    env?.installKind === 'rpm' ||
+    env?.installKind === 'deb' ||
+    env?.installKind === 'pacman' ||
+    env?.installKind === 'appimage'
       ? env.installKind
       : env?.recommendedLinuxFormat;
 
   if (preferredLinux === 'rpm') {
-    return findByExtension(['.rpm', '.AppImage', '.deb']) ?? assets.find((a) => a.kind === 'linux');
+    return findByExtension(['.rpm', '.AppImage', '.deb', '.pkg.tar.zst']) ?? assets.find((a) => a.kind === 'linux');
   }
   if (preferredLinux === 'deb') {
-    return findByExtension(['.deb', '.AppImage', '.rpm']) ?? assets.find((a) => a.kind === 'linux');
+    return findByExtension(['.deb', '.AppImage', '.rpm', '.pkg.tar.zst']) ?? assets.find((a) => a.kind === 'linux');
   }
-  return findByExtension(['.AppImage', '.rpm', '.deb']) ?? assets.find((a) => a.kind === 'linux');
+  if (preferredLinux === 'pacman') {
+    return findByExtension(['.pkg.tar.zst', '.AppImage', '.rpm', '.deb']) ?? assets.find((a) => a.kind === 'linux');
+  }
+  return findByExtension(['.AppImage', '.rpm', '.deb', '.pkg.tar.zst']) ?? assets.find((a) => a.kind === 'linux');
 }
 
 /**
@@ -192,7 +206,7 @@ export function resolveUpdateStrategy(env: InstallEnvironment | null): UpdateStr
   if (env.installKind === 'windows' || env.installKind === 'macos' || env.installKind === 'appimage') {
     return 'tauri-updater';
   }
-  if (env.installKind === 'rpm' || env.installKind === 'deb') {
+  if (env.installKind === 'rpm' || env.installKind === 'deb' || env.installKind === 'pacman') {
     return 'linux-package';
   }
   return 'manual';

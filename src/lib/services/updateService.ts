@@ -324,7 +324,13 @@ export class UpdateService {
     const assets: ReleaseAsset[] = rawAssets
       .filter((a: any) => {
         const name: string = a?.name || '';
-        return !name.endsWith('.sig') && name !== 'latest.json' && name !== 'SHA256SUMS.txt';
+        return (
+          !name.endsWith('.sig') &&
+          name !== 'latest.json' &&
+          name !== 'SHA256SUMS.txt' &&
+          name !== 'PKGBUILD' &&
+          name !== '.SRCINFO'
+        );
       })
       .map((a: any) => {
         const name: string = a.name || '';
@@ -475,8 +481,12 @@ export class UpdateService {
   private async downloadViaLinuxPackage(): Promise<void> {
     const asset = this.state.updateInfo?.matchedAsset;
     const tag = this.state.updateInfo?.latestTag;
-    if (!asset || !tag || !(asset.name.endsWith('.rpm') || asset.name.endsWith('.deb'))) {
-      throw new Error('Aset paket .rpm / .deb yang cocok tidak ditemukan pada rilis ini.');
+    if (
+      !asset ||
+      !tag ||
+      !(asset.name.endsWith('.rpm') || asset.name.endsWith('.deb') || asset.name.endsWith('.pkg.tar.zst'))
+    ) {
+      throw new Error('Aset paket .rpm / .deb / .pkg.tar.zst yang cocok tidak ditemukan pada rilis ini.');
     }
 
     const checksumUrl = `${RELEASE_DOWNLOAD_BASE}/${tag}/SHA256SUMS.txt`;

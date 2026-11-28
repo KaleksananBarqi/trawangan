@@ -101,8 +101,80 @@ jobs:
             src-tauri/target/release/bundle/**
           if-no-files-found: ignore
 
-  publish:
+  package-arch:
     needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'ubuntu-22.04' || inputs.platform == '') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Determine release tag
+        id: tag_info
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          if [ -z "$TAG" ]; then
+            TAG="v0.1.0"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download Linux bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: trawangan-bundle-ubuntu-22.04
+          path: linux-bundle
+
+      - name: Generate PKGBUILD and .SRCINFO
+        shell: bash
+        run: |
+          TAG="${{ steps.tag_info.outputs.tag }}"
+          DEB_PATH=$(find linux-bundle -type f -name '*.deb' | head -n 1)
+          if [ -z "$DEB_PATH" ]; then
+            echo "Berkas .deb tidak ditemukan di artifact ubuntu-22.04"
+            exit 1
+          fi
+          node scripts/build-arch-package.mjs \
+            --tag "$TAG" \
+            --deb "$DEB_PATH" \
+            --output arch-build
+          cp "$DEB_PATH" arch-build/
+
+      - name: Build .pkg.tar.zst in Arch Linux container
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD/arch-build:/build" -w /build archlinux:base-devel bash -ec '
+            useradd -m builder
+            chown -R builder:builder /build
+            runuser -u builder -- bash -ec "cd /build && makepkg -d --noconfirm && makepkg --printsrcinfo > /build/.SRCINFO"
+          '
+          ls -la arch-build
+
+      - name: Upload Arch Linux package & AUR metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: trawangan-bundle-arch
+          include-hidden-files: true
+          path: |
+            arch-build/*.pkg.tar.zst
+            arch-build/PKGBUILD
+            arch-build/.SRCINFO
+
+  publish:
+    needs: [release, package-arch]
+    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.package-arch.result == 'success' || needs.package-arch.result == 'skipped') }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -171,7 +243,7 @@ jobs:
               "",
               "### 📦 Paket Installer Biner Resmi:",
               "- **Windows**: `.exe` (NSIS Setup) & `.msi`",
-              "- **Linux**: `.rpm` (Fedora/RHEL/openSUSE), `.deb` (Debian/Ubuntu), & `.AppImage` (Universal Linux)",
+              "- **Linux**: `.pkg.tar.zst` (Arch Linux / Manjaro / EndeavourOS + `PKGBUILD`/`.SRCINFO`), `.rpm` (Fedora/RHEL/openSUSE), `.deb` (Debian/Ubuntu), & `.AppImage` (Universal Linux)",
               "- **macOS**: `.dmg` & `.app` (Apple Silicon)",
               "",
               "---",
@@ -184,6 +256,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          shopt -s dotglob nullglob
           TAG="${{ steps.tag_info.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-release/* --clobber
