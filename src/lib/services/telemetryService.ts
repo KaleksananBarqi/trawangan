@@ -229,6 +229,9 @@ export class TelemetryService {
     if (providerId === 'bitunix') {
       return { url: 'https://fapi.bitunix.com/api/v1/futures/market/trading_pairs' };
     }
+    if (providerId === 'bybit') {
+      return { url: 'https://api.bybit.com/v5/market/time' };
+    }
     if (providerId === 'hyperliquid') {
       return {
         url: 'https://api.hyperliquid.xyz/info',
@@ -254,6 +257,8 @@ export class TelemetryService {
         return 'Indodax';
       case 'bitunix':
         return 'Bitunix';
+      case 'bybit':
+        return 'Bybit';
       case 'hyperliquid':
         return 'Hyperliquid';
       case 'coinbase':

@@ -648,6 +648,12 @@
     border-color: rgba(14, 165, 233, 0.3);
   }
 
+  .provider-pill-btn.bybit {
+    background-color: rgba(247, 166, 0, 0.14);
+    color: #f7a600;
+    border-color: rgba(247, 166, 0, 0.35);
+  }
+
   .provider-pill-btn.indodax {
     background-color: rgba(37, 99, 235, 0.15);
     color: #60a5fa;

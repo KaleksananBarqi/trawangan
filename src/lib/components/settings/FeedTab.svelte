@@ -55,13 +55,14 @@
   });
 
   let customProviders = $derived(
-    providersList.filter((p) => !['binance', 'indodax', 'bitunix', 'hyperliquid', 'coinbase', 'macro'].includes(p.id))
+    providersList.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'hyperliquid', 'coinbase', 'macro'].includes(p.id))
   );
 
   let selectedProviderName = $derived.by(() => {
     if (selectedProviderId === 'binance') return 'Binance Official Public';
     if (selectedProviderId === 'indodax') return 'Indodax Official Spot (IDR)';
     if (selectedProviderId === 'bitunix') return 'Bitunix Futures (USDT-M)';
+    if (selectedProviderId === 'bybit') return 'Bybit Official (Spot & Perp)';
     if (selectedProviderId === 'hyperliquid') return 'Hyperliquid DEX Perpetuals';
     if (selectedProviderId === 'coinbase') return 'Coinbase Exchange Spot';
     const custom = providersList.find((p) => p.id === selectedProviderId);
@@ -250,6 +251,35 @@
       <div class="card-meta">
         <span class="meta-pill">Futures Perp</span>
         <span class="meta-pill highlight">Trawangan Feed</span>
+      </div>
+    </button>
+
+    <!-- Bybit Official Spot & Linear Perpetual Preset Card -->
+    <button
+      type="button"
+      class="provider-card {selectedProviderId === 'bybit' ? 'selected' : ''}"
+      onclick={() => handleSwitchProvider('bybit')}
+    >
+      <div class="card-header">
+        <div class="brand-box">
+          <div class="avatar bybit">BY</div>
+          <div>
+            <div class="brand-title">Bybit Official</div>
+            <div class="brand-subtitle">Spot &amp; Linear Perp (v5)</div>
+          </div>
+        </div>
+        {#if selectedProviderId === 'bybit'}
+          <span class="badge-active"><Check size={11} /> {$tr('Urip', 'Aktif', 'Active')}</span>
+        {:else}
+          <span class="badge-choose">{$tr('Pilih', 'Pilih', 'Select')}</span>
+        {/if}
+      </div>
+      <p class="card-caption">
+        {$tr('Feed publik Bybit v5 gawe pasar Spot lan Linear Perpetual langsung via REST lan WebSocket tanpa API key.', 'Feed publik Bybit API v5 untuk pasar Spot dan Linear Perpetual via REST dan WebSocket tanpa API key.', 'Public Bybit v5 API feed for Spot and Linear Perpetual markets via REST and WebSocket with zero API key setup.')}
+      </p>
+      <div class="card-meta">
+        <span class="meta-pill">Spot &amp; Perp</span>
+        <span class="meta-pill highlight">Public v5 WS</span>
       </div>
     </button>
 
@@ -590,6 +620,7 @@
   .avatar.binance { background-color: #F0B90B; color: #000; }
   .avatar.indodax { background-color: #2563EB; color: #fff; }
   .avatar.bitunix { background-color: #06B6D4; color: #000; }
+  .avatar.bybit { background-color: #F7A600; color: #000; }
   .avatar.hyperliquid { background-color: #50E3C2; color: #000; }
   .avatar.coinbase { background-color: #0052FF; color: #fff; }
 

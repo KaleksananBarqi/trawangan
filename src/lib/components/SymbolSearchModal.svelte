@@ -384,7 +384,7 @@
                 ? 'Indeks sintetis berbasis konstituen Top-30 non-stablecoin (CoinGecko + DefiLlama + Binance/Coinbase), akurasi ~99.2-99.8% terhadap indeks TradingView, riwayat ~1 tahun.'
                 : undefined}
             >
-              {activeProviderId === 'macro' ? 'MACRO SYNTHETIC (~1Y)' : activeProviderId === 'yahoo' ? 'YAHOO FINANCE (DELAYED 15M)' : activeProviderId === 'indodax' ? 'INDODAX SPOT (IDR)' : activeProviderId === 'bitunix' ? 'BITUNIX FUTURES' : 'BINANCE SPOT/FUTURES'}
+              {activeProviderId === 'macro' ? 'MACRO SYNTHETIC (~1Y)' : activeProviderId === 'yahoo' ? 'YAHOO FINANCE (DELAYED 15M)' : activeProviderId === 'indodax' ? 'INDODAX SPOT (IDR)' : activeProviderId === 'bitunix' ? 'BITUNIX FUTURES' : activeProviderId === 'bybit' ? 'BYBIT SPOT/PERP' : 'BINANCE SPOT/FUTURES'}
             </span>
           </div>
         </div>
@@ -421,7 +421,14 @@
             >
               Bitunix
             </button>
-            {#each availableProviders.filter((p) => !['binance', 'indodax', 'bitunix', 'macro'].includes(p.id)) as cProv (cProv.id)}
+            <button
+              type="button"
+              class="filter-chip {selectedExchange === 'bybit' ? 'active' : ''}"
+              onclick={() => (selectedExchange = 'bybit')}
+            >
+              Bybit
+            </button>
+            {#each availableProviders.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'macro'].includes(p.id)) as cProv (cProv.id)}
               <button
                 type="button"
                 class="filter-chip {selectedExchange === cProv.id ? 'active' : ''}"
@@ -894,6 +901,12 @@
     background-color: rgba(6, 182, 212, 0.15);
     color: #22d3ee;
     border: 1px solid rgba(6, 182, 212, 0.3);
+  }
+
+  .feed-badge.bybit {
+    background-color: rgba(247, 166, 0, 0.15);
+    color: #f7a600;
+    border: 1px solid rgba(247, 166, 0, 0.35);
   }
 
   .feed-badge.binance {
