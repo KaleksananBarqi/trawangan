@@ -852,7 +852,7 @@ mod tests {
     fn test_seed_defaults_includes_indodax_bybit_yahoo_and_does_not_resurrect_deleted_provider() {
         let conn = setup_v1_test_db();
         let initial = get_providers(&conn).unwrap();
-        assert_eq!(initial.len(), 8);
+        assert_eq!(initial.len(), 9);
         assert!(initial.iter().any(|p| p.id == "binance" && p.is_active));
         assert!(initial.iter().any(|p| p.id == "indodax" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "bitunix" && !p.is_active));
@@ -867,6 +867,7 @@ mod tests {
         assert!(initial.iter().any(|p| p.id == "coinbase" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "yahoo" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "dukascopy" && !p.is_active));
+        assert!(initial.iter().any(|p| p.id == "mt5" && !p.is_active));
 
         // Hapus coinbase lalu panggil init_connection & seed_defaults lagi
         delete_provider(&conn, "coinbase").unwrap();
@@ -874,7 +875,7 @@ mod tests {
         providers::seed_defaults(&conn).unwrap();
 
         let after_reinit = get_providers(&conn).unwrap();
-        assert_eq!(after_reinit.len(), 7);
+        assert_eq!(after_reinit.len(), 8);
         assert!(!after_reinit.iter().any(|p| p.id == "coinbase"));
     }
 
@@ -904,6 +905,42 @@ mod tests {
         init_connection(&conn).unwrap();
         let after_del = get_providers(&conn).unwrap();
         assert!(!after_del.iter().any(|p| p.id == "dukascopy"));
+    }
+
+    #[test]
+    fn test_migration_v4_to_v5_ensures_mt5_on_existing_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        candles::create_table(&conn).unwrap();
+        providers::create_table(&conn).unwrap();
+        scripts::create_table(&conn).unwrap();
+        alerts::create_table(&conn).unwrap();
+        trading_plans::create_table(&conn).unwrap();
+        watchlists::create_tables(&conn).unwrap();
+        preferences::create_table(&conn).unwrap();
+        drawings::create_table(&conn).unwrap();
+        workspaces::create_table(&conn).unwrap();
+        drawing_templates::create_table(&conn).unwrap();
+        alerts::ensure_columns(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO providers (id, name, rest_url, ws_url, is_active) VALUES ('binance', 'Binance', 'https://api.binance.com', '', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA user_version = 4;").unwrap();
+
+        init_connection(&conn).unwrap();
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(user_ver, 5);
+
+        let list = get_providers(&conn).unwrap();
+        assert!(list.iter().any(|p| p.id == "mt5" && !p.is_active));
+        assert!(list.iter().any(|p| p.id == "binance" && p.is_active));
+
+        // Jika pengguna menghapus mt5 di v5, tidak boleh muncul lagi saat init_connection ulang
+        delete_provider(&conn, "mt5").unwrap();
+        init_connection(&conn).unwrap();
+        let after_del = get_providers(&conn).unwrap();
+        assert!(!after_del.iter().any(|p| p.id == "mt5"));
     }
 
     #[test]

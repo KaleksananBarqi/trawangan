@@ -28,6 +28,7 @@ export function normalizeProviderId(rawProvider?: string): string {
   if (clean.includes('coinbase') || clean === 'coinbase') return 'coinbase';
   if (clean.includes('yahoo') || clean === 'yahoo') return 'yahoo';
   if (clean.includes('dukascopy') || clean === 'dukascopy') return 'dukascopy';
+  if (clean.includes('mt5') || clean.includes('metatrader') || clean === 'mt5') return 'mt5';
   if (clean.includes('macro') || clean === 'macro') return 'macro';
   return clean.replace(/[^a-z0-9_-]/g, '') || 'binance';
 }
@@ -44,7 +45,8 @@ export function parseWatchlistEntry(rawEntry: string): ParsedWatchlistEntry {
   if (trimmed.includes(':')) {
     const parts = trimmed.split(':');
     const p = normalizeProviderId(parts[0]);
-    const rawSym = parts.slice(1).join(':').trim().toUpperCase();
+    const rawSymPart = parts.slice(1).join(':').trim();
+    const rawSym = p === 'mt5' ? rawSymPart : rawSymPart.toUpperCase();
     if (isMacroProviderAlias(p)) {
       const macroSym = canonicalizeMacroIndexSymbol(rawSym);
       return { providerId: 'macro', symbol: macroSym || rawSym };
@@ -81,7 +83,13 @@ export function formatWatchlistEntry(symbol: string, rawProvider?: string): stri
   const explicitNonMacro = hasExplicitNonMacroProvider(symbol, rawProvider);
   const rawHasColon = symbol.includes(':');
   const colonPrefix = rawHasColon ? normalizeProviderId(symbol.split(':')[0]) : '';
-  const cleanSym = symbol.trim().replace(/^[A-Za-z0-9_-]+:/, '').toUpperCase();
+  const rawCleanSym = symbol.trim().replace(/^[A-Za-z0-9_-]+:/, '');
+  const resolvedProviderRaw =
+    rawHasColon && colonPrefix.startsWith('custom')
+      ? colonPrefix
+      : rawProvider || (rawHasColon ? symbol.split(':')[0] : 'binance');
+  const providerId = normalizeProviderId(resolvedProviderRaw);
+  const cleanSym = providerId === 'mt5' ? rawCleanSym : rawCleanSym.toUpperCase();
 
   if (!explicitNonMacro && (!rawHasColon || isMacroProviderAlias(colonPrefix))) {
     const macroSym = canonicalizeMacroIndexSymbol(cleanSym);
@@ -90,11 +98,6 @@ export function formatWatchlistEntry(symbol: string, rawProvider?: string): stri
     }
   }
 
-  const resolvedProviderRaw =
-    rawHasColon && colonPrefix.startsWith('custom')
-      ? colonPrefix
-      : rawProvider || (rawHasColon ? symbol.split(':')[0] : 'binance');
-  const providerId = normalizeProviderId(resolvedProviderRaw);
   return `${providerId}:${cleanSym}`;
 }
 

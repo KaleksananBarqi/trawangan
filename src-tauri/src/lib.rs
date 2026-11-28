@@ -37,7 +37,9 @@ pub fn run() {
             });
             app.manage(MarketService::new());
             app.manage(bridge::BridgeState::new());
-            app.manage(broker_bridge::Mt5BridgeState::new());
+            let mt5_bridge_state = broker_bridge::Mt5BridgeState::new();
+            mt5_bridge_state.set_app_handle(app.handle().clone());
+            app.manage(mt5_bridge_state);
             bridge::spawn_loopback_bridge(app.handle().clone());
 
             Ok(())
@@ -96,7 +98,12 @@ pub fn run() {
             broker_bridge::verify_broker_connection,
             broker_bridge::get_broker_account_state,
             broker_bridge::place_manual_broker_order,
-            broker_bridge::cancel_manual_broker_order
+            broker_bridge::cancel_manual_broker_order,
+            broker_bridge::close_manual_broker_position,
+            broker_bridge::modify_manual_broker_position,
+            broker_bridge::get_mt5_symbols,
+            broker_bridge::fetch_mt5_candles,
+            broker_bridge::set_mt5_watch_symbols
         ])
         .run(tauri::generate_context!())
         .expect("Terjadi error saat menjalankan aplikasi desktop trawangan");

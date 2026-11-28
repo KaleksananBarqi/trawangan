@@ -89,6 +89,13 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
             "",
             0,
         ),
+        (
+            "mt5",
+            "MetaTrader 5 (Local EA Bridge)",
+            "http://127.0.0.1:15555",
+            "",
+            0,
+        ),
     ];
 
     for (id, name, rest_url, ws_url, is_active) in defaults {
@@ -117,6 +124,26 @@ pub fn ensure_dukascopy_provider(conn: &Connection) -> Result<()> {
             "dukascopy",
             "Dukascopy Bank (Forex & Metals)",
             "https://datafeed.dukascopy.com",
+            ""
+        ],
+    )?;
+    Ok(())
+}
+
+/// Pastikan preset MetaTrader 5 (Local EA Bridge) tersedia pada database lama saat migrasi v5.
+pub fn ensure_mt5_provider(conn: &Connection) -> Result<()> {
+    let existing_count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM providers", [], |r| r.get(0))?;
+    if existing_count == 0 {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO providers (id, name, rest_url, ws_url, is_active)
+         VALUES (?1, ?2, ?3, ?4, 0)",
+        params![
+            "mt5",
+            "MetaTrader 5 (Local EA Bridge)",
+            "http://127.0.0.1:15555",
             ""
         ],
     )?;

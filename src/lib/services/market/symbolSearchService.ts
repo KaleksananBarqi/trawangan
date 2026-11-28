@@ -8,6 +8,7 @@ import {
 } from '../macroIndexCatalog';
 import { VERIFIED_CRYPTO_ASSETS } from './constants';
 import { DUKASCOPY_INSTRUMENTS, getDukascopyInstrumentMeta } from '../dukascopyProvider';
+import { inferMt5QuoteAsset } from './adapters/mt5Adapter';
 
 /**
  * Daftar token populer tambahan untuk memastikan cakupan offline registry instan (< 10ms).
@@ -615,16 +616,23 @@ export class SymbolSearchEngine {
       if (options.quoteAsset) quoteAsset = options.quoteAsset;
     }
 
-    // Normalisasi dan parsing adaptif query (termasuk prefix bursa opsional seperti BITUNIX:MMTUSDT.P)
+    // Normalisasi dan parsing adaptif query (termasuk prefix bursa opsional seperti BITUNIX:MMTUSDT.P atau MT5:XAUUSDm)
     let rawQ = query.trim();
     const colonIdx = rawQ.indexOf(':');
+    let hasMt5Prefix = false;
     if (colonIdx > 0) {
       const prefix = rawQ.slice(0, colonIdx).trim().toLowerCase();
       const rest = rawQ.slice(colonIdx + 1).trim();
-      if (rest) {
+      if (prefix === 'mt5') {
+        hasMt5Prefix = true;
+        if (exchange === 'all') {
+          exchange = 'mt5';
+        }
+        rawQ = rest;
+      } else if (rest) {
         if (
           exchange === 'all' &&
-          ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo', 'dukascopy'].includes(prefix)
+          ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo', 'dukascopy', 'mt5'].includes(prefix)
         ) {
           exchange = prefix;
         }
@@ -632,8 +640,13 @@ export class SymbolSearchEngine {
       }
     }
     const parsedQuery = parseAdaptiveSymbol(rawQ);
-    let effectiveQuery = parsedQuery.isQuoteExplicit ? parsedQuery.cleanSymbol : rawQ;
-    if (parsedQuery.isQuoteExplicit && quoteAsset === 'all') {
+    let effectiveQuery =
+      hasMt5Prefix || exchange === 'mt5'
+        ? rawQ
+        : parsedQuery.isQuoteExplicit
+          ? parsedQuery.cleanSymbol
+          : rawQ;
+    if (!hasMt5Prefix && exchange !== 'mt5' && parsedQuery.isQuoteExplicit && quoteAsset === 'all') {
       const qUpper = parsedQuery.quoteAsset.toUpperCase();
       if (['IDR', 'USDT', 'BTC', 'USDC'].includes(qUpper)) {
         quoteAsset = qUpper as any;
@@ -706,9 +719,27 @@ export class SymbolSearchEngine {
       }
     }
 
+    // Fallback sintetis untuk kueri eksplisit MT5:<Symbol> (mis. MT5:XAUUSDm) bila belum ada di cache MarketWatch
+    if (
+      (hasMt5Prefix || exchange === 'mt5') &&
+      rawQ.length >= 2 &&
+      (filterType === 'all' || filterType === 'spot') &&
+      !deduplicated.some((r) => r.provider === 'MetaTrader 5' && r.symbol.toLowerCase() === rawQ.toLowerCase())
+    ) {
+      deduplicated.unshift({
+        symbol: rawQ,
+        baseAsset: rawQ,
+        quoteAsset: inferMt5QuoteAsset(rawQ),
+        displayName: `${rawQ} (MT5 Local Symbol)`,
+        type: 'spot',
+        provider: 'MetaTrader 5',
+      });
+    }
+
     // Dynamic Online Fallback jika query memiliki isi dan belum ada hasil yang cocok persis
     if (
       cleanQ &&
+      exchange !== 'mt5' &&
       exchange !== 'macro' &&
       !isMacroIndexSymbol(cleanQ) &&
       !deduplicated.some((r) => r.baseAsset === cleanQ || r.symbol === cleanQ || r.symbol === parsedQuery.cleanSymbol)

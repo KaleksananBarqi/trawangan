@@ -39,7 +39,7 @@ function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-const LEGACY_UNSEEDED_DEFAULT_IDS = ['indodax', 'yahoo', 'dukascopy'] as const;
+const LEGACY_UNSEEDED_DEFAULT_IDS = ['indodax', 'yahoo', 'dukascopy', 'mt5'] as const;
 const DEFAULT_PROVIDER_BY_ID = new Map<string, ProviderConfig>(
   DEFAULT_PROVIDERS.map((p) => [p.id, p])
 );

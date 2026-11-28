@@ -23,9 +23,12 @@
     deleteBrokerCredentials,
     isRiskAcknowledgementValid,
     downloadMt5ExpertAdvisorFile,
+    extractMt5PortFromEndpoint,
+    buildMt5WebRequestUrl,
     type BrokerConfigPublic
   } from '../../services/brokerBridgeService';
   import { generateMt5ExpertAdvisorSource } from '../../data/mt5BridgeAdvisorTemplate';
+  import Mt5SetupTutorialModal from '../Mt5SetupTutorialModal.svelte';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
   import { t, tr, trInstant } from '../../i18n';
 
@@ -55,7 +58,11 @@
   let mt5Endpoint = $state('http://127.0.0.1:15555');
   let mt5Token = $state('trawangan-mt5-local');
   let showMt5Code = $state(false);
+  let showMt5Tutorial = $state(false);
   let copiedEa = $state(false);
+
+  const mt5Port = $derived(extractMt5PortFromEndpoint(mt5Endpoint));
+  const mt5WebRequestUrl = $derived(buildMt5WebRequestUrl(mt5Endpoint));
 
   let isSavingOrTesting = $state(false);
   let feedback = $state<{ ok: boolean; text: string } | null>(null);
@@ -217,7 +224,7 @@
   }
 
   async function handleCopyMt5Source() {
-    const code = generateMt5ExpertAdvisorSource(15555, mt5Token || 'trawangan-mt5-local');
+    const code = generateMt5ExpertAdvisorSource(mt5Port, mt5Token || 'trawangan-mt5-local');
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(code);
       copiedEa = true;
@@ -467,7 +474,7 @@
           <button
             type="button"
             class="btn-ea-download"
-            onclick={() => downloadMt5ExpertAdvisorFile(15555, mt5Token || 'trawangan-mt5-local')}
+            onclick={() => downloadMt5ExpertAdvisorFile(mt5Port, mt5Token || 'trawangan-mt5-local')}
           >
             <Download size={13} />
             <span>{$tr('Undhuh File EA', 'Unduh File EA', 'Download EA File')} <code>TrawanganMT5Bridge.mq5</code></span>
@@ -486,10 +493,15 @@
           <button type="button" class="btn-secondary" onclick={() => (showMt5Code = !showMt5Code)}>
             <span>{showMt5Code ? $tr('Singidno Kode', 'Sembunyikan Kode', 'Hide EA Code') : $tr('Delok Kode EA', 'Lihat Kode EA', 'View EA Code')}</span>
           </button>
+
+          <button type="button" class="btn-secondary" onclick={() => (showMt5Tutorial = true)}>
+            <BookOpen size={13} />
+            <span>{$tr('Bukak Tutorial Komplit MT5', 'Buka Tutorial Lengkap MT5', 'Open Full MT5 Tutorial')}</span>
+          </button>
         </div>
 
         {#if showMt5Code}
-          <pre class="ea-code-preview mono-nums">{generateMt5ExpertAdvisorSource(15555, mt5Token || 'trawangan-mt5-local')}</pre>
+          <pre class="ea-code-preview mono-nums">{generateMt5ExpertAdvisorSource(mt5Port, mt5Token || 'trawangan-mt5-local')}</pre>
         {/if}
       {/if}
 
@@ -591,7 +603,7 @@
             <li>{$tr('Mbalik nang MT5, bukak Tools -> Options -> Expert Advisors:', 'Kembali ke jendela utama MT5, buka menu Tools -> Options -> Expert Advisors:', 'Back in MT5, open Tools -> Options -> Expert Advisors:')}
               <ul>
                 <li>{$tr('Centang Allow Algorithmic Trading.', 'Centang Allow Algorithmic Trading.', 'Enable Allow Algorithmic Trading.')}</li>
-                <li>{$tr('Centang Allow WebRequest for listed URL terus tambahno http://127.0.0.1:15555.', 'Centang Allow WebRequest for listed URL dan tambahkan URL http://127.0.0.1:15555.', 'Enable Allow WebRequest for listed URL and add http://127.0.0.1:15555.')}</li>
+                <li>{$tr(`Centang Allow WebRequest for listed URL terus tambahno ${mt5WebRequestUrl}.`, `Centang Allow WebRequest for listed URL dan tambahkan URL ${mt5WebRequestUrl}.`, `Enable Allow WebRequest for listed URL and add ${mt5WebRequestUrl}.`)}</li>
               </ul>
             </li>
             <li>{$tr('Seret (drag & drop) TrawanganMT5Bridge teko Navigator nang salah siji chart MT5, samakno InpSecretToken karo Local Security Token nang dhuwur, lan pastikno tombol Algo Trading warna ijo!', 'Tarik (drag & drop) TrawanganMT5Bridge dari panel Navigator ke salah satu chart di MT5, pastikan nilai InpSecretToken sama persis dengan Local Security Token di atas, dan pastikan tombol Algo Trading di toolbar atas MT5 berwarna hijau.', 'Attach TrawanganMT5Bridge onto any MT5 chart, match InpSecretToken with your Local Security Token above, and ensure Algo Trading is green.')}</li>
@@ -602,6 +614,13 @@
     </div>
   {/if}
 </div>
+
+<Mt5SetupTutorialModal
+  isOpen={showMt5Tutorial}
+  endpointUrl={mt5Endpoint}
+  localToken={mt5Token}
+  onClose={() => (showMt5Tutorial = false)}
+/>
 
 <style>
   .broker-tab-pane {
