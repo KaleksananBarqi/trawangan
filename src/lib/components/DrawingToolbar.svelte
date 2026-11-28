@@ -51,8 +51,9 @@
     GripVertical,
     ChevronLeft,
     CircleHelp,
+    LayoutTemplate,
   } from '@lucide/svelte';
-  import type { DrawingToolType, SnapMode } from '../types/market.js';
+  import type { DrawingTemplate, DrawingToolType, SnapMode } from '../types/market.js';
   import {
     DRAWING_TOOL_GROUPS,
     getToolMeta,
@@ -72,6 +73,9 @@
     type DrawingGroupId,
     type DrawingToolItem,
   } from '../services/drawingToolsService.js';
+  import { drawingTemplateService } from '../services/drawingTemplateService.js';
+  import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
+  import { tr } from '../i18n';
   import { onPersistenceReady } from '../services/persistence';
 
   interface Props {
@@ -153,6 +157,11 @@
   let dragStartPointer = { x: 0, y: 0 };
   let dragStartPos = { x: 0, y: 0 };
 
+  // State template gambar per alat (Akses 2 & 4: Toolbar Favorit + Rail Kiri)
+  let templatesByTool = $state<Record<string, DrawingTemplate[]>>({});
+  let openTemplateToolId = $state<DrawingToolType | null>(null);
+  let templatePopoverPos = $state<{ x: number; y: number }>({ x: 60, y: 120 });
+
   onMount(() => {
     const unsub = subscribeDrawingToolsPreferences((prefs) => {
       favoriteToolIds = [...prefs.favorites];
@@ -162,15 +171,53 @@
       }
     });
 
+    const unsubTemplates = drawingTemplateService.subscribe((snap) => {
+      templatesByTool = snap.templatesByTool;
+    });
+
     const cancelPersistenceReady = onPersistenceReady(() => {
       hydrateDrawingToolsFromPersistence();
+      void drawingTemplateService.hydrate();
     });
 
     return () => {
       cancelPersistenceReady();
       unsub();
+      unsubTemplates();
     };
   });
+
+  function hasToolTemplate(toolId: DrawingToolType): boolean {
+    const list = templatesByTool[toolId];
+    return Array.isArray(list) && list.length > 0;
+  }
+
+  function hasEffectiveTemplate(toolId: DrawingToolType): boolean {
+    void templatesByTool;
+    return drawingTemplateService.getActiveTemplateForTool(toolId) !== null;
+  }
+
+  function openToolTemplatePopover(e: MouseEvent, toolId: DrawingToolType) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (openTemplateToolId === toolId) {
+      openTemplateToolId = null;
+      return;
+    }
+    const target = e.currentTarget as HTMLElement | null;
+    const rect = target?.getBoundingClientRect();
+    const popW = 252;
+    const popH = 260;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const rawX = rect ? rect.left : 60;
+    const rawY = rect ? rect.bottom + 6 : 120;
+    templatePopoverPos = {
+      x: Math.max(8, Math.min(rawX, vw - popW - 8)),
+      y: Math.max(8, Math.min(rawY, vh - popH - 8)),
+    };
+    openTemplateToolId = toolId;
+  }
 
   function handleStartDragFavBar(e: PointerEvent) {
     // Hanya tangani tombol utama (klik kiri)
@@ -439,15 +486,22 @@
   // Menutup flyout jika pengguna mengklik di luar area toolbar atau flyout
   function handleDocumentClick(e: MouseEvent) {
     const target = e.target as HTMLElement;
-    if (!target.closest('.drawing-toolbar') && !target.closest('.favorites-bar') && !target.closest('.flyout-menu')) {
+    if (
+      !target.closest('.drawing-toolbar') &&
+      !target.closest('.favorites-bar') &&
+      !target.closest('.flyout-menu') &&
+      !target.closest('.toolbar-template-popover-host')
+    ) {
       openFlyout = null;
+      openTemplateToolId = null;
     }
   }
 
   // Keyboard shortcut Esc menutup flyout
   function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && openFlyout) {
-      openFlyout = null;
+    if (e.key === 'Escape') {
+      if (openFlyout) openFlyout = null;
+      if (openTemplateToolId) openTemplateToolId = null;
     }
   }
 </script>
@@ -667,6 +721,16 @@
                   {#if tool.shortcut}
                     <span class="flyout-item-shortcut mono-nums">{tool.shortcut}</span>
                   {/if}
+                </button>
+
+                <!-- Template Tool Button (Akses 4: Pilih Active / Default Template sebelum menggambar) -->
+                <button
+                  type="button"
+                  class="tpl-row-btn {hasEffectiveTemplate(tool.id) ? 'has-active' : ''}"
+                  title={$tr('Pilih Template Aktif / Default', 'Pilih Template Aktif / Default', 'Choose Active / Default Template')}
+                  onclick={(e) => openToolTemplatePopover(e, tool.id)}
+                >
+                  <LayoutTemplate size={12} />
                 </button>
 
                 <!-- Star Favorite Button -->
@@ -942,15 +1006,33 @@
     {#each favoriteToolIds as favId (favId)}
       {@const meta = getToolMeta(favId)}
       {@const FavIcon = getIconComponent(favId)}
+      {@const hasTpl = hasToolTemplate(favId)}
+      {@const hasActiveTpl = hasEffectiveTemplate(favId)}
       {#if meta}
-        <button
-          type="button"
-          class="fav-btn {activeTool === favId ? 'active' : ''}"
-          title="{meta.label}{meta.shortcut ? ` (${meta.shortcut})` : ''}"
-          onclick={() => handleSelectToolItem(favId, meta.category)}
-        >
-          <FavIcon size={14} />
-        </button>
+        <div class="fav-btn-wrap">
+          <button
+            type="button"
+            class="fav-btn {activeTool === favId ? 'active' : ''}"
+            title="{meta.label}{meta.shortcut ? ` (${meta.shortcut})` : ''} · {$tr('Klik kanan: Template', 'Klik kanan: Template', 'Right-click: Templates')}"
+            onclick={() => handleSelectToolItem(favId, meta.category)}
+            oncontextmenu={(e) => openToolTemplatePopover(e, favId)}
+          >
+            <FavIcon size={14} />
+            {#if hasActiveTpl}
+              <span class="fav-tpl-dot" aria-hidden="true"></span>
+            {/if}
+          </button>
+          {#if hasTpl}
+            <button
+              type="button"
+              class="fav-tpl-cue"
+              title={$tr('Pilih Template', 'Pilih Template', 'Choose Template')}
+              onclick={(e) => openToolTemplatePopover(e, favId)}
+            >
+              ▾
+            </button>
+          {/if}
+        </div>
       {/if}
     {/each}
 
@@ -964,6 +1046,31 @@
     >
       <X size={12} />
     </button>
+  </div>
+{/if}
+
+<!-- Popover Pemilihan Template Aktif / Default dari Toolbar Favorit & Rail Kiri -->
+{#if openTemplateToolId}
+  {@const tplToolMeta = getToolMeta(openTemplateToolId)}
+  <div
+    class="toolbar-template-popover-host"
+    role="presentation"
+    style="left: {templatePopoverPos.x}px; top: {templatePopoverPos.y}px;"
+    onclick={(e) => e.stopPropagation()}
+    onpointerdown={(e) => e.stopPropagation()}
+  >
+    <DrawingTemplatePopover
+      mode="pre_draw"
+      toolType={openTemplateToolId}
+      toolLabel={tplToolMeta?.label || openTemplateToolId}
+      onSelectActiveTemplate={() => {
+        if (openTemplateToolId) {
+          handleSelectToolItem(openTemplateToolId, tplToolMeta?.category);
+        }
+        openTemplateToolId = null;
+      }}
+      onClose={() => (openTemplateToolId = null)}
+    />
   </div>
 {/if}
 
@@ -1639,5 +1746,73 @@
     to {
       opacity: 1;
     }
+  }
+
+  .tpl-row-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-dim, #808080);
+    cursor: pointer;
+    padding: 2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 3px;
+    transition: color 0.12s ease;
+  }
+
+  .tpl-row-btn:hover,
+  .tpl-row-btn.has-active {
+    color: var(--brand-cyan, #38bdf8);
+  }
+
+  .fav-btn-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .fav-btn {
+    position: relative;
+  }
+
+  .fav-tpl-dot {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background-color: var(--brand-primary, #ff69b4);
+  }
+
+  .fav-tpl-cue {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 11px;
+    height: 11px;
+    border: none;
+    border-radius: 3px;
+    background-color: var(--bg-elevated, #1e1e1e);
+    color: var(--text-muted, #a3a3a3);
+    font-size: 8px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .fav-tpl-cue:hover {
+    color: var(--brand-cyan, #38bdf8);
+    background-color: var(--bg-hover, #262626);
+  }
+
+  .toolbar-template-popover-host {
+    position: fixed;
+    z-index: 1200;
+    pointer-events: auto;
   }
 </style>

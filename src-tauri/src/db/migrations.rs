@@ -2,7 +2,7 @@
 use rusqlite::{params, Connection, Result};
 use serde_json::Value;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+pub const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 fn table_exists(conn: &Connection, table_name: &str) -> Result<bool> {
     let count: i64 = conn.query_row(
@@ -212,7 +212,7 @@ fn migrate_legacy_watchlist_v0_to_v1(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Memastikan seluruh skema v1 tersedia dan memigrasikan basis data lama secara atomik
+/// Memastikan seluruh skema terkini tersedia dan memigrasikan basis data lama secara atomik
 pub fn migrate(conn: &Connection) -> Result<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version >= CURRENT_SCHEMA_VERSION {
@@ -220,19 +220,25 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     }
 
     super::with_transaction(conn, "BEGIN IMMEDIATE;", || {
-        super::candles::create_table(conn)?;
-        super::providers::create_table(conn)?;
-        super::scripts::create_table(conn)?;
-        super::alerts::create_table(conn)?;
-        super::trading_plans::create_table(conn)?;
-        super::watchlists::create_tables(conn)?;
-        super::preferences::create_table(conn)?;
+        if version < 1 {
+            super::candles::create_table(conn)?;
+            super::providers::create_table(conn)?;
+            super::scripts::create_table(conn)?;
+            super::alerts::create_table(conn)?;
+            super::trading_plans::create_table(conn)?;
+            super::watchlists::create_tables(conn)?;
+            super::preferences::create_table(conn)?;
 
-        migrate_drawings_v0_to_v1(conn)?;
-        migrate_workspaces_and_slots_v0_to_v1(conn)?;
-        migrate_legacy_watchlist_v0_to_v1(conn)?;
+            migrate_drawings_v0_to_v1(conn)?;
+            migrate_workspaces_and_slots_v0_to_v1(conn)?;
+            migrate_legacy_watchlist_v0_to_v1(conn)?;
+        }
 
-        conn.execute_batch("PRAGMA user_version = 1;")?;
+        if version < 2 {
+            super::drawing_templates::create_table(conn)?;
+        }
+
+        conn.execute_batch("PRAGMA user_version = 2;")?;
         Ok(())
     })
 }

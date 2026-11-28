@@ -2,6 +2,12 @@
 use crate::db::{
     alerts::{list_price_alerts as db_list_price_alerts, replace_price_alerts as db_replace_price_alerts},
     cache_candles, clear_drawings, delete_pine_script, delete_provider,
+    drawing_templates::{
+        delete_drawing_template as db_delete_drawing_template,
+        list_drawing_templates as db_list_drawing_templates,
+        set_default_drawing_template as db_set_default_drawing_template,
+        upsert_drawing_template as db_upsert_drawing_template, DrawingTemplateRecord,
+    },
     drawings::clone_workspace_drawings as db_clone_workspace_drawings, get_cached_candles,
     get_drawings, get_pine_scripts, get_providers,
     preferences::{
@@ -304,6 +310,44 @@ pub fn load_all_app_preferences(
 ) -> Result<Vec<AppPreferenceEntry>, String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
     db_load_all_app_preferences(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_drawing_templates(
+    db: State<'_, DbState>,
+    tool_type: Option<String>,
+) -> Result<Vec<DrawingTemplateRecord>, String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    db_list_drawing_templates(&conn, tool_type.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_drawing_template(
+    db: State<'_, DbState>,
+    template: DrawingTemplateRecord,
+) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    db_upsert_drawing_template(&conn, &template).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_drawing_template(
+    db: State<'_, DbState>,
+    id: String,
+) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    db_delete_drawing_template(&conn, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_default_drawing_template(
+    db: State<'_, DbState>,
+    tool_type: String,
+    template_id: Option<String>,
+) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    db_set_default_drawing_template(&conn, &tool_type, template_id.as_deref())
+        .map_err(|e| e.to_string())
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]

@@ -65,6 +65,7 @@
   import { replaySession, type ReplaySnapshot } from '../lib/services/replay';
   import { commandDispatcher } from '../lib/services/commandDispatcher';
   import { chartDrawingController, isSameSymbol } from '../lib/services/chartDrawingController';
+  import { drawingTemplateService } from '../lib/services/drawingTemplateService';
   import { routeVenueForSymbol } from '../lib/services/instrumentIdentity';
   import { canonicalizeMacroIndexSymbol } from '../lib/services/macroIndexCatalog';
   import {
@@ -583,6 +584,7 @@
       }
 
       timelineMarksController.hydrateFromPersistence();
+      void drawingTemplateService.hydrate();
       detachMacroTimeline = macroEventsService.attachTimelineController(timelineMarksController);
       void macroEventsService.refresh();
 

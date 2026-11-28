@@ -7,6 +7,7 @@ import type {
   SavedTradingPlanRecord,
   MultiWatchlistRegistry,
   ProviderConfig,
+  DrawingTemplate,
 } from '../../types/market';
 import type {
   AppPreferenceKey,
@@ -859,6 +860,22 @@ export class PersistenceService implements IPersistenceService {
     const base = cloneProviders(this.providersCache ?? DEFAULT_PROVIDERS);
     this.providersCache = base.filter((p) => p.id !== id);
   }
+
+  async listDrawingTemplates(toolType?: string): Promise<DrawingTemplate[]> {
+    return this.adapter.listDrawingTemplates(toolType);
+  }
+
+  async upsertDrawingTemplate(template: DrawingTemplate): Promise<void> {
+    await this.adapter.upsertDrawingTemplate(template);
+  }
+
+  async deleteDrawingTemplate(id: string): Promise<void> {
+    await this.adapter.deleteDrawingTemplate(id);
+  }
+
+  async setDefaultDrawingTemplate(toolType: string, templateId: string | null): Promise<void> {
+    await this.adapter.setDefaultDrawingTemplate(toolType, templateId);
+  }
 }
 
 
@@ -965,4 +982,10 @@ export const loadProviders = () => storage.loadProviders();
 export const saveProvider = (provider: ProviderConfig) => storage.saveProvider(provider);
 export const setActiveProvider = (id: string) => storage.setActiveProvider(id);
 export const deleteProvider = (id: string) => storage.deleteProvider(id);
+
+export const listDrawingTemplates = (toolType?: string) => storage.listDrawingTemplates(toolType);
+export const upsertDrawingTemplate = (template: DrawingTemplate) => storage.upsertDrawingTemplate(template);
+export const deleteDrawingTemplate = (id: string) => storage.deleteDrawingTemplate(id);
+export const setDefaultDrawingTemplate = (toolType: string, templateId: string | null) =>
+  storage.setDefaultDrawingTemplate(toolType, templateId);
 

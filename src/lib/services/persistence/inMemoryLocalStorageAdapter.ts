@@ -1,6 +1,7 @@
 // Adapter In-Memory & Web LocalStorage untuk Lingkungan Pengujian dan Web Fallback
 import type { AppPreferenceKey, AppPreferenceRecord, PersistenceAdapter } from './types';
 import type {
+  DrawingTemplate,
   MultiWatchlistRegistry,
   PineScriptRecord,
   PriceAlert,
@@ -12,6 +13,7 @@ import { DEFAULT_PROVIDERS } from '../market/constants';
 
 const PREF_KEY_PREFIX = 'trawangan_pref_';
 const PROVIDERS_STORAGE_KEY = 'trawangan_providers';
+const DRAWING_TEMPLATES_STORAGE_KEY = 'trawangan_drawing_templates';
 
 export interface InMemoryLocalStorageAdapterOptions {
   /** Jika true, adapter beroperasi murni di memori tanpa membaca/menulis globalThis.localStorage */
@@ -371,6 +373,55 @@ export class InMemoryLocalStorageAdapter implements PersistenceAdapter {
   async deleteProvider(id: string): Promise<void> {
     const list = this.readProvidersOrSeed().filter((p) => p.id !== id);
     this.setItem(PROVIDERS_STORAGE_KEY, JSON.stringify(list));
+  }
+
+  async listDrawingTemplates(toolType?: string): Promise<DrawingTemplate[]> {
+    const all = this.parseJsonArray<DrawingTemplate>(DRAWING_TEMPLATES_STORAGE_KEY);
+    const filtered = toolType ? all.filter((t) => t.toolType === toolType) : all;
+    return filtered
+      .map((t) => structuredClone(t))
+      .sort((a, b) => {
+        if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+      });
+  }
+
+  async upsertDrawingTemplate(template: DrawingTemplate): Promise<void> {
+    let all = this.parseJsonArray<DrawingTemplate>(DRAWING_TEMPLATES_STORAGE_KEY);
+    if (template.isDefault) {
+      all = all.map((item) =>
+        item.toolType === template.toolType && item.id !== template.id
+          ? { ...item, isDefault: false }
+          : item
+      );
+    }
+    const idx = all.findIndex((item) => item.id === template.id);
+    const copy = structuredClone(template);
+    if (idx >= 0) {
+      all[idx] = copy;
+    } else {
+      all.push(copy);
+    }
+    this.setItem(DRAWING_TEMPLATES_STORAGE_KEY, JSON.stringify(all));
+  }
+
+  async deleteDrawingTemplate(id: string): Promise<void> {
+    const all = this.parseJsonArray<DrawingTemplate>(DRAWING_TEMPLATES_STORAGE_KEY);
+    const filtered = all.filter((item) => item.id !== id);
+    this.setItem(DRAWING_TEMPLATES_STORAGE_KEY, JSON.stringify(filtered));
+  }
+
+  async setDefaultDrawingTemplate(toolType: string, templateId: string | null): Promise<void> {
+    const all = this.parseJsonArray<DrawingTemplate>(DRAWING_TEMPLATES_STORAGE_KEY);
+    const now = Date.now();
+    const updated = all.map((item) => {
+      if (item.toolType !== toolType) return item;
+      if (templateId && item.id === templateId) {
+        return { ...item, isDefault: true, updatedAt: now };
+      }
+      return { ...item, isDefault: false };
+    });
+    this.setItem(DRAWING_TEMPLATES_STORAGE_KEY, JSON.stringify(updated));
   }
 
   /**

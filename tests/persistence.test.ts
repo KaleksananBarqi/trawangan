@@ -1241,6 +1241,10 @@ describe('Deep Persistence Module Unit Tests', () => {
       saveProvider: async () => { throw boom; },
       setActiveProvider: async () => { throw boom; },
       deleteProvider: async () => { throw boom; },
+      listDrawingTemplates: async () => { throw boom; },
+      upsertDrawingTemplate: async () => { throw boom; },
+      deleteDrawingTemplate: async () => { throw boom; },
+      setDefaultDrawingTemplate: async () => { throw boom; },
     };
 
     const failSvc = new PersistenceService(rejectingAdapter);
