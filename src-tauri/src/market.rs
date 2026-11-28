@@ -3,6 +3,15 @@ use crate::db::Candle;
 use reqwest::Client;
 use serde_json::Value;
 
+/// Urutan endpoint mirror publik resmi Binance Spot untuk fallback otomatis saat endpoint utama terblokir/timeout
+pub const BINANCE_SPOT_MIRRORS: [&str; 5] = [
+    "https://api.binance.com",
+    "https://data-api.binance.vision",
+    "https://api1.binance.com",
+    "https://api2.binance.com",
+    "https://api3.binance.com",
+];
+
 pub struct MarketService {
     client: Client,
 }
@@ -93,13 +102,29 @@ impl MarketService {
         Ok(text)
     }
 
-    /// Ambil data candle historis dari Binance Public REST API
+    /// Ambil data candle historis dari Binance Public REST API dengan fallback mirror Spot resmi
     pub async fn fetch_binance_klines(
         &self,
         symbol: &str,
         interval: &str,
         limit: u32,
     ) -> Result<Vec<Candle>, String> {
+        self.fetch_binance_klines_from_mirrors(symbol, interval, limit, &BINANCE_SPOT_MIRRORS)
+            .await
+    }
+
+    /// Menarik klines Spot Binance dari daftar endpoint mirror secara berurutan hingga salah satu berhasil
+    pub(crate) async fn fetch_binance_klines_from_mirrors(
+        &self,
+        symbol: &str,
+        interval: &str,
+        limit: u32,
+        mirrors: &[&str],
+    ) -> Result<Vec<Candle>, String> {
+        if mirrors.is_empty() {
+            return Err("Daftar endpoint mirror Binance Spot kosong".to_string());
+        }
+
         let clean_symbol = symbol
             .split(':')
             .last()
@@ -132,26 +157,43 @@ impl MarketService {
             }
         };
 
-        let url = format!(
-            "https://api.binance.com/api/v3/klines?symbol={}&interval={}&limit={}",
-            clean_symbol, clean_interval, limit
-        );
+        let mut attempts: Vec<String> = Vec::with_capacity(mirrors.len());
+        for raw_base in mirrors {
+            let base = raw_base.trim_end_matches('/');
+            let url = format!(
+                "{}/api/v3/klines?symbol={}&interval={}&limit={}",
+                base, clean_symbol, clean_interval, limit
+            );
 
+            match self.fetch_binance_klines_from_url(&url).await {
+                Ok(candles) => return Ok(candles),
+                Err(err) => attempts.push(format!("{} -> {}", base, err)),
+            }
+        }
+
+        Err(format!(
+            "Semua endpoint mirror Binance Spot gagal untuk {}: {}",
+            clean_symbol,
+            attempts.join("; ")
+        ))
+    }
+
+    async fn fetch_binance_klines_from_url(&self, url: &str) -> Result<Vec<Candle>, String> {
         let res = self
             .client
-            .get(&url)
+            .get(url)
             .send()
             .await
-            .map_err(|e| format!("Gagal menghubungi Binance API: {}", e))?;
+            .map_err(|e| format!("Gagal menghubungi endpoint: {}", e))?;
 
         if !res.status().is_success() {
-            return Err(format!("Binance API mengembalikan status error: {}", res.status()));
+            return Err(format!("HTTP {}", res.status()));
         }
 
         let raw_klines: Value = res
             .json()
             .await
-            .map_err(|e| format!("Gagal mem-parsing JSON respon Binance: {}", e))?;
+            .map_err(|e| format!("JSON respon tidak valid: {}", e))?;
 
         let kline_array = raw_klines
             .as_array()
@@ -245,5 +287,112 @@ impl MarketService {
         }
 
         Ok(candles)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn spawn_mock_http_server(
+        responses: Vec<(&'static str, &'static str)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{}", addr);
+
+        let handle = tokio::spawn(async move {
+            let mut recorded_paths = Vec::new();
+            for (status_line, body) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req_str.lines().next().unwrap_or("");
+                let path = first_line.split_whitespace().nth(1).unwrap_or("").to_string();
+                recorded_paths.push(path);
+
+                let http_resp = format!(
+                    "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    status_line,
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(http_resp.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+            recorded_paths
+        });
+
+        (base_url, handle)
+    }
+
+    #[test]
+    fn test_binance_spot_mirrors_order() {
+        assert_eq!(
+            BINANCE_SPOT_MIRRORS,
+            [
+                "https://api.binance.com",
+                "https://data-api.binance.vision",
+                "https://api1.binance.com",
+                "https://api2.binance.com",
+                "https://api3.binance.com",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_fetch_binance_klines_mirror_fallback_succeeds() {
+        let (fail_url, fail_handle) =
+            spawn_mock_http_server(vec![("451 Unavailable For Legal Reasons", "{\"msg\":\"restricted\"}")]).await;
+        let kline_json = r#"[[1700000000000,"91000.5","91500.0","90800.0","91250.25","42.5"]]"#;
+        let (ok_url, ok_handle) = spawn_mock_http_server(vec![("200 OK", kline_json)]).await;
+
+        let service = MarketService::new();
+        let mirrors = [fail_url.as_str(), ok_url.as_str()];
+        let candles = service
+            .fetch_binance_klines_from_mirrors("BTC/USDT", "15", 2, &mirrors)
+            .await
+            .expect("Fallback ke mirror kedua harus berhasil");
+
+        assert_eq!(candles.len(), 1);
+        assert_eq!(candles[0].time, 1700000000000);
+        assert!((candles[0].open - 91000.5).abs() < f64::EPSILON);
+        assert!((candles[0].close - 91250.25).abs() < f64::EPSILON);
+        assert!((candles[0].volume - 42.5).abs() < f64::EPSILON);
+
+        let fail_paths = fail_handle.await.unwrap();
+        let ok_paths = ok_handle.await.unwrap();
+        assert_eq!(fail_paths, vec!["/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=2"]);
+        assert_eq!(ok_paths, vec!["/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=2"]);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_binance_klines_all_mirrors_fail_loud() {
+        let (m1_url, m1_handle) =
+            spawn_mock_http_server(vec![("502 Bad Gateway", "bad gateway")]).await;
+        let (m2_url, m2_handle) =
+            spawn_mock_http_server(vec![("200 OK", "{\"code\":-1121,\"msg\":\"Invalid\"}")]).await;
+
+        // Ambil port tertutup untuk mensimulasikan kegagalan jaringan
+        let closed_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_url = format!("http://{}", closed_listener.local_addr().unwrap());
+        drop(closed_listener);
+
+        let service = MarketService::new();
+        let mirrors = [m1_url.as_str(), m2_url.as_str(), closed_url.as_str()];
+        let err = service
+            .fetch_binance_klines_from_mirrors("BTCUSDT", "1h", 10, &mirrors)
+            .await
+            .expect_err("Harus gagal eksplisit saat semua mirror gagal");
+
+        assert!(err.contains(&m1_url), "Error harus merangkum mirror 1: {}", err);
+        assert!(err.contains(&m2_url), "Error harus merangkum mirror 2: {}", err);
+        assert!(err.contains(&closed_url), "Error harus merangkum mirror 3: {}", err);
+
+        m1_handle.await.unwrap();
+        m2_handle.await.unwrap();
     }
 }
