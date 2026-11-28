@@ -2,7 +2,7 @@
 use rusqlite::{params, Connection, Result};
 use serde_json::Value;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 fn table_exists(conn: &Connection, table_name: &str) -> Result<bool> {
     let count: i64 = conn.query_row(
@@ -238,7 +238,11 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             super::drawing_templates::create_table(conn)?;
         }
 
-        conn.execute_batch("PRAGMA user_version = 2;")?;
+        if version < 3 {
+            super::alerts::ensure_columns(conn)?;
+        }
+
+        conn.execute_batch("PRAGMA user_version = 3;")?;
         Ok(())
     })
 }

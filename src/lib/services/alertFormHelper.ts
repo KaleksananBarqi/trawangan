@@ -6,6 +6,10 @@ import {
 } from './instrumentIdentity';
 import { formatMacroCompactValue, resolveMacroIndexDescriptor } from './macroIndexCatalog';
 import { getAdaptiveTickSize, roundToTickSize } from './priceSnapService';
+import {
+  computeTrendlinePriceAt,
+  extractTrendlineGeometryFromDrawing,
+} from './trendlineAlertMath';
 
 export interface AlertModalDraft {
   symbol: string;
@@ -109,6 +113,7 @@ export function buildAlertModalInitSignature(params: {
   initialSymbol?: string;
   initialPrice?: number;
   editingAlert?: PriceAlert | null;
+  trendlineDrawing?: { id?: string; type?: string; anchors?: any[] } | null;
 }): string {
   if (params.editingAlert) {
     const a = params.editingAlert;
@@ -120,7 +125,17 @@ export function buildAlertModalInitSignature(params: {
       a.condition || 'crossing',
       a.frequency || 'once',
       a.label || '',
+      a.alertKind || 'price',
+      a.drawingId || '',
     ].join('|');
+  }
+  if (params.trendlineDrawing?.id) {
+    return [
+      'trendline',
+      params.trendlineDrawing.id,
+      (params.initialSymbol || 'BTCUSDT').trim().toUpperCase(),
+      params.trendlineDrawing.type || 'trendline',
+    ].join(':');
   }
   return [
     'create',
@@ -211,12 +226,26 @@ export function buildAlertModalInitialDraft(params: {
   initialPrice?: number;
   currentMarketPrice?: number;
   editingAlert?: PriceAlert | null;
+  trendlineDrawing?: any;
+  referenceTimestampMs?: number;
 }): AlertModalDraft {
-  const { initialSymbol = 'BTCUSDT', initialPrice, currentMarketPrice = 0, editingAlert } = params;
+  const {
+    initialSymbol = 'BTCUSDT',
+    initialPrice,
+    currentMarketPrice = 0,
+    editingAlert,
+    trendlineDrawing,
+    referenceTimestampMs = Date.now(),
+  } = params;
 
   if (editingAlert) {
     const cleanSym = editingAlert.symbol.trim().toUpperCase();
-    const targetPrice = formatEditableAlertPrice(editingAlert.targetPrice, cleanSym);
+    const liveTlPrice =
+      editingAlert.alertKind === 'trendline' && editingAlert.trendline
+        ? computeTrendlinePriceAt(editingAlert.trendline, referenceTimestampMs)
+        : null;
+    const effectivePrice = liveTlPrice ?? editingAlert.targetPrice;
+    const targetPrice = formatEditableAlertPrice(effectivePrice, cleanSym);
     return {
       symbol: cleanSym,
       targetPrice,
@@ -228,6 +257,21 @@ export function buildAlertModalInitialDraft(params: {
 
   const symbol = resolveAlertTargetSymbol(initialSymbol, 'BTCUSDT');
   const curP = currentMarketPrice > 0 ? currentMarketPrice : 0;
+
+  const tlGeometry = trendlineDrawing ? extractTrendlineGeometryFromDrawing(trendlineDrawing) : null;
+  if (tlGeometry) {
+    const linePrice = computeTrendlinePriceAt(tlGeometry, referenceTimestampMs) ?? tlGeometry.p2.price;
+    const aligned = roundToTickSize(linePrice, undefined, symbol);
+    const formatted = formatEditableAlertPrice(aligned, symbol);
+    const condition = inferAlertConditionFromPrice(aligned, curP);
+    return {
+      symbol,
+      targetPrice: formatted,
+      condition,
+      frequency: 'once',
+      label: `Trendline ${symbol} @ ${formatted}`,
+    };
+  }
 
   let targetPrice = '';
   let condition: AlertCondition = 'crossing';

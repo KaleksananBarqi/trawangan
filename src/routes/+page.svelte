@@ -308,6 +308,7 @@
   let createAlertSymbol = $state('BTCUSDT');
   let createAlertTargetPrice = $state<number | undefined>(undefined);
   let editingAlert = $state<PriceAlert | null>(null);
+  let createAlertTrendlineDrawing = $state<any>(null);
   let triggeredAlertsToasts = $state<PriceAlert[]>([]);
 
   // Snapshot State (#94, #125)
@@ -315,8 +316,14 @@
   let isSnapshotPreviewOpen = $state(false);
   let isSnapshotProcessing = $state(false);
 
-  function handleRequestCreateAlert(sym?: string, price?: number, alertToEdit?: PriceAlert | null) {
+  function handleRequestCreateAlert(
+    sym?: string,
+    price?: number,
+    alertToEdit?: PriceAlert | null,
+    trendlineDrawing?: any
+  ) {
     editingAlert = alertToEdit || null;
+    createAlertTrendlineDrawing = alertToEdit ? null : (trendlineDrawing || null);
     createAlertSymbol = alertToEdit ? alertToEdit.symbol : (sym || activeSymbol);
     createAlertTargetPrice = alertToEdit ? alertToEdit.targetPrice : price;
     isCreateAlertModalOpen = true;
@@ -2246,6 +2253,9 @@
           onPriceStyleChange={(style) => (activePriceStyle = style)}
           onStrategyUpdate={handleStrategyUpdate}
           onRequestCreateAlert={handleRequestCreateAlert}
+          onRequestCreateTrendlineAlert={(sym, drawing) =>
+            handleRequestCreateAlert(sym, undefined, null, drawing)
+          }
           onRequestEditAlert={(alert) => handleRequestCreateAlert(alert.symbol, alert.targetPrice, alert)}
           onOpenTradePlanPaste={(text) =>
             openRightPlanTab({
@@ -2555,11 +2565,13 @@
     initialSymbol={createAlertSymbol}
     initialPrice={createAlertTargetPrice}
     editingAlert={editingAlert}
+    trendlineDrawing={createAlertTrendlineDrawing}
     currentMarketPrice={ticker?.price || 0}
     availableSymbols={watchlistSymbols}
     onClose={() => {
       isCreateAlertModalOpen = false;
       editingAlert = null;
+      createAlertTrendlineDrawing = null;
     }}
     onCreated={(newAlert: any) => {
       const targetSym = newAlert.symbol || activeSymbol;

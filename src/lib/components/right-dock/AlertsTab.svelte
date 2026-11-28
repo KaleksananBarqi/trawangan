@@ -17,7 +17,7 @@
     Activity,
   } from '@lucide/svelte';
   import { marketFeed } from '../../services/market';
-  import { alertService } from '../../services/alertService';
+  import { alertService, computeTrendlinePriceAt } from '../../services/alertService';
   import { pineAlertBridge, type PineAlertRecord } from '../../services/pineAlertBridge';
   import { isSameSymbol } from '../../services/instrumentIdentity';
   import { parseAdaptiveSymbol } from '../../services/market/symbolSearchService';
@@ -647,7 +647,10 @@
     </div>
     {#each activeAlerts as a (a.id)}
       {@const condBadge = getConditionBadge(a.condition)}
-      {@const distance = calculateAlertDistance(a.targetPrice, a.symbol)}
+      {@const isTrendline = a.alertKind === 'trendline'}
+      {@const liveLinePrice = isTrendline && a.trendline ? computeTrendlinePriceAt(a.trendline, Date.now()) : null}
+      {@const effectivePrice = isTrendline ? liveLinePrice : a.targetPrice}
+      {@const distance = effectivePrice !== null && effectivePrice > 0 ? calculateAlertDistance(effectivePrice, a.symbol) : null}
       {@const isActiveCoin = isSameSymbol(a.symbol, activeSymbol)}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -663,6 +666,10 @@
           <div class="alert-top">
             <span class="alert-sym mono-nums">{a.symbol}</span>
 
+            {#if isTrendline}
+              <span class="badge-alert trendline-tag">TRENDLINE</span>
+            {/if}
+
             <span class="badge-cond {condBadge.class}">
               {condBadge.label}
             </span>
@@ -675,7 +682,17 @@
           </div>
 
           <div class="alert-price-row mono-nums">
-            <span class="target-val">{formatAlertPrice(a.targetPrice, a.symbol)}</span>
+            {#if isTrendline}
+              {#if liveLinePrice !== null && liveLinePrice > 0}
+                <span class="target-val">~{formatAlertPrice(liveLinePrice, a.symbol)}</span>
+              {:else}
+                <span class="target-val outside-segment">
+                  {$tr('Njaba segmen', 'Di luar segmen', 'Out of bounds')}
+                </span>
+              {/if}
+            {:else}
+              <span class="target-val">{formatAlertPrice(a.targetPrice, a.symbol)}</span>
+            {/if}
             {#if distance && a.active}
               <span class="distance-pill {distance.isBull ? 'pill-bull' : 'pill-bear'}">
                 {distance.pctText} ({distance.diffText})
@@ -774,6 +791,10 @@
           <div class="alert-main">
             <div class="alert-top">
               <span class="alert-sym mono-nums">{a.symbol}</span>
+
+              {#if a.alertKind === 'trendline'}
+                <span class="badge-alert trendline-tag">TRENDLINE</span>
+              {/if}
 
               <span class="badge-cond {condBadge.class}">
                 {condBadge.label}
@@ -1444,6 +1465,17 @@
   .badge-alert.indicator-live {
     background-color: color-mix(in srgb, var(--brand-cyan) 14%, transparent);
     color: var(--brand-cyan);
+  }
+
+  .badge-alert.trendline-tag {
+    background-color: color-mix(in srgb, var(--brand-cyan) 14%, transparent);
+    color: var(--brand-cyan);
+  }
+
+  .target-val.outside-segment {
+    font-size: var(--font-size-xs, 10px);
+    color: var(--text-dim);
+    font-weight: 500;
   }
 
   .section-count.indicator {

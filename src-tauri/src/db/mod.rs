@@ -262,9 +262,9 @@ mod tests {
         // Jalankan migrasi
         init_connection(&conn).unwrap();
 
-        // Verifikasi user_version = 2
+        // Verifikasi user_version = CURRENT_SCHEMA_VERSION
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 2);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
         // Verifikasi slot hijack hilang dari tabel workspaces & hanya workspace nyata yang tersisa
         let ws_count: i64 = conn
@@ -414,7 +414,7 @@ mod tests {
         init_connection(&conn).unwrap();
 
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 2);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
         assert_eq!(
             preferences::get_app_preference(&conn, "chart_default_config").unwrap(),
             None
@@ -895,7 +895,7 @@ mod tests {
         init_connection(&conn).unwrap();
 
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 2);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
         let table_count: i64 = conn
             .query_row(
@@ -998,5 +998,114 @@ mod tests {
         let all_templates = drawing_templates::list_drawing_templates(&conn, None).unwrap();
         assert_eq!(all_templates.len(), 2);
         assert!(!all_templates.iter().any(|t| t.id == "tpl-box-1"));
+    }
+
+    #[test]
+    fn test_migration_v2_to_v3_adds_trendline_alert_columns_idempotently() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulasikan tabel price_alerts versi v2 sebelum kolom trendline ditambahkan
+        conn.execute_batch(
+            "CREATE TABLE price_alerts (
+                id TEXT PRIMARY KEY,
+                symbol TEXT NOT NULL,
+                target_price REAL NOT NULL,
+                condition TEXT NOT NULL,
+                frequency TEXT NOT NULL,
+                label TEXT NOT NULL,
+                active INTEGER NOT NULL,
+                triggered INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                triggered_at INTEGER,
+                triggered_price REAL,
+                plan_id TEXT,
+                plan_role TEXT,
+                sort_order INTEGER NOT NULL
+            );",
+        )
+        .unwrap();
+        candles::create_table(&conn).unwrap();
+        providers::create_table(&conn).unwrap();
+        scripts::create_table(&conn).unwrap();
+        trading_plans::create_table(&conn).unwrap();
+        watchlists::create_tables(&conn).unwrap();
+        preferences::create_table(&conn).unwrap();
+        drawings::create_table(&conn).unwrap();
+        workspaces::create_table(&conn).unwrap();
+        drawing_templates::create_table(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO price_alerts (id, symbol, target_price, condition, frequency, label, active, triggered, created_at, sort_order)
+             VALUES ('alt-old', 'BTCUSDT', 65000.0, 'crossing_up', 'once', 'Legacy Alert', 1, 0, 1000, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA user_version = 2;").unwrap();
+
+        init_connection(&conn).unwrap();
+
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(user_ver, 3);
+
+        // Jalankan ulang untuk memastikan migrasi idempoten
+        init_connection(&conn).unwrap();
+
+        let list = alerts::list_price_alerts(&conn).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].get("id").and_then(|v| v.as_str()), Some("alt-old"));
+    }
+
+    #[test]
+    fn test_price_alerts_trendline_round_trip() {
+        let conn = setup_v1_test_db();
+        let payload = serde_json::json!([
+            {
+                "id": "alt-price-1",
+                "symbol": "BTCUSDT",
+                "targetPrice": 70000.0,
+                "condition": "above",
+                "frequency": "once",
+                "label": "Horizontal",
+                "active": true,
+                "triggered": false,
+                "createdAt": 1000
+            },
+            {
+                "id": "alt-tl-1",
+                "symbol": "ETHUSDT",
+                "targetPrice": 3550.0,
+                "condition": "crossing_up",
+                "frequency": "every_time",
+                "label": "Trendline ETH",
+                "active": true,
+                "triggered": false,
+                "createdAt": 2000,
+                "alertKind": "trendline",
+                "drawingId": "draw-tl-1",
+                "trendline": {
+                    "p1": { "time": 1700000000000_i64, "price": 3400.0 },
+                    "p2": { "time": 1700003600000_i64, "price": 3600.0 },
+                    "extendLeft": false,
+                    "extendRight": true,
+                    "drawingType": "ray"
+                }
+            }
+        ]);
+
+        alerts::replace_price_alerts(&conn, &payload.to_string()).unwrap();
+        let loaded = alerts::list_price_alerts(&conn).unwrap();
+        assert_eq!(loaded.len(), 2);
+
+        let p_alert = &loaded[0];
+        assert_eq!(p_alert.get("id").and_then(|v| v.as_str()), Some("alt-price-1"));
+        assert!(p_alert.get("drawingId").is_none());
+
+        let tl_alert = &loaded[1];
+        assert_eq!(tl_alert.get("id").and_then(|v| v.as_str()), Some("alt-tl-1"));
+        assert_eq!(tl_alert.get("alertKind").and_then(|v| v.as_str()), Some("trendline"));
+        assert_eq!(tl_alert.get("drawingId").and_then(|v| v.as_str()), Some("draw-tl-1"));
+        let tl_geo = tl_alert.get("trendline").expect("trendline geometry harus tersimpan");
+        assert_eq!(tl_geo["p1"]["price"].as_f64(), Some(3400.0));
+        assert_eq!(tl_geo["p2"]["price"].as_f64(), Some(3600.0));
+        assert_eq!(tl_geo["extendRight"].as_bool(), Some(true));
+        assert_eq!(tl_geo["drawingType"].as_str(), Some("ray"));
     }
 }

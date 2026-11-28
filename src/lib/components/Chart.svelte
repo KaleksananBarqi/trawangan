@@ -32,7 +32,7 @@
   import { onPersistenceReady } from '../services/persistence';
   import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
   import { priceScaleOverlayController } from '../services/priceScaleOverlayController';
-  import { alertService } from '../services/alertService';
+  import { alertService, extractTrendlineGeometryFromDrawing } from '../services/alertService';
   import { resolveAlertLineTone } from '../services/alertLineStyleHelper';
   import { dedupeByKey } from '../utils/dedupeByKey';
   import { dataWindowService } from '../services/dataWindowService';
@@ -79,6 +79,7 @@
     onCutoffSelected?: (timestamp: number) => void; onCutoffCancelled?: () => void;
     onStrategyUpdate?: (summary: StrategyPerformanceSummary) => void;
     onRequestCreateAlert?: (symbol: string, price: number) => void;
+    onRequestCreateTrendlineAlert?: (symbol: string, drawing: ChartDrawingItem) => void;
     onRequestEditAlert?: (alert: PriceAlert) => void;
     onOpenTradePlanPaste?: (initialText?: string) => void;
     onEditPlan?: (planId: string) => void;
@@ -111,7 +112,7 @@
     showDrawingPriceLabels = true, hollowCandles = false, mainPaneObjectsOpacity = 1, showAlertLines = true,
     onActiveIndicatorsChange, onActiveCellChange,
     onPriceStyleChange,
-    onCutoffCancelled, onRequestCreateAlert, onRequestEditAlert, onOpenTradePlanPaste,
+    onCutoffCancelled, onRequestCreateAlert, onRequestCreateTrendlineAlert, onRequestEditAlert, onOpenTradePlanPaste,
     onEditPlan, onVelaThemeSelect, onPersistableStateChange, onSessionStateChange, securityWatermark, userProfile,
     sessionController = $bindable<ChartSessionController | null>(null),
   }: Props = $props();
@@ -167,6 +168,9 @@
       (a) => a.id
     );
   });
+  let horizontalSymbolAlerts = $derived.by(() => {
+    return activeSymbolAlerts.filter((a) => a.alertKind !== 'trendline');
+  });
   let draggingAlertId = $state<string | null>(null);
   let draggingAlertPrice = $state<number | null>(null);
   let overlayTick = $state(0);
@@ -208,6 +212,15 @@
     const t = selectedDrawing?.type;
     if (!t) return '';
     return getToolMeta(t as DrawingToolType)?.label || t;
+  });
+  let isSelectedTrendlineAlertable = $derived.by(() => {
+    return extractTrendlineGeometryFromDrawing(selectedDrawing) !== null;
+  });
+  let selectedDrawingAlerts = $derived.by(() => {
+    if (!selectedDrawing?.id) return [];
+    return activeSymbolAlerts.filter(
+      (a) => a.alertKind === 'trendline' && a.drawingId === selectedDrawing.id && !a.triggered
+    );
   });
   let cancelTemplatePersistenceReady: (() => void) | null = null;
   let lastRawActivePlansRef: Array<any> | null = null;
@@ -1322,7 +1335,7 @@
   {/if}
 
   {#if showAlertLines}
-    {#each activeSymbolAlerts as a (a.id)}
+    {#each horizontalSymbolAlerts as a (a.id)}
       {@const isDragging = draggingAlertId === a.id}
       {@const displayPrice = isDragging && draggingAlertPrice ? draggingAlertPrice : a.targetPrice}
       {@const yPos = isDragging ? getPriceY(displayPrice) : (a.id in alertYPositions ? alertYPositions[a.id] : getPriceY(displayPrice))}
@@ -1472,6 +1485,28 @@
         {/if}
       </div>
 
+      {#if isSelectedTrendlineAlertable}
+        <button
+          type="button"
+          class="sdb-btn {selectedDrawingAlerts.length > 0 ? 'has-alert' : ''}"
+          title={$tr('Pasang Alert nang Trendline', 'Pasang Alert pada Trendline', 'Add Alert on Trendline')}
+          onclick={(e) => {
+            e.stopPropagation();
+            if (selectedDrawing) {
+              onRequestCreateTrendlineAlert?.(symbol, selectedDrawing);
+            }
+          }}
+        >
+          <Bell size={12} />
+          <span>
+            {$tr('Alert Trendline', 'Pasang Alert', 'Add Alert')}
+          </span>
+          {#if selectedDrawingAlerts.length > 0}
+            <span class="sdb-alert-badge mono-nums">{selectedDrawingAlerts.length}</span>
+          {/if}
+        </button>
+      {/if}
+
       <button
         type="button"
         class="sdb-btn icon-only"
@@ -1514,6 +1549,7 @@
       drawingTemplateService.setActiveTemplateForTool(toolType, templateId);
     }}
     onCreateAlert={() => { if (contextMenuPrice) onRequestCreateAlert?.(symbol, contextMenuPrice); isContextMenuOpen = false; }}
+    onCreateTrendlineAlert={(drawing) => { onRequestCreateTrendlineAlert?.(symbol, drawing); isContextMenuOpen = false; }}
     onDrawHorizontalLine={() => { chartDrawingController.setTool('hline'); isContextMenuOpen = false; }}
     onResetChartScale={() => controller.fitChart()}
     onClose={() => (isContextMenuOpen = false)}
