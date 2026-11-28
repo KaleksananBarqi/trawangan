@@ -661,4 +661,40 @@ export interface MultiWatchlistRegistry {
 
 export type { VisibleRangePreset, RangePresetConfig } from '../services/rangePresetService';
 
+export interface DrawingTemplateStyle {
+  lineColor?: string;
+  lineWidth?: number;
+  lineStyle?: string | number;
+  fillColor?: string;
+  fillOpacity?: number;
+  arrowLeft?: boolean;
+  arrowRight?: boolean;
+  [key: string]: unknown;
+}
+
+export interface DrawingTemplateText {
+  value?: string;
+  content?: string;
+  color?: string;
+  size?: 'tiny' | 'small' | 'normal' | 'large' | 'huge' | 'auto' | string;
+  hAlign?: 'left' | 'center' | 'right' | string;
+  vAlign?: 'top' | 'center' | 'bottom' | string;
+  bold?: boolean;
+  italic?: boolean;
+  [key: string]: unknown;
+}
+
+export interface DrawingTemplate {
+  id: string;
+  toolType: DrawingToolType | string;
+  name: string;
+  style: DrawingTemplateStyle;
+  text: DrawingTemplateText | null;
+  props: Record<string, unknown> | null;
+  includeText: boolean;
+  isDefault: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 

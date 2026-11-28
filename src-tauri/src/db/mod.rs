@@ -1,6 +1,7 @@
 // Modul Database SQLite Lokal untuk Caching Candle & Persistensi trawangan
 pub mod alerts;
 pub mod candles;
+pub mod drawing_templates;
 pub mod drawings;
 pub mod migrations;
 pub mod preferences;
@@ -149,7 +150,7 @@ mod tests {
 
         assert_eq!(fk, 1);
         assert_eq!(journal.to_lowercase(), "wal");
-        assert_eq!(user_ver, 1);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
         drop(conn);
         let _ = fs::remove_file(&temp_path);
@@ -261,9 +262,9 @@ mod tests {
         // Jalankan migrasi
         init_connection(&conn).unwrap();
 
-        // Verifikasi user_version = 1
+        // Verifikasi user_version = 2
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 1);
+        assert_eq!(user_ver, 2);
 
         // Verifikasi slot hijack hilang dari tabel workspaces & hanya workspace nyata yang tersisa
         let ws_count: i64 = conn
@@ -413,7 +414,7 @@ mod tests {
         init_connection(&conn).unwrap();
 
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 1);
+        assert_eq!(user_ver, 2);
         assert_eq!(
             preferences::get_app_preference(&conn, "chart_default_config").unwrap(),
             None
@@ -874,5 +875,128 @@ mod tests {
         let after_reinit = get_providers(&conn).unwrap();
         assert_eq!(after_reinit.len(), 6);
         assert!(!after_reinit.iter().any(|p| p.id == "coinbase"));
+    }
+
+    #[test]
+    fn test_migration_v1_to_v2_creates_drawing_templates_idempotently() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulasikan database v1 yang sudah memiliki tabel v1 tanpa drawing_templates
+        candles::create_table(&conn).unwrap();
+        providers::create_table(&conn).unwrap();
+        scripts::create_table(&conn).unwrap();
+        alerts::create_table(&conn).unwrap();
+        trading_plans::create_table(&conn).unwrap();
+        watchlists::create_tables(&conn).unwrap();
+        preferences::create_table(&conn).unwrap();
+        drawings::create_table(&conn).unwrap();
+        workspaces::create_table(&conn).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+
+        init_connection(&conn).unwrap();
+
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(user_ver, 2);
+
+        let table_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'drawing_templates'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(table_count, 1);
+
+        // Sisipkan satu template lalu panggil init_connection lagi untuk uji idempotensi
+        let tpl = drawing_templates::DrawingTemplateRecord {
+            id: "tpl-keep".to_string(),
+            tool_type: "hline".to_string(),
+            name: "Support".to_string(),
+            style_json: r##"{"lineColor":"#38BDF8","lineWidth":2,"lineStyle":"solid"}"##.to_string(),
+            text_json: Some(r#"{"value":"Support","size":"small"}"#.to_string()),
+            props_json: None,
+            include_text: true,
+            is_default: true,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        drawing_templates::upsert_drawing_template(&conn, &tpl).unwrap();
+
+        init_connection(&conn).unwrap();
+        let after = drawing_templates::list_drawing_templates(&conn, Some("hline")).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, "tpl-keep");
+    }
+
+    #[test]
+    fn test_drawing_templates_crud_and_single_default_per_tool() {
+        let conn = setup_v1_test_db();
+
+        let t1 = drawing_templates::DrawingTemplateRecord {
+            id: "tpl-box-1".to_string(),
+            tool_type: "box".to_string(),
+            name: "OB 1H".to_string(),
+            style_json: r##"{"lineColor":"#FF69B4","lineWidth":1,"lineStyle":"solid","fillColor":"#FF69B4","fillOpacity":0.15}"##.to_string(),
+            text_json: Some(r#"{"value":"OB 1H","size":"small","hAlign":"center","vAlign":"center"}"#.to_string()),
+            props_json: Some(r#"{"extendRight":true}"#.to_string()),
+            include_text: true,
+            is_default: true,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        let t2 = drawing_templates::DrawingTemplateRecord {
+            id: "tpl-box-2".to_string(),
+            tool_type: "box".to_string(),
+            name: "FVG Clean".to_string(),
+            style_json: r##"{"lineColor":"#00FF88","lineWidth":1,"lineStyle":"dashed"}"##.to_string(),
+            text_json: None,
+            props_json: None,
+            include_text: false,
+            is_default: true,
+            created_at: 1100,
+            updated_at: 1100,
+        };
+        let t3_fib = drawing_templates::DrawingTemplateRecord {
+            id: "tpl-fib-1".to_string(),
+            tool_type: "fibretracement".to_string(),
+            name: "OTE Fib".to_string(),
+            style_json: r##"{"lineColor":"#FBBF24","lineWidth":1,"lineStyle":"solid"}"##.to_string(),
+            text_json: None,
+            props_json: Some(r#"{"levels":[0,0.618,0.705,0.786,1]}"#.to_string()),
+            include_text: false,
+            is_default: true,
+            created_at: 1200,
+            updated_at: 1200,
+        };
+
+        drawing_templates::upsert_drawing_template(&conn, &t1).unwrap();
+        drawing_templates::upsert_drawing_template(&conn, &t2).unwrap();
+        drawing_templates::upsert_drawing_template(&conn, &t3_fib).unwrap();
+
+        // t2 (is_default = true) harus menggantikan default t1 untuk tool_type "box", tanpa mengganggu "fibretracement"
+        let boxes = drawing_templates::list_drawing_templates(&conn, Some("box")).unwrap();
+        assert_eq!(boxes.len(), 2);
+        let box_defaults: Vec<&str> = boxes.iter().filter(|t| t.is_default).map(|t| t.id.as_str()).collect();
+        assert_eq!(box_defaults, vec!["tpl-box-2"]);
+
+        let fibs = drawing_templates::list_drawing_templates(&conn, Some("fibretracement")).unwrap();
+        assert_eq!(fibs.len(), 1);
+        assert!(fibs[0].is_default);
+
+        // set_default_drawing_template memindahkan default kembali ke tpl-box-1
+        drawing_templates::set_default_drawing_template(&conn, "box", Some("tpl-box-1")).unwrap();
+        let boxes_after = drawing_templates::list_drawing_templates(&conn, Some("box")).unwrap();
+        let box_defaults_after: Vec<&str> = boxes_after.iter().filter(|t| t.is_default).map(|t| t.id.as_str()).collect();
+        assert_eq!(box_defaults_after, vec!["tpl-box-1"]);
+
+        // Clear default untuk box
+        drawing_templates::set_default_drawing_template(&conn, "box", None).unwrap();
+        let boxes_none = drawing_templates::list_drawing_templates(&conn, Some("box")).unwrap();
+        assert!(boxes_none.iter().all(|t| !t.is_default));
+
+        // Hapus tpl-box-1
+        drawing_templates::delete_drawing_template(&conn, "tpl-box-1").unwrap();
+        let all_templates = drawing_templates::list_drawing_templates(&conn, None).unwrap();
+        assert_eq!(all_templates.len(), 2);
+        assert!(!all_templates.iter().any(|t| t.id == "tpl-box-1"));
     }
 }

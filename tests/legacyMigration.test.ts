@@ -130,6 +130,10 @@ class MockSqlitePersistenceAdapter implements PersistenceAdapter {
   async deleteProvider(id: string): Promise<void> {
     this.providers = this.providers.filter((p) => p.id !== id);
   }
+  async listDrawingTemplates() { return []; }
+  async upsertDrawingTemplate(): Promise<void> {}
+  async deleteDrawingTemplate(): Promise<void> {}
+  async setDefaultDrawingTemplate(): Promise<void> {}
 }
 
 function createFakeLocalStorage(initial: Record<string, string>) {

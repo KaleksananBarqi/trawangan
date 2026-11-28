@@ -7,6 +7,7 @@ import type {
   SavedTradingPlanRecord,
   MultiWatchlistRegistry,
   ProviderConfig,
+  DrawingTemplate,
 } from '../../types/market';
 
 export type UiPreferenceKey =
@@ -124,6 +125,12 @@ export interface PersistenceAdapter {
   saveProvider(provider: ProviderConfig): Promise<void>;
   setActiveProvider(id: string): Promise<void>;
   deleteProvider(id: string): Promise<void>;
+
+  // Drawing Templates global per tipe alat gambar (`drawing_templates`)
+  listDrawingTemplates(toolType?: string): Promise<DrawingTemplate[]>;
+  upsertDrawingTemplate(template: DrawingTemplate): Promise<void>;
+  deleteDrawingTemplate(id: string): Promise<void>;
+  setDefaultDrawingTemplate(toolType: string, templateId: string | null): Promise<void>;
 }
 
 /**
@@ -201,6 +208,12 @@ export interface IPersistenceService {
   saveProvider(provider: ProviderConfig): Promise<void>;
   setActiveProvider(id: string): Promise<void>;
   deleteProvider(id: string): Promise<void>;
+
+  // Drawing Templates global per tipe alat gambar
+  listDrawingTemplates(toolType?: string): Promise<DrawingTemplate[]>;
+  upsertDrawingTemplate(template: DrawingTemplate): Promise<void>;
+  deleteDrawingTemplate(id: string): Promise<void>;
+  setDefaultDrawingTemplate(toolType: string, templateId: string | null): Promise<void>;
 }
 
 

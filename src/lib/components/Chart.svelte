@@ -19,9 +19,18 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte';
   import './chart.css';
-  import { Scissors, Bell, X, WifiOff, Edit3 } from '@lucide/svelte';
+  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate, Settings, Trash2 } from '@lucide/svelte';
   import { ChartSessionController } from '../services/chartSessionController';
-  import { chartDrawingController, isSameSymbol, type GestureCreationState } from '../services/chartDrawingController';
+  import {
+    chartDrawingController,
+    isSameSymbol,
+    type ChartDrawingItem,
+    type GestureCreationState,
+  } from '../services/chartDrawingController';
+  import { drawingTemplateService } from '../services/drawingTemplateService';
+  import { getToolMeta } from '../services/drawingToolsService';
+  import { onPersistenceReady } from '../services/persistence';
+  import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
   import { priceScaleOverlayController } from '../services/priceScaleOverlayController';
   import { alertService } from '../services/alertService';
   import { resolveAlertLineTone } from '../services/alertLineStyleHelper';
@@ -187,7 +196,20 @@
   let unsubReplayEvents: Array<() => void> = [];
   let dblClickPaneCaptureTimer: ReturnType<typeof setTimeout> | null = null;
   let lastPointerClientY: number | null = null;
-  let currentActiveDrawingTool: DrawingToolType | null = null;
+  let currentActiveDrawingTool = $state<DrawingToolType | null>(null);
+  let selectedDrawingId = $state<string | null>(null);
+  let activeDrawingsSnapshot = $state<ChartDrawingItem[]>([]);
+  let isSelectedTemplatesOpen = $state(false);
+  let selectedDrawing = $derived.by(() => {
+    if (!selectedDrawingId) return null;
+    return activeDrawingsSnapshot.find((d) => d?.id === selectedDrawingId) ?? null;
+  });
+  let selectedDrawingLabel = $derived.by(() => {
+    const t = selectedDrawing?.type;
+    if (!t) return '';
+    return getToolMeta(t as DrawingToolType)?.label || t;
+  });
+  let cancelTemplatePersistenceReady: (() => void) | null = null;
   let lastRawActivePlansRef: Array<any> | null = null;
   let lastRawThesisGeometriesRef: Record<string, any> | null = null;
 
@@ -395,6 +417,13 @@
     });
     unsubDrawingState = chartDrawingController.subscribe((st) => {
       currentActiveDrawingTool = st.activeTool;
+      if (selectedDrawingId !== st.selectedDrawingId) {
+        selectedDrawingId = st.selectedDrawingId;
+        if (!st.selectedDrawingId) {
+          isSelectedTemplatesOpen = false;
+        }
+      }
+      activeDrawingsSnapshot = (st.activeDrawings || []) as ChartDrawingItem[];
       const nextHandpull = st.activeTool === 'handpull';
       if (isHandpullActive !== nextHandpull) isHandpullActive = nextHandpull;
       const prevGesture = isGestureActive;
@@ -446,11 +475,16 @@
     unsubFeedConnection = marketFeed.onConnectionChange((st: FeedConnectionStatus) => {
       feedConnectionStatus = st; if (st.state === 'connected') isDismissedConnectionWarning = false;
     });
+    cancelTemplatePersistenceReady = onPersistenceReady(() => {
+      void drawingTemplateService.hydrate();
+    });
     window.addEventListener('paste', handleCanvasPaste);
   });
 
   onDestroy(() => {
     isMounted = false;
+    cancelTemplatePersistenceReady?.();
+    cancelTemplatePersistenceReady = null;
     if (dblClickPaneCaptureTimer) {
       clearTimeout(dblClickPaneCaptureTimer);
       dblClickPaneCaptureTimer = null;
@@ -1393,6 +1427,77 @@
 
   <!-- Docked Thesis Preview (ADR-0032): Kartu tesis tidak lagi melayang di atas kanvas WebGL2 -->
 
+  <!-- Akses 1: Bilah Aksi Objek Gambar Terpilih (Apply / Save As / Overwrite / Rename / Delete) -->
+  {#if selectedDrawing && selectedDrawing.type && !isGestureActive && !isSelectingCutoff}
+    <div
+      class="selected-drawing-bar"
+      role="toolbar"
+      tabindex="-1"
+      aria-label={$tr('Aksi Objek Gambar Terpilih', 'Aksi Objek Gambar Terpilih', 'Selected Drawing Actions')}
+      onclick={(e) => e.stopPropagation()}
+      onpointerdown={(e) => e.stopPropagation()}
+    >
+      <span class="sdb-tool-pill">{selectedDrawingLabel}</span>
+      <div class="sdb-divider"></div>
+      <div class="sdb-template-anchor">
+        <button
+          type="button"
+          class="sdb-btn {isSelectedTemplatesOpen ? 'active' : ''}"
+          title={$tr('Template Gambar', 'Template Gambar', 'Drawing Templates')}
+          onclick={(e) => {
+            e.stopPropagation();
+            isSelectedTemplatesOpen = !isSelectedTemplatesOpen;
+          }}
+        >
+          <LayoutTemplate size={12} />
+          <span>{$tr('Template', 'Template', 'Templates')}</span>
+        </button>
+
+        {#if isSelectedTemplatesOpen}
+          <div class="sdb-popover-wrap">
+            <DrawingTemplatePopover
+              mode="manage"
+              toolType={selectedDrawing.type}
+              toolLabel={selectedDrawingLabel}
+              drawing={selectedDrawing}
+              onApplyTemplate={(tpl) => {
+                if (selectedDrawing?.id) {
+                  chartDrawingController.applyTemplateToDrawing(selectedDrawing.id, tpl);
+                }
+                isSelectedTemplatesOpen = false;
+              }}
+              onClose={() => (isSelectedTemplatesOpen = false)}
+            />
+          </div>
+        {/if}
+      </div>
+
+      <button
+        type="button"
+        class="sdb-btn icon-only"
+        title={$tr('Setelan Objek Gambar', 'Pengaturan Objek Gambar', 'Drawing Settings')}
+        onclick={(e) => {
+          e.stopPropagation();
+          if (selectedDrawing?.id) chartDrawingController.openDrawingSettings(selectedDrawing.id);
+        }}
+      >
+        <Settings size={12} />
+      </button>
+
+      <button
+        type="button"
+        class="sdb-btn icon-only danger"
+        title={$tr('Busek Objek Gambar', 'Hapus Objek Gambar', 'Delete Drawing')}
+        onclick={(e) => {
+          e.stopPropagation();
+          if (selectedDrawing?.id) chartDrawingController.deleteDrawing(selectedDrawing.id);
+        }}
+      >
+        <Trash2 size={12} />
+      </button>
+    </div>
+  {/if}
+
   <ChartContextMenu
     isOpen={isContextMenuOpen}
     x={contextMenuX}
@@ -1400,6 +1505,14 @@
     {symbol}
     price={contextMenuPrice}
     time={contextMenuTime}
+    selectedDrawing={selectedDrawing}
+    activeDrawingTool={currentActiveDrawingTool}
+    onApplyDrawingTemplate={(drawingId, tpl) => {
+      chartDrawingController.applyTemplateToDrawing(drawingId, tpl);
+    }}
+    onSelectActiveTemplate={(toolType, templateId) => {
+      drawingTemplateService.setActiveTemplateForTool(toolType, templateId);
+    }}
     onCreateAlert={() => { if (contextMenuPrice) onRequestCreateAlert?.(symbol, contextMenuPrice); isContextMenuOpen = false; }}
     onDrawHorizontalLine={() => { chartDrawingController.setTool('hline'); isContextMenuOpen = false; }}
     onResetChartScale={() => controller.fitChart()}
