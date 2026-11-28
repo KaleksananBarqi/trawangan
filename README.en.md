@@ -122,6 +122,47 @@ An interactive 6-step onboarding tour guides first-time users (and can be replay
 
 ---
 
+## Quick Installation Guide (End Users)
+
+`trawangan` is a **100% free (Zero-Paywall) local native desktop application**, not a web service, so you do **not** need a VPS, web hosting, or external database setup. Simply download the official installer from [GitHub Releases](https://github.com/KaleksananBarqi/trawangan/releases/latest) or the [Official Landing Page](https://kaleksananbarqi.github.io/trawangan/):
+
+- **Windows:** Download the `.exe` (NSIS installer) or `.msi`, double-click, and follow the standard installer prompts.
+- **macOS:** Download the `.dmg` image, open it, and drag `trawangan` into your `Applications` folder.
+- **Linux:** Download `.AppImage` (run `chmod +x` then execute), `.deb` (Ubuntu/Debian), or `.rpm` (Fedora/RHEL).
+
+---
+
+## Frequently Asked Questions (FAQ)
+
+<details>
+<summary><strong>1. Can TradingView Pine Script indicators be used or edited directly in trawangan?</strong></summary>
+
+`trawangan` executes Pine Script v6 (and most v5 conventions) locally inside a **Dedicated Web Worker** powered by **PineTS**, rather than TradingView's cloud servers.
+- Standard indicators and open scripts (`ta.sma`, `ta.ema`, `ta.rsi`, `ta.vwap`, `plot`, `fill`, `input`, `request.security`, and core strategy backtesting) can be applied or edited directly in the Side-by-Side Pine IDE (`Alt+E`).
+- Invite-only scripts or proprietary TradingView cloud-only builtins may require minor syntax adaptation to run on PineTS.
+- In addition to custom scripting, **76 native WebGL2 indicators** ship built-in on the GPU with zero scripting required.
+</details>
+
+<details>
+<summary><strong>2. Where do market data feeds come from, are they real-time or delayed, and what are the bar/history limits?</strong></summary>
+
+- **Crypto Exchanges (Binance, Indodax IDR, Bitunix, Hyperliquid, Coinbase):** Connected directly to each exchange's public REST & WebSocket APIs (**Real-Time**).
+- **IDX Equities (`.JK`), COMEX Commodities (`GC=F`), & US Indices (`^IXIC`, `^NDX`, `NQ=F`):** Sourced via Yahoo Finance (**15-Minute Delayed**, transparently tagged `DELAYED 15M`).
+- **Crypto Macro Indices (`TOTAL`, `TOTAL2`, `TOTAL3`, `OTHERS`, `BTC.D`, `ETH.D`, `USDT.D`):** Computed locally via synthetic baskets only while their charts are open.
+- **Max Bar Load & Historical Depth:** Initial chart loads request ~500 bars per batch and progressively fetch older historical candles as you pan back, bounded by each provider's public history retention. For Yahoo Finance specifically, fetched history spans `1m` = 7 days, `2m`/`5m`/`15m`/`30m` = 60 days, `1h`/`2h`/`4h` = 730 days, `1d` = 5-10 years, and `1wk`/`1mo` = max available. Loaded candles are cached in a local compressed **SQLite** database for fast offline access.
+</details>
+
+<details>
+<summary><strong>3. Why doesn't trawangan rely on paid cloud hosting or a centralized backend database?</strong></summary>
+
+Per [ADR-0003](docs/adr/0003-core-architecture-and-lightweight-guardrails.md) (*Direct-to-Exchange, Zero Middleware*) and [ADR-0025](docs/adr/0025-normalized-sqlite-persistence-and-typed-seam.md), `trawangan` is intentionally **100% local-first** with embedded SQLite so that:
+- **Zero-Paywall Parity** stays sustainable forever without recurring server hosting bills.
+- User privacy and security remain intact: execution API keys, watchlists, and the Trade Plan Vault never leave your machine.
+- There is no central server single point of failure. Any future cloud/sync capability would remain strictly **opt-in** without gating the free local desktop terminal.
+</details>
+
+---
+
 ## Local Development & Build
 
 ```bash

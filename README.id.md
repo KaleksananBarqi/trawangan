@@ -123,6 +123,47 @@ Tur interaktif 6 langkah menyambut pengguna saat peluncuran pertama (dan dapat d
 
 ---
 
+## Panduan Instalasi untuk Pengguna Umum (Pemula)
+
+`trawangan` adalah **aplikasi desktop native lokal yang 100% gratis (Zero-Paywall)**, bukan aplikasi web yang membutuhkan VPS, hosting, atau konfigurasi database terpisah. Cukup unduh installer resmi dari [GitHub Releases](https://github.com/KaleksananBarqi/trawangan/releases/latest) atau melalui [Landing Page Resmi](https://kaleksananbarqi.github.io/trawangan/):
+
+- **Windows:** Unduh berkas `.exe` (NSIS installer) atau `.msi`, klik dua kali, lalu ikuti langkah instalasi standar.
+- **macOS:** Unduh berkas `.dmg`, buka berkas tersebut, lalu seret ikon `trawangan` ke folder `Applications`.
+- **Linux:** Unduh `.AppImage` (beri izin eksekusi `chmod +x` lalu jalankan), `.deb` (Ubuntu/Debian), atau `.rpm` (Fedora/RHEL).
+
+---
+
+## Pertanyaan Umum (FAQ)
+
+<details>
+<summary><strong>1. Apakah skrip indikator Pine Script dari TradingView bisa langsung dipakai atau diedit di trawangan?</strong></summary>
+
+`trawangan` menjalankan Pine Script v6 (dan sebagian besar konvensi v5) secara lokal di dalam **Dedicated Web Worker** menggunakan engine **PineTS**, bukan server cloud TradingView.
+- Indikator standar dan skrip komunitas terbuka (`ta.sma`, `ta.ema`, `ta.rsi`, `ta.vwap`, `plot`, `fill`, `input`, `request.security`, serta strategi backtest dasar) dapat langsung dipasang maupun disunting di Side-by-Side Pine IDE (`Alt+E`).
+- Skrip *invite-only*/tertutup atau fungsi eksklusif cloud TradingView tertentu mungkin memerlukan penyesuaian sintaks agar kompatibel dengan runtime PineTS.
+- Selain skrip kustom, tersedia **76 indikator native WebGL2** bawaan yang langsung berjalan di GPU tanpa perlu menulis kode.
+</details>
+
+<details>
+<summary><strong>2. Dari mana sumber data feed diambil, apakah real-time atau delay, dan bagaimana batas load bar serta riwayatnya?</strong></summary>
+
+- **Bursa Kripto (Binance, Indodax IDR, Bitunix, Hyperliquid, Coinbase):** Terhubung langsung ke API REST & WebSocket publik bursa (**Real-Time**).
+- **Saham IDX (`.JK`), Komoditas COMEX (`GC=F`), & Indeks AS (`^IXIC`, `^NDX`, `NQ=F`):** Mengambil feed publik Yahoo Finance (**Delayed 15 Menit**, ditandai label jujur `DELAYED 15M`).
+- **Indeks Makro Kripto (`TOTAL`, `TOTAL2`, `TOTAL3`, `OTHERS`, `BTC.D`, `ETH.D`, `USDT.D`):** Dihitung dari basket sintetis lokal dan hanya aktif saat grafiknya dibuka.
+- **Batas Maksimal Load Bar & Riwayat:** Permintaan awal memuat ~500 bar per batch dan mendukung penarikan data historis ke belakang secara bertahap saat grafik digeser, mengikuti batas histori publik tiap penyedia data. Untuk Yahoo Finance, rentang historis yang ditarik meliputi `1m` = 7 hari, `2m`/`5m`/`15m`/`30m` = 60 hari, `1h`/`2h`/`4h` = 730 hari, `1d` = 5-10 tahun, dan `1wk`/`1mo` = maksimal. Seluruh data yang sudah dimuat di-cache secara terkompresi di database **SQLite** lokal agar tetap dapat diakses secara cepat dan *offline*.
+</details>
+
+<details>
+<summary><strong>3. Mengapa trawangan tidak memakai hosting berbayar dan database cloud terpusat?</strong></summary>
+
+Berdasarkan [ADR-0003](docs/adr/0003-core-architecture-and-lightweight-guardrails.md) (*Direct-to-Exchange, Zero Middleware*) dan [ADR-0025](docs/adr/0025-normalized-sqlite-persistence-and-typed-seam.md), `trawangan` dirancang **100% local-first** menggunakan SQLite tertanam di perangkat pengguna agar:
+- Prinsip **Zero-Paywall Parity** tetap terjaga (gratis selamanya tanpa biaya operasional server bulanan).
+- Privasi dan keamanan mutlak: API key eksekusi, watchlist, serta Trade Plan Vault tersimpan lokal dan tidak pernah dikirim ke server perantara.
+- Aplikasi tetap bebas dari *single point of failure* server pusat. Bila di masa depan ada wacana layanan tambahan berbasis cloud, sifatnya harus tetap **opsional** tanpa mengubah mode lokal gratis.
+</details>
+
+---
+
 ## Pengembangan Lokal & Build
 
 ```bash
