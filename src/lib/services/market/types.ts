@@ -41,7 +41,7 @@ export interface MarketProviderAdapter {
 
 export interface SearchSymbolsOptions {
   filterType?: SearchFilterType;
-  exchange?: 'all' | 'binance' | 'indodax' | 'bitunix' | 'bybit' | 'hyperliquid' | 'coinbase' | 'yahoo' | 'macro' | (string & {});
+  exchange?: 'all' | 'binance' | 'indodax' | 'bitunix' | 'bybit' | 'hyperliquid' | 'coinbase' | 'yahoo' | 'dukascopy' | 'macro' | (string & {});
   quoteAsset?: 'all' | 'IDR' | 'USDT' | 'BTC' | 'USD' | 'USDC' | '%';
 }
 

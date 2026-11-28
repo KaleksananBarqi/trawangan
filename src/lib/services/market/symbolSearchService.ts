@@ -7,6 +7,7 @@ import {
   resolveMacroIndexDescriptor,
 } from '../macroIndexCatalog';
 import { VERIFIED_CRYPTO_ASSETS } from './constants';
+import { DUKASCOPY_INSTRUMENTS, getDukascopyInstrumentMeta } from '../dukascopyProvider';
 
 /**
  * Daftar token populer tambahan untuk memastikan cakupan offline registry instan (< 10ms).
@@ -142,6 +143,17 @@ export function parseAdaptiveSymbol(raw: string): ParsedSymbolPair {
   }
 
   let s = raw.trim().toUpperCase();
+  // Instrumen Forex & Spot Metals Dukascopy (mis. EURUSD, USDJPY, XAUUSD, XAGUSD)
+  const dukascopyMeta = getDukascopyInstrumentMeta(s);
+  if (dukascopyMeta) {
+    return {
+      baseAsset: dukascopyMeta.base,
+      quoteAsset: dukascopyMeta.quote,
+      cleanSymbol: dukascopyMeta.symbol,
+      isQuoteExplicit: true,
+      isPerp: false,
+    };
+  }
   // Instrumen saham IDX (.JK) dan indeks IDX (^JKSE, ^JKLQ45) berkuotasi IDR
   if (/^[A-Z0-9]+\.JK$/.test(s)) {
     const base = s.slice(0, -3);
@@ -262,6 +274,14 @@ export function calculateSearchScore(rawQuery: string, item: MarketSearchResult)
   const aliasMatch = POPULAR_YAHOO_ASSETS.find((y) => y.symbol.toUpperCase().replace(/[\/\-_]/g, '') === sym);
   if (aliasMatch && aliasMatch.aliases.some((a) => a.toUpperCase() === q)) {
     return 118; // Hampir setara exact match
+  }
+
+  const dukascopyAliasMatch =
+    item.provider.toLowerCase().includes('dukascopy')
+      ? DUKASCOPY_INSTRUMENTS.find((d) => d.symbol === sym)
+      : undefined;
+  if (dukascopyAliasMatch && dukascopyAliasMatch.aliases.some((a) => a.toUpperCase() === q)) {
+    return 119; // Prioritaskan spot XAUUSD/XAGUSD sejajar berdampingan dengan futures Yahoo
   }
 
   // 2. Tier 1: Prefix Match pada BaseAsset atau Ticker
@@ -486,6 +506,18 @@ export class SymbolSearchEngine {
       });
     }
 
+    // Instrumen Forex & Spot Metals Dukascopy (gratis tanpa API key)
+    for (const item of DUKASCOPY_INSTRUMENTS) {
+      list.push({
+        symbol: item.symbol,
+        baseAsset: item.base,
+        quoteAsset: item.quote,
+        displayName: item.displayName,
+        type: 'spot',
+        provider: 'Dukascopy Bank',
+      });
+    }
+
     // Indeks makro kripto sintetis (non-tradable, aktif hanya saat grafik dibuka)
     for (const macro of MACRO_INDEX_CATALOG) {
       list.push({
@@ -592,7 +624,7 @@ export class SymbolSearchEngine {
       if (rest) {
         if (
           exchange === 'all' &&
-          ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo'].includes(prefix)
+          ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo', 'dukascopy'].includes(prefix)
         ) {
           exchange = prefix;
         }

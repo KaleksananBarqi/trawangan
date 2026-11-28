@@ -27,6 +27,11 @@ impl MarketService {
         }
     }
 
+    /// Mengembalikan referensi shared reqwest::Client untuk reuse koneksi HTTP
+    pub fn http_client(&self) -> &Client {
+        &self.client
+    }
+
     /// Mengambil data teks/JSON mentah dari URL eksternal via native reqwest (bebas CORS)
     pub async fn get(&self, url: &str, timeout_secs: Option<u64>) -> Result<String, String> {
         let mut req = self.client.get(url);

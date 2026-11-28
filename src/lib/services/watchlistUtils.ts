@@ -7,6 +7,7 @@ import {
   hasExplicitNonMacroProvider,
   isMacroProviderAlias,
 } from './macroIndexCatalog';
+import { isDukascopySymbol } from './instrumentIdentity';
 
 export interface ParsedWatchlistEntry {
   providerId: string;
@@ -26,6 +27,7 @@ export function normalizeProviderId(rawProvider?: string): string {
   if (clean.includes('hyperliquid') || clean === 'hyperliquid') return 'hyperliquid';
   if (clean.includes('coinbase') || clean === 'coinbase') return 'coinbase';
   if (clean.includes('yahoo') || clean === 'yahoo') return 'yahoo';
+  if (clean.includes('dukascopy') || clean === 'dukascopy') return 'dukascopy';
   if (clean.includes('macro') || clean === 'macro') return 'macro';
   return clean.replace(/[^a-z0-9_-]/g, '') || 'binance';
 }
@@ -64,6 +66,9 @@ export function parseWatchlistEntry(rawEntry: string): ParsedWatchlistEntry {
   // Legacy Fallback
   if (upper.endsWith('IDR')) {
     return { providerId: 'indodax', symbol: upper };
+  }
+  if (isDukascopySymbol(upper)) {
+    return { providerId: 'dukascopy', symbol: upper };
   }
   return { providerId: 'binance', symbol: upper };
 }
