@@ -63,6 +63,18 @@ export async function fetchBinanceSpotJsonWithFallback<T = any>(
   );
 }
 
+function mapBinanceTickerPayload(symbol: string, name: string, data: any): TickerInfo {
+  return {
+    symbol,
+    name,
+    price: parseFloat(data.lastPrice),
+    change24h: parseFloat(data.priceChangePercent),
+    high24h: parseFloat(data.highPrice),
+    low24h: parseFloat(data.lowPrice),
+    volume24h: parseFloat(data.volume),
+  };
+}
+
 export class BinanceAdapter implements MarketProviderAdapter {
   id = 'binance';
   name = 'Binance Official Public';
@@ -88,43 +100,41 @@ export class BinanceAdapter implements MarketProviderAdapter {
         });
         if (res.ok) {
           const data = await res.json();
-          return {
-            symbol: `${clean}.P`,
-            name: symbol,
-            price: parseFloat(data.lastPrice),
-            change24h: parseFloat(data.priceChangePercent),
-            high24h: parseFloat(data.highPrice),
-            low24h: parseFloat(data.lowPrice),
-            volume24h: parseFloat(data.volume),
-          };
+          return mapBinanceTickerPayload(`${clean}.P`, symbol, data);
         }
       } catch (err) {
         console.warn('[BinanceAdapter] Gagal fetch futures ticker:', err);
       }
+      return {
+        symbol: `${clean}.P`,
+        name: symbol,
+        price: 0,
+        change24h: 0,
+        high24h: 0,
+        low24h: 0,
+        volume24h: 0,
+      };
     }
 
     try {
-      const res = await universalFetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${clean}`, {
-        timeoutMs: this.timeoutMs,
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return {
-          symbol: isPerp ? `${clean}.P` : clean,
-          name: symbol,
-          price: parseFloat(data.lastPrice),
-          change24h: parseFloat(data.priceChangePercent),
-          high24h: parseFloat(data.highPrice),
-          low24h: parseFloat(data.lowPrice),
-          volume24h: parseFloat(data.volume),
-        };
-      }
+      const data = await fetchBinanceSpotJsonWithFallback<any>(
+        `/api/v3/ticker/24hr?symbol=${encodeURIComponent(clean)}`,
+        {
+          timeoutMs: this.timeoutMs,
+          validate: (payload) => {
+            if (!payload || typeof payload !== 'object' || Number.isNaN(parseFloat(payload.lastPrice))) {
+              throw new Error('Format respon Binance Spot ticker tidak valid');
+            }
+          },
+        }
+      );
+      return mapBinanceTickerPayload(clean, symbol, data);
     } catch (err) {
       console.warn('[BinanceAdapter] Gagal fetch spot ticker:', err);
     }
 
     return {
-      symbol: isPerp ? `${clean}.P` : clean,
+      symbol: clean,
       name: symbol,
       price: 0,
       change24h: 0,
@@ -152,29 +162,24 @@ export class BinanceAdapter implements MarketProviderAdapter {
     let spotError: any = null;
     let perpError: any = null;
 
-    // 1. Ambil Spot Tickers
+    // 1. Ambil Spot Tickers melalui daftar mirror publik resmi Binance Spot
     if (spotSymbols.length > 0) {
       const cleanSpots = spotSymbols.map((s) => normalizeTicker(s));
       try {
         const encoded = encodeURIComponent(JSON.stringify(cleanSpots));
-        const res = await universalFetch(`https://api.binance.com/api/v3/ticker/24hr?symbols=${encoded}`, {
-          timeoutMs: this.timeoutMs,
-        });
-        if (!res.ok) {
-          spotError = new Error(`Binance Spot Ticker HTTP ${res.status} ${res.statusText}`);
-        } else {
-          const data = await res.json();
-          for (const item of data) {
-            resultMap[item.symbol] = {
-              symbol: item.symbol,
-              name: item.symbol,
-              price: parseFloat(item.lastPrice),
-              change24h: parseFloat(item.priceChangePercent),
-              high24h: parseFloat(item.highPrice),
-              low24h: parseFloat(item.lowPrice),
-              volume24h: parseFloat(item.volume),
-            };
+        const data = await fetchBinanceSpotJsonWithFallback<any[]>(
+          `/api/v3/ticker/24hr?symbols=${encoded}`,
+          {
+            timeoutMs: this.timeoutMs,
+            validate: (payload) => {
+              if (!Array.isArray(payload)) {
+                throw new Error('Format respon Binance Spot batch ticker bukan array');
+              }
+            },
           }
+        );
+        for (const item of data) {
+          resultMap[item.symbol] = mapBinanceTickerPayload(item.symbol, item.symbol, item);
         }
       } catch (err) {
         spotError = err;
