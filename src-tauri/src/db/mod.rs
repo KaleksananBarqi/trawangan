@@ -848,13 +848,20 @@ mod tests {
     }
 
     #[test]
-    fn test_seed_defaults_includes_indodax_yahoo_and_does_not_resurrect_deleted_provider() {
+    fn test_seed_defaults_includes_indodax_bybit_yahoo_and_does_not_resurrect_deleted_provider() {
         let conn = setup_v1_test_db();
         let initial = get_providers(&conn).unwrap();
-        assert_eq!(initial.len(), 6);
+        assert_eq!(initial.len(), 7);
         assert!(initial.iter().any(|p| p.id == "binance" && p.is_active));
         assert!(initial.iter().any(|p| p.id == "indodax" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "bitunix" && !p.is_active));
+        assert!(initial.iter().any(|p| {
+            p.id == "bybit"
+                && p.name == "Bybit Official (Spot & Perp)"
+                && p.rest_url == "https://api.bybit.com"
+                && p.ws_url == "wss://stream.bybit.com/v5/public/linear"
+                && !p.is_active
+        }));
         assert!(initial.iter().any(|p| p.id == "hyperliquid" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "coinbase" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "yahoo" && !p.is_active));
@@ -865,7 +872,7 @@ mod tests {
         providers::seed_defaults(&conn).unwrap();
 
         let after_reinit = get_providers(&conn).unwrap();
-        assert_eq!(after_reinit.len(), 5);
+        assert_eq!(after_reinit.len(), 6);
         assert!(!after_reinit.iter().any(|p| p.id == "coinbase"));
     }
 }

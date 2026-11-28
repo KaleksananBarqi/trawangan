@@ -68,7 +68,7 @@ export function parseBybitKlineRows(list: unknown[]): Candle[] {
 }
 
 /**
- * Mengonversi item ticker v5 Bybit menjadi TickerInfo standar Trawangan.
+ * Mengonversi item ticker v5 Bybit menjadi TickerInfo standar trawangan.
  * Catatan: `price24hPcnt` pada Bybit v5 berbentuk rasio desimal (mis. "0.025" = 2.5%).
  */
 function mapBybitTickerItem(item: any, displaySymbol: string, displayName: string): TickerInfo {
