@@ -5,6 +5,44 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.59.0] - 2026-11-29
+
+### 🚀 Ditambahkan (Added)
+- **Integrasi Langsung MT5 Local Bridge Fase 1 & Fase 2 + Tutorial In-App (#237 — Usulan Threads: `@himawan_arga`, `@noahh2384`):**
+  - **Fase 1 (Stabilisasi Eksekusi `ADR-0031`):** Menyelaraskan skema JSON `positions` dan `orders` antara `TrawanganMT5Bridge.mq5` (`mt5BridgeAdvisorTemplate.ts`) dan `broker_bridge.rs`, menambahkan kanal ACK nyata (`cmdId` + `tokio::sync::oneshot` + `/mt5-ack`) beserta pesan error asli MT5, melengkapi `OrderExecutionTab.svelte` (tetap *Opt-In* & terpisah dari Trade Plan) dengan **Market + Limit + Stop Order**, **Close Position** penuh & parsial, **Modify SL/TP**, dan auto-refresh live, serta menambahkan dynamic port listener (tanpa hardcode `15555`), *heartbeat staleness guard* (10 detik), parser HTTP `Content-Length`, otorisasi token *fail-closed* constant-time, penolakan `Origin` browser (anti-CSRF/DNS-rebinding), batas koneksi paralel, dan lokalisasi error 3 bahasa (`jv`/`id`/`en`).
+  - **Fase 2 (Data Feed Chart & Simbol `MT5:`):** Menambahkan sinkronisasi otomatis simbol MarketWatch MT5 (`/mt5-symbols` → `Mt5Adapter`) ke pencarian `Ctrl+K` sebagai provider `MT5:` (mempertahankan huruf besar/kecil asli simbol broker seperti `MT5:XAUUSDm`), serta feed historis `CopyRates` dan tick real-time `SymbolInfoTick` melalui `Mt5ChartProvider`.
+  - **Tutorial In-App Lengkap:** Menambahkan `Mt5SetupTutorialModal.svelte` (3 bahasa `jv`/`id`/`en`) yang memandu instalasi EA di Windows maupun Linux/Wine, konfigurasi `Allow WebRequest`, aktivasi Algo Trading, pencarian simbol `MT5:`, dan pemecahan masalah kode error MT5.
+- **Integrasi Bursa Kripto Bybit v5 (#250, #260, #261, #262 — Usulan Threads: `@userid17081945`):**
+  - Menambahkan `BybitAdapter` dan `BybitProvider` untuk memuat candle historis serta stream WebSocket publik v5 (`spot` & `linear` Perpetual `.P`), kartu penyedia bawaan Bybit di `Settings -> Feed`, filter pencarian simbol `BYBIT:`, dan dukungan penuh *Exchange-Aware Watchlist*.
+- **Sumber Data Gratis Forex & Komoditas (`XAUUSD`) via Dukascopy (#248 — Usulan Threads: `@dimas.tonang`, `@syafi.dzulhilmi`, `@r_rik27`):**
+  - Mengintegrasikan **Dukascopy** tanpa API key melalui dekoder `.bi5` murni Rust (`src-tauri/src/dukascopy.rs` berbasis `lzma-rs`) lengkap dengan cache SQLite historis, `DukascopyProvider`, `DukascopyAdapter`, koeksistensi pencarian `XAUUSD` Spot dengan `GC=F` Yahoo Futures, serta atribusi resmi pada `NOTICE`, `attributions.ts`, README, dan landing page.
+- **Katalog Lengkap 969 Emiten Saham Indonesia IDX (`.JK`) (#247 — Usulan Threads: `@aryxtc_`, `@gyanaleaa`, `@maujadi_sukses`, `@cuanho.liu`, `@sktnshts`):**
+  - Menambahkan `idxCatalog.ts` berisi **969 emiten IDX `.JK`** (termasuk `BBTN` dan emiten lainnya) serta indeks `^JKSE`/`^JKLQ45` dengan *lazy hydration* ringan memori di `SymbolSearchEngine`, fallback dinamis kode 4 huruf `.JK`, paginasi 60 baris di `SymbolSearchModal.svelte`, dan badge jujur `DELAYED 15M`.
+- **Dukungan Timeframe Sub-Minute (`1s`, `5s`, `15s`, `30s`) (#251 — Usulan Threads: `@jimskiee`, `@bimaffan`):**
+  - Menambahkan interceptor sub-minute untuk **Binance** (Spot native `1s` + `@kline_1s` resample `5s`/`15s`/`30s`, dan Futures `.P` via `aggTrades` + `@aggTrade`) dan **Hyperliquid** (`hyperliquidSubMinuteProvider.ts` via WS `trades`), helper `candleResampler.ts`, grup `"Detik"` di `TimeframeSelector.svelte`, serta pengecualian cache SQLite permanen untuk timeframe `< 1m`.
+- **Sistem Drawing Templates Global & Label Teks Otomatis (#246, menggabungkan #240 — Usulan Threads: `@dedecriso` & komunitas Threads `trawangan`):**
+  - Menambahkan tabel SQLite global `drawing_templates` (`drawing_templates.rs`, `drawingTemplateService.ts`) per tipe alat gambar untuk menyimpan `style`, `text` (label nama otomatis seperti `"OB 1H"`), dan `props` khusus alat beserta toggle **"Sertakan teks label"** dan opsi **Set as Default** pada 4 titik akses UI (`DrawingTemplatePopover.svelte`, Selected Drawing Action Bar, Toolbar Favorit `DrawingToolbar.svelte`, dan `ChartContextMenu.svelte`).
+- **Trendline Alert & Evaluasi Real-Time di Background Alert Engine (#245 — Masukan komunitas Threads `trawangan`):**
+  - Menambahkan aksi **Add Alert on Trendline** pada Selected Drawing Action Bar (`Chart.svelte`) dan menu klik kanan (`ChartContextMenu.svelte`), interpolasi garis miring `computeTrendlinePriceAt()` dan evaluasi crossing relatif di `alertService.ts`, sinkronisasi geser/hapus anchor di `chartDrawingController.ts`, serta persistensi kolom trendline di `price_alerts`.
+- **Ekspor Data Chart / OHLCV ke `.csv` (#243 — Usulan Threads: `@ojiiiikk2026`):**
+  - Menambahkan `chartCsvExportService.ts` dan aksi ekspor CSV pada `SnapshotMenu.svelte` untuk mengunduh data OHLCV candle yang sedang tampil di chart.
+- **Distribusi Paket Arch Linux AUR / `.pkg.tar.zst` & `PKGBUILD` (#253 — Usulan Threads: `@haryosencio`, `@sidiqalfi`, `@screenager8`):**
+  - Menambahkan `packaging/arch/PKGBUILD.template`, generator `scripts/build-arch-package.mjs` (`PKGBUILD` & `.SRCINFO`), job `package-arch` di `.github/workflows/release.yml`, dukungan `.pkg.tar.zst` di `generate-release-manifests.mjs`, serta dukungan `InstallKind::Pacman` (`pacman -Qo` & `pkexec pacman -U`) pada hybrid updater (`updater.rs`, `updateHelpers.ts`, `AboutTab.svelte`). *(Distribusi Mac App Store dikecualikan sesuai keputusan triage).*
+- **Peningkatan Dukungan Indeks Nasdaq & Indikator Bawaan (#249, #241 — Usulan Threads: `@noahh2384`, `@iki_iki0921`):**
+  - Menambahkan alias pencarian indeks Nasdaq (`NAS100`, `US100`, `NQ1!`, `NQ=F`) beserta pemetaan ikon (`#249`) serta pencarian multi-token indikator bawaan dan kelengkapan akses Williams Fractals (`#241`).
+- **Panduan Instalasi Pemula, FAQ Pine Script v6, FAQ Data Feed & Sikap Local-First SQLite (#254, #255, #256, #257 — Usulan/Pertanyaan Threads: `@wanbes`, `@syahrulsm_`, `@komic.reborn`, `@cuanho.liu`, `@_imronade`, `@bjoe_satriani`, `@the.holy.swing`, `@bamswijay`, `@dadhee_`, `@deadpeak`, `@canismart`, `@aryaprender`, `@rzkjanuarr`, `@achmad.fatkur`, `@bimaffan`, `@joon_hy03`):**
+  - Menambahkan panduan instalasi lintas OS yang ramah pemula, FAQ kompatibilitas Pine Script v6, penjelasan transparansi sumber data feed/status delay/batas load bar, serta penegasan arsitektur *local-first* SQLite dan *Zero-Paywall Parity* pada `README.md`, `README.id.md`, dan `README.en.md`.
+
+### 🐛 Diperbaiki (Fixed)
+- **Gerbang Validasi & Dry-Run Pine Script v6 + Foreground Indicator Alerts (#234 — Laporan Threads: `@el_fcukinmonster` & komunitas Threads `trawangan`):**
+  - Menyatukan tombol **Simpan** dan **Tambah ke Chart** di `PineEditor.svelte` di bawah gerbang validasi wajib (`pineValidationService.ts`: cek sintaks `validator.prepare()` + *runtime dry-run* terhadap sample candle aktif), menambahkan dialog pemeriksaan kode `PineValidationModal.svelte` dengan nomor baris & lompat ke baris, serta memperbaiki singleton `pineRuntimeCoordinator`/`pineAlertBridge`, penekanan banjir alert historis awal, dan menampilkan riwayat + kontrol mute indicator alerts di `AlertsTab.svelte`.
+- **Fallback Mirror Publik Binance Spot & Saran DNS Cloudflare (#235, #258, #259 — Laporan Threads: `@ar_zaqi`):**
+  - Menambahkan rotasi fallback ke mirror publik resmi Binance (`data-api.binance.vision`, `api1`–`api3.binance.com`) untuk penarikan klines dan ticker 24 jam Spot serta saran pergantian ke DNS Cloudflare (`1.1.1.1`) pada dialog `Feed Connection Guard`.
+- **Akurasi Persentase Perubahan Harga Saham Yahoo Finance (#236 — Laporan Threads: `@vanno_di`):**
+  - Memprioritaskan `meta.previousClose` (dan fallback close bar harian sebelumnya) dibanding `chartPreviousClose` di `YahooFinanceAdapter` sehingga persentase perubahan harian saham (seperti kasus `MU`) akurat.
+- **Koreksi Kalkulasi Durasi Timeframe Detik pada Replay & Drawing Controller (`historicalRange.ts`, `chartDrawingController.ts`, #251):**
+  - Memperbaiki parser durasi timeframe berakhiran `'s'` yang sebelumnya keliru dikalikan sebagai menit.
+
 ## [0.58.1] - 2026-11-25
 
 ### 🐛 Diperbaiki (Fixed)
