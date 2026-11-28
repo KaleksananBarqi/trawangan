@@ -1083,14 +1083,14 @@
   .feed-badge.yahoo {
     background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 14%, transparent);
     color: var(--status-warn, #FBBF24);
-    border: 1px solid color-mix(in srgb, var(--status-warn, #FBBF24) 32%, transparent);
+    border: none;
   }
 
   .feed-badge.dukascopy,
   .dukascopy-badge {
     background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
     color: var(--brand-cyan, #38bdf8);
-    border: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 32%, transparent);
+    border: none;
   }
 
   .dukascopy-badge {
@@ -1110,7 +1110,7 @@
     gap: 8px;
     padding: 7px 14px;
     background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 9%, var(--bg-elevated, #151b24));
-    border-bottom: 1px solid color-mix(in srgb, var(--status-warn, #FBBF24) 22%, transparent);
+    border: none;
     font-size: 11px;
     line-height: 1.35;
     color: var(--text-muted, #94a3b8);
@@ -1126,7 +1126,7 @@
     line-height: 1.15;
     background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 16%, transparent);
     color: var(--status-warn, #FBBF24);
-    border: 1px solid color-mix(in srgb, var(--status-warn, #FBBF24) 35%, transparent);
+    border: none;
   }
 
   .delay-banner-text {
@@ -1141,7 +1141,7 @@
     font-size: 10px;
     color: var(--text-dim, #64748b);
     background-color: var(--bg-elevated, rgba(255, 255, 255, 0.02));
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    border: none;
   }
 
   .load-more-btn {

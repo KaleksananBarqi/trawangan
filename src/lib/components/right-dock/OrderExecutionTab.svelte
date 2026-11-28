@@ -20,6 +20,7 @@
     cancelManualBrokerOrder,
     closeManualBrokerPosition,
     modifyManualBrokerPosition,
+    localizeBrokerBridgeError,
     type BrokerAccountSummary,
     type BrokerConfigPublic,
     type BrokerOpenOrderItem,
@@ -120,7 +121,7 @@
       openOrders = res.openOrders;
       if (silent) stateError = null;
     } catch (err: any) {
-      stateError = err?.message || String(err);
+      stateError = localizeBrokerBridgeError(err);
     } finally {
       if (silent) {
         silentRefreshInFlight = false;
@@ -213,7 +214,7 @@
       await refreshBrokersAndAccount(false);
     } catch (err: any) {
       showConfirmDialog = false;
-      const msg = err?.message || String(err);
+      const msg = localizeBrokerBridgeError(err);
       orderFeedback = { ok: false, text: msg };
       onLog?.(`Order gagal: ${msg}`, 'warn');
     } finally {
@@ -228,7 +229,7 @@
       onLog?.(msg, 'info');
       await refreshBrokersAndAccount(false);
     } catch (err: any) {
-      orderFeedback = { ok: false, text: err?.message || String(err) };
+      orderFeedback = { ok: false, text: localizeBrokerBridgeError(err) };
     }
   }
 
@@ -278,7 +279,7 @@
       onLog?.(resp.message, 'success');
       await refreshBrokersAndAccount(false);
     } catch (err: any) {
-      const msg = err?.message || String(err);
+      const msg = localizeBrokerBridgeError(err);
       orderFeedback = { ok: false, text: msg };
       onLog?.(`Close posisi gagal: ${msg}`, 'warn');
     } finally {
@@ -316,7 +317,7 @@
       onLog?.(resp.message, 'success');
       await refreshBrokersAndAccount(false);
     } catch (err: any) {
-      const msg = err?.message || String(err);
+      const msg = localizeBrokerBridgeError(err);
       orderFeedback = { ok: false, text: msg };
       onLog?.(`Modify SL/TP gagal: ${msg}`, 'warn');
     } finally {

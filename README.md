@@ -247,6 +247,7 @@ Kabeh putusan arsitektur lan desain domain `trawangan` kacatet lengkap nang fold
 - **Bursa Kripto (Direct REST/WebSocket):** Binance, Indodax, Bitunix, Hyperliquid, lan Coinbase Exchange.
 - **Kalibrasi Indeks Makro Lokal (`Crypto Macro Index`):** [CoinGecko Public API](https://www.coingecko.com/) lan [DefiLlama Stablecoins API](https://defillama.com/).
 - **Saham IDX, Komoditas COMEX & Indeks AS:** Yahoo Finance (`DELAYED 15M`).
+- **Forex & Logam Mulia Spot:** Feed data historis publik [Dukascopy](https://www.dukascopy.com) (tanpa API key).
 - **Kalender Makroekonomi Mingguan:** Fair Economy / ForexFactory Public Calendar Feed.
 
 > [!NOTE]

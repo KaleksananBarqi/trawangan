@@ -74,7 +74,7 @@
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
-      aria-label={$tr('Panduan Lengkap Integrasi MetaTrader 5', 'Panduan Lengkap Integrasi MetaTrader 5', 'Complete MetaTrader 5 Integration Guide')}
+      aria-label={$tr('Panduan Lengkap Nyambungno MetaTrader 5', 'Panduan Lengkap Integrasi MetaTrader 5', 'Complete MetaTrader 5 Integration Guide')}
     >
       <div class="modal-hdr">
         <div class="hdr-left">
@@ -106,12 +106,12 @@
       <!-- Quick Action Strip: URL WebRequest Dinamis & Download EA -->
       <div class="quick-strip">
         <div class="url-box">
-          <span class="url-lbl">URL Allow WebRequest ({$tr('Port Aktif', 'Port Aktif', 'Active Port')}: {activePort})</span>
+          <span class="url-lbl">URL Allow WebRequest ({$tr('Port Sing Urip', 'Port Aktif', 'Active Port')}: {activePort})</span>
           <div class="url-copy-row">
             <code class="mono-nums">{webRequestUrl}</code>
             <button type="button" class="mini-action-btn" onclick={handleCopyUrl}>
               {#if copiedUrl}<Check size={12} />{:else}<Copy size={12} />{/if}
-              <span>{copiedUrl ? $tr('Kesalin', 'Tersalin', 'Copied') : $tr('Salin URL', 'Salin URL', 'Copy URL')}</span>
+              <span>{copiedUrl ? $tr('Kesalin', 'Tersalin', 'Copied') : $tr('Kopi URL', 'Salin URL', 'Copy URL')}</span>
             </button>
           </div>
         </div>
@@ -141,7 +141,7 @@
           onclick={() => (activeSection = 'feed')}
         >
           <Search size={13} />
-          <span>{$tr('2. Simbol MT5: & Live Chart', '2. Simbol MT5: & Live Chart', '2. MT5: Search & Live Chart')}</span>
+          <span>{$tr('2. Nggolek Simbol MT5 & Chart Live', '2. Simbol MT5: & Live Chart', '2. MT5: Search & Live Chart')}</span>
         </button>
         <button
           type="button"
@@ -149,7 +149,7 @@
           onclick={() => (activeSection = 'troubleshoot')}
         >
           <AlertTriangle size={13} />
-          <span>{$tr('3. Troubleshooting Error MT5', '3. Troubleshooting Error MT5', '3. Error Troubleshooting')}</span>
+          <span>{$tr('3. Ngatasi Error MT5', '3. Troubleshooting Error MT5', '3. Error Troubleshooting')}</span>
         </button>
       </div>
 
@@ -226,11 +226,11 @@
                     )}
                   </li>
                   <li>
-                    <strong>{$tr('Centang "Allow Algorithmic Trading"', 'Centang "Allow Algorithmic Trading"', 'Check "Allow Algorithmic Trading"')}</strong>
+                    <strong>{$tr('Centangen "Allow Algorithmic Trading"', 'Centang "Allow Algorithmic Trading"', 'Check "Allow Algorithmic Trading"')}</strong>
                     {$tr(' (ojok centang opsi Disable pas ganti akun/profil).', ' (disarankan tidak membatasi saat ganti chart).', '.')}
                   </li>
                   <li>
-                    <strong>{$tr('Centang "Allow WebRequest for listed URL"', 'Centang "Allow WebRequest for listed URL"', 'Check "Allow WebRequest for listed URL"')}</strong>
+                    <strong>{$tr('Centangen "Allow WebRequest for listed URL"', 'Centang "Allow WebRequest for listed URL"', 'Check "Allow WebRequest for listed URL"')}</strong>
                     {$tr(' banjur klik ikon + terus tempel URL iki persis:', ' lalu klik baris baru (+) dan tempel URL persis ini:', ' then double-click + to add this exact URL:')}
                     <code class="inline-code mono-nums">{webRequestUrl}</code>
                   </li>
@@ -296,7 +296,7 @@
                   <code class="mono-nums">MT5:US500c</code>
                   <button type="button" class="mini-action-btn" onclick={handleCopySearchExample}>
                     {#if copiedSearchHint}<Check size={12} />{:else}<Copy size={12} />{/if}
-                    <span>{copiedSearchHint ? $tr('Kesalin', 'Tersalin', 'Copied') : 'Salin MT5:'}</span>
+                    <span>{copiedSearchHint ? $tr('Kesalin', 'Tersalin', 'Copied') : $tr('Kopi MT5:', 'Salin MT5:', 'Copy MT5:')}</span>
                   </button>
                 </div>
               </div>

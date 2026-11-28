@@ -376,7 +376,7 @@
     width: 100%;
     max-width: 520px;
     background-color: var(--bg-panel);
-    border: 1px solid var(--border-bright);
+    border: none;
     border-radius: var(--radius-lg);
     box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
     display: flex;
@@ -390,7 +390,7 @@
     justify-content: space-between;
     padding: 12px 14px;
     background-color: var(--bg-container);
-    border-bottom: 1px solid var(--border-hairline);
+    border: none;
     gap: 10px;
   }
 
@@ -483,20 +483,20 @@
 
   .summary-banner.checking {
     background-color: color-mix(in srgb, var(--brand-cyan) 10%, var(--bg-container));
-    border: 1px solid color-mix(in srgb, var(--brand-cyan) 28%, transparent);
+    border: none;
     color: var(--brand-cyan);
     align-items: center;
   }
 
   .summary-banner.passed {
     background-color: color-mix(in srgb, var(--bull-text) 10%, var(--bg-container));
-    border: 1px solid color-mix(in srgb, var(--bull-text) 28%, transparent);
+    border: none;
     color: var(--bull-text);
   }
 
   .summary-banner.failed {
     background-color: color-mix(in srgb, var(--status-danger) 10%, var(--bg-container));
-    border: 1px solid color-mix(in srgb, var(--status-danger) 30%, transparent);
+    border: none;
     color: var(--status-danger);
   }
 
@@ -531,7 +531,7 @@
     padding: 9px 11px;
     border-radius: var(--radius-md);
     background-color: var(--bg-container);
-    border: 1px solid var(--border-hairline);
+    border: none;
   }
 
   .stage-row.ok {
@@ -594,7 +594,7 @@
 
   .error-diagnostic-card {
     background-color: var(--bg-container);
-    border: 1px solid color-mix(in srgb, var(--status-danger) 28%, var(--border-hairline));
+    border: none;
     border-radius: var(--radius-md);
     padding: 10px 12px;
     display: flex;
@@ -638,7 +638,7 @@
     align-items: center;
     gap: 4px;
     background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
-    border: 1px solid color-mix(in srgb, var(--brand-primary) 34%, transparent);
+    border: none;
     color: var(--brand-primary);
     font-size: var(--font-size-xs, 9px);
     font-weight: 700;
@@ -662,7 +662,7 @@
     margin: 0;
     padding: 8px 10px;
     background-color: var(--bg-darkest);
-    border: 1px solid var(--border-hairline);
+    border: none;
     border-radius: var(--radius-xs);
     color: var(--status-danger);
     font-family: var(--font-code);
@@ -681,7 +681,7 @@
     gap: 8px;
     padding: 10px 14px;
     background-color: var(--bg-container);
-    border-top: 1px solid var(--border-hairline);
+    border: none;
   }
 
   .btn-primary,
@@ -699,7 +699,7 @@
 
   .btn-primary {
     background-color: var(--brand-primary);
-    border: 1px solid var(--brand-primary);
+    border: none;
     color: var(--on-brand-primary, #000000);
   }
 
@@ -709,7 +709,7 @@
 
   .btn-secondary {
     background-color: var(--bg-elevated);
-    border: 1px solid var(--border-medium);
+    border: none;
     color: var(--text-main);
   }
 

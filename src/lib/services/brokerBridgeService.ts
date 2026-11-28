@@ -7,6 +7,8 @@
 
 import type { BrokerId, Candle } from '../types/market';
 import { isTauriEnvironment } from '../utils/tauriEnv';
+import { trInstant } from '../i18n';
+import type { AppLanguage } from '../types/market';
 import { generateMt5ExpertAdvisorSource } from '../data/mt5BridgeAdvisorTemplate';
 
 export const DEFAULT_MT5_BRIDGE_PORT = 15555;
@@ -100,6 +102,89 @@ export interface Mt5TickEvent {
   ask: number;
   last: number;
   volume: number;
+}
+
+/** Pola pesan error Rust (broker_bridge.rs) beserta terjemahan 3 bahasa (jv, id, en). */
+const BRIDGE_ERROR_MAP: ReadonlyArray<{ match: RegExp; jv: string; id: string; en: string }> = [
+  {
+    match: /Invalid X-Trawangan-Token/i,
+    jv: 'Token bridge MT5 ora cocog. Padakno token nang EA karo nang pengaturan Broker.',
+    id: 'Token bridge MT5 tidak cocok. Samakan token di EA dengan pengaturan Broker.',
+    en: 'MT5 bridge token mismatch. Make the EA token match the Broker settings.',
+  },
+  {
+    match: /token is not configured/i,
+    jv: 'Token bridge MT5 durung disetel. Simpen API Secret (token) nang pengaturan Broker disik.',
+    id: 'Token bridge MT5 belum diatur. Simpan API Secret (token) di pengaturan Broker terlebih dahulu.',
+    en: 'MT5 bridge token is not set. Save the API Secret (token) in Broker settings first.',
+  },
+  {
+    match: /origin is not allowed/i,
+    jv: 'Request teko browser ditolak. Bridge MT5 mung nompo request teko EA.',
+    id: 'Permintaan dari browser ditolak. Bridge MT5 hanya menerima permintaan dari EA.',
+    en: 'Browser request rejected. The MT5 bridge only accepts requests from the EA.',
+  },
+  {
+    match: /Gagal membaca socket|Gagal membaca body HTTP/i,
+    jv: 'Gagal moco data socket teko EA MT5. Jajal maneh.',
+    id: 'Gagal membaca data socket dari EA MT5. Coba lagi.',
+    en: 'Failed to read socket data from the MT5 EA. Please retry.',
+  },
+  {
+    match: /Timeout membaca (header|body) HTTP/i,
+    jv: 'Request EA MT5 kebacut suwe (timeout) pas diwoco.',
+    id: 'Permintaan EA MT5 melewati batas waktu (timeout) saat dibaca.',
+    en: 'The MT5 EA request timed out while being read.',
+  },
+  {
+    match: /Payload melebihi batas|Request header terlalu besar/i,
+    jv: 'Data teko EA MT5 kegedhen lan ditolak.',
+    id: 'Data dari EA MT5 terlalu besar dan ditolak.',
+    en: 'Data from the MT5 EA is too large and was rejected.',
+  },
+  {
+    match: /Koneksi ditutup sebelum header|Body HTTP terpotong|Baris request HTTP tidak valid|Header Content-Length tidak valid/i,
+    jv: 'Request EA MT5 rusak utawa kepotong. Jajal maneh.',
+    id: 'Permintaan EA MT5 rusak atau terpotong. Coba lagi.',
+    en: 'The MT5 EA request was malformed or truncated. Please retry.',
+  },
+  {
+    match: /Timeout menunggu konfirmasi \(ACK\)/i,
+    jv: 'Timeout nunggu konfirmasi (ACK) teko EA. Pastikno MT5 urip lan Algo Trading ijo.',
+    id: 'Timeout menunggu konfirmasi (ACK) dari EA. Pastikan MT5 aktif dan Algo Trading hijau.',
+    en: 'Timed out waiting for the EA confirmation (ACK). Make sure MT5 is running and Algo Trading is green.',
+  },
+  {
+    match: /Kanal konfirmasi MT5 terputus|Kanal data candle MT5 terputus/i,
+    jv: 'Sambungan nang EA MT5 pedot sakdurunge data teko.',
+    id: 'Koneksi ke EA MT5 terputus sebelum data diterima.',
+    en: 'The connection to the MT5 EA dropped before data arrived.',
+  },
+  {
+    match: /Timeout mengambil candle MT5/i,
+    jv: 'Timeout njupuk candle MT5. Pastikno EA TrawanganMT5Bridge urip nang chart MT5.',
+    id: 'Timeout mengambil candle MT5. Pastikan EA TrawanganMT5Bridge aktif di chart MT5.',
+    en: 'Timed out fetching MT5 candles. Make sure the TrawanganMT5Bridge EA is attached to an MT5 chart.',
+  },
+  {
+    match: /Simbol MT5 kosong/i,
+    jv: 'Simbol MT5 kosong.',
+    id: 'Simbol MT5 kosong.',
+    en: 'The MT5 symbol is empty.',
+  },
+];
+
+/**
+ * Memetakan pesan error mentah dari Rust Core ke teks 3 bahasa.
+ * Pesan yang tidak dikenal (mis. error asli broker "MT5 Error [retcode]: ...") dikembalikan apa adanya.
+ */
+export function localizeBrokerBridgeError(err: unknown, lang?: AppLanguage): string {
+  const raw =
+    typeof err === 'string' ? err : (err as { message?: string } | null)?.message || String(err ?? '');
+  for (const entry of BRIDGE_ERROR_MAP) {
+    if (entry.match.test(raw)) return trInstant(entry.jv, entry.id, entry.en, lang);
+  }
+  return raw;
 }
 
 const inMemoryFallbackConfigs = new Map<BrokerId, BrokerConfigPublic>();
