@@ -69,7 +69,7 @@
   });
 
   let customProviders = $derived(
-    providersList.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'hyperliquid', 'coinbase', 'dukascopy', 'macro'].includes(p.id))
+    providersList.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'hyperliquid', 'coinbase', 'dukascopy', 'mt5', 'macro'].includes(p.id))
   );
 
   let selectedProviderName = $derived.by(() => {
@@ -80,6 +80,7 @@
     if (selectedProviderId === 'hyperliquid') return 'Hyperliquid DEX Perpetuals';
     if (selectedProviderId === 'coinbase') return 'Coinbase Exchange Spot';
     if (selectedProviderId === 'dukascopy') return 'Dukascopy Bank (Forex & Metals)';
+    if (selectedProviderId === 'mt5') return 'MetaTrader 5 (Local EA Bridge)';
     const custom = providersList.find((p) => p.id === selectedProviderId);
     return custom ? custom.name : 'Binance Official';
   });
@@ -401,6 +402,35 @@
         <span class="meta-pill highlight">{$tr('Gratis No-Key', 'Gratis Tanpa Key', 'Free No-Key')}</span>
       </div>
     </button>
+
+    <!-- MetaTrader 5 Local EA Bridge Card -->
+    <button
+      type="button"
+      class="provider-card {selectedProviderId === 'mt5' ? 'selected' : ''}"
+      onclick={() => handleSwitchProvider('mt5')}
+    >
+      <div class="card-header">
+        <div class="brand-box">
+          <div class="avatar mt5">MT5</div>
+          <div>
+            <div class="brand-title">MetaTrader 5 (Local EA)</div>
+            <div class="brand-subtitle">MarketWatch · CopyRates · Tick</div>
+          </div>
+        </div>
+        {#if selectedProviderId === 'mt5'}
+          <span class="badge-active"><Check size={11} /> {$tr('Urip', 'Aktif', 'Active')}</span>
+        {:else}
+          <span class="badge-choose">{$tr('Pilih', 'Pilih', 'Select')}</span>
+        {/if}
+      </div>
+      <p class="card-caption">
+        {$tr('Data chart langsung teko terminal MetaTrader 5 lokal nang PC-mu (simbol MT5: lan tick real-time).', 'Feed grafik langsung dari terminal desktop MetaTrader 5 lokal Anda (simbol MT5: & live tick).', 'Direct chart feed from your local MetaTrader 5 desktop terminal (MT5: symbols & live ticks).')}
+      </p>
+      <div class="card-meta">
+        <span class="meta-pill">Broker CFD Lokal</span>
+        <span class="meta-pill highlight">127.0.0.1</span>
+      </div>
+    </button>
   </div>
 
   <!-- Custom Node / Proxy Gateway Section -->
@@ -685,6 +715,7 @@
   .avatar.hyperliquid { background-color: #50E3C2; color: #000; }
   .avatar.coinbase { background-color: #0052FF; color: #fff; }
   .avatar.dukascopy { background-color: #0EA5E9; color: #000; }
+  .avatar.mt5 { background-color: #10B981; color: #000; font-size: 9px; }
 
   .brand-title {
     font-size: 12px;

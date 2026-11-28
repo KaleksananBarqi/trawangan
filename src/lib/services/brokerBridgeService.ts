@@ -5,9 +5,11 @@
  * saat dijalankan di lingkungan web/test non-Tauri.
  */
 
-import type { BrokerId } from '../types/market';
+import type { BrokerId, Candle } from '../types/market';
 import { isTauriEnvironment } from '../utils/tauriEnv';
 import { generateMt5ExpertAdvisorSource } from '../data/mt5BridgeAdvisorTemplate';
+
+export const DEFAULT_MT5_BRIDGE_PORT = 15555;
 
 export interface BrokerConfigPublic {
   broker_id: BrokerId;
@@ -45,6 +47,9 @@ export interface BrokerPositionItem {
   entry_price: number;
   unrealized_pnl: number;
   leverage?: number;
+  current_price?: number;
+  stop_loss?: number;
+  take_profit?: number;
 }
 
 export interface BrokerOpenOrderItem {
@@ -54,13 +59,15 @@ export interface BrokerOpenOrderItem {
   order_type: string;
   price: number;
   quantity: number;
+  stop_loss?: number;
+  take_profit?: number;
 }
 
 export interface ManualOrderRequest {
   broker_id: BrokerId;
   symbol: string;
   side: 'BUY' | 'SELL';
-  order_type: 'MARKET' | 'LIMIT';
+  order_type: 'MARKET' | 'LIMIT' | 'STOP';
   quantity: number;
   price?: number;
   stop_loss?: number;
@@ -74,11 +81,55 @@ export interface ManualOrderResponse {
   message: string;
 }
 
+export interface Mt5MarketWatchSymbol {
+  symbol: string;
+  description: string;
+  digits: number;
+  point: number;
+  tick_size: number;
+  bid: number;
+  ask: number;
+  spread: number;
+  updated_at_ms: number;
+}
+
+export interface Mt5TickEvent {
+  symbol: string;
+  time_ms: number;
+  bid: number;
+  ask: number;
+  last: number;
+  volume: number;
+}
+
 const inMemoryFallbackConfigs = new Map<BrokerId, BrokerConfigPublic>();
 
 async function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<T>(cmd, args);
+}
+
+/**
+ * Mengekstrak nomor port TCP dari endpoint lokal MT5 (default 15555 bila kosong/invalid).
+ */
+export function extractMt5PortFromEndpoint(endpointUrl?: string | null): number {
+  const trimmed = (endpointUrl || '').trim();
+  if (!trimmed) return DEFAULT_MT5_BRIDGE_PORT;
+  const withoutScheme = trimmed.replace(/^https?:\/\//i, '');
+  const authority = withoutScheme.split('/')[0] || '';
+  const colonIdx = authority.lastIndexOf(':');
+  if (colonIdx > 0) {
+    const parsed = parseInt(authority.slice(colonIdx + 1), 10);
+    if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+      return parsed;
+    }
+  }
+  return DEFAULT_MT5_BRIDGE_PORT;
+}
+
+export function buildMt5WebRequestUrl(endpointUrl?: string | null): string {
+  const port = extractMt5PortFromEndpoint(endpointUrl);
+  return `http://127.0.0.1:${port}`;
 }
 
 export function isRiskAcknowledgementValid(rawInput: string): boolean {
@@ -105,7 +156,7 @@ export async function saveBrokerCredentials(
       endpoint_url:
         input.endpoint_url ||
         (input.broker_id === 'mt5'
-          ? 'http://127.0.0.1:15555'
+          ? `http://127.0.0.1:${DEFAULT_MT5_BRIDGE_PORT}`
           : input.broker_id === 'bitunix'
             ? 'https://fapi.bitunix.com'
             : 'https://fapi.binance.com'),
@@ -178,8 +229,8 @@ export async function placeManualBrokerOrder(
   if (req.quantity <= 0 || Number.isNaN(req.quantity)) {
     throw new Error('Ukuran Quantity / Lot harus lebih besar dari 0.');
   }
-  if (req.order_type === 'LIMIT' && (!req.price || req.price <= 0)) {
-    throw new Error('Harga Limit harus lebih besar dari 0.');
+  if ((req.order_type === 'LIMIT' || req.order_type === 'STOP') && (!req.price || req.price <= 0)) {
+    throw new Error(`Harga ${req.order_type} harus lebih besar dari 0.`);
   }
   if (!isTauriEnvironment()) {
     return {
@@ -206,7 +257,90 @@ export async function cancelManualBrokerOrder(
   });
 }
 
-export function downloadMt5ExpertAdvisorFile(port = 15555, localToken = 'trawangan-mt5-local'): void {
+export async function closeManualBrokerPosition(
+  brokerId: BrokerId,
+  symbol: string,
+  positionId: string,
+  side: 'LONG' | 'SHORT',
+  volume?: number
+): Promise<ManualOrderResponse> {
+  if (volume !== undefined && (Number.isNaN(volume) || volume <= 0)) {
+    throw new Error('Volume penutupan posisi harus lebih besar dari 0.');
+  }
+  if (!isTauriEnvironment()) {
+    return {
+      success: true,
+      order_id: positionId,
+      message: volume
+        ? `[Simulated] Posisi #${positionId} (${symbol}) ditutup parsial ${volume}.`
+        : `[Simulated] Posisi #${positionId} (${symbol}) ditutup penuh.`
+    };
+  }
+  return invokeTauri<ManualOrderResponse>('close_manual_broker_position', {
+    brokerId,
+    symbol,
+    positionId,
+    side,
+    volume: volume ?? null
+  });
+}
+
+export async function modifyManualBrokerPosition(
+  brokerId: BrokerId,
+  symbol: string,
+  positionId: string,
+  sl?: number | null,
+  tp?: number | null
+): Promise<ManualOrderResponse> {
+  if (!isTauriEnvironment()) {
+    return {
+      success: true,
+      order_id: positionId,
+      message: `[Simulated] SL/TP posisi #${positionId} (${symbol}) diperbarui.`
+    };
+  }
+  return invokeTauri<ManualOrderResponse>('modify_manual_broker_position', {
+    brokerId,
+    symbol,
+    positionId,
+    sl: sl ?? null,
+    tp: tp ?? null
+  });
+}
+
+export async function getMt5Symbols(): Promise<Mt5MarketWatchSymbol[]> {
+  if (!isTauriEnvironment()) {
+    return [];
+  }
+  return invokeTauri<Mt5MarketWatchSymbol[]>('get_mt5_symbols');
+}
+
+export async function fetchMt5Candles(
+  symbol: string,
+  timeframe: string,
+  limit = 500
+): Promise<Candle[]> {
+  if (!isTauriEnvironment()) {
+    return [];
+  }
+  return invokeTauri<Candle[]>('fetch_mt5_candles', {
+    symbol,
+    timeframe,
+    limit
+  });
+}
+
+export async function setMt5WatchSymbols(symbols: string[]): Promise<void> {
+  if (!isTauriEnvironment()) {
+    return;
+  }
+  await invokeTauri<void>('set_mt5_watch_symbols', { symbols });
+}
+
+export function downloadMt5ExpertAdvisorFile(
+  port = DEFAULT_MT5_BRIDGE_PORT,
+  localToken = 'trawangan-mt5-local'
+): void {
   if (typeof document === 'undefined') return;
   const content = generateMt5ExpertAdvisorSource(port, localToken);
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });

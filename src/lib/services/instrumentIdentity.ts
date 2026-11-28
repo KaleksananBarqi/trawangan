@@ -331,8 +331,8 @@ export function parseInstrumentIdentity(rawSymbol: string, providerHint?: string
   return {
     raw,
     providerId,
-    symbol: cleanSymbol.toUpperCase(),
-    canonicalSymbol: canonical,
+    symbol: providerId === 'mt5' ? cleanSymbol : cleanSymbol.toUpperCase(),
+    canonicalSymbol: providerId === 'mt5' ? cleanSymbol : canonical,
     base,
     quote,
     contractType,
@@ -352,12 +352,13 @@ export function resolveDrawingStorageKey(
   const explicitNonMacro = hasExplicitNonMacroProvider(clean, providerId);
   const rawHasColon = clean.includes(':');
   let provider = (providerId || 'binance').trim().toLowerCase();
-  let normalizedSymbol = clean.toUpperCase();
+  let normalizedSymbol = provider === 'mt5' ? clean : clean.toUpperCase();
 
   if (rawHasColon) {
     const parts = clean.split(':');
     provider = parts[0].trim().toLowerCase() || 'binance';
-    normalizedSymbol = parts.slice(1).join(':').trim().toUpperCase();
+    const rawRest = parts.slice(1).join(':').trim();
+    normalizedSymbol = provider === 'mt5' ? rawRest : rawRest.toUpperCase();
   }
 
   if (!explicitNonMacro && (!rawHasColon || isMacroProviderAlias(provider))) {
@@ -462,7 +463,9 @@ export function resolveVelaSymbolKey(sym: string, pId: string): string {
     }
   }
 
-  if (p === 'yahoo' || isYahooSymbol(clean)) {
+  if (p === 'mt5') {
+    return `mt5:${clean}`;
+  } else if (p === 'yahoo' || isYahooSymbol(clean)) {
     return `yahoo:${clean.toUpperCase()}`;
   } else if (p === 'dukascopy' || (!rawPrefix && isDukascopySymbol(clean))) {
     return `dukascopy:${normalizeDukascopySymbol(clean)}`;
@@ -525,6 +528,7 @@ export function routeVenueForSymbol(
     if (hint.includes('coinbase') || hint === 'coinbase') return 'coinbase';
     if (hint.includes('yahoo') || hint === 'yahoo') return 'yahoo';
     if (hint.includes('dukascopy') || hint === 'dukascopy') return 'dukascopy';
+    if (hint.includes('mt5') || hint.includes('metatrader') || hint === 'mt5') return 'mt5';
     if (hint.includes('macro') || hint === 'macro') return 'macro';
     return hint;
   }
@@ -570,7 +574,8 @@ export function getCellMarketIdentity(cell: any): { providerId: string; symbol: 
   if (rawSymbol.includes(':')) {
     const parts = rawSymbol.split(':');
     const prefix = parts[0].toLowerCase();
-    const cleanSym = parts.slice(1).join(':').toUpperCase();
+    const rawSym = parts.slice(1).join(':').trim();
+    const cleanSym = prefix === 'mt5' || rawProvider === 'mt5' ? rawSym : rawSym.toUpperCase();
     if (!explicitNonMacro && (isMacroProviderAlias(prefix) || isMacroProviderAlias(rawProvider))) {
       const macroCanonical = canonicalizeMacroIndexSymbol(cleanSym);
       return {
@@ -609,6 +614,6 @@ export function getCellMarketIdentity(cell: any): { providerId: string; symbol: 
 
   return {
     providerId,
-    symbol: rawSymbol.toUpperCase(),
+    symbol: providerId === 'mt5' ? rawSymbol : rawSymbol.toUpperCase(),
   };
 }

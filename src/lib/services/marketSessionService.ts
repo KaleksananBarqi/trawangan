@@ -41,12 +41,13 @@ export function isSessionSupported(symbol: string, providerId?: string): boolean
     prov === 'coinbase' ||
     prov === 'hyperliquid' ||
     prov === 'dukascopy' ||
+    prov === 'mt5' ||
     prov === 'custom'
   ) {
     return false;
   }
 
-  const clean = symbol.replace(/^(yahoo|binance|indodax|bitunix|bybit|coinbase|dukascopy|macro):/i, '').trim().toUpperCase();
+  const clean = symbol.replace(/^(yahoo|binance|indodax|bitunix|bybit|coinbase|dukascopy|mt5|macro):/i, '').trim().toUpperCase();
 
   // Kripto pairs (USDT, BUSD, USDC, IDR, BTC, ETH) diabaikan secara aman
   if (

@@ -58,6 +58,13 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     ws_url: '',
     is_active: false,
   },
+  {
+    id: 'mt5',
+    name: 'MetaTrader 5 (Local EA Bridge)',
+    rest_url: 'http://127.0.0.1:15555',
+    ws_url: '',
+    is_active: false,
+  },
 ];
 
 export const VERIFIED_CRYPTO_ASSETS = [

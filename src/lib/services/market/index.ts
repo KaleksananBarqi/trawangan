@@ -21,6 +21,7 @@ import { CustomFeedAdapter } from './adapters/customAdapter';
 import { MockMarketAdapter } from './adapters/mockAdapter';
 import { YahooFinanceAdapter } from './adapters/yahooAdapter';
 import { DukascopyAdapter } from './adapters/dukascopyAdapter';
+import { Mt5Adapter } from './adapters/mt5Adapter';
 import { MacroIndexAdapter } from './adapters/macroAdapter';
 import { normalizeTicker } from './constants';
 import { alertService } from '../alertService';
@@ -127,10 +128,21 @@ export function resolveSymbolProvider(
         cleanSymbol: normalizeDukascopySymbol(s),
       };
     }
+    if (pLower === 'mt5') {
+      // Pertahankan case asli simbol broker MT5 (mis. XAUUSDm, EURUSD.raw)
+      return {
+        providerId: 'mt5',
+        cleanSymbol: s,
+      };
+    }
     return {
       providerId: pLower,
       cleanSymbol: sUpper,
     };
+  }
+
+  if (defaultProvider.toLowerCase() === 'mt5') {
+    return { providerId: 'mt5', cleanSymbol: trimmed };
   }
 
   const upper = trimmed.toUpperCase();
@@ -200,6 +212,7 @@ export class MarketFeedService implements IMarketFeedService {
     this.registerAdapter(new MockMarketAdapter());
     this.registerAdapter(new YahooFinanceAdapter());
     this.registerAdapter(new DukascopyAdapter());
+    this.registerAdapter(new Mt5Adapter());
     this.registerAdapter(new MacroIndexAdapter());
 
     sharedMacroBasketCoordinator.setFeedHealthObserver({

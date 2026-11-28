@@ -133,7 +133,8 @@
         (r) =>
           r.provider !== 'Yahoo Finance' &&
           r.provider !== 'Macro Index' &&
-          r.provider !== 'Dukascopy Bank'
+          r.provider !== 'Dukascopy Bank' &&
+          r.provider !== 'MetaTrader 5'
       );
     }
     if (assetCategory === 'forex') {
@@ -446,7 +447,7 @@
                 ? 'Indeks sintetis berbasis konstituen Top-30 non-stablecoin (CoinGecko + DefiLlama + Binance/Coinbase), akurasi ~99.2-99.8% terhadap indeks TradingView, riwayat ~1 tahun.'
                 : undefined}
             >
-              {activeProviderId === 'macro' ? 'MACRO SYNTHETIC (~1Y)' : activeProviderId === 'yahoo' ? 'YAHOO FINANCE (DELAYED 15M)' : activeProviderId === 'dukascopy' ? 'DUKASCOPY (FOREX & XAU)' : activeProviderId === 'indodax' ? 'INDODAX SPOT (IDR)' : activeProviderId === 'bitunix' ? 'BITUNIX FUTURES' : activeProviderId === 'bybit' ? 'BYBIT SPOT/PERP' : 'BINANCE SPOT/FUTURES'}
+              {activeProviderId === 'macro' ? 'MACRO SYNTHETIC (~1Y)' : activeProviderId === 'yahoo' ? 'YAHOO FINANCE (DELAYED 15M)' : activeProviderId === 'dukascopy' ? 'DUKASCOPY (FOREX & XAU)' : activeProviderId === 'mt5' ? 'MT5 LOCAL BRIDGE' : activeProviderId === 'indodax' ? 'INDODAX SPOT (IDR)' : activeProviderId === 'bitunix' ? 'BITUNIX FUTURES' : activeProviderId === 'bybit' ? 'BYBIT SPOT/PERP' : 'BINANCE SPOT/FUTURES'}
             </span>
           </div>
         </div>
@@ -497,7 +498,14 @@
             >
               Dukascopy
             </button>
-            {#each availableProviders.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'dukascopy', 'macro'].includes(p.id)) as cProv (cProv.id)}
+            <button
+              type="button"
+              class="filter-chip {selectedExchange === 'mt5' ? 'active' : ''}"
+              onclick={() => (selectedExchange = 'mt5')}
+            >
+              MT5
+            </button>
+            {#each availableProviders.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'dukascopy', 'mt5', 'macro'].includes(p.id)) as cProv (cProv.id)}
               <button
                 type="button"
                 class="filter-chip {selectedExchange === cProv.id ? 'active' : ''}"
@@ -621,6 +629,7 @@
               {@const isMacroItem = item.provider === 'Macro Index' || isMacroIndexSymbol(item.symbol)}
               {@const isYahooItem = item.provider === 'Yahoo Finance'}
               {@const isDukascopyItem = item.provider === 'Dukascopy Bank'}
+              {@const isMt5Item = item.provider === 'MetaTrader 5'}
 
               <div
                 class="result-item-row {isHighlighted ? 'highlighted' : ''} {isCurrentChart ? 'current-active' : ''}"
@@ -637,14 +646,16 @@
                   <SymbolLogo baseAsset={item.baseAsset} quoteAsset={isMacroItem ? '' : item.quoteAsset} symbol={item.symbol} provider={item.provider} size="md" />
                   <div class="item-text-info">
                     <div class="symbol-title-row">
-                      <span class="symbol-name mono-nums">{item.baseAsset}</span>
-                      <span class="quote-currency mono-nums">
-                        {#if isMacroItem}
-                          {item.quoteAsset === '%' ? '%' : 'USD'}
-                        {:else}
-                          /{item.quoteAsset}
-                        {/if}
-                      </span>
+                      <span class="symbol-name mono-nums">{isMt5Item ? item.symbol : item.baseAsset}</span>
+                      {#if !isMt5Item}
+                        <span class="quote-currency mono-nums">
+                          {#if isMacroItem}
+                            {item.quoteAsset === '%' ? '%' : 'USD'}
+                          {:else}
+                            /{item.quoteAsset}
+                          {/if}
+                        </span>
+                      {/if}
                       {#if item.type === 'index' || isMacroItem}
                         <span class="type-badge index mono-nums">INDEX</span>
                       {:else if item.type === 'perp'}
@@ -673,6 +684,17 @@
                           )}
                         >
                           DUKASCOPY SPOT
+                        </span>
+                      {:else if isMt5Item}
+                        <span
+                          class="dukascopy-badge mono-nums"
+                          title={$tr(
+                            'Feed langsung saka terminal MetaTrader 5 lokal via EA Bridge',
+                            'Feed langsung dari terminal MetaTrader 5 lokal via EA Bridge',
+                            'Live feed from your local MetaTrader 5 terminal via EA Bridge'
+                          )}
+                        >
+                          MT5 LOCAL
                         </span>
                       {/if}
                     </div>

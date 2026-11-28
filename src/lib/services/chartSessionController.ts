@@ -12,6 +12,7 @@ import { BybitProvider } from './bybitProvider';
 import { IndodaxProvider } from './indodaxProvider';
 import { YahooFinanceProvider } from './yahooFinanceProvider';
 import { DukascopyProvider } from './dukascopyProvider';
+import { Mt5ChartProvider } from './mt5ChartProvider';
 import { MacroIndexProvider } from './macroIndexProvider';
 import { CustomFeedProvider } from './customProvider';
 import { isMacroIndexSymbol } from './macroIndexCatalog';
@@ -1175,6 +1176,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       bybit: () => new BybitProvider({ healthSink: this.feedHealthSink }),
       yahoo: () => new YahooFinanceProvider({ healthSink: this.feedHealthSink, session: this.session }),
       dukascopy: () => new DukascopyProvider({ healthSink: this.feedHealthSink }),
+      mt5: () => new Mt5ChartProvider({ healthSink: this.feedHealthSink }),
       macro: () => new MacroIndexProvider({ healthSink: this.feedHealthSink }),
     };
 
@@ -2742,7 +2744,8 @@ export class ChartSessionController implements WorkspaceChartPort {
         }
 
         // Pulihkan gambar spesifik untuk simbol dan provider target secara terisolasi (kecuali saat restorasi atau baru diganti oleh activeCell)
-        const currentIdentityKey = `${(this.providerId || 'binance').toLowerCase()}:${this.symbol.toUpperCase()}`;
+        const normalizedCurProv = (this.providerId || 'binance').toLowerCase();
+        const currentIdentityKey = `${normalizedCurProv}:${normalizedCurProv === 'mt5' ? this.symbol : this.symbol.toUpperCase()}`;
         if (!this.isRestoringWorkspace) {
           if (this.suppressAutoDrawingRestoreKey === currentIdentityKey) {
             this.suppressAutoDrawingRestoreKey = null;
@@ -4661,9 +4664,11 @@ export class ChartSessionController implements WorkspaceChartPort {
         ) as Timeframe;
 
         if (actSym && (actSym !== this.symbol || actProv !== this.providerId)) {
-          this.suppressAutoDrawingRestoreKey = `${(actProv || 'binance').toLowerCase()}:${actSym.toUpperCase()}`;
+          const actProvLower = (actProv || 'binance').toLowerCase();
+          const actIdentityKey = `${actProvLower}:${actProvLower === 'mt5' ? actSym : actSym.toUpperCase()}`;
+          this.suppressAutoDrawingRestoreKey = actIdentityKey;
           this.scheduleManagedTimeout(() => {
-            if (this.suppressAutoDrawingRestoreKey === `${(actProv || 'binance').toLowerCase()}:${actSym.toUpperCase()}`) {
+            if (this.suppressAutoDrawingRestoreKey === actIdentityKey) {
               this.suppressAutoDrawingRestoreKey = null;
             }
           }, 300);

@@ -219,10 +219,12 @@ export function wrapProviderWithStreamGuard<T extends Record<string, any>>(
   options: StreamGuardWrapperOptions = {}
 ): T {
   const healthSink = options.healthSink ?? coordinator.getHealthSink();
-  const isMarketHoursRestricted = providerId === 'yahoo';
+  const isMarketHoursRestricted = providerId === 'yahoo' || providerId === 'mt5';
   const checkMarketOpen =
     options.isMarketOpen ??
-    (providerId === 'dukascopy' ? (d: Date) => isDukascopyMarketOpen(d) : undefined);
+    (providerId === 'dukascopy' || providerId === 'mt5'
+      ? (d: Date) => isDukascopyMarketOpen(d)
+      : undefined);
   const enableStaleWatchdog = options.enableStaleWatchdog ?? !isMarketHoursRestricted;
   const staleStreamMs = options.staleStreamMs ?? 30000;
   const watchdogCheckMs = options.watchdogCheckMs ?? 5000;
