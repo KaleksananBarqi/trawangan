@@ -391,6 +391,20 @@ export const UPSTREAM_ATTRIBUTION_LEDGER: readonly AttributionEntry[] = [
       en: 'Delayed (~15m) equity/commodity/index feeds (IDX, COMEX, US) plus weekly macroeconomic event schedules.',
     },
   },
+  {
+    id: 'dukascopy-bank',
+    category: 'data_sources',
+    name: 'Dukascopy Bank SA Historical & Tick Feed',
+    packageOrScope: 'datafeed.dukascopy.com (.bi5 LZMA1 OHLCV & Ticks)',
+    author: 'Dukascopy Bank SA',
+    license: 'Public Historical Market Data Feed',
+    url: 'https://www.dukascopy.com/swiss/english/marketwatch/historical/',
+    role: {
+      jv: 'Data pasar Forex majors/crosses lan logam mulia spot (XAUUSD, XAGUSD) gratis tanpa API key liwat berkas .bi5.',
+      id: 'Sumber data pasar Forex majors/crosses dan logam mulia spot (XAUUSD, XAGUSD) gratis tanpa API key via feed .bi5.',
+      en: 'Free no-API-key historical and tick market data feed for Forex majors/crosses and spot metals (XAUUSD, XAGUSD).',
+    },
+  },
 ] as const;
 
 export const TRADEMARK_DISCLAIMER: LocalizedText = {

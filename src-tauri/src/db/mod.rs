@@ -262,9 +262,9 @@ mod tests {
         // Jalankan migrasi
         init_connection(&conn).unwrap();
 
-        // Verifikasi user_version = 2
+        // Verifikasi user_version sesuai CURRENT_SCHEMA_VERSION
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 2);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
         // Verifikasi slot hijack hilang dari tabel workspaces & hanya workspace nyata yang tersisa
         let ws_count: i64 = conn
@@ -414,7 +414,7 @@ mod tests {
         init_connection(&conn).unwrap();
 
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 2);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
         assert_eq!(
             preferences::get_app_preference(&conn, "chart_default_config").unwrap(),
             None
@@ -852,7 +852,7 @@ mod tests {
     fn test_seed_defaults_includes_indodax_bybit_yahoo_and_does_not_resurrect_deleted_provider() {
         let conn = setup_v1_test_db();
         let initial = get_providers(&conn).unwrap();
-        assert_eq!(initial.len(), 7);
+        assert_eq!(initial.len(), 8);
         assert!(initial.iter().any(|p| p.id == "binance" && p.is_active));
         assert!(initial.iter().any(|p| p.id == "indodax" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "bitunix" && !p.is_active));
@@ -866,6 +866,7 @@ mod tests {
         assert!(initial.iter().any(|p| p.id == "hyperliquid" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "coinbase" && !p.is_active));
         assert!(initial.iter().any(|p| p.id == "yahoo" && !p.is_active));
+        assert!(initial.iter().any(|p| p.id == "dukascopy" && !p.is_active));
 
         // Hapus coinbase lalu panggil init_connection & seed_defaults lagi
         delete_provider(&conn, "coinbase").unwrap();
@@ -873,8 +874,36 @@ mod tests {
         providers::seed_defaults(&conn).unwrap();
 
         let after_reinit = get_providers(&conn).unwrap();
-        assert_eq!(after_reinit.len(), 6);
+        assert_eq!(after_reinit.len(), 7);
         assert!(!after_reinit.iter().any(|p| p.id == "coinbase"));
+    }
+
+    #[test]
+    fn test_migration_v2_to_v3_ensures_dukascopy_on_existing_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        candles::create_table(&conn).unwrap();
+        providers::create_table(&conn).unwrap();
+        drawing_templates::create_table(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO providers (id, name, rest_url, ws_url, is_active) VALUES ('binance', 'Binance Official Public', 'https://api.binance.com', 'wss://stream.binance.com:9443', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA user_version = 2;").unwrap();
+
+        init_connection(&conn).unwrap();
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(user_ver, 3);
+
+        let list = get_providers(&conn).unwrap();
+        assert!(list.iter().any(|p| p.id == "dukascopy" && !p.is_active));
+        assert!(list.iter().any(|p| p.id == "binance" && p.is_active));
+
+        // Jika pengguna menghapus dukascopy di v3, tidak boleh bangkit lagi saat init_connection ulang
+        delete_provider(&conn, "dukascopy").unwrap();
+        init_connection(&conn).unwrap();
+        let after_del = get_providers(&conn).unwrap();
+        assert!(!after_del.iter().any(|p| p.id == "dukascopy"));
     }
 
     #[test]
@@ -895,7 +924,7 @@ mod tests {
         init_connection(&conn).unwrap();
 
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 2);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
         let table_count: i64 = conn
             .query_row(

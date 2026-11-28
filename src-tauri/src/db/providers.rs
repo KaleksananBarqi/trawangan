@@ -82,6 +82,13 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
             "",
             0,
         ),
+        (
+            "dukascopy",
+            "Dukascopy Bank (Forex & Metals)",
+            "https://datafeed.dukascopy.com",
+            "",
+            0,
+        ),
     ];
 
     for (id, name, rest_url, ws_url, is_active) in defaults {
@@ -92,6 +99,27 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
         )?;
     }
 
+    Ok(())
+}
+
+/// Pastikan preset Dukascopy tersedia pada database lama saat migrasi skema (non-aktif default).
+/// Jika tabel providers masih kosong (DB baru), biarkan `seed_defaults` yang menyisipkan seluruh preset.
+pub fn ensure_dukascopy_provider(conn: &Connection) -> Result<()> {
+    let existing_count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM providers", [], |r| r.get(0))?;
+    if existing_count == 0 {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO providers (id, name, rest_url, ws_url, is_active)
+         VALUES (?1, ?2, ?3, ?4, 0)",
+        params![
+            "dukascopy",
+            "Dukascopy Bank (Forex & Metals)",
+            "https://datafeed.dukascopy.com",
+            ""
+        ],
+    )?;
     Ok(())
 }
 

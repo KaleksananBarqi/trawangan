@@ -16,6 +16,7 @@ import {
   isMacroProviderAlias,
   resolveMacroIndexDescriptor,
 } from './macroIndexCatalog';
+import { DUKASCOPY_KNOWN_SYMBOLS, normalizeDukascopySymbol } from './dukascopyProvider';
 
 export interface InstrumentIdentity {
   raw: string;
@@ -56,6 +57,44 @@ export function isYahooSymbol(symbol?: string | null): boolean {
   const clean = symbol.includes(':') ? symbol.split(':')[1].trim() : symbol.trim();
   const upper = clean.toUpperCase();
   return upper.endsWith('.JK') || upper.startsWith('^') || upper.endsWith('=F') || upper.includes('=F');
+}
+
+const FIAT_ISO_CODES = new Set([
+  'USD',
+  'EUR',
+  'GBP',
+  'JPY',
+  'AUD',
+  'CAD',
+  'CHF',
+  'NZD',
+]);
+
+/**
+ * Memeriksa apakah simbol merupakan instrumen Forex/Metals/Commodities Dukascopy
+ * (seperti EURUSD, GBPUSD, USDJPY, GBPJPY, XAUUSD, XAGUSD, USOIL, BRENT, atau prefix dukascopy:).
+ */
+export function isDukascopySymbol(symbol?: string | null): boolean {
+  if (!symbol) return false;
+  const raw = symbol.trim();
+  if (!raw) return false;
+  if (raw.includes(':')) {
+    const prefix = raw.split(':')[0].trim().toLowerCase();
+    if (prefix === 'dukascopy') return true;
+    // Jika memiliki prefix provider eksplisit non-dukascopy (mis. binance:, mt5:, yahoo:), jangan klaim
+    return false;
+  }
+  const clean = normalizeDukascopySymbol(raw);
+  if (!clean || isYahooSymbol(clean)) return false;
+  if (DUKASCOPY_KNOWN_SYMBOLS.has(clean)) return true;
+  if (/^[A-Z]{6}$/.test(clean)) {
+    const base = clean.slice(0, 3);
+    const quote = clean.slice(3, 6);
+    if (base !== quote && FIAT_ISO_CODES.has(base) && FIAT_ISO_CODES.has(quote)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -123,6 +162,7 @@ export function resolveCanonicalInstrumentSymbol(
   if (
     rawPrefix.startsWith('custom') ||
     isYahooSymbol(token) ||
+    isDukascopySymbol(rawPrefix === 'dukascopy' ? rawSymbol : token) ||
     DEFAULT_EXACT_YAHOO_SYMBOLS.has(token) ||
     exactSymbols?.has(token)
   ) {
@@ -145,6 +185,7 @@ export function resolveCanonicalInstrumentSymbol(
   if (
     cleanFallback &&
     !isYahooSymbol(cleanFallback) &&
+    !isDukascopySymbol(cleanFallback) &&
     !isMacroIndexSymbol(cleanFallback) &&
     !DEFAULT_EXACT_YAHOO_SYMBOLS.has(cleanFallback) &&
     !exactSymbols?.has(cleanFallback)
@@ -423,6 +464,8 @@ export function resolveVelaSymbolKey(sym: string, pId: string): string {
 
   if (p === 'yahoo' || isYahooSymbol(clean)) {
     return `yahoo:${clean.toUpperCase()}`;
+  } else if (p === 'dukascopy' || (!rawPrefix && isDukascopySymbol(clean))) {
+    return `dukascopy:${normalizeDukascopySymbol(clean)}`;
   } else if (p === 'indodax' || clean.toUpperCase().endsWith('IDR')) {
     const pair = clean.replace(/[\s\/\-_]/g, '').toUpperCase();
     return `indodax:${pair}`;
@@ -481,6 +524,7 @@ export function routeVenueForSymbol(
     if (hint.includes('hyperliquid') || hint === 'hyperliquid') return 'hyperliquid';
     if (hint.includes('coinbase') || hint === 'coinbase') return 'coinbase';
     if (hint.includes('yahoo') || hint === 'yahoo') return 'yahoo';
+    if (hint.includes('dukascopy') || hint === 'dukascopy') return 'dukascopy';
     if (hint.includes('macro') || hint === 'macro') return 'macro';
     return hint;
   }
@@ -497,6 +541,8 @@ export function routeVenueForSymbol(
     return 'macro';
   } else if (isYahooSymbol(clean)) {
     return 'yahoo';
+  } else if (isDukascopySymbol(clean)) {
+    return 'dukascopy';
   } else if (clean.endsWith('IDR')) {
     return 'indodax';
   } else if (clean.endsWith('.P') && currentVenue === 'indodax') {
@@ -550,7 +596,11 @@ export function getCellMarketIdentity(cell: any): { providerId: string; symbol: 
 
   let providerId = rawProvider;
   if (!providerId) {
-    if (rawSymbol.toUpperCase().endsWith('IDR')) {
+    if (isYahooSymbol(rawSymbol)) {
+      providerId = 'yahoo';
+    } else if (isDukascopySymbol(rawSymbol)) {
+      providerId = 'dukascopy';
+    } else if (rawSymbol.toUpperCase().endsWith('IDR')) {
       providerId = 'indodax';
     } else {
       providerId = 'binance';

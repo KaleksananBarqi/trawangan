@@ -11,6 +11,7 @@ import { BitunixProvider } from './bitunixProvider';
 import { BybitProvider } from './bybitProvider';
 import { IndodaxProvider } from './indodaxProvider';
 import { YahooFinanceProvider } from './yahooFinanceProvider';
+import { DukascopyProvider } from './dukascopyProvider';
 import { MacroIndexProvider } from './macroIndexProvider';
 import { CustomFeedProvider } from './customProvider';
 import { isMacroIndexSymbol } from './macroIndexCatalog';
@@ -1173,6 +1174,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       bitunix: () => new BitunixProvider({ healthSink: this.feedHealthSink }),
       bybit: () => new BybitProvider({ healthSink: this.feedHealthSink }),
       yahoo: () => new YahooFinanceProvider({ healthSink: this.feedHealthSink, session: this.session }),
+      dukascopy: () => new DukascopyProvider({ healthSink: this.feedHealthSink }),
       macro: () => new MacroIndexProvider({ healthSink: this.feedHealthSink }),
     };
 

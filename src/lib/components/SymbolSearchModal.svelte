@@ -45,7 +45,7 @@
 
   let query = $state('');
   let filterType = $state<SearchFilterType>('all');
-  let assetCategory = $state<'all' | 'crypto' | 'macro' | 'idx' | 'metals_indices'>('all');
+  let assetCategory = $state<'all' | 'crypto' | 'forex' | 'macro' | 'idx' | 'metals_indices'>('all');
   let selectedExchange = $state<string>('all');
   let selectedQuote = $state<'all' | 'IDR' | 'USDT' | 'BTC' | 'USD'>('all');
   let searchResults = $state<MarketSearchResult[]>([]);
@@ -116,14 +116,28 @@
     if (q === 'BTC') {
       return `${price.toFixed(8)} ₿`;
     }
+    if (q === 'JPY') {
+      return `¥${price.toFixed(3)}`;
+    }
+    if (q === 'CHF' || q === 'CAD' || q === 'AUD' || q === 'NZD' || q === 'GBP' || q === 'EUR') {
+      return `${price.toFixed(5)} ${q}`;
+    }
     if (price < 0.0001) return `$${price.toFixed(8)}`;
-    if (price < 1) return `$${price.toFixed(4)}`;
+    if (price < 5) return `$${price.toFixed(5)}`;
     return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 
   function filterByAssetCategory(items: MarketSearchResult[]): MarketSearchResult[] {
     if (assetCategory === 'crypto') {
-      return items.filter((r) => r.provider !== 'Yahoo Finance' && r.provider !== 'Macro Index');
+      return items.filter(
+        (r) =>
+          r.provider !== 'Yahoo Finance' &&
+          r.provider !== 'Macro Index' &&
+          r.provider !== 'Dukascopy Bank'
+      );
+    }
+    if (assetCategory === 'forex') {
+      return items.filter((r) => r.provider === 'Dukascopy Bank');
     }
     if (assetCategory === 'macro') {
       return items.filter((r) => r.provider === 'Macro Index' || isMacroIndexSymbol(r.symbol));
@@ -132,7 +146,15 @@
       return items.filter((r) => r.symbol.endsWith('.JK') || r.symbol === '^JKSE' || r.symbol === '^JKLQ45');
     }
     if (assetCategory === 'metals_indices') {
-      return items.filter((r) => r.symbol.includes('=F') || (r.symbol.startsWith('^') && r.symbol !== '^JKSE' && r.symbol !== '^JKLQ45') || r.symbol === 'QQQ' || r.symbol === 'SPY');
+      return items.filter(
+        (r) =>
+          r.symbol.includes('=F') ||
+          (r.symbol.startsWith('^') && r.symbol !== '^JKSE' && r.symbol !== '^JKLQ45') ||
+          r.symbol === 'QQQ' ||
+          r.symbol === 'SPY' ||
+          (r.provider === 'Dukascopy Bank' &&
+            (r.symbol === 'XAUUSD' || r.symbol === 'XAGUSD' || r.symbol === 'USOIL' || r.symbol === 'BRENT'))
+      );
     }
     return items;
   }
@@ -152,14 +174,20 @@
       if (assetCategory === 'idx') {
         effectiveExchange = 'yahoo';
         effectiveQuote = 'IDR';
+      } else if (assetCategory === 'forex') {
+        effectiveExchange = 'dukascopy';
       } else if (assetCategory === 'metals_indices') {
-        effectiveExchange = 'yahoo';
+        if (effectiveExchange !== 'yahoo' && effectiveExchange !== 'dukascopy') {
+          effectiveExchange = 'all';
+        }
         effectiveQuote = 'USD';
       } else if (assetCategory === 'macro') {
         effectiveExchange = 'macro';
         effectiveQuote = 'all';
       } else if (assetCategory === 'crypto') {
-        if (effectiveExchange === 'yahoo' || effectiveExchange === 'macro') effectiveExchange = 'all';
+        if (effectiveExchange === 'yahoo' || effectiveExchange === 'dukascopy' || effectiveExchange === 'macro') {
+          effectiveExchange = 'all';
+        }
       }
 
       // Respon Instan (< 5ms) dari cache lokal / registry offline sebelum agregasi jaringan
@@ -301,7 +329,7 @@
             bind:this={searchInputEl}
             bind:value={query}
             type="text"
-            placeholder={$tr('Golek koin kripto, makro, saham IDX, utawa emas (conto: BTC, BTCUSDT.P, TOTAL, BTC.D)...', 'Cari instrumen kripto, makro, IDX, atau komoditas (misal: BTC, BTCUSDT.P, TOTAL, BTC.D)...', 'Search crypto, macro, IDX stocks, or commodities (e.g. BTC, BTCUSDT.P, TOTAL, BTC.D)...')}
+            placeholder={$tr('Golek koin kripto, forex, saham IDX, utawa emas (conto: BTC, EURUSD, XAUUSD, BBCA.JK)...', 'Cari kripto, forex, saham IDX, atau emas (misal: BTC, EURUSD, XAUUSD, BBCA.JK)...', 'Search crypto, forex, IDX stocks, or gold (e.g. BTC, EURUSD, XAUUSD, BBCA.JK)...')}
             class="modal-input mono-nums"
           />
           {#if query}
@@ -345,6 +373,17 @@
             onclick={() => (assetCategory = 'crypto')}
           >
             {$tr('Kripto', 'Kripto', 'Crypto')}
+          </button>
+          <button
+            type="button"
+            class="category-tab-btn {assetCategory === 'forex' ? 'active' : ''}"
+            onclick={() => {
+              assetCategory = 'forex';
+              filterType = 'all';
+              selectedQuote = 'all';
+            }}
+          >
+            {$tr('Forex & Emas', 'Forex & Emas', 'Forex & Gold')}
           </button>
           <button
             type="button"
@@ -407,7 +446,7 @@
                 ? 'Indeks sintetis berbasis konstituen Top-30 non-stablecoin (CoinGecko + DefiLlama + Binance/Coinbase), akurasi ~99.2-99.8% terhadap indeks TradingView, riwayat ~1 tahun.'
                 : undefined}
             >
-              {activeProviderId === 'macro' ? 'MACRO SYNTHETIC (~1Y)' : activeProviderId === 'yahoo' ? 'YAHOO FINANCE (DELAYED 15M)' : activeProviderId === 'indodax' ? 'INDODAX SPOT (IDR)' : activeProviderId === 'bitunix' ? 'BITUNIX FUTURES' : activeProviderId === 'bybit' ? 'BYBIT SPOT/PERP' : 'BINANCE SPOT/FUTURES'}
+              {activeProviderId === 'macro' ? 'MACRO SYNTHETIC (~1Y)' : activeProviderId === 'yahoo' ? 'YAHOO FINANCE (DELAYED 15M)' : activeProviderId === 'dukascopy' ? 'DUKASCOPY (FOREX & XAU)' : activeProviderId === 'indodax' ? 'INDODAX SPOT (IDR)' : activeProviderId === 'bitunix' ? 'BITUNIX FUTURES' : activeProviderId === 'bybit' ? 'BYBIT SPOT/PERP' : 'BINANCE SPOT/FUTURES'}
             </span>
           </div>
         </div>
@@ -451,7 +490,14 @@
             >
               Bybit
             </button>
-            {#each availableProviders.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'macro'].includes(p.id)) as cProv (cProv.id)}
+            <button
+              type="button"
+              class="filter-chip {selectedExchange === 'dukascopy' ? 'active' : ''}"
+              onclick={() => (selectedExchange = 'dukascopy')}
+            >
+              Dukascopy
+            </button>
+            {#each availableProviders.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'dukascopy', 'macro'].includes(p.id)) as cProv (cProv.id)}
               <button
                 type="button"
                 class="filter-chip {selectedExchange === cProv.id ? 'active' : ''}"
@@ -574,6 +620,7 @@
               {@const isHighlighted = selectedIndex === index}
               {@const isMacroItem = item.provider === 'Macro Index' || isMacroIndexSymbol(item.symbol)}
               {@const isYahooItem = item.provider === 'Yahoo Finance'}
+              {@const isDukascopyItem = item.provider === 'Dukascopy Bank'}
 
               <div
                 class="result-item-row {isHighlighted ? 'highlighted' : ''} {isCurrentChart ? 'current-active' : ''}"
@@ -615,6 +662,17 @@
                           )}
                         >
                           DELAYED 15M
+                        </span>
+                      {:else if isDukascopyItem}
+                        <span
+                          class="dukascopy-badge mono-nums"
+                          title={$tr(
+                            'Feed spot Forex & Logam Mulia gratis saka Dukascopy Bank tanpa API key',
+                            'Feed spot Forex & Logam Mulia gratis dari Dukascopy Bank tanpa API key',
+                            'Free no-API-key Forex & Spot Metals feed from Dukascopy Bank'
+                          )}
+                        >
+                          DUKASCOPY SPOT
                         </span>
                       {/if}
                     </div>
@@ -1004,6 +1062,23 @@
     background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 14%, transparent);
     color: var(--status-warn, #FBBF24);
     border: 1px solid color-mix(in srgb, var(--status-warn, #FBBF24) 32%, transparent);
+  }
+
+  .feed-badge.dukascopy,
+  .dukascopy-badge {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
+    color: var(--brand-cyan, #38bdf8);
+    border: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 32%, transparent);
+  }
+
+  .dukascopy-badge {
+    flex-shrink: 0;
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+    letter-spacing: 0.04em;
+    line-height: 1.15;
   }
 
   /* Banner & Badge Jujur DELAYED 15M + Summary Pagination */

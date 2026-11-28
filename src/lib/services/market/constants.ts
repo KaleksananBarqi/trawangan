@@ -51,6 +51,13 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     ws_url: '',
     is_active: false,
   },
+  {
+    id: 'dukascopy',
+    name: 'Dukascopy Bank (Forex & Metals)',
+    rest_url: 'https://datafeed.dukascopy.com',
+    ws_url: '',
+    is_active: false,
+  },
 ];
 
 export const VERIFIED_CRYPTO_ASSETS = [

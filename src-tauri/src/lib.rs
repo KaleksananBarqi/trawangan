@@ -1,6 +1,7 @@
 pub mod bridge;
 pub mod broker_bridge;
 pub mod db;
+pub mod dukascopy;
 pub mod market;
 pub mod commands;
 pub mod updater;
@@ -78,6 +79,8 @@ pub fn run() {
             commands::get_process_memory,
             commands::http_get,
             commands::http_post,
+            commands::fetch_dukascopy_candles,
+            commands::fetch_dukascopy_latest_tick,
             commands::get_default_snapshot_directory,
             commands::save_snapshot_file,
             commands::open_snapshot_folder,

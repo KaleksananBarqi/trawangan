@@ -32,6 +32,10 @@ use crate::db::{
     },
     Candle, DbState, PineScriptRecord, ProviderConfig,
 };
+use crate::dukascopy::{
+    fetch_dukascopy_candles_with_cache, fetch_dukascopy_latest_tick as fetch_dukascopy_tick_inner,
+    DukascopyTick,
+};
 use crate::market::MarketService;
 use tauri::State;
 
@@ -59,7 +63,17 @@ pub async fn fetch_candles(
 
     // Ambil candle dari network
     let fetched_candles = if let Some(p) = provider_opt {
-        if p.id.starts_with("binance") {
+        if p.id == "dukascopy" {
+            return fetch_dukascopy_candles_with_cache(
+                market.http_client(),
+                Some(&db.conn),
+                &symbol,
+                &interval,
+                candle_limit,
+                None,
+            )
+            .await;
+        } else if p.id.starts_with("binance") {
             market.fetch_binance_klines(&symbol, &interval, candle_limit).await
         } else {
             market.fetch_custom_klines(&p.rest_url, &symbol, &interval, candle_limit).await
@@ -428,6 +442,34 @@ pub async fn http_post(
     timeout_secs: Option<u64>,
 ) -> Result<String, String> {
     market.post(&url, &body, headers, timeout_secs).await
+}
+
+#[tauri::command]
+pub async fn fetch_dukascopy_candles(
+    db: State<'_, DbState>,
+    market: State<'_, MarketService>,
+    symbol: String,
+    timeframe: String,
+    limit: Option<u32>,
+    end_ts_ms: Option<i64>,
+) -> Result<Vec<Candle>, String> {
+    fetch_dukascopy_candles_with_cache(
+        market.http_client(),
+        Some(&db.conn),
+        &symbol,
+        &timeframe,
+        limit.unwrap_or(500),
+        end_ts_ms,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn fetch_dukascopy_latest_tick(
+    market: State<'_, MarketService>,
+    symbol: String,
+) -> Result<Option<DukascopyTick>, String> {
+    fetch_dukascopy_tick_inner(market.http_client(), &symbol).await
 }
 
 // =========================================================================
