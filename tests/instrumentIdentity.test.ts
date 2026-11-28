@@ -72,6 +72,20 @@ describe('Instrument Identity & Venue Capability Engine Suite (Candidate #5)', (
       assert.strictEqual(parsed.base, 'BTC');
       assert.strictEqual(parsed.quote, 'IDR');
     });
+
+    test('mengurai simbol Bybit spot vs linear perpetual secara terpisah', () => {
+      const spot = parseInstrumentIdentity('bybit:BTCUSDT');
+      assert.strictEqual(spot.providerId, 'bybit');
+      assert.strictEqual(spot.symbol, 'BTCUSDT');
+      assert.strictEqual(spot.canonicalSymbol, 'BTCUSDT');
+      assert.strictEqual(spot.contractType, 'spot');
+
+      const perp = parseInstrumentIdentity('bybit:BTCUSDT.P');
+      assert.strictEqual(perp.providerId, 'bybit');
+      assert.strictEqual(perp.symbol, 'BTCUSDT.P');
+      assert.strictEqual(perp.canonicalSymbol, 'BTCUSDT');
+      assert.strictEqual(perp.contractType, 'perp');
+    });
   });
 
   describe('3. resolveDrawingStorageKey & resolveDrawingKey', () => {
@@ -104,6 +118,9 @@ describe('Instrument Identity & Venue Capability Engine Suite (Candidate #5)', (
       assert.strictEqual(resolveVelaSymbolKey('BTCUSDT', 'hyperliquid'), 'hyperliquid:BTC');
       assert.strictEqual(resolveVelaSymbolKey('BTCUSDT.P', 'coinbase'), 'coinbase:BTC-USD');
       assert.strictEqual(resolveVelaSymbolKey('btcusdt.p', 'bitunix'), 'bitunix:BTCUSDT.P');
+      assert.strictEqual(resolveVelaSymbolKey('btcusdt', 'bybit'), 'bybit:BTCUSDT');
+      assert.strictEqual(resolveVelaSymbolKey('btcusdt.p', 'bybit'), 'bybit:BTCUSDT.P');
+      assert.strictEqual(resolveVelaSymbolKey('bybit:ETH/USDT.P', 'binance'), 'bybit:ETHUSDT.P');
       assert.strictEqual(resolveVelaSymbolKey('btcusdt', 'binance'), 'binance:BTCUSDT');
     });
 
@@ -128,6 +145,9 @@ describe('Instrument Identity & Venue Capability Engine Suite (Candidate #5)', (
     test('menghormati petunjuk venueHint eksplisit', () => {
       assert.strictEqual(routeVenueForSymbol('BTCUSDT', 'binance', 'hyperliquid'), 'hyperliquid');
       assert.strictEqual(routeVenueForSymbol('BTCUSDT', 'binance', 'coinbase'), 'coinbase');
+      assert.strictEqual(routeVenueForSymbol('BTCUSDT', 'binance', 'Bybit Spot'), 'bybit');
+      assert.strictEqual(routeVenueForSymbol('BTCUSDT.P', 'binance', 'Bybit Perpetual'), 'bybit');
+      assert.strictEqual(routeVenueForSymbol('bybit:SOLUSDT.P', 'binance'), 'bybit');
     });
   });
 
