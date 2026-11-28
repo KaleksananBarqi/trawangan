@@ -423,7 +423,7 @@
     width: 248px;
     background-color: var(--bg-panel, #171717);
     color: var(--text-main, #f7f7f7);
-    border: 1px solid var(--border-medium, #2c2c2c);
+    border: none;
     border-radius: var(--radius-lg, 8px);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
     padding: 6px;
@@ -643,8 +643,9 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
-    padding-top: 4px;
-    border-top: 1px solid var(--border-subtle, #202020);
+    padding: 6px 0 0;
+    margin-top: 2px;
+    background: linear-gradient(to bottom, var(--bg-shell, #08080a) 0 2px, transparent 2px);
   }
 
   .dtpl-checkbox-row {
@@ -696,7 +697,7 @@
     width: 100%;
     height: 26px;
     background-color: var(--bg-base, #121212);
-    border: 1px solid var(--border-subtle, #202020);
+    border: none;
     border-radius: var(--radius-sm, 5px);
     padding: 0 8px;
     font-size: 11px;
@@ -706,7 +707,7 @@
   }
 
   .dtpl-input:focus {
-    border-color: var(--border-focus, #ff69b4);
+    box-shadow: 0 0 0 1.5px var(--border-focus, #ff69b4);
   }
 
   .dtpl-save-actions {

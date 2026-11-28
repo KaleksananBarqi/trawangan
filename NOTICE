@@ -77,6 +77,9 @@ engines, frameworks, visual asset repositories, open fonts, and public data feed
      `hex`, `chrono`, `dirs`, `base64`, `rfd`)
      Authors: The Rust Project Developers & Crate Maintainers (https://www.rust-lang.org)
      License: MIT / Apache-2.0
+   - LZMA Decoder (`lzma-rs`, https://github.com/gendx/lzma-rs)
+     Author: Guillaume Endignoux & Contributors (decoding Dukascopy `.bi5` LZMA1 archives)
+     License: MIT
    - SQLite & Rusqlite (`rusqlite` bundled SQLite3)
      Authors: D. Richard Hipp (SQLite Consortium) & Rusqlite Developers (https://github.com/rusqlite/rusqlite)
      License: Public Domain (SQLite) / MIT (rusqlite)
@@ -119,6 +122,7 @@ engines, frameworks, visual asset repositories, open fonts, and public data feed
 
 5. PUBLIC MARKET DATA, MACRO CALIBRATION & ECONOMIC CALENDAR SOURCES
    - Crypto Exchanges (Direct REST/WebSocket): Binance, Indodax, Bitunix, Hyperliquid, Coinbase Exchange
+   - Forex & Spot Metals: Dukascopy public historical data feed (https://www.dukascopy.com), fetched without an API key
    - Macro Basket Calibration: CoinGecko Public API & DefiLlama Stablecoins API (https://defillama.com)
    - Equities, Commodities & Global Indices: Yahoo Finance (Delayed ~15m)
    - Macroeconomic Calendar: Fair Economy / ForexFactory Weekly Calendar Feed

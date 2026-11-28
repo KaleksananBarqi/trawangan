@@ -93,12 +93,16 @@ impl Mt5BridgeState {
 
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 const MAX_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
+/// Batas koneksi paralel listener MT5 (EA hanya butuh beberapa koneksi singkat).
+const MAX_MT5_CONCURRENT_CONNECTIONS: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct ParsedHttpRequest {
     pub method: String,
     pub path: String,
     pub token: String,
+    /// Header `Origin` mentah; kosong bila tidak ada (EA MT5 `WebRequest` tidak mengirimnya).
+    pub origin: String,
     pub body: String,
 }
 
@@ -157,6 +161,7 @@ pub async fn read_http_request<R: AsyncReadExt + Unpin>(
     }
 
     let mut token = String::new();
+    let mut origin = String::new();
     let mut content_length: usize = 0;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
@@ -164,6 +169,8 @@ pub async fn read_http_request<R: AsyncReadExt + Unpin>(
             let val = v.trim();
             if key.eq_ignore_ascii_case("X-Trawangan-Token") {
                 token = val.to_string();
+            } else if key.eq_ignore_ascii_case("Origin") {
+                origin = val.to_string();
             } else if key.eq_ignore_ascii_case("Content-Length") {
                 content_length = val.parse::<usize>().map_err(|_| HttpReadError {
                     status_code: 400,
@@ -213,6 +220,7 @@ pub async fn read_http_request<R: AsyncReadExt + Unpin>(
         method,
         path,
         token,
+        origin,
         body: String::from_utf8_lossy(&body_bytes).into_owned(),
     })
 }
@@ -324,6 +332,42 @@ async fn fetch_mt5_candles_from_cache(
     }
 }
 
+/// Perbandingan constant-time agar panjang prefiks token yang cocok tidak bocor lewat timing.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = usize::from(a.len() != b.len());
+    let max = a.len().max(b.len());
+    for i in 0..max {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= (x ^ y) as usize;
+    }
+    diff == 0
+}
+
+/// Otorisasi request bridge MT5 (fail-closed): tolak bila `Origin` browser ada, token belum di-set, atau token salah.
+fn authorize_mt5_request(expected_token: &str, token_header: &str, origin: &str) -> Result<(), (&'static str, String)> {
+    // EA MT5 tidak pernah mengirim Origin; keberadaannya berarti request dari browser (CSRF / DNS-rebinding).
+    if !origin.trim().is_empty() {
+        return Err((
+            "HTTP/1.1 403 Forbidden",
+            serde_json::json!({ "error": "Browser origin is not allowed" }).to_string(),
+        ));
+    }
+    if expected_token.is_empty() {
+        return Err((
+            "HTTP/1.1 401 Unauthorized",
+            serde_json::json!({ "error": "MT5 bridge token is not configured" }).to_string(),
+        ));
+    }
+    if !constant_time_eq(token_header.as_bytes(), expected_token.as_bytes()) {
+        return Err((
+            "HTTP/1.1 401 Unauthorized",
+            serde_json::json!({ "error": "Invalid X-Trawangan-Token" }).to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Memproses satu request HTTP dari EA MT5 secara terpusat (dipakai oleh listener TCP dan unit test).
 fn process_mt5_http_request(
     cache_ref: &Arc<Mutex<Mt5Cache>>,
@@ -331,6 +375,7 @@ fn process_mt5_http_request(
     method: &str,
     path: &str,
     token_header: &str,
+    origin: &str,
     body: &str,
 ) -> (&'static str, String) {
     let route_path = path.split('?').next().unwrap_or(path);
@@ -344,11 +389,8 @@ fn process_mt5_http_request(
     // Validasi token lokal untuk seluruh endpoint POST
     {
         let guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
-        if !guard.expected_token.is_empty() && token_header != guard.expected_token {
-            return (
-                "HTTP/1.1 401 Unauthorized",
-                serde_json::json!({ "error": "Invalid X-Trawangan-Token" }).to_string(),
-            );
+        if let Err(resp) = authorize_mt5_request(&guard.expected_token, token_header, origin) {
+            return resp;
         }
     }
 
@@ -645,13 +687,25 @@ fn ensure_mt5_loopback_listener(state: &Mt5BridgeState, token: &str, endpoint_ur
             alive_task.store(false, Ordering::SeqCst);
             return;
         };
+        // Batasi koneksi paralel agar alokasi body (hingga 8 MiB per koneksi) tidak menumpuk (ADR-0003).
+        let conn_limit = Arc::new(tokio::sync::Semaphore::new(MAX_MT5_CONCURRENT_CONNECTIONS));
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
+                continue;
+            };
+            let Ok(permit) = Arc::clone(&conn_limit).try_acquire_owned() else {
+                // Kapasitas penuh: balas 503 singkat lalu tutup tanpa membaca body.
+                tokio::spawn(async move {
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                });
                 continue;
             };
             let cache_ref = Arc::clone(&cache);
             let app_ref = app_opt.clone();
             tokio::spawn(async move {
+                let _permit = permit; // dilepas otomatis saat task selesai
                 let req = match read_http_request(&mut socket).await {
                     Ok(r) => r,
                     Err(e) => {
@@ -678,6 +732,7 @@ fn ensure_mt5_loopback_listener(state: &Mt5BridgeState, token: &str, endpoint_ur
                     &req.method,
                     &req.path,
                     &req.token,
+                    &req.origin,
                     &req.body,
                 );
 
@@ -2274,6 +2329,18 @@ pub fn set_mt5_watch_symbols(
 mod tests {
     use super::*;
 
+    /// Helper tes: request sah EA MT5 (tanpa header Origin).
+    fn call_mt5(
+        cache: &Arc<Mutex<Mt5Cache>>,
+        app: Option<&AppHandle>,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: &str,
+    ) -> (&'static str, String) {
+        process_mt5_http_request(cache, app, method, path, token, "", body)
+    }
+
     #[test]
     fn test_slice1_dynamic_loopback_port_parsing_and_guard() {
         assert_eq!(parse_local_mt5_loopback(""), Some(("127.0.0.1".to_string(), 15555)));
@@ -2464,7 +2531,7 @@ mod tests {
         );
         let sim_ea = tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-            let (status, sync_resp) = process_mt5_http_request(
+            let (status, sync_resp) = call_mt5(
                 &cache_clone,
                 None,
                 "POST",
@@ -2484,7 +2551,7 @@ mod tests {
                 "message": "Request executed"
             })
             .to_string();
-            let (ack_status, _) = process_mt5_http_request(
+            let (ack_status, _) = call_mt5(
                 &cache_clone,
                 None,
                 "POST",
@@ -2510,7 +2577,7 @@ mod tests {
         );
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-            let (_, sync_resp) = process_mt5_http_request(
+            let (_, sync_resp) = call_mt5(
                 &cache_err,
                 None,
                 "POST",
@@ -2529,7 +2596,7 @@ mod tests {
                 "message": "Market closed"
             })
             .to_string();
-            process_mt5_http_request(&cache_err, None, "POST", "/mt5-ack", "tok-1", &ack_body);
+            call_mt5(&cache_err, None, "POST", "/mt5-ack", "tok-1", &ack_body);
         });
 
         let err_msg = err_future.await.unwrap_err();
@@ -2571,7 +2638,7 @@ mod tests {
         })
         .to_string();
         let (st_sym, _) =
-            process_mt5_http_request(&cache, None, "POST", "/mt5-symbols", "tok-2", &sym_payload);
+            call_mt5(&cache, None, "POST", "/mt5-symbols", "tok-2", &sym_payload);
         assert_eq!(st_sym, "HTTP/1.1 200 OK");
         let syms = cache.lock().unwrap().symbols.clone();
         assert_eq!(syms.len(), 1);
@@ -2580,7 +2647,7 @@ mod tests {
 
         // 2. watchSymbols dikembalikan pada /mt5-sync
         cache.lock().unwrap().watch_symbols.insert("XAUUSDm".to_string());
-        let (_, sync_resp) = process_mt5_http_request(
+        let (_, sync_resp) = call_mt5(
             &cache,
             None,
             "POST",
@@ -2596,7 +2663,7 @@ mod tests {
         let rates_future = fetch_mt5_candles_from_cache(&cache, "XAUUSDm", "15m", 2, 2000);
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-            let (_, sync_resp) = process_mt5_http_request(
+            let (_, sync_resp) = call_mt5(
                 &cache_rates,
                 None,
                 "POST",
@@ -2617,7 +2684,7 @@ mod tests {
                 ]
             })
             .to_string();
-            let (st_r, _) = process_mt5_http_request(
+            let (st_r, _) = call_mt5(
                 &cache_rates,
                 None,
                 "POST",
@@ -2640,10 +2707,109 @@ mod tests {
         })
         .to_string();
         let (st_t, _) =
-            process_mt5_http_request(&cache, None, "POST", "/mt5-ticks", "tok-2", &tick_payload);
+            call_mt5(&cache, None, "POST", "/mt5-ticks", "tok-2", &tick_payload);
         assert_eq!(st_t, "HTTP/1.1 200 OK");
         let updated = cache.lock().unwrap().symbols[0].clone();
         assert!((updated.bid - 2655.10).abs() < 1e-9);
         assert!((updated.ask - 2655.40).abs() < 1e-9);
+    }
+
+    fn auth_cache(token: &str) -> Arc<Mutex<Mt5Cache>> {
+        Arc::new(Mutex::new(Mt5Cache {
+            expected_token: token.to_string(),
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn test_auth_fail_closed_empty_token_rejects_all_mutation_endpoints() {
+        let cache = auth_cache("");
+        for path in ["/mt5-sync", "/mt5-ack", "/mt5-symbols", "/mt5-rates", "/mt5-ticks"] {
+            let (st, _) = call_mt5(&cache, None, "POST", path, "", "{}");
+            assert_eq!(st, "HTTP/1.1 401 Unauthorized", "{} harus ditolak saat token kosong", path);
+            let (st2, _) = call_mt5(&cache, None, "POST", path, "apa-saja", "{}");
+            assert_eq!(st2, "HTTP/1.1 401 Unauthorized");
+        }
+        assert!(cache.lock().unwrap().summary.is_none());
+    }
+
+    #[test]
+    fn test_auth_wrong_token_rejected_and_correct_token_passes() {
+        let cache = auth_cache("rahasia-1");
+        let (bad, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "rahasia-2", r#"{"balance":1}"#);
+        assert_eq!(bad, "HTTP/1.1 401 Unauthorized");
+        let (prefix, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "rahasia", r#"{"balance":1}"#);
+        assert_eq!(prefix, "HTTP/1.1 401 Unauthorized");
+        let (ok, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "rahasia-1", r#"{"balance":1}"#);
+        assert_eq!(ok, "HTTP/1.1 200 OK");
+    }
+
+    #[test]
+    fn test_auth_browser_origin_rejected_even_with_valid_token() {
+        let cache = auth_cache("rahasia-1");
+        let (st, body) = process_mt5_http_request(
+            &cache,
+            None,
+            "POST",
+            "/mt5-sync",
+            "rahasia-1",
+            "https://evil.example",
+            r#"{"balance":1}"#,
+        );
+        assert_eq!(st, "HTTP/1.1 403 Forbidden");
+        assert!(body.contains("origin"));
+        assert!(cache.lock().unwrap().summary.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_http_parser_captures_origin_header() {
+        let raw = "POST /mt5-sync HTTP/1.1\r\nOrigin: http://evil.example\r\nContent-Length: 2\r\n\r\n{}";
+        let (mut client, mut server) = tokio::io::duplex(1024);
+        client.write_all(raw.as_bytes()).await.unwrap();
+        let parsed = read_http_request(&mut server).await.unwrap();
+        assert_eq!(parsed.origin, "http://evil.example");
+    }
+
+    #[test]
+    fn test_constant_time_eq_semantics() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+        assert!(!constant_time_eq(b"", b"a"));
+    }
+
+    /// Kontrak #237: payload `/mt5-sync` persis seperti keluaran StringFormat EA, lalu CLOSE parsial sampai ke EA.
+    #[test]
+    fn test_contract_ea_sync_payload_and_partial_close_command_reach_ea() {
+        let cache = auth_cache("tok-c");
+        let ea_body = r#"{"currency":"USD","server":"Exness","balance":1000.00,"equity":1010.50,"freeMargin":900.00,
+          "positions":[{"ticket":987654321,"symbol":"XAUUSDm","side":"SHORT","volume":0.2000,"priceOpen":2650.250000,"priceCurrent":2640.000000,"profit":20.50,"sl":2660.000000,"tp":0.000000,"leverage":200}],
+          "orders":[{"ticket":112233,"symbol":"EURUSD","side":"BUY","type":"LIMIT","price":1.085000,"volume":0.1000,"sl":0.000000,"tp":1.100000}]}"#;
+        let (st, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-c", ea_body);
+        assert_eq!(st, "HTTP/1.1 200 OK");
+        {
+            let g = cache.lock().unwrap();
+            assert_eq!(g.positions[0].id, "987654321");
+            assert_eq!(g.positions[0].side, "SHORT");
+            assert!((g.positions[0].size - 0.2).abs() < 1e-9);
+            assert!((g.positions[0].unrealized_pnl - 20.5).abs() < 1e-9);
+            assert_eq!(g.positions[0].stop_loss, Some(2660.0));
+            assert_eq!(g.positions[0].take_profit, None, "tp 0 berarti tidak diset");
+            assert_eq!(g.orders[0].order_id, "112233");
+            assert_eq!(g.orders[0].order_type, "LIMIT");
+            assert_eq!(g.orders[0].side, "BUY");
+            assert_eq!(g.orders[0].take_profit, Some(1.1));
+        }
+
+        // Perintah CLOSE parsial yang diantre harus terkirim ke EA dengan ticket string + volume parsial.
+        cache.lock().unwrap().pending_commands.push_back(serde_json::json!({
+            "action": "CLOSE", "ticket": "987654321", "symbol": "XAUUSDm", "volume": 0.05, "cmdId": "c-1"
+        }));
+        let (_, resp) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-c", r#"{"balance":1}"#);
+        // EA mendeteksi aksi lewat pencarian substring ini.
+        assert!(resp.contains("\"action\":\"CLOSE\""), "resp: {}", resp);
+        let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
+        assert_eq!(v["ticket"], "987654321");
+        assert!((v["volume"].as_f64().unwrap() - 0.05).abs() < 1e-9);
     }
 }

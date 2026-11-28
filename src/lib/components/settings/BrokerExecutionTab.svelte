@@ -25,6 +25,7 @@
     downloadMt5ExpertAdvisorFile,
     extractMt5PortFromEndpoint,
     buildMt5WebRequestUrl,
+    localizeBrokerBridgeError,
     type BrokerConfigPublic
   } from '../../services/brokerBridgeService';
   import { generateMt5ExpertAdvisorSource } from '../../data/mt5BridgeAdvisorTemplate';
@@ -154,7 +155,7 @@
       await reloadConfigs();
       feedback = {
         ok: false,
-        text: `⚠ ${trInstant('Gagal verifikasi', 'Verifikasi gagal', 'Verification failed')}: ${err?.message || String(err)}`
+        text: `⚠ ${trInstant('Gagal verifikasi', 'Verifikasi gagal', 'Verification failed')}: ${localizeBrokerBridgeError(err)}`
       };
     } finally {
       isSavingOrTesting = false;
@@ -201,7 +202,7 @@
         )
       };
     } catch (err: any) {
-      feedback = { ok: false, text: err?.message || String(err) };
+      feedback = { ok: false, text: localizeBrokerBridgeError(err) };
     } finally {
       isSavingOrTesting = false;
     }
