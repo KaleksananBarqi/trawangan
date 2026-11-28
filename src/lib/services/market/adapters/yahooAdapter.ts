@@ -4,6 +4,39 @@ import type { Candle, TickerInfo, MarketSearchResult } from '../../../types/mark
 import { YahooFinanceProvider } from '../../yahooFinanceProvider';
 import { universalFetch } from '../../httpClient';
 
+/**
+ * Menentukan harga penutupan sesi sebelumnya secara akurat dari respons Yahoo Chart API.
+ * Menghindari bug `meta.chartPreviousClose` yang merujuk pada awal rentang query (bukan H-1).
+ */
+function resolveYahooPreviousClose(meta: any, closes?: Array<number | null | undefined>): number {
+  const explicitPrev = meta?.previousClose ?? meta?.regularMarketPreviousClose;
+  if (typeof explicitPrev === 'number' && Number.isFinite(explicitPrev) && explicitPrev > 0) {
+    return explicitPrev;
+  }
+
+  if (Array.isArray(closes) && closes.length > 0) {
+    const validCloses = closes.filter(
+      (c): c is number => typeof c === 'number' && Number.isFinite(c) && c > 0
+    );
+    const lastEntry = closes[closes.length - 1];
+    const hasTrailingNullBar = lastEntry === null || lastEntry === undefined;
+    if (hasTrailingNullBar && validCloses.length >= 1) {
+      return validCloses[validCloses.length - 1];
+    }
+    if (validCloses.length >= 2) {
+      return validCloses[validCloses.length - 2];
+    }
+  }
+
+  const chartPrev = meta?.chartPreviousClose;
+  if (typeof chartPrev === 'number' && Number.isFinite(chartPrev) && chartPrev > 0) {
+    return chartPrev;
+  }
+
+  const price = meta?.regularMarketPrice;
+  return typeof price === 'number' && Number.isFinite(price) ? price : 0;
+}
+
 export class YahooFinanceAdapter implements MarketProviderAdapter {
   id = 'yahoo';
   name = 'Yahoo Finance (Delayed 15m)';
@@ -12,17 +45,25 @@ export class YahooFinanceAdapter implements MarketProviderAdapter {
   async fetchTicker(symbol: string): Promise<TickerInfo> {
     const clean = this.provider.cleanYahooTicker(symbol);
     const encoded = encodeURIComponent(clean);
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encoded}?interval=1d&range=2d`;
+    // Gunakan range=5d agar tetap memiliki minimal 2 bar perdagangan harian saat akhir pekan/libur
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encoded}?interval=1d&range=5d`;
 
     try {
       const res = await universalFetch(url);
       if (res.ok) {
         const json = await res.json();
-        const meta = json?.chart?.result?.[0]?.meta;
+        const result = json?.chart?.result?.[0];
+        const meta = result?.meta;
         if (meta) {
           const price = meta.regularMarketPrice ?? 0;
-          const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? price;
-          const change24h = prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0;
+          const closes = result?.indicators?.quote?.[0]?.close;
+          const prevClose = resolveYahooPreviousClose(meta, closes);
+          const change24h =
+            prevClose > 0
+              ? ((price - prevClose) / prevClose) * 100
+              : typeof meta.regularMarketChangePercent === 'number' && Number.isFinite(meta.regularMarketChangePercent)
+                ? meta.regularMarketChangePercent
+                : 0;
 
           return {
             symbol: clean,
