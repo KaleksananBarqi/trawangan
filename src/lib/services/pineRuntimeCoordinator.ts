@@ -25,6 +25,8 @@ import {
 } from './pineStrategyTelemetry';
 import {
   PineAlertBridge,
+  pineAlertBridge,
+  normalizePineAlertPayload,
   type PineAlertPayload,
   type PineWarningPayload,
   type PineAlertRecord,
@@ -134,9 +136,10 @@ function buildAlertDedupeKey(
   indicatorKey: string,
   payload: PineAlertPayload
 ): string | null {
-  // Jika frekuensi eksplisit 'all', jangan deduplikasi per-bar kecuali ID eksplisit identik
+  // Untuk frekuensi 'all', PineTS memakai id statis seperti 'alert_0' di tiap bar/tick,
+  // sehingga tidak boleh dideduplikasi berdasarkan payload.id agar tick berikutnya tetap terpicu.
   if (payload.freq === 'all') {
-    return payload.id ? `${cellId}::${indicatorKey}::id:${payload.id}` : null;
+    return null;
   }
 
   const barMarker =
@@ -152,6 +155,45 @@ function buildAlertDedupeKey(
   return `${cellId}::${indicatorKey}::${barMarker}::${payload.message || ''}`;
 }
 
+/**
+ * Mengekstrak array bar aktif dari sel/chart Vela secara defensif untuk guard alert historis.
+ */
+function resolveCellBars(cell: any): any[] | undefined {
+  if (!cell) return undefined;
+  const chart = cell.chart || cell.inner || cell;
+  const native = chart?.renderer?.renderer || chart?.renderer;
+  const rawBars =
+    chart?.orchestrator?.rawBars ??
+    chart?.orchestrator?.bars ??
+    native?.bars ??
+    chart?.bars ??
+    (typeof chart?.getBars === 'function' ? chart.getBars() : undefined);
+  return Array.isArray(rawBars) && rawBars.length > 0 ? rawBars : undefined;
+}
+
+/**
+ * Menentukan apakah payload alert berasal dari bar historis lama (bukan bar live / terakhir)
+ * sehingga tidak membanjiri notifikasi pengguna saat indikator pertama kali di-mount.
+ */
+function isHistoricalStaticAlert(cell: any, payload: PineAlertPayload): boolean {
+  const bars = resolveCellBars(cell);
+  if (!bars || bars.length < 3) return false;
+
+  if (typeof payload.barIndex === 'number' && Number.isFinite(payload.barIndex)) {
+    // Izinkan bar terakhir (forming) dan bar yang baru saja close (length - 2)
+    return payload.barIndex < bars.length - 2;
+  }
+
+  if (typeof payload.time === 'number' && Number.isFinite(payload.time) && payload.time > 0) {
+    const cutoffBar = bars[bars.length - 2];
+    if (typeof cutoffBar?.time === 'number' && Number.isFinite(cutoffBar.time)) {
+      return payload.time < cutoffBar.time;
+    }
+  }
+
+  return false;
+}
+
 export class PineRuntimeCoordinator {
   public readonly telemetry: PineStrategyTelemetryService;
   public readonly alertBridge: PineAlertBridge;
@@ -163,6 +205,8 @@ export class PineRuntimeCoordinator {
   private emittedAlertKeys = new Set<string>();
   /** Memetakan cellId -> daftar indicatorId yang pernah aktif di sel tersebut */
   private cellIndicatorIds = new Map<string, Set<string>>();
+  /** Memetakan cellId -> (judul indikator lowercase -> indicatorId) untuk resolusi fallback event Vela */
+  private cellTitleToIds = new Map<string, Map<string, string>>();
 
   constructor(options: PineRuntimeCoordinatorOptions = {}) {
     this.options = options;
@@ -256,6 +300,7 @@ export class PineRuntimeCoordinator {
       this.dispatchAlert(payload, {
         symbol: ctx?.resolveSymbol?.() || ctx?.symbol || resolveSym(),
         cellId,
+        cell,
       });
     });
 
@@ -270,6 +315,22 @@ export class PineRuntimeCoordinator {
     registerChartEvent('script:run', async (run: any) => {
       const ctx = this.attachedCells.get(cell);
       await this.handleScriptRun(run, cell, ctx?.resolveSymbol?.() || ctx?.symbol || resolveSym());
+    });
+
+    registerChartEvent('indicator:added', (ev: any) => {
+      const addedId = ev?.id ? String(ev.id) : undefined;
+      if (addedId) {
+        this.trackCellIndicator(cellId, addedId);
+        if (typeof chart.indicators === 'function') {
+          try {
+            const list = Array.from(chart.indicators() || []) as any[];
+            const found = list.find((ind) => ind && String(ind.id) === addedId);
+            if (found?.title) {
+              this.trackCellIndicatorTitle(cellId, String(found.title), addedId);
+            }
+          } catch (_) {}
+        }
+      }
     });
 
     registerChartEvent('indicator:removed', (ev: any) => {
@@ -334,6 +395,9 @@ export class PineRuntimeCoordinator {
 
     if (run.id) {
       this.trackCellIndicator(cellId, String(run.id));
+      if (run.title) {
+        this.trackCellIndicatorTitle(cellId, String(run.title), String(run.id));
+      }
     }
 
     let payload: StrategyTelemetryPayload | null = null;
@@ -353,7 +417,7 @@ export class PineRuntimeCoordinator {
             indicatorId: alertItem.indicatorId ?? run.id,
             indicator: alertItem.indicator ?? run.title,
           },
-          { symbol, cellId }
+          { symbol, cellId, cell: targetCell }
         );
       }
     }
@@ -396,21 +460,40 @@ export class PineRuntimeCoordinator {
   }
 
   /**
-   * Memproses alert Pine Script dengan deduplikasi per-bar / per-ID.
+   * Memproses alert Pine Script dengan resolusi fallback indicatorId, guard alert historis,
+   * serta deduplikasi per-bar / per-ID.
    */
   public dispatchAlert(
     payload: PineAlertPayload,
-    context: { symbol?: string; cellId?: string } = {}
+    context: { symbol?: string; cellId?: string; cell?: any } = {}
   ): PineAlertRecord | null {
     if (!payload) return null;
     const cellId = context.cellId || 'default';
-    const indicatorKey = payload.indicatorId || payload.title || payload.indicator || 'default';
+    const normalized = normalizePineAlertPayload(payload);
 
-    if (payload.indicatorId) {
-      this.trackCellIndicator(cellId, payload.indicatorId);
+    // Tekan banjir alert historis dari initial static run saat indikator baru dipasang
+    if (isHistoricalStaticAlert(context.cell, normalized)) {
+      return null;
     }
 
-    const dedupeKey = buildAlertDedupeKey(cellId, indicatorKey, payload);
+    // Selesaikan indicatorId jika event Vela tidak menyertakannya secara eksplisit
+    const resolvedIndicatorId =
+      normalized.indicatorId || this.resolveIndicatorIdFromCell(context.cell, cellId, normalized);
+    const enrichedPayload: PineAlertPayload & { title?: string } = resolvedIndicatorId
+      ? { ...normalized, indicatorId: resolvedIndicatorId }
+      : normalized;
+
+    const indicatorKey =
+      enrichedPayload.indicatorId ||
+      enrichedPayload.indicator ||
+      enrichedPayload.title ||
+      'default';
+
+    if (enrichedPayload.indicatorId) {
+      this.trackCellIndicator(cellId, enrichedPayload.indicatorId);
+    }
+
+    const dedupeKey = buildAlertDedupeKey(cellId, indicatorKey, enrichedPayload);
     if (dedupeKey) {
       if (this.emittedAlertKeys.has(dedupeKey)) {
         return null;
@@ -418,7 +501,7 @@ export class PineRuntimeCoordinator {
       this.emittedAlertKeys.add(dedupeKey);
     }
 
-    return this.alertBridge.handleAlert(payload, context);
+    return this.alertBridge.handleAlert(enrichedPayload, context);
   }
 
   /**
@@ -445,6 +528,7 @@ export class PineRuntimeCoordinator {
     this.telemetry.clearTelemetry(indicatorId);
     this.alertBridge.handleIndicatorRemoved(indicatorId);
     this.clearDedupeForIndicator(indicatorId);
+    this.clearTitleMappingForIndicator(indicatorId);
     this.clearSceneTradeMarkers(indicatorId, cells);
   }
 
@@ -495,6 +579,7 @@ export class PineRuntimeCoordinator {
     this.alertBridge.clearHistory();
     this.emittedAlertKeys.clear();
     this.cellIndicatorIds.clear();
+    this.cellTitleToIds.clear();
     for (const ctx of this.attachedCells.values()) {
       const chart = ctx.cell?.chart || ctx.cell?.inner || ctx.cell;
       const scene = chart?.renderer?.scene || chart?.scene;
@@ -518,6 +603,7 @@ export class PineRuntimeCoordinator {
     this.attachedCells.clear();
     this.emittedAlertKeys.clear();
     this.cellIndicatorIds.clear();
+    this.cellTitleToIds.clear();
     this.telemetry.clearTelemetry();
   }
 
@@ -528,6 +614,72 @@ export class PineRuntimeCoordinator {
       this.cellIndicatorIds.set(cellId, set);
     }
     set.add(indicatorId);
+  }
+
+  private trackCellIndicatorTitle(cellId: string, title: string, indicatorId: string): void {
+    const cleanTitle = title.trim().toLowerCase();
+    if (!cleanTitle || !indicatorId) return;
+    let map = this.cellTitleToIds.get(cellId);
+    if (!map) {
+      map = new Map<string, string>();
+      this.cellTitleToIds.set(cellId, map);
+    }
+    map.set(cleanTitle, indicatorId);
+  }
+
+  private clearTitleMappingForIndicator(indicatorId: string): void {
+    for (const map of this.cellTitleToIds.values()) {
+      for (const [titleKey, id] of map.entries()) {
+        if (id === indicatorId) {
+          map.delete(titleKey);
+        }
+      }
+    }
+  }
+
+  private resolveIndicatorIdFromCell(
+    cell: any,
+    cellId: string,
+    payload: PineAlertPayload & { title?: string }
+  ): string | undefined {
+    const candidates = [payload.indicator, payload.title]
+      .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+      .map((t) => t.trim().toLowerCase());
+
+    const titleMap = this.cellTitleToIds.get(cellId);
+    if (titleMap) {
+      for (const cand of candidates) {
+        const mapped = titleMap.get(cand);
+        if (mapped) return mapped;
+      }
+    }
+
+    const targetCell =
+      cell || Array.from(this.attachedCells.values()).find((ctx) => ctx.cellId === cellId)?.cell;
+    const chart = targetCell?.chart || targetCell?.inner || targetCell;
+    if (chart && typeof chart.indicators === 'function') {
+      try {
+        const list = Array.from(chart.indicators() || []) as any[];
+        const pineList = list.filter((ind) => ind && !ind.nativeType && ind.id);
+
+        for (const cand of candidates) {
+          const exact = pineList.find((ind) => String(ind.title || '').trim().toLowerCase() === cand);
+          if (exact) {
+            this.trackCellIndicatorTitle(cellId, String(exact.title || cand), String(exact.id));
+            return String(exact.id);
+          }
+        }
+
+        // Jika hanya ada 1 indikator Pine aktif di sel, jadikan fallback deterministik
+        if (pineList.length === 1) {
+          const single = pineList[0];
+          this.trackCellIndicatorTitle(cellId, String(single.title || ''), String(single.id));
+          return String(single.id);
+        }
+      } catch (_) {}
+    }
+
+    return undefined;
   }
 
   private clearDedupeForIndicator(indicatorId: string): void {
@@ -563,5 +715,7 @@ export class PineRuntimeCoordinator {
   }
 }
 
-/** Instance singleton default untuk koordinator runtime Pine Script */
-export const pineRuntimeCoordinator = new PineRuntimeCoordinator();
+/** Instance singleton default untuk koordinator runtime Pine Script (terhubung ke pineAlertBridge tunggal) */
+export const pineRuntimeCoordinator = new PineRuntimeCoordinator({
+  alertBridge: pineAlertBridge,
+});

@@ -30,14 +30,21 @@
     ArrowUpRight,
     ArrowDownRight,
     Filter,
+    ShieldCheck,
   } from '@lucide/svelte';
   import { marketFeed } from '../services/market';
   import { saveScript } from '../services/persistence';
-  import { Indicator } from 'pinets';
   import { runPineStrategyBacktest } from '../services/strategyEngine';
+  import {
+    runPineValidationGate,
+    validateAndDryRunPineScript,
+    type PineValidationResult,
+  } from '../services/pineValidationService';
   import { pineAlertBridge, type PineWarningRecord } from '../services/pineAlertBridge';
+  import PineValidationModal from './PineValidationModal.svelte';
+  import { tr } from '../i18n';
   import type {
-    PineScriptRecord,
+    Candle,
     StrategyPerformanceSummary,
     StrategyTradeRecord,
     ThemePresetId,
@@ -55,6 +62,7 @@
     providerId?: string;
     themePreset?: ThemePresetId;
     customPalette?: CustomThemePalette | null;
+    getActiveCandles?: () => Candle[];
     onClose: () => void;
     onAddToChart: (code: string, title: string) => Promise<boolean>;
     onStrategyUpdate?: (summary: StrategyPerformanceSummary) => void;
@@ -69,6 +77,7 @@
     providerId = 'binance',
     themePreset = 'signature',
     customPalette,
+    getActiveCandles,
     onClose,
     onAddToChart,
     onStrategyUpdate,
@@ -88,6 +97,10 @@
   let compileStatus = $state<'ready' | 'success' | 'error'>('ready');
   let compileDurationMs = $state(12);
   let lastErrorMessage = $state<string | null>(null);
+  let isValidationModalOpen = $state(false);
+  let isValidating = $state(false);
+  let validationMode = $state<'save' | 'apply' | 'check'>('apply');
+  let validationResult = $state<PineValidationResult | null>(null);
 
   // Status Bar Cursor Position
   let cursorLine = $state(1);
@@ -328,72 +341,116 @@ plot(slowEMA, "EMA Slow", color=#3B82F6, linewidth=2)
     consoleLog = [...consoleLog.slice(-50), { msg, type, time }];
   }
 
-  async function handleAddToChart() {
+  function jumpToLine(line: number, column = 1) {
+    if (!editorView) return;
+    try {
+      const doc = editorView.state.doc;
+      const clampedLine = Math.max(1, Math.min(line, doc.lines));
+      const lineInfo = doc.line(clampedLine);
+      const colOffset = Math.max(0, Math.min((column || 1) - 1, lineInfo.length));
+      const pos = lineInfo.from + colOffset;
+      editorView.dispatch({
+        selection: { anchor: pos },
+        scrollIntoView: true,
+      });
+      editorView.focus();
+    } catch (_) {}
+  }
+
+  /**
+   * Gerbang validasi terpadu untuk Simpan & Tambah ke Chart:
+   * menjalankan cek sintaks (prepare) + runtime dry-run terhadap sample candle aktif
+   * sebelum menyimpan ke SQLite atau memasang indikator ke chart.
+   */
+  async function runUnifiedValidationGate(mode: 'save' | 'apply') {
     const code = getCode();
-    if (!code.trim()) return;
+    if (!code.trim() || isCompiling || isValidating) return;
 
     isCompiling = true;
+    isValidating = true;
+    validationMode = mode;
     lastErrorMessage = null;
     const start = performance.now();
-    addLog(`Mengompilasi "${scriptTitle}"...`, 'info');
-
-    let declType = 'script';
-    // Tahap 1: Validasi sintaks Pine Script dengan parser resmi PineTS
-    try {
-      const validator = new Indicator(code);
-      await validator.prepare();
-      declType = validator.getDeclarationType?.() || 'script';
-      addLog(`Sintaks Pine Script valid (${declType}).`, 'info');
-    } catch (parseErr: any) {
-      compileStatus = 'error';
-      lastErrorMessage = parseErr?.message || String(parseErr);
-      isDrawerOpen = true;
-      activeDrawerTab = 'console';
-      addLog(`Error sintaks: ${lastErrorMessage}`, 'error');
-      isCompiling = false;
-      return;
-    }
-
-    // Tahap 2: Simpan otomatis ke basis data SQLite
-    const id = currentScriptId || `script-${Date.now()}`;
     const title = scriptTitle?.trim() || 'Untitled Script';
+
+    addLog(
+      mode === 'save'
+        ? `Memvalidasi "${title}" sebelum menyimpan...`
+        : `Memvalidasi sintaks & runtime dry-run "${title}"...`,
+      'info'
+    );
+
     try {
-      const record: PineScriptRecord = {
-        id,
-        title,
+      const sampleCandles = getActiveCandles?.() ?? [];
+      const gateResult = await runPineValidationGate({
+        mode,
         code,
-        is_overlay: code.includes('overlay=true'),
-        created_at: Date.now(),
-        updated_at: Date.now(),
-      };
-      await saveScript(record);
-      currentScriptId = id;
-      saveFeedback = true;
-      setTimeout(() => {
-        saveFeedback = false;
-      }, 2000);
-    } catch (saveErr) {
-      console.warn('Gagal autosave ke SQLite:', saveErr);
-    }
+        title,
+        scriptId: currentScriptId,
+        candles: sampleCandles,
+        symbol: activeSymbol,
+        timeframe: activeTimeframe,
+        fetchCandlesFallback: (sym, tf, limit) => marketFeed.getCandles(sym, tf, limit),
+        saveScript,
+        addToChart: onAddToChart,
+        onAfterValidatedStrategy: async (declType) => {
+          if (declType === 'strategy') {
+            await executeStrategyBacktest(true);
+          } else {
+            perf = null;
+          }
+        },
+      });
 
-    // Tahap 3: Jalankan evaluasi backtest hanya jika script bertipe 'strategy'
-    if (declType === 'strategy') {
-      await executeStrategyBacktest(true);
-    } else {
-      perf = null;
-    }
+      validationResult = gateResult.validation;
+      compileDurationMs = gateResult.validation.durationMs || Math.round(performance.now() - start) || 10;
 
-    // Tahap 4: Terapkan ke chart engine Vela WebGL2
-    try {
-      const ok = await onAddToChart(code, scriptTitle);
-      compileDurationMs = Math.round(performance.now() - start) || 10;
+      if (!gateResult.validation.ok) {
+        compileStatus = 'error';
+        const locStr = gateResult.validation.line
+          ? ` (Baris ${gateResult.validation.line}${gateResult.validation.column ? `:${gateResult.validation.column}` : ''})`
+          : '';
+        lastErrorMessage = `${gateResult.validation.message}${locStr}`;
+        isDrawerOpen = true;
+        activeDrawerTab = 'console';
+        isValidationModalOpen = true;
+        addLog(
+          `Validasi gagal di tahap ${gateResult.validation.stage}${locStr}: ${gateResult.validation.message}`,
+          'error'
+        );
+        return;
+      }
 
-      if (ok) {
+      addLog(
+        `Lolos validasi 2 tahap (${gateResult.validation.declarationType}, ${gateResult.validation.sampleBarsCount} sample bars, ${compileDurationMs}ms).`,
+        'info'
+      );
+
+      if (gateResult.saved && gateResult.scriptId) {
+        currentScriptId = gateResult.scriptId;
+        saveFeedback = true;
+        setTimeout(() => {
+          saveFeedback = false;
+        }, 2000);
+        addLog(`Skrip "${title}" disimpan ke SQLite.`, 'success');
+      } else if (gateResult.saveError) {
+        console.warn('Gagal autosave ke SQLite:', gateResult.saveError);
+        addLog(`Peringatan simpan SQLite: ${gateResult.saveError}`, 'warn');
+      }
+
+      if (mode === 'save') {
+        if (compileStatus === 'error') {
+          compileStatus = 'ready';
+        }
+        return;
+      }
+
+      if (gateResult.applied) {
         compileStatus = 'success';
         addLog(`Kompilasi selesai (${compileDurationMs}ms). Aktif di chart.`, 'success');
       } else {
         compileStatus = 'error';
-        lastErrorMessage = 'Gagal menerapkan script ke chart canvas.';
+        lastErrorMessage = gateResult.applyError || 'Gagal menerapkan script ke chart canvas.';
         isDrawerOpen = true;
         activeDrawerTab = 'console';
         addLog(lastErrorMessage, 'error');
@@ -406,38 +463,45 @@ plot(slowEMA, "EMA Slow", color=#3B82F6, linewidth=2)
       addLog(`Runtime error: ${lastErrorMessage}`, 'error');
     } finally {
       isCompiling = false;
+      isValidating = false;
     }
   }
 
-  async function handleSaveScript() {
+  async function handleInspectValidation() {
     const code = getCode();
-    if (!code.trim()) return;
+    if (!code.trim() || isValidating) return;
 
-    const id = currentScriptId || `script-${Date.now()}`;
-    const title = scriptTitle?.trim() || 'Untitled Script';
-
-    const record: PineScriptRecord = {
-      id,
-      title,
-      code,
-      is_overlay: code.includes('overlay=true'),
-      created_at: Date.now(),
-      updated_at: Date.now(),
-    };
+    validationMode = 'check';
+    isValidating = true;
+    isValidationModalOpen = true;
 
     try {
-      await saveScript(record);
-      currentScriptId = id;
-      saveFeedback = true;
-      setTimeout(() => {
-        saveFeedback = false;
-      }, 2000);
-      addLog(`Skrip "${record.title}" disimpan ke SQLite.`, 'success');
-      // Terapkan ke chart
-      await onAddToChart(code, title);
-    } catch (err: any) {
-      addLog(`Gagal menyimpan: ${err.message || err}`, 'error');
+      const result = await validateAndDryRunPineScript({
+        code,
+        candles: getActiveCandles?.() ?? [],
+        symbol: activeSymbol,
+        timeframe: activeTimeframe,
+        fetchCandlesFallback: (sym, tf, limit) => marketFeed.getCandles(sym, tf, limit),
+      });
+      validationResult = result;
+      if (!result.ok) {
+        compileStatus = 'error';
+        lastErrorMessage = result.message;
+      } else if (compileStatus === 'error') {
+        compileStatus = 'ready';
+        lastErrorMessage = null;
+      }
+    } finally {
+      isValidating = false;
     }
+  }
+
+  async function handleAddToChart() {
+    await runUnifiedValidationGate('apply');
+  }
+
+  async function handleSaveScript() {
+    await runUnifiedValidationGate('save');
   }
 
   function handleNewScript() {
@@ -520,15 +584,41 @@ plot(slowEMA, "EMA Slow", color=#3B82F6, linewidth=2)
         />
       </div>
 
-      <!-- Status Pill -->
+      <!-- Status Pill (dapat diklik untuk membuka dialog pemeriksaan kode) -->
       {#if isCompiling}
-        <span class="status-pill compiling">Kompilasi...</span>
+        <span class="status-pill compiling">
+          {$tr('Validasi...', 'Validasi...', 'Validating...')}
+        </span>
       {:else if compileStatus === 'success'}
-        <span class="status-pill success"><Check size={10} /> Aktif</span>
+        <button
+          type="button"
+          class="status-pill success status-btn"
+          title={$tr('Delok laporan pemeriksaan kode', 'Lihat laporan pemeriksaan kode', 'View code check report')}
+          onclick={() => (validationResult ? (isValidationModalOpen = true) : handleInspectValidation())}
+        >
+          <Check size={10} />
+          <span>{$tr('Aktif', 'Aktif', 'Active')}</span>
+        </button>
       {:else if compileStatus === 'error'}
-        <span class="status-pill error"><AlertCircle size={10} /> Error</span>
+        <button
+          type="button"
+          class="status-pill error status-btn"
+          title={$tr('Bukak detail error pemeriksaan kode', 'Buka detail error pemeriksaan kode', 'Open code check error details')}
+          onclick={() => (validationResult ? (isValidationModalOpen = true) : handleInspectValidation())}
+        >
+          <AlertCircle size={10} />
+          <span>Error</span>
+        </button>
       {:else}
-        <span class="status-pill ready">Siap</span>
+        <button
+          type="button"
+          class="status-pill ready status-btn"
+          title={$tr('Cek sintaks & runtime dry-run', 'Periksa sintaks & runtime dry-run', 'Check syntax & runtime dry-run')}
+          onclick={handleInspectValidation}
+        >
+          <ShieldCheck size={10} />
+          <span>{$tr('Cek Kode', 'Cek Kode', 'Check')}</span>
+        </button>
       {/if}
     </div>
 
@@ -536,25 +626,26 @@ plot(slowEMA, "EMA Slow", color=#3B82F6, linewidth=2)
     <div class="header-right">
       <button
         class="tv-btn btn-primary"
-        title="Terapkan ke chart (Ctrl+S)"
-        disabled={isCompiling}
+        title={$tr('Validasi & pasang nang chart (Ctrl+S)', 'Validasi & terapkan ke chart (Ctrl+S)', 'Validate & apply to chart (Ctrl+S)')}
+        disabled={isCompiling || isValidating}
         onclick={handleAddToChart}
       >
         <Play size={11} fill="currentColor" />
-        <span>Tambah ke Chart</span>
+        <span>{$tr('Tambah ke Chart', 'Tambah ke Chart', 'Add to Chart')}</span>
       </button>
 
       <button
         class="tv-btn btn-secondary {saveFeedback ? 'btn-saved' : ''}"
-        title="Simpan ke basis data offline"
+        title={$tr('Validasi & simpen nang basis data offline', 'Validasi & simpan ke basis data offline', 'Validate & save to offline database')}
+        disabled={isCompiling || isValidating}
         onclick={handleSaveScript}
       >
         {#if saveFeedback}
           <Check size={11} class="text-bull" />
-          <span class="text-bull">Tersimpan</span>
+          <span class="text-bull">{$tr('Kesimpen', 'Tersimpan', 'Saved')}</span>
         {:else}
           <Save size={11} />
-          <span>Simpan</span>
+          <span>{$tr('Simpen', 'Simpan', 'Save')}</span>
         {/if}
       </button>
 
@@ -588,13 +679,26 @@ plot(slowEMA, "EMA Slow", color=#3B82F6, linewidth=2)
     </div>
   {/if}
 
-  <!-- Error Summary Pill jika ada error kompilasi -->
-  {#if compileStatus === 'error' && lastErrorMessage && !isDrawerOpen}
-    <div class="error-banner" onclick={() => { isDrawerOpen = true; activeDrawerTab = 'console'; }}>
+  <!-- Error Summary Pill jika ada error kompilasi / validasi -->
+  {#if compileStatus === 'error' && lastErrorMessage}
+    <button
+      type="button"
+      class="error-banner"
+      onclick={() => {
+        if (validationResult) {
+          isValidationModalOpen = true;
+        } else {
+          isDrawerOpen = true;
+          activeDrawerTab = 'console';
+        }
+      }}
+    >
       <AlertCircle size={12} class="text-bear" />
       <span class="err-text">{lastErrorMessage}</span>
-      <span class="err-hint">Klik untuk buka Console</span>
-    </div>
+      <span class="err-hint">
+        {$tr('Klik gawe ndelok detail error', 'Klik untuk lihat detail error', 'Click to inspect error')}
+      </span>
+    </button>
   {/if}
 
   <!-- Main Code Area (CodeMirror Canvas) -->
@@ -774,6 +878,17 @@ plot(slowEMA, "EMA Slow", color=#3B82F6, linewidth=2)
       </div>
     </div>
   {/if}
+
+  <PineValidationModal
+    isOpen={isValidationModalOpen}
+    isChecking={isValidating}
+    mode={validationMode}
+    {scriptTitle}
+    result={validationResult}
+    onClose={() => (isValidationModalOpen = false)}
+    onJumpToLine={jumpToLine}
+    onRetry={handleInspectValidation}
+  />
 </div>
 
 <style>
@@ -875,6 +990,25 @@ plot(slowEMA, "EMA Slow", color=#3B82F6, linewidth=2)
   .status-pill.compiling {
     background-color: rgba(234, 179, 8, 0.15);
     color: #EAB308;
+  }
+
+  .status-btn {
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: filter 0.14s ease, border-color 0.14s ease;
+  }
+
+  .status-btn:hover {
+    filter: brightness(1.12);
+    border-color: var(--border-bright);
+  }
+
+  .error-banner {
+    width: 100%;
+    text-align: left;
+    border-left: none;
+    border-right: none;
+    border-top: none;
   }
 
   /* Action Buttons */

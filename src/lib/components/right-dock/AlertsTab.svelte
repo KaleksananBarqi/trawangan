@@ -12,9 +12,13 @@
     ChevronRight,
     Eye,
     EyeOff,
+    Volume2,
+    VolumeX,
+    Activity,
   } from '@lucide/svelte';
   import { marketFeed } from '../../services/market';
   import { alertService } from '../../services/alertService';
+  import { pineAlertBridge, type PineAlertRecord } from '../../services/pineAlertBridge';
   import { isSameSymbol } from '../../services/instrumentIdentity';
   import { parseAdaptiveSymbol } from '../../services/market/symbolSearchService';
   import { formatPriceWithQuoteSymbol } from '../../services/priceScaleLabelService';
@@ -49,7 +53,9 @@
   }: Props = $props();
 
   let alerts = $state<PriceAlert[]>(alertService.getAlerts());
-  // Filter simbol: 'all' = tampilkan semua, string lain = simbol spesifik
+  let indicatorAlerts = $state<PineAlertRecord[]>([...pineAlertBridge.getAlertHistory()].reverse());
+  let pineBridgeRev = $state(0);
+  // Filter simbol: 'all' = tampilkan semua, 'indicator' = khusus indicator alert, string lain = simbol spesifik
   let alertFilterMode = $state<string>('all');
   let newAlertSymbol = $state('');
   let newAlertPrice = $state('');
@@ -60,6 +66,8 @@
   let alertTickerMap = $state<Record<string, { price: number }>>({});
   let unsubAlerts: (() => void) | null = null;
   let unsubAlertFeed: (() => void) | null = null;
+  let unsubPineAlerts: (() => void) | null = null;
+  let unsubPineChange: (() => void) | null = null;
 
   // State menu hapus massal
   let showBulkMenu = $state(false);
@@ -67,8 +75,9 @@
   let confirmKey = $state<string | null>(null);
   let confirmTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // Lipatan section riwayat terpicu
+  // Lipatan section riwayat terpicu & indicator alerts
   let triggeredSectionOpen = $state(true);
+  let indicatorSectionOpen = $state(true);
 
   // Daftar simbol unik beserta jumlah alert per simbol untuk pill filter dinamis
   const symbolPills = $derived.by(() => {
@@ -80,10 +89,19 @@
     return Array.from(map.entries()).map(([symbol, count]) => ({ symbol, count }));
   });
 
-  // Alert yang tampil berdasarkan filter simbol aktif
+  // Alert harga yang tampil berdasarkan filter aktif
   const filteredAlerts = $derived.by(() => {
+    if (alertFilterMode === 'indicator') return [];
     if (alertFilterMode === 'all') return alerts;
     return alerts.filter((a) => isSameSymbol(a.symbol, alertFilterMode));
+  });
+
+  // Indicator alerts (Pine Script alert() / alertcondition()) yang tampil sesuai filter
+  const filteredIndicatorAlerts = $derived.by(() => {
+    if (alertFilterMode === 'all' || alertFilterMode === 'indicator') {
+      return indicatorAlerts;
+    }
+    return indicatorAlerts.filter((a) => isSameSymbol(a.symbol, alertFilterMode));
   });
 
   // Pemisahan: aktif (termasuk paused) vs riwayat terpicu
@@ -143,6 +161,13 @@
     unsubAlerts = alertService.subscribe((list) => {
       alerts = list;
     });
+    const syncIndicatorAlerts = () => {
+      indicatorAlerts = [...pineAlertBridge.getAlertHistory()].reverse();
+      pineBridgeRev += 1;
+    };
+    syncIndicatorAlerts();
+    unsubPineAlerts = pineAlertBridge.onAlert(() => syncIndicatorAlerts());
+    unsubPineChange = pineAlertBridge.onChange(() => syncIndicatorAlerts());
   });
 
   onDestroy(() => {
@@ -154,8 +179,49 @@
       unsubAlertFeed();
       unsubAlertFeed = null;
     }
+    if (unsubPineAlerts) {
+      unsubPineAlerts();
+      unsubPineAlerts = null;
+    }
+    if (unsubPineChange) {
+      unsubPineChange();
+      unsubPineChange = null;
+    }
     clearConfirmTimer();
   });
+
+  function getIndicatorMuteKey(record: PineAlertRecord): string {
+    return record.indicatorId || record.indicatorTitle;
+  }
+
+  function isIndicatorMuted(record: PineAlertRecord, _rev: number): boolean {
+    return pineAlertBridge.isIndicatorAlertMuted(getIndicatorMuteKey(record));
+  }
+
+  function handleToggleIndicatorMute(e: Event, record: PineAlertRecord) {
+    e.stopPropagation();
+    const key = getIndicatorMuteKey(record);
+    const nextMuted = !pineAlertBridge.isIndicatorAlertMuted(key);
+    pineAlertBridge.setIndicatorAlertMuted(key, nextMuted);
+  }
+
+  function handleClearIndicatorHistory(e: Event) {
+    e.stopPropagation();
+    pineAlertBridge.clearAlertHistory();
+  }
+
+  function formatIndicatorTimestamp(ts: number): string {
+    try {
+      return new Date(ts).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      });
+    } catch {
+      return '';
+    }
+  }
 
   function resolveTickerPrice(sym: string): number {
     const direct = alertTickerMap[sym]?.price;
@@ -369,7 +435,14 @@
       class="filter-pill {alertFilterMode === 'all' ? 'active' : ''}"
       onclick={() => { alertFilterMode = 'all'; clearConfirm(); }}
     >
-      {$tr('Kabeh', 'Semua', 'All')} ({alerts.length})
+      {$tr('Kabeh', 'Semua', 'All')} ({alerts.length + indicatorAlerts.length})
+    </button>
+    <button
+      type="button"
+      class="filter-pill {alertFilterMode === 'indicator' ? 'active' : ''}"
+      onclick={() => { alertFilterMode = 'indicator'; clearConfirm(); }}
+    >
+      {$tr('Indikator', 'Indikator', 'Indicators')} ({indicatorAlerts.length})
     </button>
     {#each symbolPills as pill (pill.symbol)}
       <button
@@ -756,7 +829,118 @@
     {/if}
   {/if}
 
-  {#if filteredAlerts.length === 0}
+  <!-- Section: Indicator Alerts (Pine Script alert() & alertcondition()) -->
+  {#if filteredIndicatorAlerts.length > 0 || alertFilterMode === 'indicator'}
+    <div class="section-header indicator-header">
+      <div class="section-header-left">
+        <button
+          type="button"
+          class="section-toggle-btn"
+          title={indicatorSectionOpen
+            ? $tr('Tutup riwayat indikator', 'Tutup riwayat indikator', 'Collapse indicator alerts')
+            : $tr('Bukak riwayat indikator', 'Buka riwayat indikator', 'Expand indicator alerts')}
+          onclick={() => (indicatorSectionOpen = !indicatorSectionOpen)}
+        >
+          {#if indicatorSectionOpen}
+            <ChevronDown size={11} />
+          {:else}
+            <ChevronRight size={11} />
+          {/if}
+        </button>
+        <span class="section-label">
+          {$tr('Alert Indikator', 'Alert Indikator', 'Indicator Alerts')}
+        </span>
+        <span class="section-count indicator">{filteredIndicatorAlerts.length}</span>
+      </div>
+      {#if indicatorAlerts.length > 0}
+        <button
+          type="button"
+          class="clear-triggered-btn"
+          onclick={handleClearIndicatorHistory}
+        >
+          {$tr('Resiki', 'Bersihkan', 'Clear')}
+        </button>
+      {/if}
+    </div>
+
+    {#if indicatorSectionOpen}
+      {#if filteredIndicatorAlerts.length > 0}
+        {#each filteredIndicatorAlerts as ind (ind.id)}
+          {@const muted = isIndicatorMuted(ind, pineBridgeRev)}
+          {@const isActiveCoin = isSameSymbol(ind.symbol, activeSymbol)}
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <div
+            class="alert-card indicator-alert-card {muted ? 'paused' : ''} {isActiveCoin ? 'is-active-coin' : ''}"
+            role="button"
+            tabindex="0"
+            title={$tr(`Pindah nang ${ind.symbol}`, `Beralih ke ${ind.symbol}`, `Switch to ${ind.symbol}`)}
+            onclick={() => handleCardClick(ind.symbol)}
+            onkeydown={(e) => handleCardKeydown(e, ind.symbol)}
+          >
+            <div class="alert-main">
+              <div class="alert-top">
+                <span class="alert-sym mono-nums">{ind.symbol}</span>
+                <span class="badge-cond cyan">{ind.indicatorTitle}</span>
+                {#if muted}
+                  <span class="badge-alert paused">MUTED</span>
+                {:else}
+                  <span class="badge-alert indicator-live">PINE</span>
+                {/if}
+              </div>
+
+              <div class="indicator-msg-row">
+                <span class="indicator-msg-text">{ind.message || ind.indicatorTitle}</span>
+              </div>
+
+              <div class="indicator-meta-row mono-nums">
+                <span>{formatIndicatorTimestamp(ind.timestamp)}</span>
+                {#if typeof ind.barIndex === 'number'}
+                  <span>· Bar #{ind.barIndex}</span>
+                {/if}
+                {#if ind.freq}
+                  <span>· {ind.freq}</span>
+                {/if}
+              </div>
+            </div>
+
+            <div class="alert-actions">
+              <button
+                type="button"
+                class="icon-alert-btn toggle {muted ? '' : 'active'}"
+                title={muted
+                  ? $tr('Uripno maneh alert indikator iki', 'Aktifkan kembali alert indikator ini', 'Unmute alerts for this indicator')
+                  : $tr('Bisuno alert indikator iki', 'Bisukan alert indikator ini', 'Mute alerts for this indicator')}
+                onclick={(e) => handleToggleIndicatorMute(e, ind)}
+              >
+                {#if muted}
+                  <VolumeX size={12} />
+                {:else}
+                  <Volume2 size={12} />
+                {/if}
+              </button>
+            </div>
+          </div>
+        {/each}
+      {:else}
+        <div class="empty-state alert-empty indicator-empty">
+          <span class="empty-icon"><Activity size={22} /></span>
+          <span class="empty-title">
+            {$tr('Durung Ono Alert Indikator', 'Belum Ada Alert Indikator', 'No Indicator Alerts Yet')}
+          </span>
+          <p class="empty-sub">
+            {$tr(
+              'Pasang indikator Pine Script sing nganggo alert() utawa alertcondition() nang chart kanggo ndelok riwayat pemicuane nang kene.',
+              'Pasang indikator Pine Script yang menggunakan alert() atau alertcondition() di chart untuk memantau riwayat pemicuannya di sini.',
+              'Mount a Pine Script indicator using alert() or alertcondition() on the chart to inspect triggered indicator alerts here.'
+            )}
+          </p>
+        </div>
+      {/if}
+    {/if}
+  {/if}
+
+  {#if filteredAlerts.length === 0 && filteredIndicatorAlerts.length === 0 && alertFilterMode !== 'indicator'}
     <div class="empty-state alert-empty">
       <span class="empty-icon"><Bell size={24} /></span>
       <span class="empty-title">Belum ada Price Alert</span>
@@ -1255,6 +1439,40 @@
   .badge-alert.paused {
     background-color: var(--bg-elevated);
     color: var(--text-dim);
+  }
+
+  .badge-alert.indicator-live {
+    background-color: color-mix(in srgb, var(--brand-cyan) 14%, transparent);
+    color: var(--brand-cyan);
+  }
+
+  .section-count.indicator {
+    background-color: color-mix(in srgb, var(--brand-cyan) 14%, transparent);
+    color: var(--brand-cyan);
+  }
+
+  .indicator-alert-card {
+    border-left: 2px solid color-mix(in srgb, var(--brand-cyan) 55%, transparent);
+  }
+
+  .indicator-msg-row {
+    font-size: var(--font-size-base, 11px);
+    font-weight: 600;
+    color: var(--text-main);
+    line-height: 1.35;
+    word-break: break-word;
+  }
+
+  .indicator-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--font-size-xs, 9px);
+    color: var(--text-dim);
+  }
+
+  .indicator-empty {
+    padding: 20px 12px;
   }
 
   .alert-price-row {
