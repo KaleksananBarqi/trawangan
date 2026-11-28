@@ -24,6 +24,13 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     is_active: false,
   },
   {
+    id: 'bybit',
+    name: 'Bybit Official (Spot & Perp)',
+    rest_url: 'https://api.bybit.com',
+    ws_url: 'wss://stream.bybit.com/v5/public/linear',
+    is_active: false,
+  },
+  {
     id: 'hyperliquid',
     name: 'Hyperliquid DEX Perpetuals',
     rest_url: 'https://api.hyperliquid.xyz',

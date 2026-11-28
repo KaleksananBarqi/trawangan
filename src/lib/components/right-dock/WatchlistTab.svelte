@@ -731,6 +731,12 @@
     border-color: color-mix(in srgb, var(--brand-purple) 30%, transparent);
   }
 
+  .venue-badge.bybit {
+    background-color: color-mix(in srgb, #f7a600 15%, transparent);
+    color: #f7a600;
+    border-color: color-mix(in srgb, #f7a600 35%, transparent);
+  }
+
   .venue-badge.indodax,
   .venue-badge.coinbase {
     background-color: color-mix(in srgb, var(--brand-blue) 14%, transparent);
