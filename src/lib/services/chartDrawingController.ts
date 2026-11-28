@@ -1,4 +1,4 @@
-import type { DrawingTemplate, DrawingToolType, SnapMode } from '../types/market';
+import type { DrawingTemplate, DrawingToolType, SnapMode, TrendlineAlertGeometry } from '../types/market';
 import { storage } from './persistence';
 import type { DrawingScope, IPersistenceService, PersistedDrawingDocument } from './persistence/types';
 import {
@@ -6,6 +6,10 @@ import {
   drawingTemplateService,
   buildPatchFromTemplate,
 } from './drawingTemplateService';
+import {
+  alertService,
+  extractTrendlineGeometryFromDrawing,
+} from './alertService';
 import type { CommandDispatcher } from './commandDispatcher';
 import { roundToTickSize, getAdaptiveTickSize } from './priceSnapService';
 import { replaySession } from './replay';
@@ -90,6 +94,15 @@ export type DrawingPersistencePort = Pick<
   IPersistenceService,
   'loadScopedDrawings' | 'saveScopedDrawingsDebounced' | 'flushScopedDrawings' | 'clearScopedDrawings'
 >;
+
+export interface TrendlineAlertSyncPort {
+  syncTrendlineGeometry(
+    drawingId: string,
+    geometry: TrendlineAlertGeometry,
+    referenceTimestampMs?: number
+  ): Promise<number>;
+  deleteAlertsByDrawingId(drawingId: string): Promise<number>;
+}
 
 import {
   isSameSymbol,
@@ -502,16 +515,19 @@ export class ChartDrawingController {
   private symbolReadyHandler?: (symbol: string) => Promise<void>;
   private readonly persistence: DrawingPersistencePort;
   private readonly templateService: DrawingTemplateService;
+  private readonly alertSyncPort: TrendlineAlertSyncPort;
   private suppressAutoTemplateDepth = 0;
 
   public readonly planLifecycle: TradingPlanLifecycle;
 
   constructor(
     persistence: DrawingPersistencePort = storage,
-    templateService: DrawingTemplateService = drawingTemplateService
+    templateService: DrawingTemplateService = drawingTemplateService,
+    alertSyncPort: TrendlineAlertSyncPort = alertService
   ) {
     this.persistence = persistence;
     this.templateService = templateService;
+    this.alertSyncPort = alertSyncPort;
     this.planLifecycle = new TradingPlanLifecycle({
       getContext: () => {
         const activeChart = this.getActiveChart();
@@ -1295,6 +1311,17 @@ export class ChartDrawingController {
       this.cancelScheduledDraft();
       this.handleDrawingMutated();
     };
+    const onEdited = (payload?: any) => {
+      onMutated();
+      this.syncTrendlineAlertsOnEdit(payload);
+    };
+    const onRemoved = (payload?: any) => {
+      const prevIds = this.activeDrawings
+        .map((d: any) => d?.id)
+        .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
+      onMutated();
+      this.cleanupTrendlineAlertsOnRemoved(payload, prevIds);
+    };
     const onDraft = () => {
       this.draftInteractionActive = true;
       this.scheduleDraftNotification();
@@ -1310,10 +1337,10 @@ export class ChartDrawingController {
 
     try {
       chart.on('drawing:created', onCreated);
-      chart.on('drawing:edited', onMutated);
+      chart.on('drawing:edited', onEdited);
       chart.on('drawing:draft', onDraft);
-      chart.on('drawing:removed', onMutated);
-      chart.on('drawing:settings', onMutated);
+      chart.on('drawing:removed', onRemoved);
+      chart.on('drawing:settings', onEdited);
       chart.on('drawing:selected', onSelected);
       chart.on('drawing:select', onSelected);
       chart.on('drawing:deselect', onDeselect);
@@ -1328,10 +1355,10 @@ export class ChartDrawingController {
       if (typeof chart.off === 'function') {
         try {
           chart.off('drawing:created', onCreated);
-          chart.off('drawing:edited', onMutated);
+          chart.off('drawing:edited', onEdited);
           chart.off('drawing:draft', onDraft);
-          chart.off('drawing:removed', onMutated);
-          chart.off('drawing:settings', onMutated);
+          chart.off('drawing:removed', onRemoved);
+          chart.off('drawing:settings', onEdited);
           chart.off('drawing:selected', onSelected);
           chart.off('drawing:select', onSelected);
           chart.off('drawing:deselect', onDeselect);
@@ -1940,6 +1967,12 @@ export class ChartDrawingController {
    */
   async clearAll(): Promise<void> {
     const activeChart = this.getActiveChart();
+    const existingDrawings = activeChart?.drawings?.all?.() || this.activeDrawings || [];
+    for (const d of existingDrawings) {
+      if (d?.id) {
+        void this.alertSyncPort.deleteAlertsByDrawingId(d.id);
+      }
+    }
     if (activeChart?.drawings) {
       try {
         const all = activeChart.drawings.all?.() || [];
@@ -2094,6 +2127,9 @@ export class ChartDrawingController {
       this.selectedDrawingId = null;
     }
     this.planLifecycle.unlinkDrawingIds([id]);
+    if (id) {
+      void this.alertSyncPort.deleteAlertsByDrawingId(id);
+    }
     this.handleDrawingMutated();
   }
 
@@ -2107,9 +2143,68 @@ export class ChartDrawingController {
       if (this.selectedDrawingId === id) {
         this.selectedDrawingId = null;
       }
+      if (id) {
+        void this.alertSyncPort.deleteAlertsByDrawingId(id);
+      }
     }
     this.planLifecycle.unlinkDrawingIds(ids);
     this.handleDrawingMutated();
+  }
+
+  /**
+   * Menyinkronkan koordinat trendline alert saat objek gambar trendline/ray/extendedline digeser.
+   */
+  private syncTrendlineAlertsOnEdit(payload?: any): void {
+    if (this.isRestoring) return;
+    const editedId =
+      payload?.id ??
+      (Array.isArray(payload?.ids) && payload.ids.length > 0 ? payload.ids[0] : null) ??
+      (typeof payload === 'string' ? payload : null);
+
+    const targets = editedId
+      ? [this.getDrawingById(editedId)].filter(Boolean)
+      : this.activeDrawings;
+
+    for (const drawing of targets) {
+      if (!drawing?.id) continue;
+      const geo = extractTrendlineGeometryFromDrawing(drawing);
+      if (geo) {
+        void this.alertSyncPort.syncTrendlineGeometry(drawing.id, geo);
+      }
+    }
+  }
+
+  /**
+   * Membersihkan trendline alert yang terikat ketika objek gambar dihapus dari kanvas.
+   */
+  private cleanupTrendlineAlertsOnRemoved(payload: any, prevIds: string[]): void {
+    if (this.isRestoring) return;
+    const removedIds = new Set<string>();
+    if (typeof payload === 'string' && payload) {
+      removedIds.add(payload);
+    } else if (typeof payload?.id === 'string' && payload.id) {
+      removedIds.add(payload.id);
+    }
+    if (Array.isArray(payload?.ids)) {
+      for (const id of payload.ids) {
+        if (typeof id === 'string' && id) removedIds.add(id);
+      }
+    }
+    if (removedIds.size === 0 && prevIds.length > 0) {
+      const currentIds = new Set(
+        this.activeDrawings
+          .map((d: any) => d?.id)
+          .filter((id: unknown): id is string => typeof id === 'string')
+      );
+      for (const id of prevIds) {
+        if (!currentIds.has(id)) {
+          removedIds.add(id);
+        }
+      }
+    }
+    for (const id of removedIds) {
+      void this.alertSyncPort.deleteAlertsByDrawingId(id);
+    }
   }
 
   /**

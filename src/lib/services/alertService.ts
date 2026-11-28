@@ -1,4 +1,9 @@
-import type { PriceAlert, AlertCondition, AlertFrequency } from '../types/market';
+import type {
+  PriceAlert,
+  AlertCondition,
+  AlertFrequency,
+  TrendlineAlertGeometry,
+} from '../types/market';
 import type { ParsedTradingPlan } from './planParserService';
 import { loadAlerts, saveAlerts } from './persistence';
 import { playAlertChime, playSuccessPip } from './soundService';
@@ -10,13 +15,110 @@ import {
 import { roundToTickSize } from './priceSnapService';
 import { normalizeSymbolForMatching, isSameInstrument } from './instrumentIdentity';
 import { buildAutoAlertLabel } from './alertFormHelper';
+import {
+  normalizeTrendlineTimestampMs,
+  isTrendlineAlertDrawingType,
+  computeTrendlinePriceAt,
+  extractTrendlineGeometryFromDrawing,
+} from './trendlineAlertMath';
+
+export {
+  normalizeTrendlineTimestampMs,
+  isTrendlineAlertDrawingType,
+  computeTrendlinePriceAt,
+  extractTrendlineGeometryFromDrawing,
+};
 
 type TriggerListener = (alert: PriceAlert, actualPrice: number) => void;
 type AlertChangeListener = (alerts: PriceAlert[]) => void;
 
+interface PreviousPriceTick {
+  price: number;
+  timestampMs: number;
+}
+
+function normalizeTrendlineGeometry(geometry: TrendlineAlertGeometry): TrendlineAlertGeometry {
+  const dtype = typeof geometry.drawingType === 'string'
+    ? geometry.drawingType.trim().toLowerCase()
+    : 'trendline';
+  return {
+    p1: {
+      time: normalizeTrendlineTimestampMs(geometry.p1.time),
+      price: geometry.p1.price,
+    },
+    p2: {
+      time: normalizeTrendlineTimestampMs(geometry.p2.time),
+      price: geometry.p2.price,
+    },
+    extendLeft: Boolean(geometry.extendLeft) || dtype === 'extendedline',
+    extendRight: Boolean(geometry.extendRight) || dtype === 'ray' || dtype === 'extendedline',
+    drawingType: dtype,
+  };
+}
+
+function resolveTrendlineReferencePrice(
+  geometry: TrendlineAlertGeometry,
+  symbol: string,
+  referenceTimestampMs = Date.now()
+): number {
+  const interpolated = computeTrendlinePriceAt(geometry, referenceTimestampMs);
+  const rawPrice = interpolated !== null && Number.isFinite(interpolated) && interpolated > 0
+    ? interpolated
+    : geometry.p2.price;
+  return roundToTickSize(rawPrice, undefined, symbol);
+}
+
+/**
+ * Mengevaluasi kondisi alert berdasarkan selisih relatif (harga - level target/garis)
+ * pada tick sebelumnya dan tick saat ini.
+ */
+function evaluateRelativeCondition(params: {
+  condition: AlertCondition;
+  prevDiff: number | null;
+  currDiff: number;
+  currTarget: number;
+  hasPrevTick: boolean;
+}): boolean {
+  const { condition, prevDiff, currDiff, currTarget, hasPrevTick } = params;
+
+  switch (condition) {
+    case 'crossing_up':
+    case 'above':
+      if (prevDiff !== null) {
+        return prevDiff < 0 && currDiff >= 0;
+      }
+      return hasPrevTick ? false : currDiff >= 0;
+
+    case 'crossing_down':
+    case 'below':
+      if (prevDiff !== null) {
+        return prevDiff > 0 && currDiff <= 0;
+      }
+      return hasPrevTick ? false : currDiff <= 0;
+
+    case 'crossing':
+      if (prevDiff !== null) {
+        const crossedUp = prevDiff < 0 && currDiff >= 0;
+        const crossedDown = prevDiff > 0 && currDiff <= 0;
+        return crossedUp || crossedDown;
+      }
+      if (hasPrevTick) return false;
+      return currTarget > 0 ? Math.abs(currDiff) / currTarget < 0.0005 : currDiff === 0;
+
+    case 'greater_than':
+      return currDiff >= 0;
+
+    case 'less_than':
+      return currDiff <= 0;
+
+    default:
+      return currDiff >= 0;
+  }
+}
+
 class AlertService {
   private alerts: PriceAlert[] = [];
-  private previousPrices = new Map<string, number>();
+  private previousTicks = new Map<string, PreviousPriceTick>();
   private triggerListeners = new Set<TriggerListener>();
   private changeListeners = new Set<AlertChangeListener>();
   private isLoaded = false;
@@ -79,6 +181,11 @@ class AlertService {
 
   public getAlertsForSymbol(symbol: string): PriceAlert[] {
     return this.alerts.filter((a) => isSameInstrument(a.symbol, symbol));
+  }
+
+  public getAlertsForDrawing(drawingId: string): PriceAlert[] {
+    if (!drawingId) return [];
+    return this.alerts.filter((a) => a.drawingId === drawingId);
   }
 
   /**
@@ -156,6 +263,93 @@ class AlertService {
     await this.save();
     playSuccessPip();
     return newAlert;
+  }
+
+  /**
+   * Menambahkan alert baru yang terikat pada objek gambar Trendline/Ray/ExtendedLine.
+   */
+  public async addTrendlineAlert(params: {
+    symbol: string;
+    drawingId: string;
+    trendline: TrendlineAlertGeometry;
+    condition?: AlertCondition;
+    frequency?: AlertFrequency;
+    label?: string;
+    referenceTimestampMs?: number;
+  }): Promise<PriceAlert> {
+    const cleanSymbol = params.symbol.trim().toUpperCase();
+    const normalizedGeometry = normalizeTrendlineGeometry(params.trendline);
+    const refTs = params.referenceTimestampMs ?? Date.now();
+    const refPrice = resolveTrendlineReferencePrice(normalizedGeometry, cleanSymbol, refTs);
+
+    const newAlert: PriceAlert = {
+      id: 'alt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      symbol: cleanSymbol,
+      targetPrice: refPrice,
+      condition: params.condition || 'crossing',
+      frequency: params.frequency || 'once',
+      label: params.label?.trim() || `Trendline ${cleanSymbol} @ ${refPrice}`,
+      active: true,
+      triggered: false,
+      createdAt: Date.now(),
+      alertKind: 'trendline',
+      drawingId: params.drawingId,
+      trendline: normalizedGeometry,
+    };
+
+    this.alerts = [newAlert, ...this.alerts];
+    await this.save();
+    playSuccessPip();
+    return newAlert;
+  }
+
+  /**
+   * Menyinkronkan koordinat anchor trendline ketika user menggeser objek gambar di kanvas.
+   */
+  public async syncTrendlineGeometry(
+    drawingId: string,
+    geometry: TrendlineAlertGeometry,
+    referenceTimestampMs = Date.now()
+  ): Promise<number> {
+    if (!drawingId) return 0;
+    const normalizedGeometry = normalizeTrendlineGeometry(geometry);
+    let updatedCount = 0;
+
+    this.alerts = this.alerts.map((a) => {
+      if (a.drawingId !== drawingId || a.alertKind !== 'trendline') return a;
+      if (a.triggered && a.frequency === 'once') return a;
+
+      const nextTargetPrice = resolveTrendlineReferencePrice(
+        normalizedGeometry,
+        a.symbol,
+        referenceTimestampMs
+      );
+      updatedCount += 1;
+      return {
+        ...a,
+        targetPrice: nextTargetPrice,
+        trendline: normalizedGeometry,
+      };
+    });
+
+    if (updatedCount > 0) {
+      await this.save();
+    }
+    return updatedCount;
+  }
+
+  /**
+   * Menghapus seluruh alert yang terikat pada suatu objek gambar (`drawingId`).
+   */
+  public async deleteAlertsByDrawingId(drawingId: string): Promise<number> {
+    if (!drawingId) return 0;
+    const beforeCount = this.alerts.length;
+    this.alerts = this.alerts.filter((a) => a.drawingId !== drawingId);
+    const removedCount = beforeCount - this.alerts.length;
+    if (removedCount > 0) {
+      await this.save();
+    }
+    return removedCount;
   }
 
   /**
@@ -590,7 +784,7 @@ class AlertService {
    */
   public async clearAllAlerts(): Promise<void> {
     this.alerts = [];
-    this.previousPrices.clear();
+    this.previousTicks.clear();
     await this.save();
   }
 
@@ -655,14 +849,21 @@ class AlertService {
   }
 
   /**
-   * Evaluasi harga real-time terhadap seluruh alert aktif untuk simbol tersebut
+   * Evaluasi harga real-time terhadap seluruh alert aktif untuk simbol tersebut,
+   * mencakup price alert horizontal maupun trendline alert dinamis berbasis waktu.
    */
-  public evaluateAlerts(symbol: string, currentPrice: number): PriceAlert[] {
+  public evaluateAlerts(
+    symbol: string,
+    currentPrice: number,
+    timestampMs = Date.now()
+  ): PriceAlert[] {
     if (!currentPrice || isNaN(currentPrice) || currentPrice <= 0) return [];
 
     const normSym = normalizeSymbolForMatching(symbol);
-    const prevPrice = this.previousPrices.get(normSym);
-    this.previousPrices.set(normSym, currentPrice);
+    const normalizedTs = normalizeTrendlineTimestampMs(timestampMs);
+    const evalTs = Number.isFinite(normalizedTs) ? normalizedTs : Date.now();
+    const prevTick = this.previousTicks.get(normSym);
+    this.previousTicks.set(normSym, { price: currentPrice, timestampMs: evalTs });
 
     const triggeredList: PriceAlert[] = [];
 
@@ -673,56 +874,48 @@ class AlertService {
         return alert;
       }
 
-      const target = alert.targetPrice;
       let isMet = false;
+      let effectiveTarget = alert.targetPrice;
 
-      switch (alert.condition) {
-        case 'crossing_up':
-        case 'above':
-          if (prevPrice !== undefined) {
-            isMet = prevPrice < target && currentPrice >= target;
-          } else {
-            isMet = currentPrice >= target;
+      if (alert.alertKind === 'trendline') {
+        const currLine = computeTrendlinePriceAt(alert.trendline, evalTs);
+        if (currLine !== null && Number.isFinite(currLine) && currLine > 0) {
+          const prevLine = prevTick
+            ? computeTrendlinePriceAt(alert.trendline, prevTick.timestampMs)
+            : null;
+          const prevDiff = prevTick && prevLine !== null ? prevTick.price - prevLine : null;
+          const currDiff = currentPrice - currLine;
+          isMet = evaluateRelativeCondition({
+            condition: alert.condition,
+            prevDiff,
+            currDiff,
+            currTarget: currLine,
+            hasPrevTick: Boolean(prevTick),
+          });
+          if (isMet) {
+            effectiveTarget = roundToTickSize(currLine, undefined, alert.symbol);
           }
-          break;
-
-        case 'crossing_down':
-        case 'below':
-          if (prevPrice !== undefined) {
-            isMet = prevPrice > target && currentPrice <= target;
-          } else {
-            isMet = currentPrice <= target;
-          }
-          break;
-
-        case 'crossing':
-          if (prevPrice !== undefined) {
-            const wasBelow = prevPrice < target && currentPrice >= target;
-            const wasAbove = prevPrice > target && currentPrice <= target;
-            isMet = wasBelow || wasAbove;
-          } else {
-            isMet = Math.abs(currentPrice - target) / target < 0.0005;
-          }
-          break;
-
-        case 'greater_than':
-          isMet = currentPrice >= target;
-          break;
-
-        case 'less_than':
-          isMet = currentPrice <= target;
-          break;
-
-        default:
-          isMet = currentPrice >= target;
+        }
+      } else {
+        const target = alert.targetPrice;
+        const prevDiff = prevTick ? prevTick.price - target : null;
+        const currDiff = currentPrice - target;
+        isMet = evaluateRelativeCondition({
+          condition: alert.condition,
+          prevDiff,
+          currDiff,
+          currTarget: target,
+          hasPrevTick: Boolean(prevTick),
+        });
       }
 
       if (isMet) {
         hasChanges = true;
         const updatedAlert: PriceAlert = {
           ...alert,
+          targetPrice: effectiveTarget,
           triggered: true,
-          triggeredAt: Date.now(),
+          triggeredAt: evalTs,
           triggeredPrice: currentPrice,
           active: alert.frequency === 'every_time', // Jika every_time, tetap aktif
         };

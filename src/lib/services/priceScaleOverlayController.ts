@@ -561,7 +561,10 @@ export class PriceScaleOverlayController {
   }
 
   private computeAlertPositionMap(ctx: PlotProjectionContext | null): Record<string, number | null> {
-    const matchingAlerts = this.alerts.filter((a) => isSameInstrument(a.symbol, this.activeSymbol));
+    // Trendline alert digambar oleh layer garis miring Vela sendiri, bukan garis horizontal DOM
+    const matchingAlerts = this.alerts.filter(
+      (a) => isSameInstrument(a.symbol, this.activeSymbol) && a.alertKind !== 'trendline'
+    );
     const pos: Record<string, number | null> = {};
     for (const a of matchingAlerts) {
       pos[a.id] = this.projectPriceToY(a.targetPrice, ctx);

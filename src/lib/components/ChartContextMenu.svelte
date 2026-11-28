@@ -5,6 +5,7 @@
   import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
   import { getToolMeta } from '../services/drawingToolsService';
   import type { ChartDrawingItem } from '../services/chartDrawingController';
+  import { extractTrendlineGeometryFromDrawing } from '../services/alertService';
   import type { DrawingTemplate, DrawingToolType } from '../types/market';
   import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
   import { tr } from '../i18n';
@@ -22,6 +23,7 @@
     onApplyDrawingTemplate?: (drawingId: string, template: DrawingTemplate) => void;
     onSelectActiveTemplate?: (toolType: string, templateId: string | null) => void;
     onCreateAlert: (symbol: string, price: number) => void;
+    onCreateTrendlineAlert?: (drawing: ChartDrawingItem) => void;
     onDrawHorizontalLine?: (price: number) => void;
     onResetChartScale?: () => void;
     onClose: () => void;
@@ -39,6 +41,7 @@
     onApplyDrawingTemplate,
     onSelectActiveTemplate,
     onCreateAlert,
+    onCreateTrendlineAlert,
     onDrawHorizontalLine,
     onResetChartScale,
     onClose,
@@ -62,6 +65,7 @@
     if (!templateTargetToolType) return '';
     return getToolMeta(templateTargetToolType as DrawingToolType)?.label || templateTargetToolType;
   });
+  let isTrendlineAlertable = $derived(extractTrendlineGeometryFromDrawing(selectedDrawing) !== null);
 
   // Catat waktu pembukaan menu untuk mencegah click-outside seketika
   $effect(() => {
@@ -120,6 +124,14 @@
     e?.stopPropagation();
     if (price !== null && price > 0) {
       onCreateAlert(symbol, price);
+    }
+    onClose();
+  }
+
+  function handleCreateTrendlineAlertClick(e?: MouseEvent) {
+    e?.stopPropagation();
+    if (selectedDrawing && isTrendlineAlertable) {
+      onCreateTrendlineAlert?.(selectedDrawing);
     }
     onClose();
   }
@@ -231,6 +243,22 @@
         </div>
         <span class="shortcut-tag mono-nums">Alt+A</span>
       </button>
+
+      <!-- Pilihan 1b: Pasang Alert pada Trendline (jika objek trendline/ray/extendedline dipilih) -->
+      {#if isTrendlineAlertable && onCreateTrendlineAlert}
+        <button
+          type="button"
+          class="menu-item primary-action"
+          onclick={handleCreateTrendlineAlertClick}
+        >
+          <div class="item-left">
+            <span class="icon-wrap bell-icon"><Bell size={13} /></span>
+            <span class="item-label font-semibold">
+              {$tr('Pasang Alert nang Trendline', 'Pasang Alert pada Trendline', 'Add Alert on Trendline')}
+            </span>
+          </div>
+        </button>
+      {/if}
 
       <!-- Pilihan 2: Buat Garis Horizontal -->
       <button

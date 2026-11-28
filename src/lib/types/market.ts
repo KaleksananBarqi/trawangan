@@ -232,6 +232,21 @@ export type AlertCondition =
 
 export type AlertFrequency = 'once' | 'every_time';
 
+export type AlertKind = 'price' | 'trendline';
+
+export interface TrendlineAnchor {
+  time: number;
+  price: number;
+}
+
+export interface TrendlineAlertGeometry {
+  p1: TrendlineAnchor;
+  p2: TrendlineAnchor;
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  drawingType?: 'trendline' | 'ray' | 'extendedline' | string;
+}
+
 export interface PriceAlert {
   id: string;
   symbol: string;
@@ -246,6 +261,9 @@ export interface PriceAlert {
   triggeredPrice?: number;
   planId?: string;
   planRole?: 'entry' | 'sl' | string;
+  alertKind?: AlertKind;
+  drawingId?: string;
+  trendline?: TrendlineAlertGeometry;
 }
 
 export interface SavedTradingPlanRecord {
