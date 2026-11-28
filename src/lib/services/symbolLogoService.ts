@@ -82,6 +82,8 @@ const MARKET_INDEX_FLAG_MAP: Record<string, string> = {
   IXIC: 'US',
   '^NDX': 'US',
   NDX: 'US',
+  'NQ=F': 'US',
+  NQ: 'US',
   '^DJI': 'US',
   DJI: 'US',
   DXY: 'US',

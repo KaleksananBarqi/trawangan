@@ -83,8 +83,9 @@ export const POPULAR_YAHOO_ASSETS: Array<{
   { symbol: 'GC=F', name: 'Gold Futures (COMEX USD)', base: 'GC', quote: 'USD', aliases: ['XAUUSD', 'GOLD', 'EMAS', 'XAU'] },
   { symbol: 'SI=F', name: 'Silver Futures (COMEX USD)', base: 'SI', quote: 'USD', aliases: ['XAGUSD', 'SILVER', 'PERAK', 'XAG'] },
   // Indeks Saham AS & Global
-  { symbol: '^IXIC', name: 'Nasdaq Composite Index', base: 'IXIC', quote: 'USD', aliases: ['NASDAQ', 'COMPOSITE'] },
-  { symbol: '^NDX', name: 'Nasdaq-100 Index', base: 'NDX', quote: 'USD', aliases: ['NASDAQ100', 'NDX100'] },
+  { symbol: '^IXIC', name: 'Nasdaq Composite Index', base: 'IXIC', quote: 'USD', aliases: ['NASDAQ', 'COMPOSITE', 'IXIC'] },
+  { symbol: '^NDX', name: 'Nasdaq-100 Index', base: 'NDX', quote: 'USD', aliases: ['NASDAQ100', 'NDX100', 'NAS100', 'US100', 'NDX'] },
+  { symbol: 'NQ=F', name: 'Nasdaq-100 Futures (CME)', base: 'NQ', quote: 'USD', aliases: ['NQ', 'NQ1!', 'NAS100', 'US100', 'NASDAQ100', 'NASDAQ'] },
   { symbol: 'QQQ', name: 'Invesco QQQ Trust (Nasdaq-100 ETF)', base: 'QQQ', quote: 'USD', aliases: ['QQQ', 'ETF'] },
   { symbol: '^GSPC', name: 'S&P 500 Index', base: 'GSPC', quote: 'USD', aliases: ['SPX', 'SP500', 'S&P500'] },
   { symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust', base: 'SPY', quote: 'USD', aliases: ['SPY'] },
