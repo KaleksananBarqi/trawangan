@@ -5,6 +5,24 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.60.0] - 2026-11-29
+
+### 🚀 Ditambahkan (Added)
+- **Macro Event Strip Overlay pada Kanvas Grafik:**
+  - Menambahkan komponen `MacroEventStripOverlay.svelte` dan modul kalkulasi layout murni `macroEventStripLayout.ts` untuk memproyeksikan jadwal acara makroekonomi ke koordinat pixel X plot dengan *horizontal clustering* (< 18px), kepadatan adaptif (*mini-chip* saat zoom lega vs *dot* solid saat padat), dan *popover* detail yang selalu terjaga di dalam batas viewport plot.
+  - Menyinkronkan metrik plot dan penanda timeline melalui pembaruan `priceScaleOverlayController.ts`, `timelineMarksController.ts`, dan `Chart.svelte`, dilengkapi unit test `macroEventStripLayout.test.ts`.
+- **Profil Penggunaan Memori Proses Linux:**
+  - Menambahkan pembacaan pohon proses Linux (`read_linux_process_tree_memory` untuk `VmRSS` dan `RssAnon` dari `/proc`) pada `src-tauri/src/commands.rs` sehingga telemetri memori aplikasi di `SystemTab.svelte` akurat di lingkungan Linux.
+- **Pengelompokan Pencarian Simbol & Koleksi Ikon Bursa Lengkap:**
+  - Menambahkan modul `symbolSearchGrouping.ts` (beserta unit test `symbolSearchGrouping.test.ts`) untuk mengelompokkan hasil pencarian instrumen secara terstruktur pada `SymbolSearchModal.svelte`.
+  - Menambahkan aset ikon resmi penyedia & bursa (`binance`, `bitunix`, `bybit`, `coinbase`, `dukascopy`, `hyperliquid`, `indodax`, `macro`, `mt5`, `yahoo`) di `static/icons/exchanges/` beserta atribusinya di `attributions.ts`.
+
+### 🔄 Diubah (Changed)
+- **Sentralisasi Aksi Context Menu Grafik Vela & Pengaturan:**
+  - Mengintegrasikan aksi **Hapus Semua Gambar**, **Hapus Semua Indikator**, dan pintasan **Pengaturan** langsung ke `ChartContextMenu.svelte` dengan perhitungan tinggi menu dinamis, serta mengekstrak manajemen siklus hidup workspace ke `workspaceLifecycle.ts` (terverifikasi lewat `workspaceLifecycle.test.ts` dan `contextMenuAndWatermarkContrast.test.ts`).
+- **Pemolesan Konsistensi Tema & Tata Letak UI:**
+  - Menyelaraskan tema visual dan kerapatan komponen di `Header.svelte`, `DrawingToolbar.svelte`, `StatusBar.svelte`, `RangePresetBar.svelte`, `TimeframeQuickBar.svelte`, serta menu dropdown header (`ActionsMenu.svelte`, `SnapshotMenu.svelte`, `WorkspaceLayoutMenu.svelte`).
+
 ## [0.59.0] - 2026-11-29
 
 ### 🚀 Ditambahkan (Added)
