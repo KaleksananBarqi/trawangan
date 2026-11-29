@@ -126,6 +126,34 @@ describe('Ticket #147: Semantic CSS Context Menu & Adaptive Watermark Contrast S
       assert.match(svelteContent, /var\(--bg-elevated/i, 'Wajib menggunakan token --bg-elevated');
       assert.match(svelteContent, /var\(--border-subtle/i, 'Wajib menggunakan token --border-subtle');
     });
+
+    test('ChartContextMenu.svelte menyatukan aksi Hapus Semua Gambar, Hapus Semua Indikator, dan Pengaturan Grafik', () => {
+      assert.match(svelteContent, /onRemoveAllDrawings/, 'Wajib menyediakan aksi onRemoveAllDrawings');
+      assert.match(svelteContent, /onRemoveAllIndicators/, 'Wajib menyediakan aksi onRemoveAllIndicators');
+      assert.match(svelteContent, /onOpenSettings/, 'Wajib menyediakan aksi onOpenSettings');
+      assert.match(svelteContent, /disabled=\{drawingsCount <= 0\}/, 'Aksi hapus gambar harus disabled jika drawingsCount <= 0');
+      assert.match(svelteContent, /disabled=\{indicatorsCount <= 0\}/, 'Aksi hapus indikator harus disabled jika indicatorsCount <= 0');
+    });
+
+    test('Chart.svelte memblokir propagasi contextmenu Vela di area body via capture phase dan membiarkan area sumbu', () => {
+      const chartPath = path.resolve(process.cwd(), 'src/lib/components/Chart.svelte');
+      const chartContent = fs.readFileSync(chartPath, 'utf8');
+      assert.match(
+        chartContent,
+        /addEventListener\('contextmenu',\s*handleChartContainerContextMenuCapture,\s*true\)/,
+        'Chart.svelte wajib memasang listener capture contextmenu pada chartContainer'
+      );
+      assert.match(
+        chartContent,
+        /removeEventListener\('contextmenu',\s*handleChartContainerContextMenuCapture,\s*true\)/,
+        'Chart.svelte wajib membersihkan listener capture contextmenu pada onDestroy'
+      );
+      assert.match(
+        chartContent,
+        /function isContextMenuOnAxis\(/,
+        'Chart.svelte wajib mendeteksi zona axis agar menu sumbu harga/waktu Vela tetap dapat dibuka tanpa tumpang tindih'
+      );
+    });
   });
 
   describe('2. resolveWatermarkColors Helper Unit Tests', () => {

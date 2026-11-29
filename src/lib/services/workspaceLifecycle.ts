@@ -990,3 +990,51 @@ export async function handleWindowCloseRequest(
     }
   }
 }
+
+export const DEFAULT_BOOTSTRAP_WORKSPACE_NAME = 'Default Workspace';
+
+export type StartupWorkspaceAction =
+  | { kind: 'load'; workspace: SavedWorkspace }
+  | { kind: 'bootstrap_default'; defaultName: string }
+  | { kind: 'none' };
+
+export interface ResolveStartupWorkspaceActionOptions {
+  workspaces: SavedWorkspace[];
+  lastWorkspaceId: string | null | undefined;
+  autoLoadLastWorkspace?: boolean;
+  defaultName?: string;
+}
+
+/**
+ * Menentukan langkah inisialisasi workspace saat aplikasi dimulai:
+ * - User baru (daftar workspace masih kosong): otomatis buat Default Workspace agar auto-save dan exit-flush langsung aktif.
+ * - User lama dengan `lastWorkspaceId` valid: muat workspace tersebut.
+ * - User lama tanpa `lastWorkspaceId` valid (misal workspace terakhir terhapus): fallback ke workspace pertama bila `autoLoadLastWorkspace` aktif.
+ */
+export function resolveStartupWorkspaceAction(
+  options: ResolveStartupWorkspaceActionOptions
+): StartupWorkspaceAction {
+  const {
+    workspaces,
+    lastWorkspaceId,
+    autoLoadLastWorkspace = true,
+    defaultName = DEFAULT_BOOTSTRAP_WORKSPACE_NAME,
+  } = options;
+
+  if (!workspaces || workspaces.length === 0) {
+    return { kind: 'bootstrap_default', defaultName };
+  }
+
+  if (!autoLoadLastWorkspace) {
+    return { kind: 'none' };
+  }
+
+  if (lastWorkspaceId) {
+    const exact = workspaces.find((w) => w.id === lastWorkspaceId);
+    if (exact) {
+      return { kind: 'load', workspace: exact };
+    }
+  }
+
+  return { kind: 'load', workspace: workspaces[0] };
+}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { Bell, Minus, Copy, RotateCcw, Check, LayoutTemplate, ChevronRight } from '@lucide/svelte';
+  import { Bell, Minus, Copy, RotateCcw, Check, LayoutTemplate, ChevronRight, Eraser, Activity, Settings } from '@lucide/svelte';
   import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
   import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
   import { getToolMeta } from '../services/drawingToolsService';
@@ -20,12 +20,17 @@
     time: number | null;
     selectedDrawing?: ChartDrawingItem | null;
     activeDrawingTool?: DrawingToolType | null;
+    drawingsCount?: number;
+    indicatorsCount?: number;
     onApplyDrawingTemplate?: (drawingId: string, template: DrawingTemplate) => void;
     onSelectActiveTemplate?: (toolType: string, templateId: string | null) => void;
     onCreateAlert: (symbol: string, price: number) => void;
     onCreateTrendlineAlert?: (drawing: ChartDrawingItem) => void;
     onDrawHorizontalLine?: (price: number) => void;
     onResetChartScale?: () => void;
+    onRemoveAllDrawings?: () => void;
+    onRemoveAllIndicators?: () => void;
+    onOpenSettings?: () => void;
     onClose: () => void;
   }
 
@@ -38,12 +43,17 @@
     time,
     selectedDrawing = null,
     activeDrawingTool = null,
+    drawingsCount = 0,
+    indicatorsCount = 0,
     onApplyDrawingTemplate,
     onSelectActiveTemplate,
     onCreateAlert,
     onCreateTrendlineAlert,
     onDrawHorizontalLine,
     onResetChartScale,
+    onRemoveAllDrawings,
+    onRemoveAllIndicators,
+    onOpenSettings,
     onClose,
   }: Props = $props();
 
@@ -100,7 +110,7 @@
 
   let adjustedY = $derived.by(() => {
     if (typeof window === 'undefined') return y;
-    const menuHeight = 220;
+    const menuHeight = menuEl?.offsetHeight || 340;
     return Math.max(10, Math.min(y, window.innerHeight - menuHeight - 12));
   });
 
@@ -163,6 +173,28 @@
   function handleResetScale(e?: MouseEvent) {
     e?.stopPropagation();
     onResetChartScale?.();
+    onClose();
+  }
+
+  function handleRemoveAllDrawings(e?: MouseEvent) {
+    e?.stopPropagation();
+    if (drawingsCount > 0) {
+      onRemoveAllDrawings?.();
+    }
+    onClose();
+  }
+
+  function handleRemoveAllIndicators(e?: MouseEvent) {
+    e?.stopPropagation();
+    if (indicatorsCount > 0) {
+      onRemoveAllIndicators?.();
+    }
+    onClose();
+  }
+
+  function handleOpenSettings(e?: MouseEvent) {
+    e?.stopPropagation();
+    onOpenSettings?.();
     onClose();
   }
 
@@ -330,6 +362,59 @@
         </div>
         <span class="shortcut-tag mono-nums">Alt+Z</span>
       </button>
+
+      {#if onRemoveAllDrawings || onRemoveAllIndicators}
+        <div class="menu-divider"></div>
+
+        {#if onRemoveAllDrawings}
+          <button
+            type="button"
+            class="menu-item"
+            onclick={handleRemoveAllDrawings}
+            disabled={drawingsCount <= 0}
+          >
+            <div class="item-left">
+              <span class="icon-wrap"><Eraser size={13} /></span>
+              <span class="item-label">
+                {$tr('Busak Kabeh Gambar', 'Hapus Semua Gambar', 'Remove Drawings')}
+              </span>
+            </div>
+          </button>
+        {/if}
+
+        {#if onRemoveAllIndicators}
+          <button
+            type="button"
+            class="menu-item"
+            onclick={handleRemoveAllIndicators}
+            disabled={indicatorsCount <= 0}
+          >
+            <div class="item-left">
+              <span class="icon-wrap"><Activity size={13} /></span>
+              <span class="item-label">
+                {$tr('Busak Kabeh Indikator', 'Hapus Semua Indikator', 'Remove Indicators')}
+              </span>
+            </div>
+          </button>
+        {/if}
+      {/if}
+
+      {#if onOpenSettings}
+        <div class="menu-divider"></div>
+
+        <button
+          type="button"
+          class="menu-item"
+          onclick={handleOpenSettings}
+        >
+          <div class="item-left">
+            <span class="icon-wrap"><Settings size={13} /></span>
+            <span class="item-label">
+              {$tr('Setelan Grafik...', 'Pengaturan Grafik...', 'Settings...')}
+            </span>
+          </div>
+        </button>
+      {/if}
     </div>
 
     {#if isTemplateSubmenuOpen && templateTargetToolType}

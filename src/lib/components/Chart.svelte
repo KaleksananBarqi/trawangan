@@ -81,6 +81,7 @@
     onRequestCreateAlert?: (symbol: string, price: number) => void;
     onRequestCreateTrendlineAlert?: (symbol: string, drawing: ChartDrawingItem) => void;
     onRequestEditAlert?: (alert: PriceAlert) => void;
+    onRequestOpenSettings?: () => void;
     onOpenTradePlanPaste?: (initialText?: string) => void;
     onEditPlan?: (planId: string) => void;
     onVelaThemeSelect?: (mode: 'dark' | 'light') => void;
@@ -112,7 +113,7 @@
     showDrawingPriceLabels = true, hollowCandles = false, mainPaneObjectsOpacity = 1, showAlertLines = true,
     onActiveIndicatorsChange, onActiveCellChange,
     onPriceStyleChange,
-    onCutoffCancelled, onRequestCreateAlert, onRequestCreateTrendlineAlert, onRequestEditAlert, onOpenTradePlanPaste,
+    onCutoffCancelled, onRequestCreateAlert, onRequestCreateTrendlineAlert, onRequestEditAlert, onRequestOpenSettings, onOpenTradePlanPaste,
     onEditPlan, onVelaThemeSelect, onPersistableStateChange, onSessionStateChange, securityWatermark, userProfile,
     sessionController = $bindable<ChartSessionController | null>(null),
   }: Props = $props();
@@ -160,6 +161,8 @@
   let isContextMenuOpen = $state(false);
   let contextMenuX = $state(0), contextMenuY = $state(0);
   let contextMenuPrice = $state<number | null>(null), contextMenuTime = $state<number | null>(null);
+  let contextMenuDrawingsCount = $state(0);
+  let contextMenuIndicatorsCount = $state(0);
 
   let allAlerts = $state<PriceAlert[]>([]);
   let activeSymbolAlerts = $derived.by(() => {
@@ -396,6 +399,7 @@
       chartContainer.addEventListener('mouseleave', handleCutoffPointerLeave);
       chartContainer.addEventListener('pointerdown', handleCutoffPointerDownCapture, true);
       chartContainer.addEventListener('click', handleCutoffClickCapture, true);
+      chartContainer.addEventListener('contextmenu', handleChartContainerContextMenuCapture, true);
     }
     replaySession.bindDriver({
       getBounds: () => getReplayBounds(),
@@ -511,6 +515,7 @@
       chartContainer.removeEventListener('mouseleave', handleCutoffPointerLeave);
       chartContainer.removeEventListener('pointerdown', handleCutoffPointerDownCapture, true);
       chartContainer.removeEventListener('click', handleCutoffClickCapture, true);
+      chartContainer.removeEventListener('contextmenu', handleChartContainerContextMenuCapture, true);
     }
     window.removeEventListener('paste', handleCanvasPaste);
     replaySession.bindDriver(null); sessionController = null; controller.destroy();
@@ -930,10 +935,80 @@
       try { (e.target as HTMLElement)?.releasePointerCapture?.(e.pointerId); } catch (_) {}
     }
   }
-  function handleContainerContextMenu(e: MouseEvent) {
-    e.preventDefault(); contextMenuX = e.clientX; contextMenuY = e.clientY;
+  /**
+   * Mendeteksi apakah klik kanan berada pada sumbu harga (kanan) atau sumbu waktu (bawah)
+   * milik sel Vela yang ditargetkan agar menu axis bawaan Vela tetap bisa diakses tanpa tumpang tindih.
+   */
+  function isContextMenuOnAxis(e: MouseEvent): boolean {
+    const target = e.target as HTMLElement | null;
+    const allCells = controller.getAllCells();
+    const matchedCell =
+      allCells.find((c: any) => {
+        const hostEl: HTMLElement | null = c?.host || c?.chart?.host || c?.container || null;
+        return Boolean(hostEl && target && hostEl.contains(target));
+      }) ||
+      controller.getWorkspace()?.active ||
+      allCells[0];
+
+    const hostEl: HTMLElement | null =
+      (matchedCell as any)?.host ||
+      (matchedCell as any)?.chart?.host ||
+      target?.closest?.('.vela-widget, .vela-cell, .vela-chart-host') ||
+      chartContainer;
+    const rect = hostEl?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    const native = (matchedCell as any)?.chart?.renderer?.renderer || (matchedCell as any)?.chart?.renderer;
+    const input = native?.input;
+    if (input && typeof input.regionAt === 'function') {
+      try {
+        const region = input.regionAt(x, y);
+        if (typeof region === 'string' && region.length > 0) {
+          return region === 'price' || region === 'time';
+        }
+      } catch (_) {}
+    }
+
+    // Fallback konvensi batas sumbu Vela (PRICE_AXIS_W = 60, TIME_AXIS_H = 26)
+    return x > rect.width - 60 || y > rect.height - 26;
+  }
+
+  function openCustomContextMenu(e: MouseEvent) {
+    contextMenuX = e.clientX;
+    contextMenuY = e.clientY;
     contextMenuPrice = priceScaleOverlayController.getPriceFromClientY(e.clientY);
-    contextMenuTime = Date.now(); isContextMenuOpen = true;
+    contextMenuTime = Date.now();
+    contextMenuDrawingsCount = chartDrawingController.getSnapshot().activeDrawings.length;
+    contextMenuIndicatorsCount = controller.getActiveIndicators().length;
+    isContextMenuOpen = true;
+  }
+
+  /**
+   * Intercept klik kanan di fase capture pada container Vela:
+   * - Area body grafik: hentikan propagasi ke listener contextmenu bawaan Vela dan tampilkan menu terpadu trawangan.
+   * - Area sumbu harga/waktu: biarkan menu axis bawaan Vela terbuka sendiri tanpa tumpang tindih.
+   */
+  function handleChartContainerContextMenuCapture(e: MouseEvent) {
+    if (isContextMenuOnAxis(e)) {
+      isContextMenuOpen = false;
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    openCustomContextMenu(e);
+  }
+
+  function handleContainerContextMenu(e: MouseEvent) {
+    const target = e.target as Node | null;
+    // Klik kanan di dalam chartContainer sudah ditangani penuh pada fase capture (body -> menu trawangan, axis -> menu Vela)
+    if (chartContainer && target && chartContainer.contains(target)) {
+      return;
+    }
+    e.preventDefault();
+    openCustomContextMenu(e);
   }
 
   function handleContainerDblClick(e: MouseEvent) {
@@ -1542,6 +1617,8 @@
     time={contextMenuTime}
     selectedDrawing={selectedDrawing}
     activeDrawingTool={currentActiveDrawingTool}
+    drawingsCount={contextMenuDrawingsCount}
+    indicatorsCount={contextMenuIndicatorsCount}
     onApplyDrawingTemplate={(drawingId, tpl) => {
       chartDrawingController.applyTemplateToDrawing(drawingId, tpl);
     }}
@@ -1552,6 +1629,9 @@
     onCreateTrendlineAlert={(drawing) => { onRequestCreateTrendlineAlert?.(symbol, drawing); isContextMenuOpen = false; }}
     onDrawHorizontalLine={() => { chartDrawingController.setTool('hline'); isContextMenuOpen = false; }}
     onResetChartScale={() => controller.fitChart()}
+    onRemoveAllDrawings={() => { void chartDrawingController.clearAll(); }}
+    onRemoveAllIndicators={() => { controller.clearAllIndicators(); }}
+    onOpenSettings={onRequestOpenSettings}
     onClose={() => (isContextMenuOpen = false)}
   />
 

@@ -22,6 +22,7 @@ Pada sistem penyesuaian visual sebelumnya (ADR 0016 dan 0017), skema tema aplika
   3. Salin Angka Harga ke Clipboard
   4. Reset Skala Grafik (`Alt+Z`)
 - Seluruh pengaturan tampilan visual lilin dan kanvas diarahkan terpusat ke `SettingsModal` (Tab Tampilan dan Tab Grafik).
+- **Amandemen (2026-11-29 — Penyatuan Menu Konteks Vela):** Karena `@luxalgo/vela` merender menu konteks bawaan (`Reset chart view`, `Remove drawings`, `Remove indicators`, `Settings…`) secara paralel dengan `ChartContextMenu.svelte`, klik kanan di area body grafik kini di-intercept pada fase *capture* agar hanya `ChartContextMenu.svelte` yang tampil (sementara klik kanan pada sumbu harga/waktu tetap membuka menu axis bawaan Vela). Aksi berguna dari menu body Vela — **Hapus Semua Gambar**, **Hapus Semua Indikator**, dan **Pengaturan Grafik...** — diserap ke `ChartContextMenu.svelte`, dengan *Pengaturan Grafik...* diarahkan langsung ke `SettingsModal` terpusat milik `trawangan` (bukan dialog internal Vela) sehingga prinsip pengaturan terpusat tetap terjaga.
 
 ### 3. In-Place Theme Color Editing & Safe Forking
 - Menambahkan tombol aksi "Edit Warna" (ikon `Palette`) pada setiap kartu tema di `AppearanceTab.svelte`.

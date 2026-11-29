@@ -8,6 +8,8 @@ import {
   buildWorkspaceSnapshotPayload,
   executeWorkspaceLoadPipeline,
   restoreWorkspaceChartAndPlans,
+  resolveStartupWorkspaceAction,
+  DEFAULT_BOOTSTRAP_WORKSPACE_NAME,
   WorkspaceAutoSaveCoordinator,
   type WorkspaceChartPort,
   type WorkspacePlanPort,
@@ -642,6 +644,88 @@ describe('Workspace Lifecycle & Auto-Save Guard Engine Suite (Candidate #4)', ()
         computeWorkspaceFingerprint(payloadAfterDelete),
         'Fingerprint wajib berubah ketika activePlans di kanvas dihapus'
       );
+    });
+  });
+
+  describe('Startup Workspace Bootstrap & Auto-Load Resolution', () => {
+    const sampleWorkspaces: SavedWorkspace[] = [
+      {
+        id: 'ws-latest',
+        name: 'Swing BTC',
+        symbol: 'BTCUSDT',
+        timeframe: '1h',
+        layout: '1',
+        indicators: [],
+        timestamp: 2000,
+      },
+      {
+        id: 'ws-older',
+        name: 'Scalp ETH',
+        symbol: 'ETHUSDT',
+        timeframe: '5m',
+        layout: '2v',
+        indicators: [],
+        timestamp: 1000,
+      },
+    ];
+
+    test('User baru (daftar workspace kosong) memicu bootstrap Default Workspace agar indikator tidak hilang saat exit', () => {
+      const action = resolveStartupWorkspaceAction({
+        workspaces: [],
+        lastWorkspaceId: null,
+        autoLoadLastWorkspace: true,
+      });
+
+      assert.deepStrictEqual(action, {
+        kind: 'bootstrap_default',
+        defaultName: DEFAULT_BOOTSTRAP_WORKSPACE_NAME,
+      });
+    });
+
+    test('User baru tetap memicu bootstrap Default Workspace walau autoLoadLastWorkspace=false', () => {
+      const action = resolveStartupWorkspaceAction({
+        workspaces: [],
+        lastWorkspaceId: null,
+        autoLoadLastWorkspace: false,
+      });
+
+      assert.equal(action.kind, 'bootstrap_default');
+    });
+
+    test('User lama dengan lastWorkspaceId valid memuat workspace tersebut', () => {
+      const action = resolveStartupWorkspaceAction({
+        workspaces: sampleWorkspaces,
+        lastWorkspaceId: 'ws-older',
+        autoLoadLastWorkspace: true,
+      });
+
+      assert.equal(action.kind, 'load');
+      if (action.kind === 'load') {
+        assert.equal(action.workspace.id, 'ws-older');
+      }
+    });
+
+    test('User lama dengan lastWorkspaceId usang/null fallback memuat workspace pertama', () => {
+      const action = resolveStartupWorkspaceAction({
+        workspaces: sampleWorkspaces,
+        lastWorkspaceId: 'ws-deleted',
+        autoLoadLastWorkspace: true,
+      });
+
+      assert.equal(action.kind, 'load');
+      if (action.kind === 'load') {
+        assert.equal(action.workspace.id, 'ws-latest');
+      }
+    });
+
+    test('User lama dengan autoLoadLastWorkspace=false tidak memuat workspace secara otomatis', () => {
+      const action = resolveStartupWorkspaceAction({
+        workspaces: sampleWorkspaces,
+        lastWorkspaceId: 'ws-latest',
+        autoLoadLastWorkspace: false,
+      });
+
+      assert.deepStrictEqual(action, { kind: 'none' });
     });
   });
 });

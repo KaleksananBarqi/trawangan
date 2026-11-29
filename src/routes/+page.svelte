@@ -76,6 +76,7 @@
     handleWindowCloseRequest,
     resolvePendingWorkspaceOverride,
     clearPendingWorkspaceBackup,
+    resolveStartupWorkspaceAction,
   } from '../lib/services/workspaceLifecycle';
   import { isSectionToken, isSymbolInWatchlist, toggleSymbolInWatchlist } from '../lib/services/watchlistUtils';
   import { watchlistRegistry } from '../lib/services/watchlistRegistryService';
@@ -607,33 +608,74 @@
         isStartupTutorialOpen = true;
       }
 
-      // Auto-load workspace terakhir saat startup jika preferensi aktif (disertai recovery pending backup bila ada)
-      if (appSettings.autoLoadLastWorkspace !== false) {
-        const lastWorkspaceId = getLastActiveWorkspaceId();
-        if (lastWorkspaceId) {
-          loadWorkspaces().then(async (list) => {
-            if (!isPageActive) return;
-            const target = list.find((w) => w.id === lastWorkspaceId);
-            if (target) {
-              const { workspace: recoveredWs, usedPending } = resolvePendingWorkspaceOverride(target, lastWorkspaceId);
-              if (usedPending) {
-                try {
-                  await saveWorkspace(recoveredWs as any);
-                } catch (_) {}
-              }
-              // Beri jeda singkat agar WebGL container mount sempurna sebelum inject layout & indikator
-              schedulePageTimeout(() => {
-                if (!isPageActive) return;
-                handleLoadWorkspace(recoveredWs).catch((err) => {
-                  console.warn('[Startup] Gagal auto-load workspace terakhir:', err);
-                });
-              }, 400);
-            }
-          }).catch((err) => {
-            console.warn('[Startup] Gagal auto-load workspace terakhir:', err);
+      // Auto-load workspace terakhir saat startup atau otomatis buat Default Workspace untuk user baru
+      loadWorkspaces()
+        .then(async (list) => {
+          if (!isPageActive) return;
+          const lastWorkspaceId = getLastActiveWorkspaceId();
+          const action = resolveStartupWorkspaceAction({
+            workspaces: list,
+            lastWorkspaceId,
+            autoLoadLastWorkspace: appSettings.autoLoadLastWorkspace !== false,
           });
-        }
-      }
+
+          if (action.kind === 'load') {
+            const target = action.workspace;
+            const { workspace: recoveredWs, usedPending } = resolvePendingWorkspaceOverride(target, target.id);
+            if (usedPending) {
+              try {
+                await saveWorkspace(recoveredWs as any);
+              } catch (_) {}
+            }
+            // Beri jeda singkat agar WebGL container mount sempurna sebelum inject layout & indikator
+            schedulePageTimeout(() => {
+              if (!isPageActive) return;
+              handleLoadWorkspace(recoveredWs).catch((err) => {
+                console.warn('[Startup] Gagal auto-load workspace terakhir:', err);
+              });
+            }, 400);
+          } else if (action.kind === 'bootstrap_default') {
+            // User baru: otomatis buat & aktifkan Default Workspace agar indikator & layout langsung ikut auto-save + exit-flush
+            const attemptBootstrapDefaultWorkspace = (attempt = 0) => {
+              schedulePageTimeout(async () => {
+                if (!isPageActive || activeWorkspace) return;
+                if (!sessionController) {
+                  if (attempt < 10) {
+                    attemptBootstrapDefaultWorkspace(attempt + 1);
+                  }
+                  return;
+                }
+                try {
+                  await flushDrawingsWithLog('sebelum bootstrap Default Workspace');
+                  if (!isPageActive || activeWorkspace || !sessionController) return;
+
+                  const payload = buildCurrentWorkspacePayload(action.defaultName);
+                  const saved = await saveWorkspace(payload as any);
+                  if (!isPageActive || activeWorkspace) return;
+
+                  if (saved?.id) {
+                    try {
+                      await cloneWorkspaceDrawings('default_workspace', saved.id);
+                    } catch (_) {}
+                    if (!isPageActive || activeWorkspace) return;
+                    await setLastActiveWorkspaceId(saved.id);
+                  }
+                  if (!isPageActive || activeWorkspace) return;
+                  activeWorkspace = saved;
+                  workspaceCoordinator.setSavedFingerprint(
+                    computeWorkspaceFingerprint({ ...payload, id: saved?.id || payload.id })
+                  );
+                } catch (err) {
+                  console.warn('[Startup] Gagal membuat Default Workspace otomatis:', err);
+                }
+              }, attempt === 0 ? 400 : 250);
+            };
+            attemptBootstrapDefaultWorkspace(0);
+          }
+        })
+        .catch((err) => {
+          console.warn('[Startup] Gagal memuat daftar workspace:', err);
+        });
 
       // Sinkronisasi preferensi audio notifikasi, desktop sistem, serta kanal eksternal (Telegram & Discord)
       alertService.setSoundEnabled(appSettings.soundEnabled);
@@ -2290,6 +2332,7 @@
             handleRequestCreateAlert(sym, undefined, null, drawing)
           }
           onRequestEditAlert={(alert) => handleRequestCreateAlert(alert.symbol, alert.targetPrice, alert)}
+          onRequestOpenSettings={() => (isSettingsModalOpen = true)}
           onOpenTradePlanPaste={(text) =>
             openRightPlanTab({
               subMode: text ? 'text' : 'form',
