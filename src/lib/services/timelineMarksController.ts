@@ -588,13 +588,15 @@ export class TimelineMarksController {
       this.activeMarks.push(mark);
     }
 
-    for (const chart of this.attachedCharts) {
-      const marksControl = chart.marks;
-      if (marksControl && typeof marksControl.add === 'function') {
-        try {
-          marksControl.add(mark);
-        } catch (err) {
-          console.warn(`[TimelineMarksController] Gagal add mark ${mark.id}:`, err);
+    if (!this.isMacroMark(mark)) {
+      for (const chart of this.attachedCharts) {
+        const marksControl = chart.marks;
+        if (marksControl && typeof marksControl.add === 'function') {
+          try {
+            marksControl.add(mark);
+          } catch (err) {
+            console.warn(`[TimelineMarksController] Gagal add mark ${mark.id}:`, err);
+          }
         }
       }
     }
@@ -767,6 +769,30 @@ export class TimelineMarksController {
   }
 
   /**
+   * Mengambil daftar acara makroekonomi yang sedang aktif & terlihat untuk simbol saat ini,
+   * mengikuti visibilitas grup (macro, macro.high/medium/low) dan filter macroHighImpactOnly.
+   */
+  public getVisibleMacroEvents(): MacroCalendarEvent[] {
+    if (!this.isGroupVisible('macro')) return [];
+    const symbol = this.currentSymbol;
+    const result: MacroCalendarEvent[] = [];
+
+    for (const evt of this.macroEvents) {
+      if (!this.matchesMacroEventForSymbol(evt, symbol)) continue;
+      const impactGroup =
+        evt.impact === 'high'
+          ? 'macro.high'
+          : evt.impact === 'medium'
+            ? 'macro.medium'
+            : 'macro.low';
+      if (!this.isGroupVisible(impactGroup)) continue;
+      result.push(evt);
+    }
+
+    return result;
+  }
+
+  /**
    * Menyelaraskan penanda untuk pasar / simbol tertentu
    * Membersihkan penanda usang (stale marks) dan memuat penanda yang relevan untuk pasar baru
    */
@@ -777,16 +803,9 @@ export class TimelineMarksController {
 
     const matchedMarks: TimelineMark[] = [];
 
-    // 1. Filter Acara Makroekonomi (Mendukung Wildcard * / ALL atau array kosong untuk peristiwa menyeluruh)
+    // 1. Filter Acara Makroekonomi (tetap tersimpan di activeMarks untuk subscriber, tidak dikirim ke glyph Vela)
     for (const evt of this.macroEvents) {
-      if (this.macroHighImpactOnly && evt.impact !== 'high') continue;
-      if (
-        !evt.relevantSymbols ||
-        evt.relevantSymbols.length === 0 ||
-        evt.relevantSymbols.includes('*') ||
-        evt.relevantSymbols.includes('ALL') ||
-        evt.relevantSymbols.some((sym) => isSameSymbol(sym, symbol))
-      ) {
+      if (this.matchesMacroEventForSymbol(evt, symbol)) {
         matchedMarks.push(formatMacroTimelineMark(evt));
       }
     }
@@ -872,8 +891,25 @@ export class TimelineMarksController {
     }
   }
 
+  private isMacroMark(mark: TimelineMark): boolean {
+    return Boolean(mark.group && mark.group.startsWith('macro'));
+  }
+
+  private matchesMacroEventForSymbol(evt: MacroCalendarEvent, symbol: string): boolean {
+    if (this.macroHighImpactOnly && evt.impact !== 'high') return false;
+    return (
+      !evt.relevantSymbols ||
+      evt.relevantSymbols.length === 0 ||
+      evt.relevantSymbols.includes('*') ||
+      evt.relevantSymbols.includes('ALL') ||
+      (Boolean(symbol) && evt.relevantSymbols.some((sym) => isSameSymbol(sym, symbol)))
+    );
+  }
+
   private syncMarksToChart(targetChart?: any): void {
     const charts = targetChart ? [targetChart] : Array.from(this.attachedCharts);
+    // Penanda makro dirender lewat MacroEventStripOverlay; hanya trades & journal dikirim ke Vela
+    const nativeMarks = this.activeMarks.filter((m) => !this.isMacroMark(m));
 
     for (const chart of charts) {
       const marksControl = chart?.marks;
@@ -881,10 +917,10 @@ export class TimelineMarksController {
 
       try {
         if (typeof marksControl.set === 'function') {
-          marksControl.set(this.activeMarks);
+          marksControl.set(nativeMarks);
         } else if (typeof marksControl.clear === 'function' && typeof marksControl.add === 'function') {
           marksControl.clear();
-          for (const m of this.activeMarks) {
+          for (const m of nativeMarks) {
             marksControl.add(m);
           }
         }

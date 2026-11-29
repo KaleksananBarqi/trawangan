@@ -339,12 +339,12 @@ test.describe('TimelineMarksController & Event Markers Suite (#198)', () => {
     assert.ok(mockChart.marks.groupsMap.has('trades'));
     assert.ok(mockChart.marks.groupsMap.has('journal'));
 
-    // Tambah penanda
+    // Tambah penanda non-macro (macro dirender via MacroEventStripOverlay)
     const testMark = {
       id: 'm1',
       time: 1000,
       title: 'Test Mark 1',
-      group: 'macro',
+      group: 'journal',
       glyph: { color: '#ff0000', letter: 'T' }
     };
     controller.addMark(testMark);

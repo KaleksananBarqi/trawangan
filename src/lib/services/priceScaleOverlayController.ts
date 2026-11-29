@@ -10,6 +10,14 @@ import { parseAdaptiveSymbol } from './market/symbolSearchService';
 import { isSameInstrument } from './instrumentIdentity';
 import { resolveMacroIndexDescriptor } from './macroIndexCatalog';
 
+export interface PlotMetrics {
+  offsetLeft: number;
+  offsetTop: number;
+  plotWidth: number;
+  plotHeight: number;
+  timeAxisHeight: number;
+}
+
 export interface OverlayPositionsSnapshot {
   tick: number;
   alertYPositions: Record<string, number | null>;
@@ -95,6 +103,7 @@ export class PriceScaleOverlayController {
   private indicatorsDirty = false;
   private lastExtractedDrawingQuote = '';
   private lastExtractedIndicatorQuote = '';
+  private lastTimeViewportSignature = '';
   private tick = 0;
   private subscribers = new Set<OverlaySubscriber>();
 
@@ -350,12 +359,85 @@ export class PriceScaleOverlayController {
         const scale = activeChart.timeScale || activeChart.scale;
         const bounds = pane?.bounds || activeChart.bounds;
         const x = coords.timeToX(targetTime, scale, bounds);
-        if (typeof x === 'number' && !isNaN(x)) {
+        if (typeof x === 'number' && Number.isFinite(x)) {
           return Math.round(x);
         }
       }
     } catch (_) {}
     return null;
+  }
+
+  /**
+   * Mengambil geometri area plot aktif (tanpa sumbu harga kanan & tanpa sumbu waktu bawah)
+   * relatif terhadap container overlay (.chart-wrapper).
+   */
+  getPlotMetrics(): PlotMetrics | null {
+    if (!this.chartContainer || !this.workspace || !this.workspace.active) {
+      return null;
+    }
+    try {
+      const activeChart = this.workspace.active.chart as any;
+      if (!activeChart) return null;
+
+      const plotEl = this.getPlotElement(activeChart) || this.chartContainer;
+      if (
+        !plotEl ||
+        typeof plotEl.getBoundingClientRect !== 'function' ||
+        typeof this.chartContainer.getBoundingClientRect !== 'function'
+      ) {
+        return null;
+      }
+
+      const plotRect = plotEl.getBoundingClientRect();
+      const containerRect = this.chartContainer.getBoundingClientRect();
+      if (!plotRect || !containerRect || plotRect.width <= 0 || plotRect.height <= 0) {
+        return null;
+      }
+
+      const coords = this.getChartCoords(activeChart);
+      const renderer = activeChart?.renderer?.renderer || activeChart?.renderer;
+      const pane = this.getPricePane(activeChart, renderer);
+
+      const offsetLeft = Math.round(plotRect.left - containerRect.left);
+      const offsetTop = Math.round(plotRect.top - containerRect.top);
+
+      // Lebar area data (tidak termasuk sumbu harga kanan)
+      const rawPlotWidth =
+        (typeof coords?.width === 'number' && coords.width > 0 ? coords.width : null) ??
+        (typeof coords?.widthPx === 'number' && coords.widthPx > 0 ? coords.widthPx : null) ??
+        (typeof pane?.bounds?.width === 'number' && pane.bounds.width > 0 ? pane.bounds.width : null) ??
+        Math.max(0, plotRect.width - 64);
+
+      // Tinggi area seluruh pane di atas sumbu waktu
+      let maxPaneBottom = 0;
+      const orderedPanes = renderer?.scene?.orderedPanes?.();
+      if (Array.isArray(orderedPanes) && orderedPanes.length > 0) {
+        for (const p of orderedPanes) {
+          const b = p?.bounds;
+          if (b && typeof b.top === 'number' && typeof b.height === 'number') {
+            maxPaneBottom = Math.max(maxPaneBottom, b.top + b.height);
+          }
+        }
+      } else if (pane?.bounds && typeof pane.bounds.top === 'number' && typeof pane.bounds.height === 'number') {
+        maxPaneBottom = pane.bounds.top + pane.bounds.height;
+      }
+
+      const plotHeight =
+        maxPaneBottom > 0 && maxPaneBottom <= plotRect.height
+          ? Math.round(maxPaneBottom)
+          : Math.max(0, Math.round(plotRect.height - 26));
+      const timeAxisHeight = Math.max(0, Math.round(plotRect.height - plotHeight));
+
+      return {
+        offsetLeft,
+        offsetTop,
+        plotWidth: Math.min(Math.round(rawPlotWidth), Math.round(plotRect.width)),
+        plotHeight,
+        timeAxisHeight
+      };
+    } catch (_) {
+      return null;
+    }
   }
 
   /**
@@ -540,7 +622,17 @@ export class PriceScaleOverlayController {
     // 3. Alerts positions
     const nextAlertMap = this.computeAlertPositionMap(ctx);
 
+    // 4. Tanda tangan viewport horizontal (pan/zoom/resize) agar overlay sumbu waktu selalu sinkron
+    const coords = ctx?.coords;
+    const rightEdge = typeof coords?.rightEdgeLogical === 'number' ? coords.rightEdgeLogical.toFixed(3) : '';
+    const pxPerBar = typeof coords?.pxPerBar === 'function' ? Number(coords.pxPerBar()).toFixed(3) : '';
+    const plotW = typeof coords?.width === 'number' ? Math.round(coords.width) : '';
+    const plotH = typeof ctx?.height === 'number' ? Math.round(ctx.height) : '';
+    const nextTimeViewportSignature = `${rightEdge}|${pxPerBar}|${plotW}|${plotH}`;
+    const timeViewportChanged = nextTimeViewportSignature !== this.lastTimeViewportSignature;
+
     const changed =
+      timeViewportChanged ||
       !areBadgeArraysEqual(this.drawingPriceBadges, nextDrawingBadges) ||
       !areBadgeArraysEqual(this.indicatorPriceBadges, nextIndicatorBadges) ||
       !areYMapsEqual(this.drawingBadgeYPositions, nextDrawingMap) ||
@@ -551,6 +643,7 @@ export class PriceScaleOverlayController {
       return false;
     }
 
+    this.lastTimeViewportSignature = nextTimeViewportSignature;
     this.drawingPriceBadges = nextDrawingBadges;
     this.drawingBadgeYPositions = nextDrawingMap;
     this.indicatorPriceBadges = nextIndicatorBadges;

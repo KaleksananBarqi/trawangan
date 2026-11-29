@@ -52,8 +52,11 @@
     resolveSecurityWatermarkText
   } from '../services/chartSnapshotService';
   import { THEME_PRESETS, resolveThemeConfig } from '../constants/themes';
+  import { isDarkColor } from '../utils/colorUtils';
   import ChartContextMenu from './ChartContextMenu.svelte';
   import RangePresetBar from './RangePresetBar.svelte';
+  import MacroEventStripOverlay from './MacroEventStripOverlay.svelte';
+  import type { MacroCalendarEvent } from '../services/timelineMarksController';
   import type {
     Timeframe, ActiveIndicatorInfo, DrawingToolType, MultiChartSyncConfig,
     Candle, StrategyPerformanceSummary, PriceAlert, ThemePresetId,
@@ -182,6 +185,7 @@
   let indicatorBadgeYPositions = $state<Record<string, number | null>>({});
   let drawingPriceBadges = $state<PriceScaleBadge[]>([]);
   let indicatorPriceBadges = $state<PriceScaleBadge[]>([]);
+  let visibleMacroEvents = $state<MacroCalendarEvent[]>([]);
   let activePlans = $state<Array<any>>([]);
   let showThesisCards = $state(true);
   let scopedActivePlans = $derived(
@@ -199,6 +203,7 @@
   let unsubAttachOverlay: (() => void) | null = null;
   let unsubAttachDataWindow: (() => void) | null = null;
   let unsubOverlay: (() => void) | null = null;
+  let unsubTimelineMarks: (() => void) | null = null;
   let unsubFeedConnection: (() => void) | null = null;
   let unsubReplayEvents: Array<() => void> = [];
   let dblClickPaneCaptureTimer: ReturnType<typeof setTimeout> | null = null;
@@ -489,6 +494,9 @@
       drawingPriceBadges = coords.drawingPriceBadges;
       indicatorPriceBadges = coords.indicatorPriceBadges;
     });
+    unsubTimelineMarks = controller.getTimelineMarksController().subscribe(() => {
+      visibleMacroEvents = controller.getTimelineMarksController().getVisibleMacroEvents();
+    });
     unsubFeedConnection = marketFeed.onConnectionChange((st: FeedConnectionStatus) => {
       feedConnectionStatus = st; if (st.state === 'connected') isDismissedConnectionWarning = false;
     });
@@ -506,7 +514,7 @@
       clearTimeout(dblClickPaneCaptureTimer);
       dblClickPaneCaptureTimer = null;
     }
-    unsubController?.(); unsubAlerts?.(); unsubDrawingDraft?.(); unsubDrawingState?.(); unsubOverlay?.(); unsubFeedConnection?.();
+    unsubController?.(); unsubAlerts?.(); unsubDrawingDraft?.(); unsubDrawingState?.(); unsubOverlay?.(); unsubTimelineMarks?.(); unsubFeedConnection?.();
     unsubAttachWorkspace?.(); unsubAttachOverlay?.(); unsubAttachDataWindow?.();
     for (const off of unsubReplayEvents) off();
     unsubReplayEvents = [];
@@ -1311,6 +1319,19 @@
   }
 
 
+  const isLightChartCanvas = $derived.by(() => {
+    if (customChartBackground?.mode === 'solid' && customChartBackground.solidColor) {
+      return !isDarkColor(customChartBackground.solidColor);
+    }
+    if (customChartBackground?.mode === 'gradient' && customChartBackground.gradientBottom) {
+      return !isDarkColor(customChartBackground.gradientBottom);
+    }
+    if (customPalette?.enabled && customPalette.general?.background) {
+      return !isDarkColor(customPalette.general.background);
+    }
+    return resolveThemeConfig(themePreset).mode === 'light';
+  });
+
   const chartBackgroundStyle = $derived.by(() => {
     const cfg = resolveThemeConfig(themePreset);
     if (customChartBackground?.mode === 'gradient') {
@@ -1633,6 +1654,14 @@
     onRemoveAllIndicators={() => { controller.clearAllIndicators(); }}
     onOpenSettings={onRequestOpenSettings}
     onClose={() => (isContextMenuOpen = false)}
+  />
+
+  <!-- Strip Kalender Makroekonomi & Hairline Vertikal Halus di atas Sumbu Waktu -->
+  <MacroEventStripOverlay
+    events={visibleMacroEvents}
+    {overlayTick}
+    {timezone}
+    isLightCanvas={isLightChartCanvas}
   />
 
   <!-- Bilah Toolbar Preset Rentang Waktu (1D, 5D, 1M, 3M, 6M, YTD, 1Y, ALL) -->
