@@ -5,6 +5,13 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.60.1] - 2026-11-30
+
+### 🐛 Diperbaiki (Fixed)
+- **Runtime Error `each_key_duplicate` Saat Membuka Panel Alerts & Toast Notifikasi:**
+  - Menerapkan deduplikasi `dedupeByKey` pada `activeAlerts`, `triggeredAlerts`, dan `filteredIndicatorAlerts` di `AlertsTab.svelte` serta pada `AlertNotificationToast.svelte` dan daftar toast `+page.svelte` agar alert berulang atau duplikasi ID tidak memicu error Svelte saat membuka panel notifikasi/alert.
+  - Menjamin keunikan `id` riwayat alert indikator di `PineAlertBridge.handleAlert` (`pineAlertBridge.ts`) dan menyaring duplikasi ID saat memuat alert dari penyimpanan lokal di `AlertService.init` (`alertService.ts`), dilengkapi unit test regresi pada `tests/eachKeyDeduplication.test.ts`.
+
 ## [0.60.0] - 2026-11-29
 
 ### 🚀 Ditambahkan (Added)
