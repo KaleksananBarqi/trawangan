@@ -217,29 +217,31 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 8px;
+    padding: 3px 9px;
     height: 26px;
-    background-color: var(--bg-base);
-    border: 1px solid var(--border-hairline);
-    border-radius: var(--radius-xs);
+    background-color: var(--bg-elevated);
+    border: none;
+    border-radius: var(--radius-sm, 5px);
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--font-size-base, 11px);
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.14s ease, color 0.14s ease;
     white-space: nowrap;
   }
 
   .actions-trigger-btn:hover {
     background-color: var(--bg-hover);
     color: var(--text-main);
-    border-color: var(--border-bright);
   }
 
   .actions-trigger-btn.has-active {
     color: var(--brand-primary);
-    border-color: rgba(0, 240, 144, 0.3);
-    background-color: rgba(0, 240, 144, 0.04);
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
+  }
+
+  .actions-trigger-btn.has-active:hover {
+    background-color: color-mix(in srgb, var(--brand-primary) 22%, transparent);
   }
 
   .trigger-icon {
@@ -382,9 +384,9 @@
   }
 
   .toggle-pill.on {
-    background-color: rgba(0, 240, 144, 0.15);
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
     color: var(--brand-primary);
-    border: 1px solid rgba(0, 240, 144, 0.3);
+    border: none;
   }
 
   .toggle-pill.off {

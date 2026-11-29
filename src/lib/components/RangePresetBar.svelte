@@ -93,12 +93,10 @@
     align-items: center;
     gap: 3px;
     padding: 3px 5px;
-    background: rgba(15, 23, 42, 0.82);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 6px;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    background: var(--bg-elevated);
+    border: none;
+    border-radius: var(--radius-lg, 8px);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--border-subtle);
     user-select: none;
     z-index: 15;
   }
@@ -106,8 +104,8 @@
   .range-chip-btn {
     appearance: none;
     background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
     color: var(--text-dim, #94a3b8);
     font-family: var(--font-mono, 'JetBrains Mono', monospace);
     font-size: 10.5px;
@@ -115,25 +113,22 @@
     line-height: 1.2;
     padding: 3px 6px;
     cursor: pointer;
-    transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+    transition: color 0.12s ease, background-color 0.12s ease;
   }
 
   .range-chip-btn:hover {
     color: var(--text-main, #f8fafc);
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.12);
+    background: var(--bg-hover);
   }
 
   .range-chip-btn:focus-visible {
-    outline: 2px solid var(--brand-primary, #00f090);
+    outline: 2px solid var(--brand-primary);
     outline-offset: 1px;
   }
 
   .range-chip-btn.active {
-    color: var(--brand-primary, #00f090);
-    background: rgba(0, 240, 144, 0.12);
-    border-color: rgba(0, 240, 144, 0.4);
-    box-shadow: 0 0 8px rgba(0, 240, 144, 0.22);
+    color: var(--brand-primary);
+    background: color-mix(in srgb, var(--brand-primary) 16%, transparent);
     font-weight: 700;
   }
 </style>

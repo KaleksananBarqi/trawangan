@@ -1,18 +1,16 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { Layers, ChevronDown, Check, Star } from '@lucide/svelte';
+  import { Layers, Star } from '@lucide/svelte';
   import type {
     Timeframe,
     MultiChartSyncConfig,
     SavedWorkspace,
-    ProviderConfig,
     ColorModePreference,
     PriceStyle,
     AppLanguage,
   } from '../types/market';
   import { t, tr } from '../i18n';
   import { updateService, type UpdateState } from '../services/updateService';
-  import { marketFeed } from '../services/market';
   import { getNextColorMode } from '../constants/themes';
   import type { ChartTabItem } from '../services/chartTabsService';
   import {
@@ -45,7 +43,6 @@
     onCustomTimeframesChange?: (customs: string[]) => void;
     onTimeframeChange: (tf: Timeframe) => void;
     onLayoutChange: (layout: string) => void;
-    onProviderChange?: (providerId: string) => void;
     activeWorkspace?: SavedWorkspace | null;
     isAutoSaveWorkspace?: boolean;
     onToggleAutoSaveWorkspace?: () => void;
@@ -116,7 +113,6 @@
     onCustomTimeframesChange,
     onTimeframeChange,
     onLayoutChange,
-    onProviderChange,
     activeWorkspace = null,
     isAutoSaveWorkspace = true,
     onToggleAutoSaveWorkspace,
@@ -191,8 +187,6 @@
 
   let updateState = $state<UpdateState>(updateService.getSnapshot());
   let unsubUpdate: (() => void) | null = null;
-  let isProviderDropdownOpen = $state(false);
-  let availableProviders = $state<ProviderConfig[]>([]);
 
   const localTelemetryService = new DerivativesTelemetryService();
   let localTelemetrySnapshot = $state<DerivativesTelemetrySnapshot | null>(null);
@@ -266,12 +260,12 @@
   />
 
   <div class="chart-sub-header">
-    <!-- Simbol Aktif, Quick Watchlist & Provider Switcher -->
+    <!-- Simbol Aktif (+ Bursa Pasif) & Quick Watchlist -->
     <div class="symbol-section">
       <button
         type="button"
         class="symbol-badge-btn"
-        title={$tr('Klik utawa pencet Ctrl+K gawe golek koin & pair', 'Klik atau tekan Ctrl+K untuk mencari simbol koin & pair', 'Click or press Ctrl+K to search symbols & pairs')}
+        title={$tr('Klik utawa pencet Ctrl+K gawe golek koin, pair & bursa', 'Klik atau tekan Ctrl+K untuk mencari simbol, pair & bursa', 'Click or press Ctrl+K to search symbols, pairs & exchanges')}
         onclick={() => onOpenSymbolSearch?.()}
       >
         <SymbolLogo
@@ -282,6 +276,9 @@
           size="sm"
         />
         <span class="active-sym-title mono-nums">{activeSymbol}</span>
+        <span class="merged-venue-pill {activeProviderId} mono-nums">
+          {activeProviderId.toUpperCase()}
+        </span>
       </button>
 
       <button
@@ -299,97 +296,21 @@
         <Star size={13} fill={isWatchlisted ? 'currentColor' : 'none'} />
       </button>
 
-      <div class="provider-dropdown-container">
-        <button
-          type="button"
-          class="provider-pill-btn {activeProviderId}"
-          title={$t('header.providerSwitch')}
-          onclick={(e) => {
-            e.stopPropagation();
-            isProviderDropdownOpen = !isProviderDropdownOpen;
-            if (isProviderDropdownOpen) {
-              marketFeed.getSavedProviders().then((res) => (availableProviders = res));
-            }
-          }}
+      {#if activeProviderId === 'yahoo'}
+        <span
+          class="delayed-badge mono-nums"
+          title="Data Yahoo Finance (Saham Indo IDX & US) mengalami jeda waktu ~15 menit sesuai regulasi bursa"
         >
-          <span>{activeProviderId.toUpperCase()}</span>
-          <ChevronDown size={10} />
-        </button>
-
-        {#if activeProviderId === 'yahoo'}
-          <span
-            class="delayed-badge mono-nums"
-            title="Data Yahoo Finance (Saham Indo IDX & US) mengalami jeda waktu ~15 menit sesuai regulasi bursa"
-          >
-            DELAYED 15M
-          </span>
-        {:else if activeProviderId === 'macro'}
-          <span
-            class="synthetic-badge mono-nums"
-            title="Indeks makro dihitung lokal dari basket terkalibrasi (CoinGecko + DefiLlama + Binance/Coinbase) hanya saat grafik ini aktif"
-          >
-            SYNTHETIC (~1Y)
-          </span>
-        {/if}
-
-        {#if isProviderDropdownOpen}
-          <div
-            class="provider-backdrop"
-            onclick={() => (isProviderDropdownOpen = false)}
-            role="presentation"
-          ></div>
-          <div
-            class="provider-dropdown-menu obsidian-panel"
-            role="menu"
-            tabindex="-1"
-            onclick={(e) => e.stopPropagation()}
-            onkeydown={(e) => {
-              if (e.key === 'Escape') isProviderDropdownOpen = false;
-            }}
-          >
-            <div class="provider-dropdown-header">
-              <span>{$tr('BURSA / SUMBER DATA', 'BURSA / DATA FEED', 'EXCHANGE / DATA FEED')}</span>
-            </div>
-            {#if activeProviderId === 'macro'}
-              <div class="provider-macro-note">
-                {$tr('Indeks makro mesthi diarahno otomatis nang Synthetic Basket lokal pas chart dibukak.', 'Indeks makro selalu dirutekan otomatis ke Synthetic Basket lokal saat grafik dibuka.', 'Macro indices automatically route to the local Synthetic Basket when opened.')}
-              </div>
-            {/if}
-            <div class="provider-list">
-              {#each availableProviders as prov (prov.id)}
-                <button
-                  type="button"
-                  class="provider-menu-item {activeProviderId === prov.id ? 'active' : ''}"
-                  onclick={() => {
-                    onProviderChange?.(prov.id);
-                    isProviderDropdownOpen = false;
-                  }}
-                >
-                  <div class="prov-name-col">
-                    <span class="prov-name">{prov.name}</span>
-                    <span class="prov-id mono-nums">{prov.id}</span>
-                  </div>
-                  {#if activeProviderId === prov.id}
-                    <Check size={12} class="check-icon" />
-                  {/if}
-                </button>
-              {/each}
-            </div>
-            <div class="provider-dropdown-footer">
-              <button
-                type="button"
-                class="add-custom-feed-link"
-                onclick={() => {
-                  isProviderDropdownOpen = false;
-                  onOpenSettingsModal?.('feed');
-                }}
-              >
-                {$tr('+ Setelan Feed & Custom Node...', '+ Pengaturan Feed & Custom Node...', '+ Feed Settings & Custom Node...')}
-              </button>
-            </div>
-          </div>
-        {/if}
-      </div>
+          DELAYED 15M
+        </span>
+      {:else if activeProviderId === 'macro'}
+        <span
+          class="synthetic-badge mono-nums"
+          title="Indeks makro dihitung lokal dari basket terkalibrasi (CoinGecko + DefiLlama + Binance/Coinbase) hanya saat grafik ini aktif"
+        >
+          SYNTHETIC (~1Y)
+        </span>
+      {/if}
     </div>
 
     <div class="divider"></div>
@@ -572,200 +493,64 @@
     background-color: color-mix(in srgb, var(--status-warn) 22%, transparent);
   }
 
-  .provider-dropdown-container {
-    position: relative;
+  .merged-venue-pill {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-  }
-
-  .provider-pill-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
     font-size: var(--font-size-xs, 9px);
     font-weight: 700;
-    padding: 3px 7px;
-    height: 26px;
-    border-radius: var(--radius-sm, 5px);
-    letter-spacing: 0.03em;
-    cursor: pointer;
-    transition: background-color 0.14s ease, color 0.14s ease;
-    background-color: var(--bg-elevated);
-    border: none;
+    padding: 2px 5.5px;
+    border-radius: var(--radius-xs, 4px);
+    letter-spacing: 0.04em;
+    line-height: 1.1;
+    background-color: var(--bg-container);
     color: var(--text-muted);
   }
 
-  .provider-pill-btn.binance {
-    background-color: rgba(243, 186, 47, 0.12);
-    color: #f3ba2f;
-    border-color: rgba(243, 186, 47, 0.3);
+  .merged-venue-pill.binance,
+  .merged-venue-pill.bybit,
+  .merged-venue-pill.yahoo {
+    background-color: color-mix(in srgb, var(--status-warn, #f59e0b) 14%, transparent);
+    color: var(--status-warn, #f59e0b);
   }
 
-  .delayed-badge {
-    font-size: 8.5px;
-    font-weight: 700;
-    color: #f59e0b;
-    background-color: rgba(245, 158, 11, 0.12);
-    border: 1px solid rgba(245, 158, 11, 0.3);
-    padding: 2px 6px;
-    border-radius: var(--radius-xs, 2px);
-    letter-spacing: 0.04em;
-    white-space: nowrap;
-    align-self: center;
-  }
-
-  .provider-pill-btn.macro {
-    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 12%, transparent);
+  .merged-venue-pill.bitunix,
+  .merged-venue-pill.hyperliquid,
+  .merged-venue-pill.macro {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
     color: var(--brand-cyan, #38bdf8);
-    border-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 32%, transparent);
   }
 
+  .merged-venue-pill.indodax,
+  .merged-venue-pill.coinbase,
+  .merged-venue-pill.dukascopy {
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
+    color: var(--brand-primary);
+  }
+
+  .merged-venue-pill.mt5 {
+    background-color: color-mix(in srgb, var(--status-ok, #22c55e) 14%, transparent);
+    color: var(--status-ok, #22c55e);
+  }
+
+  .delayed-badge,
   .synthetic-badge {
     font-size: 8.5px;
     font-weight: 700;
-    color: var(--brand-cyan, #38bdf8);
-    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 32%, transparent);
-    padding: 2px 6px;
-    border-radius: var(--radius-xs, 2px);
+    padding: 3px 6px;
+    border-radius: var(--radius-sm, 5px);
     letter-spacing: 0.04em;
     white-space: nowrap;
     align-self: center;
   }
 
-  .provider-macro-note {
-    padding: 6px 10px;
-    font-size: 10px;
-    line-height: 1.35;
+  .delayed-badge {
+    color: var(--status-warn, #f59e0b);
+    background-color: color-mix(in srgb, var(--status-warn, #f59e0b) 14%, transparent);
+  }
+
+  .synthetic-badge {
     color: var(--brand-cyan, #38bdf8);
-    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 8%, transparent);
-    border-bottom: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 18%, transparent);
-  }
-
-  .provider-pill-btn.bitunix {
-    background-color: rgba(14, 165, 233, 0.12);
-    color: #38bdf8;
-    border-color: rgba(14, 165, 233, 0.3);
-  }
-
-  .provider-pill-btn.bybit {
-    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 14%, transparent);
-    color: var(--status-warn, #FBBF24);
-    border-color: color-mix(in srgb, var(--status-warn, #FBBF24) 32%, transparent);
-  }
-
-  .provider-pill-btn.indodax {
-    background-color: rgba(37, 99, 235, 0.15);
-    color: #60a5fa;
-    border-color: rgba(37, 99, 235, 0.35);
-  }
-
-  .provider-pill-btn:hover {
-    filter: brightness(1.15);
-  }
-
-  .provider-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 199;
-  }
-
-  .provider-dropdown-menu {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    width: 240px;
-    background-color: var(--bg-surface, #121820);
-    border: 1px solid var(--border-medium, #2a3441);
-    border-radius: var(--radius-xs, 4px);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
-    z-index: 200;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .provider-dropdown-header {
-    padding: 6px 10px;
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    color: var(--text-dim, #64748b);
-    border-bottom: 1px solid var(--border-hairline, #1f2733);
-    background-color: var(--bg-panel, #0f141c);
-  }
-
-  .provider-list {
-    display: flex;
-    flex-direction: column;
-    max-height: 220px;
-    overflow-y: auto;
-  }
-
-  .provider-menu-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 7px 10px;
-    border: none;
-    background: none;
-    cursor: pointer;
-    text-align: left;
-    transition: background-color 0.12s ease;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.03);
-  }
-
-  .provider-menu-item:hover {
-    background-color: var(--bg-hover, rgba(255, 255, 255, 0.06));
-  }
-
-  .provider-menu-item.active {
-    background-color: rgba(0, 240, 144, 0.08);
-  }
-
-  .prov-name-col {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-
-  .prov-name {
-    font-size: var(--font-size-base, 11px);
-    font-weight: 600;
-    color: var(--text-main, #f1f5f9);
-  }
-
-  .prov-id {
-    font-size: var(--font-size-xs, 9px);
-    color: var(--text-dim, #64748b);
-  }
-
-  :global(.check-icon) {
-    color: var(--brand-primary);
-  }
-
-  .provider-dropdown-footer {
-    padding: 6px 10px;
-    border-top: 1px solid var(--border-subtle);
-    background-color: var(--bg-panel);
-  }
-
-  .add-custom-feed-link {
-    background: none;
-    border: none;
-    font-size: var(--font-size-sm, 10px);
-    font-weight: 600;
-    color: var(--brand-primary);
-    cursor: pointer;
-    padding: 0;
-    display: block;
-    width: 100%;
-    text-align: left;
-  }
-
-  .add-custom-feed-link:hover {
-    text-decoration: underline;
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
   }
 
   .spacer {

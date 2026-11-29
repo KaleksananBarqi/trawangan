@@ -2131,7 +2131,6 @@
     onToggleActiveWatchlist={handleToggleActiveWatchlist}
     onTimeframeChange={handleTimeframeChange}
     onLayoutChange={handleLayoutChange}
-    onProviderChange={handleProviderChange}
     {activeWorkspace}
     {isAutoSaveWorkspace}
     onToggleAutoSaveWorkspace={handleToggleAutoSaveWorkspace}
@@ -2523,6 +2522,11 @@
     triggerSource={symbolSearchTriggerSource}
     onSelectSymbol={handleSymbolChange}
     onToggleWatchlistSymbol={handleToggleWatchlistSymbolFromSearch}
+    onOpenFeedSettings={() => {
+      isSymbolSearchOpen = false;
+      settingsInitialTab = 'feed';
+      isSettingsModalOpen = true;
+    }}
     onClose={() => {
       isSymbolSearchOpen = false;
       symbolSearchInitialQuery = '';

@@ -1,19 +1,27 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
-  import { Search, X, Check, Plus, ArrowRight, CornerDownLeft, Sparkles, TrendingUp, Layers } from '@lucide/svelte';
+  import { tick } from 'svelte';
+  import { Search, X, Check, Star, ArrowRight, CornerDownLeft, SlidersHorizontal } from '@lucide/svelte';
   import { marketFeed } from '../services/market';
   import { getSearchResultKey, parseAdaptiveSymbol } from '../services/market/symbolSearchService';
+  import {
+    groupSearchResultsByAsset,
+    resolvePrimaryVenue,
+    getProviderShortBadge,
+    getProviderIconUrl,
+    parseRecentSearchEntry,
+    type GroupedSearchAsset,
+  } from '../services/market/symbolSearchGrouping';
   import { isMacroIndexSymbol } from '../services/macroIndexCatalog';
   import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
   import SymbolLogo from './common/SymbolLogo.svelte';
-  import { formatWatchlistEntry, isSymbolInWatchlist } from '../services/watchlistUtils';
+  import { formatWatchlistEntry, isSymbolInWatchlist, normalizeProviderId } from '../services/watchlistUtils';
   import { applySearchInputFocus, type SearchTriggerSource } from '../services/symbolSearchFocusGuard';
   import {
     loadRecentSymbolSearches,
     recordRecentSymbolSearch,
-    clearRecentSymbolSearches
+    clearRecentSymbolSearches,
   } from '../services/persistence/uiPreferencesHelper';
-  import type { MarketSearchResult } from '../types/market';
+  import type { MarketSearchResult, ProviderConfig } from '../types/market';
   import type { SearchFilterType } from '../services/market/types';
   import { tr } from '../i18n';
 
@@ -26,6 +34,7 @@
     triggerSource?: SearchTriggerSource;
     onSelectSymbol: (symbol: string, providerId?: string) => void;
     onToggleWatchlistSymbol?: (symbol: string) => void;
+    onOpenFeedSettings?: () => void;
     onClose: () => void;
   }
 
@@ -38,45 +47,103 @@
     triggerSource = 'explicit',
     onSelectSymbol,
     onToggleWatchlistSymbol,
+    onOpenFeedSettings,
     onClose,
   }: Props = $props();
 
   const DEFAULT_VISIBLE_LIMIT = 60;
 
+  type AssetCategory = 'all' | 'crypto' | 'forex' | 'idx' | 'macro' | 'metals_indices';
+
+  const BUILTIN_EXCHANGES: Array<{ id: string; label: string; color: string }> = [
+    { id: 'binance', label: 'Binance', color: '#f3ba2f' },
+    { id: 'bitunix', label: 'Bitunix', color: '#38bdf8' },
+    { id: 'bybit', label: 'Bybit', color: '#f59e0b' },
+    { id: 'hyperliquid', label: 'Hyperliquid', color: '#2dd4bf' },
+    { id: 'coinbase', label: 'Coinbase', color: '#3b82f6' },
+    { id: 'indodax', label: 'Indodax', color: '#60a5fa' },
+    { id: 'dukascopy', label: 'Dukascopy', color: '#a78bfa' },
+    { id: 'yahoo', label: 'Yahoo Finance', color: '#c084fc' },
+    { id: 'mt5', label: 'MetaTrader 5', color: '#34d399' },
+  ];
+
   let query = $state('');
   let filterType = $state<SearchFilterType>('all');
-  let assetCategory = $state<'all' | 'crypto' | 'forex' | 'macro' | 'idx' | 'metals_indices'>('all');
+  let assetCategory = $state<AssetCategory>('all');
   let selectedExchange = $state<string>('all');
-  let selectedQuote = $state<'all' | 'IDR' | 'USDT' | 'BTC' | 'USD'>('all');
   let searchResults = $state<MarketSearchResult[]>([]);
   let visibleLimit = $state(DEFAULT_VISIBLE_LIMIT);
   let idxCatalogReady = $state(false);
-  let selectedIndex = $state(0);
+  let selectedAssetIndex = $state(0);
+  let selectedVenueIndex = $state(0);
+  let focusPane = $state<'assets' | 'venues'>('assets');
+  let showContextChip = $state(true);
   let searchInputEl = $state<HTMLInputElement | null>(null);
   let recentSearches = $state<string[]>([]);
   let liveTickerMap = $state<Record<string, { price: number; change24h: number }>>({});
-  let availableProviders = $state<import('../types/market').ProviderConfig[]>([]);
+  let availableProviders = $state<ProviderConfig[]>([]);
+  let failedExchangeIcons = $state<Record<string, boolean>>({});
   let searchRequestSeq = 0;
 
-  const visibleResults = $derived(searchResults.slice(0, visibleLimit));
+  const groupedAssets = $derived<GroupedSearchAsset[]>(
+    groupSearchResultsByAsset(searchResults, activeProviderId)
+  );
+  const visibleAssets = $derived(groupedAssets.slice(0, visibleLimit));
+  const selectedAssetGroup = $derived<GroupedSearchAsset | undefined>(
+    visibleAssets[selectedAssetIndex] ?? visibleAssets[0]
+  );
+  const selectedVenues = $derived<MarketSearchResult[]>(selectedAssetGroup?.venues ?? []);
+
+  const showContractTypeFilter = $derived(assetCategory === 'all' || assetCategory === 'crypto');
+
+  const customExchangeEntries = $derived.by(() => {
+    const builtinIds = new Set([...BUILTIN_EXCHANGES.map((e) => e.id), 'macro']);
+    return availableProviders
+      .filter((p) => !builtinIds.has(p.id))
+      .map((p) => ({ id: p.id, label: p.name || p.id, color: '#94a3b8' }));
+  });
+
+  const allExchangeEntries = $derived([...BUILTIN_EXCHANGES, ...customExchangeEntries]);
+
+  const parsedRecentEntries = $derived(recentSearches.map((r) => parseRecentSearchEntry(r)));
+
   const showYahooDelayBanner = $derived(
     assetCategory === 'idx' ||
       assetCategory === 'metals_indices' ||
       selectedExchange === 'yahoo' ||
-      activeProviderId === 'yahoo'
+      selectedAssetGroup?.venues.some((v) => normalizeProviderId(v.provider) === 'yahoo')
   );
 
-  // Sinkronkan initialQuery serta picu lazy-load katalog IDX saat modal dibuka
+  const activeParsedContext = $derived(parseAdaptiveSymbol(activeSymbol));
+
+  // Sinkronkan state saat modal dibuka serta picu lazy-load katalog IDX
   $effect(() => {
     if (isOpen) {
       query = initialQuery || '';
-      selectedIndex = 0;
+      selectedAssetIndex = 0;
+      selectedVenueIndex = 0;
+      focusPane = 'assets';
+      showContextChip = Boolean(activeSymbol);
       visibleLimit = DEFAULT_VISIBLE_LIMIT;
       if (!idxCatalogReady) {
         marketFeed.ensureIdxCatalogLoaded?.().then(() => {
           idxCatalogReady = true;
         });
       }
+    }
+  });
+
+  // Jaga indeks tetap dalam batas daftar ketika hasil berubah
+  $effect(() => {
+    if (selectedAssetIndex >= visibleAssets.length) {
+      selectedAssetIndex = 0;
+      selectedVenueIndex = 0;
+    }
+  });
+
+  $effect(() => {
+    if (selectedVenueIndex >= selectedVenues.length) {
+      selectedVenueIndex = 0;
     }
   });
 
@@ -89,9 +156,10 @@
     } catch (_) {}
   }
 
-  async function addRecentSearch(sym: string) {
+  async function addRecentSearch(sym: string, providerId?: string) {
     try {
-      recentSearches = await recordRecentSymbolSearch(sym, recentSearches);
+      const normProv = providerId ? normalizeProviderId(providerId) : undefined;
+      recentSearches = await recordRecentSymbolSearch(sym, recentSearches, undefined, normProv);
     } catch (_) {}
   }
 
@@ -138,7 +206,7 @@
       );
     }
     if (assetCategory === 'forex') {
-      return items.filter((r) => r.provider === 'Dukascopy Bank');
+      return items.filter((r) => r.provider === 'Dukascopy Bank' || r.provider === 'MetaTrader 5');
     }
     if (assetCategory === 'macro') {
       return items.filter((r) => r.provider === 'Macro Index' || isMacroIndexSymbol(r.symbol));
@@ -160,7 +228,44 @@
     return items;
   }
 
-  // Perbarui hasil pencarian saat query, filter, exchange, atau quote berubah
+  function selectCategory(cat: AssetCategory) {
+    assetCategory = cat;
+    focusPane = 'assets';
+    selectedAssetIndex = 0;
+    selectedVenueIndex = 0;
+    if (cat !== 'all' && cat !== 'crypto') {
+      filterType = 'all';
+    }
+    if (cat === 'macro') {
+      selectedExchange = 'all';
+    } else if (cat === 'idx') {
+      selectedExchange = 'yahoo';
+    } else if (cat === 'forex' && selectedExchange !== 'dukascopy' && selectedExchange !== 'mt5') {
+      selectedExchange = 'all';
+    } else if (cat === 'crypto' && (selectedExchange === 'yahoo' || selectedExchange === 'dukascopy' || selectedExchange === 'mt5')) {
+      selectedExchange = 'all';
+    }
+  }
+
+  function getExchangeColor(rawProvider: string): string {
+    const norm = normalizeProviderId(rawProvider);
+    const found = BUILTIN_EXCHANGES.find((e) => e.id === norm);
+    return found?.color ?? '#94a3b8';
+  }
+
+  function getGroupTicker(group: GroupedSearchAsset): { price: number; change24h: number } | null {
+    if (liveTickerMap[group.primarySymbol]) return liveTickerMap[group.primarySymbol];
+    for (const v of group.venues) {
+      if (liveTickerMap[v.symbol]) return liveTickerMap[v.symbol];
+    }
+    return null;
+  }
+
+  function isGroupWatchlisted(group: GroupedSearchAsset): boolean {
+    return group.venues.some((v) => isSymbolInWatchlist(watchlistSymbols, v.symbol, v.provider));
+  }
+
+  // Perbarui hasil pencarian saat query, filter, kategori, atau bursa berubah
   $effect(() => {
     if (isOpen) {
       void idxCatalogReady;
@@ -170,13 +275,15 @@
       marketFeed.getSavedProviders().then((res) => (availableProviders = res));
 
       let effectiveExchange = selectedExchange;
-      let effectiveQuote = selectedQuote;
+      let effectiveQuote: 'all' | 'IDR' | 'USDT' | 'BTC' | 'USD' = 'all';
 
       if (assetCategory === 'idx') {
         effectiveExchange = 'yahoo';
         effectiveQuote = 'IDR';
       } else if (assetCategory === 'forex') {
-        effectiveExchange = 'dukascopy';
+        if (effectiveExchange !== 'dukascopy' && effectiveExchange !== 'mt5') {
+          effectiveExchange = 'all';
+        }
       } else if (assetCategory === 'metals_indices') {
         if (effectiveExchange !== 'yahoo' && effectiveExchange !== 'dukascopy') {
           effectiveExchange = 'all';
@@ -184,14 +291,13 @@
         effectiveQuote = 'USD';
       } else if (assetCategory === 'macro') {
         effectiveExchange = 'macro';
-        effectiveQuote = 'all';
       } else if (assetCategory === 'crypto') {
-        if (effectiveExchange === 'yahoo' || effectiveExchange === 'dukascopy' || effectiveExchange === 'macro') {
+        if (effectiveExchange === 'yahoo' || effectiveExchange === 'dukascopy' || effectiveExchange === 'macro' || effectiveExchange === 'mt5') {
           effectiveExchange = 'all';
         }
       }
 
-      // Respon Instan (< 5ms) dari cache lokal / registry offline sebelum agregasi jaringan
+      // Respon Instan (< 5ms) dari cache lokal / registry offline
       const localResults = filterByAssetCategory(
         marketFeed.searchLocalSymbols(query, {
           filterType,
@@ -201,7 +307,8 @@
       );
       if (localResults.length > 0 || assetCategory === 'macro') {
         searchResults = localResults;
-        selectedIndex = 0;
+        selectedAssetIndex = 0;
+        selectedVenueIndex = 0;
       }
 
       marketFeed
@@ -213,11 +320,11 @@
         .then((res) => {
           if (reqSeq !== searchRequestSeq || !isOpen) return;
           const list = filterByAssetCategory(res);
-
           searchResults = list;
-          selectedIndex = 0;
+          selectedAssetIndex = 0;
+          selectedVenueIndex = 0;
 
-          // Indeks makro hanya membaca cache in-memory agar modal pencarian tidak memicu request latar belakang.
+          // Indeks makro hanya membaca cache in-memory agar modal pencarian tidak memicu request latar belakang
           const macroCachedPatch: Record<string, { price: number; change24h: number }> = {};
           for (const item of list) {
             if (item.provider === 'Macro Index' || isMacroIndexSymbol(item.symbol)) {
@@ -231,11 +338,12 @@
             liveTickerMap = { ...liveTickerMap, ...macroCachedPatch };
           }
 
-          // Ambil preview ticker 24h hanya untuk instrumen bursa non-makro (maks 20 item).
-          const nonMacroSymbols = list
-            .filter((r) => r.provider !== 'Macro Index' && !isMacroIndexSymbol(r.symbol))
+          // Ambil preview ticker 24h hanya untuk instrumen unik teratas (maks 20)
+          const groupedForTickers = groupSearchResultsByAsset(list, activeProviderId);
+          const nonMacroSymbols = groupedForTickers
+            .filter((g) => g.primaryProvider !== 'Macro Index' && !isMacroIndexSymbol(g.primarySymbol))
             .slice(0, 20)
-            .map((r) => r.symbol);
+            .map((g) => g.primarySymbol);
           if (nonMacroSymbols.length > 0) {
             marketFeed
               .getWatchlistTickers(nonMacroSymbols)
@@ -257,9 +365,9 @@
     }
   });
 
-  function scrollSelectedIntoView() {
+  function scrollActiveIntoView(selector: string) {
     tick().then(() => {
-      const el = document.querySelector('.result-item-row.highlighted');
+      const el = document.querySelector(selector);
       if (el && typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
@@ -272,523 +380,593 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       onClose();
-    } else if (e.key === 'ArrowDown') {
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (visibleResults.length > 0) {
-        selectedIndex = (selectedIndex + 1) % visibleResults.length;
-        scrollSelectedIntoView();
+      if (focusPane === 'assets' && visibleAssets.length > 0) {
+        selectedAssetIndex = (selectedAssetIndex + 1) % visibleAssets.length;
+        selectedVenueIndex = 0;
+        scrollActiveIntoView('.asset-row.highlighted');
+      } else if (focusPane === 'venues' && selectedVenues.length > 0) {
+        selectedVenueIndex = (selectedVenueIndex + 1) % selectedVenues.length;
+        scrollActiveIntoView('.venue-row.highlighted');
       }
-    } else if (e.key === 'ArrowUp') {
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (visibleResults.length > 0) {
-        selectedIndex = (selectedIndex - 1 + visibleResults.length) % visibleResults.length;
-        scrollSelectedIntoView();
+      if (focusPane === 'assets' && visibleAssets.length > 0) {
+        selectedAssetIndex = (selectedAssetIndex - 1 + visibleAssets.length) % visibleAssets.length;
+        selectedVenueIndex = 0;
+        scrollActiveIntoView('.asset-row.highlighted');
+      } else if (focusPane === 'venues' && selectedVenues.length > 0) {
+        selectedVenueIndex = (selectedVenueIndex - 1 + selectedVenues.length) % selectedVenues.length;
+        scrollActiveIntoView('.venue-row.highlighted');
       }
-    } else if (e.key === 'Enter') {
+      return;
+    }
+
+    if (e.key === 'ArrowRight') {
+      const isInputFocused = document.activeElement === searchInputEl;
+      const cursorAtEnd =
+        !isInputFocused ||
+        !searchInputEl ||
+        (searchInputEl.selectionStart === searchInputEl.value.length &&
+          searchInputEl.selectionEnd === searchInputEl.value.length);
+      if (cursorAtEnd && selectedVenues.length > 0) {
+        e.preventDefault();
+        focusPane = 'venues';
+        scrollActiveIntoView('.venue-row.highlighted');
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowLeft') {
+      if (focusPane === 'venues') {
+        e.preventDefault();
+        focusPane = 'assets';
+        scrollActiveIntoView('.asset-row.highlighted');
+      }
+      return;
+    }
+
+    if (e.key === 'Enter') {
       e.preventDefault();
-      if (visibleResults[selectedIndex]) {
-        handlePickSymbol(visibleResults[selectedIndex].symbol, visibleResults[selectedIndex].provider);
+      if (focusPane === 'venues' && selectedVenues[selectedVenueIndex]) {
+        const v = selectedVenues[selectedVenueIndex];
+        handlePickSymbol(v.symbol, v.provider);
+      } else if (selectedAssetGroup) {
+        const primary = resolvePrimaryVenue(selectedAssetGroup, activeProviderId);
+        if (primary) {
+          handlePickSymbol(primary.symbol, primary.provider);
+        }
       }
     }
   }
 
   function handlePickSymbol(sym: string, providerId?: string) {
-    addRecentSearch(sym);
+    addRecentSearch(sym, providerId);
     onSelectSymbol(sym, providerId);
     onClose();
   }
 
-  function handleToggleWatchlist(e: MouseEvent, sym: string) {
+  function handleToggleWatchlist(e: MouseEvent, item: MarketSearchResult) {
     e.stopPropagation();
     e.preventDefault();
-    onToggleWatchlistSymbol?.(sym);
+    onToggleWatchlistSymbol?.(formatWatchlistEntry(item.symbol, item.provider));
+  }
+
+  function handleToggleAssetPrimaryWatchlist(e: MouseEvent, group: GroupedSearchAsset) {
+    e.stopPropagation();
+    e.preventDefault();
+    const target = resolvePrimaryVenue(group, activeProviderId);
+    if (target) {
+      onToggleWatchlistSymbol?.(formatWatchlistEntry(target.symbol, target.provider));
+    }
   }
 </script>
 
 <svelte:window onkeydown={handleKeyDown} />
 
 {#if isOpen}
-  <!-- Backdrop -->
   <div
     class="modal-backdrop"
     onclick={onClose}
     role="presentation"
   >
-    <!-- Modal Window (Click propagation stopped) -->
     <div
-      class="search-modal-card obsidian-panel"
+      class="search-shell"
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
-      aria-label="Pencarian Simbol Kripto"
+      aria-label={$tr('Golek Simbol & Bursa', 'Pencarian Simbol & Bursa', 'Symbol & Exchange Search')}
     >
-      <!-- Top Input & Action Bar -->
-      <div class="search-input-header">
-        <div class="search-input-box">
-          <Search size={16} class="search-icon" />
-          <input
-            bind:this={searchInputEl}
-            bind:value={query}
-            type="text"
-            placeholder={$tr('Golek koin kripto, forex, saham IDX, utawa emas (conto: BTC, EURUSD, XAUUSD, BBCA.JK)...', 'Cari kripto, forex, saham IDX, atau emas (misal: BTC, EURUSD, XAUUSD, BBCA.JK)...', 'Search crypto, forex, IDX stocks, or gold (e.g. BTC, EURUSD, XAUUSD, BBCA.JK)...')}
-            class="modal-input mono-nums"
-          />
-          {#if query}
+      <!-- 1. Floating Search Bar -->
+      <div class="search-input-card">
+        <Search size={16} class="search-icon" />
+
+        {#if showContextChip && activeSymbol}
+          <span class="context-chip mono-nums">
+            <SymbolLogo
+              baseAsset={activeParsedContext.baseAsset}
+              quoteAsset={activeParsedContext.quoteAsset}
+              symbol={activeSymbol}
+              provider={activeProviderId}
+              size="xs"
+            />
+            <span>{activeSymbol}</span>
             <button
               type="button"
-              class="clear-btn"
-              title="Hapus pencarian"
+              class="context-chip-close"
+              title={$tr('Tutup chip konteks', 'Sembunyikan chip konteks', 'Dismiss context chip')}
               onclick={() => {
-                query = '';
+                showContextChip = false;
                 searchInputEl?.focus();
               }}
             >
-              <X size={14} />
+              <X size={11} />
             </button>
-          {/if}
-        </div>
+          </span>
+        {/if}
+
+        <input
+          bind:this={searchInputEl}
+          bind:value={query}
+          type="text"
+          placeholder={$tr(
+            'Golek kripto, forex, saham IDX, emas, utawa makro (conto: BTC, XAUUSD, BBCA)...',
+            'Cari kripto, forex, saham IDX, emas, atau makro (misal: BTC, XAUUSD, BBCA)...',
+            'Search crypto, forex, IDX stocks, gold, or macro (e.g. BTC, XAUUSD, BBCA)...'
+          )}
+          class="modal-input"
+        />
+
+        {#if query}
+          <button
+            type="button"
+            class="icon-action-btn"
+            title={$tr('Busek tulisan', 'Hapus pencarian', 'Clear search')}
+            onclick={() => {
+              query = '';
+              searchInputEl?.focus();
+            }}
+          >
+            <X size={13} />
+          </button>
+        {/if}
+
+        <span class="shortcut-hint mono-nums">Ctrl+K</span>
+
         <button
           type="button"
-          class="close-modal-btn"
-          title="Tutup dialog (Esc)"
+          class="icon-action-btn close-btn"
+          title={$tr('Tutup dialog (Esc)', 'Tutup dialog (Esc)', 'Close dialog (Esc)')}
           onclick={onClose}
         >
-          <X size={16} />
+          <X size={15} />
         </button>
       </div>
 
-      <!-- Filter Tabs & Provider Context -->
-      <div class="filter-toolbar">
-        <!-- Baris Kategori Aset Utama (ADR-0021) -->
-        <div class="asset-category-tabs">
-          <button
-            type="button"
-            class="category-tab-btn {assetCategory === 'all' ? 'active' : ''}"
-            onclick={() => (assetCategory = 'all')}
-          >
-            {$tr('Kabeh Aset', 'Semua Aset', 'All Assets')}
-          </button>
-          <button
-            type="button"
-            class="category-tab-btn {assetCategory === 'crypto' ? 'active' : ''}"
-            onclick={() => (assetCategory = 'crypto')}
-          >
-            {$tr('Kripto', 'Kripto', 'Crypto')}
-          </button>
-          <button
-            type="button"
-            class="category-tab-btn {assetCategory === 'forex' ? 'active' : ''}"
-            onclick={() => {
-              assetCategory = 'forex';
-              filterType = 'all';
-              selectedQuote = 'all';
-            }}
-          >
-            {$tr('Forex & Emas', 'Forex & Emas', 'Forex & Gold')}
-          </button>
-          <button
-            type="button"
-            class="category-tab-btn {assetCategory === 'macro' ? 'active' : ''}"
-            onclick={() => {
-              assetCategory = 'macro';
-              filterType = 'all';
-              selectedQuote = 'all';
-              selectedExchange = 'all';
-            }}
-          >
-            {$tr('Makro Kripto', 'Makro Kripto', 'Crypto Macro')}
-          </button>
-          <button
-            type="button"
-            class="category-tab-btn {assetCategory === 'idx' ? 'active' : ''}"
-            onclick={() => (assetCategory = 'idx')}
-          >
-            {$tr('Saham Indo (IDX)', 'Saham Indo (IDX)', 'IDX Stocks')}
-          </button>
-          <button
-            type="button"
-            class="category-tab-btn {assetCategory === 'metals_indices' ? 'active' : ''}"
-            onclick={() => (assetCategory = 'metals_indices')}
-          >
-            {$tr('Emas & Indeks', 'Komoditas & Indeks', 'Metals & Indices')}
-          </button>
-        </div>
+      <!-- 2. Baris Kategori Tunggal -->
+      <div class="category-strip">
+        <button
+          type="button"
+          class="category-pill {assetCategory === 'all' ? 'active' : ''}"
+          onclick={() => selectCategory('all')}
+        >
+          {$tr('Kabeh', 'Semua', 'All')}
+        </button>
+        <button
+          type="button"
+          class="category-pill {assetCategory === 'crypto' ? 'active' : ''}"
+          onclick={() => selectCategory('crypto')}
+        >
+          {$tr('Kripto', 'Kripto', 'Crypto')}
+        </button>
+        <button
+          type="button"
+          class="category-pill {assetCategory === 'forex' ? 'active' : ''}"
+          onclick={() => selectCategory('forex')}
+        >
+          {$tr('Forex & Emas', 'Forex & Emas', 'Forex & Gold')}
+        </button>
+        <button
+          type="button"
+          class="category-pill {assetCategory === 'idx' ? 'active' : ''}"
+          onclick={() => selectCategory('idx')}
+        >
+          {$tr('Saham IDX', 'Saham IDX', 'IDX Stocks')}
+        </button>
+        <button
+          type="button"
+          class="category-pill {assetCategory === 'macro' ? 'active' : ''}"
+          onclick={() => selectCategory('macro')}
+        >
+          {$tr('Makro', 'Makro', 'Macro')}
+        </button>
+        <button
+          type="button"
+          class="category-pill {assetCategory === 'metals_indices' ? 'active' : ''}"
+          onclick={() => selectCategory('metals_indices')}
+        >
+          {$tr('Komoditas & Indeks', 'Komoditas & Indeks', 'Metals & Indices')}
+        </button>
+      </div>
 
-        <div class="filter-primary-row">
-          <div class="filter-tabs">
-            <button
-              type="button"
-              class="filter-tab-btn {filterType === 'all' ? 'active' : ''}"
-              onclick={() => (filterType = 'all')}
-            >
-              {$tr('Kabeh Tipe', 'Semua Tipe', 'All Types')}
-            </button>
-            <button
-              type="button"
-              class="filter-tab-btn {filterType === 'spot' ? 'active' : ''}"
-              onclick={() => (filterType = 'spot')}
-            >
-              Spot
-            </button>
-            <button
-              type="button"
-              class="filter-tab-btn {filterType === 'perp' ? 'active' : ''}"
-              onclick={() => (filterType = 'perp')}
-            >
-              <span class="perp-dot"></span> Perpetuals (.P)
-            </button>
-          </div>
-
-          <div class="active-feed-info">
-            <span class="feed-label">Sumber:</span>
-            <span
-              class="feed-badge {activeProviderId}"
-              title={activeProviderId === 'macro'
-                ? 'Indeks sintetis berbasis konstituen Top-30 non-stablecoin (CoinGecko + DefiLlama + Binance/Coinbase), akurasi ~99.2-99.8% terhadap indeks TradingView, riwayat ~1 tahun.'
-                : undefined}
-            >
-              {activeProviderId === 'macro' ? 'MACRO SYNTHETIC (~1Y)' : activeProviderId === 'yahoo' ? 'YAHOO FINANCE (DELAYED 15M)' : activeProviderId === 'dukascopy' ? 'DUKASCOPY (FOREX & XAU)' : activeProviderId === 'mt5' ? 'MT5 LOCAL BRIDGE' : activeProviderId === 'indodax' ? 'INDODAX SPOT (IDR)' : activeProviderId === 'bitunix' ? 'BITUNIX FUTURES' : activeProviderId === 'bybit' ? 'BYBIT SPOT/PERP' : 'BINANCE SPOT/FUTURES'}
-            </span>
-          </div>
-        </div>
-
-        <!-- Baris Kedua: Exchange & Quote Filter Chips -->
-        <div class="sub-filters-row">
-          <div class="chips-group">
-            <span class="chips-label">Bursa:</span>
-            <button
-              type="button"
-              class="filter-chip {selectedExchange === 'all' ? 'active' : ''}"
-              onclick={() => (selectedExchange = 'all')}
-            >
-              Semua
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedExchange === 'indodax' ? 'active' : ''}"
-              onclick={() => (selectedExchange = 'indodax')}
-            >
-              Indodax
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedExchange === 'binance' ? 'active' : ''}"
-              onclick={() => (selectedExchange = 'binance')}
-            >
-              Binance
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedExchange === 'bitunix' ? 'active' : ''}"
-              onclick={() => (selectedExchange = 'bitunix')}
-            >
-              Bitunix
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedExchange === 'bybit' ? 'active' : ''}"
-              onclick={() => (selectedExchange = 'bybit')}
-            >
-              Bybit
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedExchange === 'dukascopy' ? 'active' : ''}"
-              onclick={() => (selectedExchange = 'dukascopy')}
-            >
-              Dukascopy
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedExchange === 'mt5' ? 'active' : ''}"
-              onclick={() => (selectedExchange = 'mt5')}
-            >
-              MT5
-            </button>
-            {#each availableProviders.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'dukascopy', 'mt5', 'macro'].includes(p.id)) as cProv (cProv.id)}
+      <!-- 3. Badan 3-Kolom (Tipe & Bursa | Aset Unik | Bursa & Kontrak) -->
+      <div class="three-pane-card">
+        <!-- Kolom Kiri: Tipe & Daftar Bursa Vertikal -->
+        <aside class="left-sidebar">
+          {#if showContractTypeFilter}
+            <div class="sidebar-group">
+              <div class="sidebar-heading">{$tr('Tipe', 'Tipe', 'Type')}</div>
               <button
                 type="button"
-                class="filter-chip {selectedExchange === cProv.id ? 'active' : ''}"
-                onclick={() => (selectedExchange = cProv.id)}
+                class="sidebar-item {filterType === 'all' ? 'active' : ''}"
+                onclick={() => (filterType = 'all')}
               >
-                {cProv.name}
+                <span>{$tr('Kabeh Tipe', 'Semua Tipe', 'All Types')}</span>
+                {#if filterType === 'all'}<Check size={12} class="sidebar-check" />{/if}
+              </button>
+              <button
+                type="button"
+                class="sidebar-item {filterType === 'spot' ? 'active' : ''}"
+                onclick={() => (filterType = 'spot')}
+              >
+                <span>Spot</span>
+                {#if filterType === 'spot'}<Check size={12} class="sidebar-check" />{/if}
+              </button>
+              <button
+                type="button"
+                class="sidebar-item {filterType === 'perp' ? 'active' : ''}"
+                onclick={() => (filterType = 'perp')}
+              >
+                <span class="item-with-dot"><span class="perp-dot"></span>Perpetuals (.P)</span>
+                {#if filterType === 'perp'}<Check size={12} class="sidebar-check" />{/if}
+              </button>
+            </div>
+          {/if}
+
+          <div class="sidebar-group sidebar-exchanges">
+            <div class="sidebar-heading">{$tr('Bursa & Sumber', 'Bursa & Sumber', 'Exchanges')}</div>
+            <button
+              type="button"
+              class="sidebar-item {selectedExchange === 'all' ? 'active' : ''}"
+              onclick={() => (selectedExchange = 'all')}
+            >
+              <span class="exchange-row">
+                <span class="ex-badge mono-nums" style="background: rgba(148, 163, 184, 0.22); color: var(--text-main);">ALL</span>
+                <span class="ex-label">{$tr('Kabeh Bursa', 'Semua Bursa', 'All Exchanges')}</span>
+              </span>
+              {#if selectedExchange === 'all'}<Check size={12} class="sidebar-check" />{/if}
+            </button>
+
+            {#each allExchangeEntries as ex (ex.id)}
+              {@const exIconUrl = !failedExchangeIcons[ex.id] ? getProviderIconUrl(ex.id) : null}
+              <button
+                type="button"
+                class="sidebar-item {selectedExchange === ex.id ? 'active' : ''}"
+                onclick={() => (selectedExchange = ex.id)}
+              >
+                <span class="exchange-row">
+                  {#if exIconUrl}
+                    <img
+                      src={exIconUrl}
+                      alt={ex.label}
+                      class="ex-icon-img"
+                      loading="lazy"
+                      onerror={() => (failedExchangeIcons = { ...failedExchangeIcons, [ex.id]: true })}
+                    />
+                  {:else}
+                    <span class="ex-badge mono-nums">
+                      {getProviderShortBadge(ex.id)}
+                    </span>
+                  {/if}
+                  <span class="ex-label">{ex.label}</span>
+                </span>
+                {#if selectedExchange === ex.id}<Check size={12} class="sidebar-check" />{/if}
               </button>
             {/each}
           </div>
 
-          <div class="chips-divider"></div>
-
-          <div class="chips-group">
-            <span class="chips-label">Quote:</span>
-            <button
-              type="button"
-              class="filter-chip {selectedQuote === 'all' ? 'active' : ''}"
-              onclick={() => (selectedQuote = 'all')}
-            >
-              Semua
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedQuote === 'IDR' ? 'active' : ''}"
-              onclick={() => (selectedQuote = 'IDR')}
-            >
-              IDR (Rp)
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedQuote === 'USDT' ? 'active' : ''}"
-              onclick={() => (selectedQuote = 'USDT')}
-            >
-              USDT ($)
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedQuote === 'BTC' ? 'active' : ''}"
-              onclick={() => (selectedQuote = 'BTC')}
-            >
-              BTC (₿)
-            </button>
-            <button
-              type="button"
-              class="filter-chip {selectedQuote === 'USD' ? 'active' : ''}"
-              onclick={() => (selectedQuote = 'USD')}
-            >
-              USD ($)
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Results List Container -->
-      <div class="results-container">
-        {#if showYahooDelayBanner}
-          <div class="yahoo-delay-banner">
-            <span class="delay-badge mono-nums">DELAYED 15M</span>
-            <span class="delay-banner-text">
-              {$tr(
-                'Data Yahoo Finance (Saham IDX ~960+ emiten, Emas & Indeks) gratis tanpa API key, regane telat ~15 menit sesuai aturan bursa.',
-                'Data Yahoo Finance (Saham IDX ~960+ emiten, Komoditas & Indeks) gratis tanpa API key dengan jeda ~15 menit sesuai regulasi bursa.',
-                'Yahoo Finance data (960+ IDX stocks, Metals & Indices) is free without an API key, with a ~15m exchange delay.'
-              )}
-            </span>
-          </div>
-        {/if}
-
-        {#if !query.trim() && recentSearches.length > 0}
-          <div class="recent-searches-box">
-            <div class="recent-header">
-              <span class="recent-label">Terakhir Dicari</span>
+          {#if onOpenFeedSettings}
+            <div class="sidebar-footer">
               <button
                 type="button"
-                class="clear-recent-btn"
-                onclick={clearRecentSearches}
+                class="custom-node-btn"
+                onclick={() => onOpenFeedSettings?.()}
               >
-                Hapus
+                <SlidersHorizontal size={12} />
+                <span>{$tr('Setelan Feed & Custom Node', 'Setelan Feed & Custom Node', 'Feed Settings & Custom Node')}</span>
               </button>
             </div>
-            <div class="recent-chips">
-              {#each recentSearches as rSym}
-                {@const parsedPair = parseAdaptiveSymbol(rSym)}
-                <button
-                  type="button"
-                  class="recent-chip mono-nums"
-                  onclick={() => handlePickSymbol(rSym)}
-                >
-                  <SymbolLogo baseAsset={parsedPair.baseAsset} quoteAsset={parsedPair.quoteAsset} symbol={rSym} size="xs" />
-                  <span>{rSym}</span>
-                  <ArrowRight size={10} class="recent-arrow" />
-                </button>
-              {/each}
-            </div>
-          </div>
-        {/if}
+          {/if}
+        </aside>
 
-        {#if searchResults.length > 0}
-          <div class="results-summary-bar mono-nums">
-            <span>
-              {#if searchResults.length > visibleResults.length}
-                {$tr(
-                  `Nampilno ${visibleResults.length} teko ${searchResults.length} instrumen — ketik ticker/jeneng gawe nyaring`,
-                  `Menampilkan ${visibleResults.length} dari ${searchResults.length} instrumen — ketik ticker/nama untuk menyaring`,
-                  `Showing ${visibleResults.length} of ${searchResults.length} instruments — type ticker/name to filter`
-                )}
-              {:else}
-                {$tr(
-                  `${searchResults.length} instrumen ketemu`,
-                  `${searchResults.length} instrumen cocok`,
-                  `${searchResults.length} matching instruments`
-                )}
-              {/if}
+        <!-- Kolom Tengah: Aset Unik + Terakhir Dicari -->
+        <section class="middle-pane" aria-label={$tr('Daftar Aset', 'Daftar Aset', 'Assets List')}>
+          <div class="pane-header">
+            <span class="pane-title">
+              {$tr('Aset', 'Aset', 'Assets')}
+              <span class="pane-count mono-nums">({groupedAssets.length})</span>
             </span>
-          </div>
-          <div class="results-list" role="listbox">
-            {#each visibleResults as item, index (getSearchResultKey(item))}
-              {@const isWatchlisted = isSymbolInWatchlist(watchlistSymbols, item.symbol, item.provider)}
-              {@const isCurrentChart = activeSymbol === item.symbol}
-              {@const isHighlighted = selectedIndex === index}
-              {@const isMacroItem = item.provider === 'Macro Index' || isMacroIndexSymbol(item.symbol)}
-              {@const isYahooItem = item.provider === 'Yahoo Finance'}
-              {@const isDukascopyItem = item.provider === 'Dukascopy Bank'}
-              {@const isMt5Item = item.provider === 'MetaTrader 5'}
-
-              <div
-                class="result-item-row {isHighlighted ? 'highlighted' : ''} {isCurrentChart ? 'current-active' : ''}"
-                onclick={() => handlePickSymbol(item.symbol, item.provider)}
-                onkeydown={(e) => {
-                  if (e.key === 'Enter') handlePickSymbol(item.symbol, item.provider);
-                }}
-                onmouseenter={() => (selectedIndex = index)}
-                role="button"
-                tabindex="0"
+            {#if showYahooDelayBanner}
+              <span
+                class="delay-chip mono-nums"
+                title={$tr(
+                  'Data Yahoo Finance gratis tanpa API key, regane telat ~15 menit sesuai aturan bursa',
+                  'Data Yahoo Finance gratis tanpa API key, harga memiliki jeda ~15 menit sesuai regulasi bursa',
+                  'Free Yahoo Finance feed has a ~15m exchange delay'
+                )}
               >
-                <!-- Left: Logo + Symbol + Type Tag + Name -->
-                <div class="item-left">
-                  <SymbolLogo baseAsset={item.baseAsset} quoteAsset={isMacroItem ? '' : item.quoteAsset} symbol={item.symbol} provider={item.provider} size="md" />
-                  <div class="item-text-info">
-                    <div class="symbol-title-row">
-                      <span class="symbol-name mono-nums">{isMt5Item ? item.symbol : item.baseAsset}</span>
-                      {#if !isMt5Item}
-                        <span class="quote-currency mono-nums">
-                          {#if isMacroItem}
-                            {item.quoteAsset === '%' ? '%' : 'USD'}
-                          {:else}
-                            /{item.quoteAsset}
-                          {/if}
-                        </span>
-                      {/if}
-                      {#if item.type === 'index' || isMacroItem}
-                        <span class="type-badge index mono-nums">INDEX</span>
-                      {:else if item.type === 'perp'}
-                        <span class="type-badge perp mono-nums">.P PERP</span>
-                      {:else}
-                        <span class="type-badge spot mono-nums">SPOT</span>
-                      {/if}
-                      {#if isYahooItem}
-                        <span
-                          class="delay-badge mono-nums"
-                          title={$tr(
-                            'Rega Yahoo Finance telat ~15 menit sesuai aturan bursa',
-                            'Harga Yahoo Finance memiliki jeda ~15 menit sesuai regulasi bursa',
-                            'Yahoo Finance prices are delayed ~15m per exchange rules'
-                          )}
-                        >
-                          DELAYED 15M
-                        </span>
-                      {:else if isDukascopyItem}
-                        <span
-                          class="dukascopy-badge mono-nums"
-                          title={$tr(
-                            'Feed spot Forex & Logam Mulia gratis saka Dukascopy Bank tanpa API key',
-                            'Feed spot Forex & Logam Mulia gratis dari Dukascopy Bank tanpa API key',
-                            'Free no-API-key Forex & Spot Metals feed from Dukascopy Bank'
-                          )}
-                        >
-                          DUKASCOPY SPOT
-                        </span>
-                      {:else if isMt5Item}
-                        <span
-                          class="dukascopy-badge mono-nums"
-                          title={$tr(
-                            'Feed langsung saka terminal MetaTrader 5 lokal via EA Bridge',
-                            'Feed langsung dari terminal MetaTrader 5 lokal via EA Bridge',
-                            'Live feed from your local MetaTrader 5 terminal via EA Bridge'
-                          )}
-                        >
-                          MT5 LOCAL
-                        </span>
-                      {/if}
-                    </div>
-                    <div class="item-desc">
-                      <span>{item.displayName}</span>
-                      <span class="separator">·</span>
-                      <span class="venue-tag">{item.provider}</span>
-                    </div>
-                  </div>
-                </div>
+                DELAYED 15M
+              </span>
+            {/if}
+          </div>
 
-                <!-- Right: Live Ticker Preview, Action Button & Active Marker -->
-                <div class="item-right">
-                  {#if liveTickerMap[item.symbol]}
-                    {@const ticker = liveTickerMap[item.symbol]}
-                    <div class="ticker-preview-col">
-                      <span class="preview-price mono-nums">
-                        {formatPricePreview(ticker.price, item.quoteAsset, item.symbol)}
+          {#if !query.trim() && parsedRecentEntries.length > 0}
+            <div class="recent-strip">
+              <div class="recent-strip-header">
+                <span class="recent-label">{$tr('Terakhir Digoleki', 'Terakhir Dicari', 'Recent')}</span>
+                <button type="button" class="clear-recent-btn" onclick={clearRecentSearches}>
+                  {$tr('Busek', 'Hapus', 'Clear')}
+                </button>
+              </div>
+              <div class="recent-chips">
+                {#each parsedRecentEntries as rec (rec.raw)}
+                  {@const parsedPair = parseAdaptiveSymbol(rec.symbol)}
+                  <button
+                    type="button"
+                    class="recent-chip mono-nums"
+                    onclick={() => handlePickSymbol(rec.symbol, rec.providerId)}
+                  >
+                    <SymbolLogo
+                      baseAsset={parsedPair.baseAsset}
+                      quoteAsset={parsedPair.quoteAsset}
+                      symbol={rec.symbol}
+                      provider={rec.providerId}
+                      size="xs"
+                    />
+                    <span>{rec.symbol}</span>
+                    {#if rec.shortBadge}
+                      <span class="recent-venue-tag">{rec.shortBadge}</span>
+                    {/if}
+                    <ArrowRight size={10} class="recent-arrow" />
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          <div class="pane-list" role="listbox">
+            {#if visibleAssets.length > 0}
+              {#each visibleAssets as group, index (group.id)}
+                {@const isSelected = selectedAssetIndex === index}
+                {@const isFocused = isSelected && focusPane === 'assets'}
+                {@const isWatchlisted = isGroupWatchlisted(group)}
+                {@const ticker = getGroupTicker(group)}
+                {@const isMacroGroup = group.primaryProvider === 'Macro Index' || isMacroIndexSymbol(group.primarySymbol)}
+
+                <div
+                  class="asset-row {isSelected ? 'selected' : ''} {isFocused ? 'highlighted' : ''}"
+                  role="option"
+                  aria-selected={isSelected}
+                  tabindex="0"
+                  onmouseenter={() => {
+                    if (selectedAssetIndex !== index) {
+                      selectedAssetIndex = index;
+                      selectedVenueIndex = 0;
+                    }
+                  }}
+                  onclick={() => {
+                    selectedAssetIndex = index;
+                    selectedVenueIndex = 0;
+                    focusPane = 'assets';
+                    const primary = resolvePrimaryVenue(group, activeProviderId);
+                    if (primary && group.venues.length === 1) {
+                      handlePickSymbol(primary.symbol, primary.provider);
+                    }
+                  }}
+                  ondblclick={() => {
+                    const primary = resolvePrimaryVenue(group, activeProviderId);
+                    if (primary) handlePickSymbol(primary.symbol, primary.provider);
+                  }}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') {
+                      const primary = resolvePrimaryVenue(group, activeProviderId);
+                      if (primary) handlePickSymbol(primary.symbol, primary.provider);
+                    }
+                  }}
+                >
+                  <button
+                    type="button"
+                    class="star-icon-btn {isWatchlisted ? 'active' : ''}"
+                    title={isWatchlisted
+                      ? $tr('Busek teko Watchlist', 'Hapus dari Watchlist', 'Remove from Watchlist')
+                      : $tr('Lebokno Watchlist', 'Tambahkan ke Watchlist', 'Add to Watchlist')}
+                    onclick={(e) => handleToggleAssetPrimaryWatchlist(e, group)}
+                    onpointerdown={(e) => e.stopPropagation()}
+                  >
+                    <Star size={12} fill={isWatchlisted ? 'currentColor' : 'none'} />
+                  </button>
+
+                  <SymbolLogo
+                    baseAsset={group.baseAsset}
+                    quoteAsset={isMacroGroup ? '' : group.quoteAsset}
+                    symbol={group.primarySymbol}
+                    provider={group.primaryProvider}
+                    size="sm"
+                  />
+
+                  <div class="asset-info">
+                    <div class="asset-title-line">
+                      <span class="asset-ticker mono-nums">{group.ticker}</span>
+                      <span class="venue-count-pill mono-nums">
+                        {group.venues.length} {$tr('bursa', 'bursa', group.venues.length > 1 ? 'venues' : 'venue')}
                       </span>
-                      <span class="preview-change mono-nums {ticker.change24h >= 0 ? 'pos' : 'neg'}">
+                    </div>
+                    <div class="asset-name">{group.displayName}</div>
+                  </div>
+
+                  {#if ticker}
+                    <div class="asset-price-col mono-nums">
+                      <span class="preview-price">
+                        {formatPricePreview(ticker.price, group.quoteAsset, group.primarySymbol)}
+                      </span>
+                      <span class="preview-change {ticker.change24h >= 0 ? 'pos' : 'neg'}">
                         {ticker.change24h >= 0 ? '+' : ''}{ticker.change24h.toFixed(2)}%
                       </span>
                     </div>
                   {/if}
+                </div>
+              {/each}
 
-                  {#if isCurrentChart}
-                    <span class="active-chart-badge">
-                      <span class="live-dot"></span> Aktif
+              {#if groupedAssets.length > visibleAssets.length}
+                <div class="load-more-wrap">
+                  <button
+                    type="button"
+                    class="load-more-btn"
+                    onclick={() => (visibleLimit += 60)}
+                  >
+                    {$tr(
+                      `Muat luwih akeh (${groupedAssets.length - visibleAssets.length} maneh)`,
+                      `Muat lebih banyak (${groupedAssets.length - visibleAssets.length} tersisa)`,
+                      `Load more (${groupedAssets.length - visibleAssets.length} remaining)`
+                    )}
+                  </button>
+                </div>
+              {/if}
+            {:else}
+              <div class="empty-state">
+                <p class="empty-title">
+                  {$tr('Ora ono instrumen sing cocok', 'Tidak ada instrumen yang cocok', 'No matching instruments')}
+                </p>
+                <p class="empty-sub">
+                  {$tr('Coba ganti kategori, filter bursa, utawa kata kunci.', 'Coba ubah kategori, filter bursa, atau kata kunci pencarian.', 'Try another category, exchange filter, or search query.')}
+                </p>
+              </div>
+            {/if}
+          </div>
+        </section>
+
+        <!-- Kolom Kanan: Daftar Bursa / Kontrak untuk Aset Terpilih -->
+        <section class="right-pane" aria-label={$tr('Bursa & Kontrak', 'Bursa & Kontrak', 'Venues & Contracts')}>
+          {#if selectedAssetGroup}
+            <div class="pane-header">
+              <div class="venue-header-title">
+                <span class="venue-asset-ticker mono-nums">{selectedAssetGroup.ticker}</span>
+                <span class="venue-asset-name">· {selectedAssetGroup.displayName}</span>
+              </div>
+              <span class="pane-count mono-nums">
+                {selectedVenues.length} {$tr('sumber', 'sumber', selectedVenues.length > 1 ? 'sources' : 'source')}
+              </span>
+            </div>
+
+            <div class="pane-list" role="listbox">
+              {#each selectedVenues as venue, vIdx (getSearchResultKey(venue))}
+                {@const venueProvId = normalizeProviderId(venue.provider)}
+                {@const isVenueFocused = focusPane === 'venues' && selectedVenueIndex === vIdx}
+                {@const isCurrentChart = activeSymbol === venue.symbol && normalizeProviderId(activeProviderId) === venueProvId}
+                {@const isWatchlisted = isSymbolInWatchlist(watchlistSymbols, venue.symbol, venue.provider)}
+                {@const isYahoo = venueProvId === 'yahoo'}
+                {@const isMt5 = venueProvId === 'mt5'}
+                {@const isMacro = venueProvId === 'macro' || isMacroIndexSymbol(venue.symbol)}
+
+                <div
+                  class="venue-row {isVenueFocused ? 'highlighted' : ''} {isCurrentChart ? 'current-active' : ''}"
+                  role="option"
+                  aria-selected={isVenueFocused || isCurrentChart}
+                  tabindex="0"
+                  onmouseenter={() => {
+                    selectedVenueIndex = vIdx;
+                    focusPane = 'venues';
+                  }}
+                  onclick={() => handlePickSymbol(venue.symbol, venue.provider)}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') handlePickSymbol(venue.symbol, venue.provider);
+                  }}
+                >
+                  <button
+                    type="button"
+                    class="star-icon-btn {isWatchlisted ? 'active' : ''}"
+                    title={isWatchlisted
+                      ? $tr('Busek teko Watchlist', 'Hapus dari Watchlist', 'Remove from Watchlist')
+                      : $tr('Lebokno Watchlist', 'Tambahkan ke Watchlist', 'Add to Watchlist')}
+                    onclick={(e) => handleToggleWatchlist(e, venue)}
+                    onpointerdown={(e) => e.stopPropagation()}
+                  >
+                    <Star size={12} fill={isWatchlisted ? 'currentColor' : 'none'} />
+                  </button>
+
+                  {#if !failedExchangeIcons[venueProvId] && getProviderIconUrl(venue.provider)}
+                    <img
+                      src={getProviderIconUrl(venue.provider) ?? ''}
+                      alt={venue.provider}
+                      class="ex-icon-img"
+                      loading="lazy"
+                      onerror={() => (failedExchangeIcons = { ...failedExchangeIcons, [venueProvId]: true })}
+                    />
+                  {:else}
+                    <span class="ex-badge mono-nums">
+                      {getProviderShortBadge(venue.provider)}
                     </span>
                   {/if}
 
-                  <button
-                    type="button"
-                    class="watchlist-toggle-btn {isWatchlisted ? 'in-watchlist' : 'add-action'}"
-                    title={isWatchlisted ? 'Hapus dari Watchlist' : 'Tambahkan ke Watchlist'}
-                    onclick={(e) => handleToggleWatchlist(e, formatWatchlistEntry(item.symbol, item.provider))}
-                    onpointerdown={(e) => e.stopPropagation()}
-                  >
-                    {#if isWatchlisted}
-                      <Check size={12} />
-                      <span>Watchlist</span>
-                    {:else}
-                      <Plus size={12} />
-                      <span>Watchlist</span>
-                    {/if}
-                  </button>
+                  <div class="venue-info">
+                    <div class="venue-title-line">
+                      <span class="venue-symbol mono-nums">{venue.symbol}</span>
+                      {#if venue.type === 'perp'}
+                        <span class="type-pill perp mono-nums">PERP</span>
+                      {:else if venue.type === 'index' || isMacro}
+                        <span class="type-pill index mono-nums">INDEX</span>
+                      {:else}
+                        <span class="type-pill spot mono-nums">SPOT</span>
+                      {/if}
+                    </div>
+                    <div class="venue-provider-name">{venue.provider}</div>
+                  </div>
 
-                  <div class="select-indicator" title="Buka Chart">
-                    <CornerDownLeft size={13} />
+                  <div class="venue-right-meta">
+                    {#if isCurrentChart}
+                      <span class="active-badge mono-nums">{$tr('Aktif', 'Aktif', 'Active')}</span>
+                    {:else if isYahoo}
+                      <span class="meta-tag warn mono-nums">DELAYED 15M</span>
+                    {:else if isMt5}
+                      <span class="meta-tag ok mono-nums">MT5 LOCAL</span>
+                    {:else if isMacro}
+                      <span class="meta-tag cyan mono-nums">SYNTHETIC</span>
+                    {:else}
+                      <CornerDownLeft size={12} class="enter-hint-icon" />
+                    {/if}
                   </div>
                 </div>
-              </div>
-            {/each}
-            {#if searchResults.length > visibleResults.length}
-              <button
-                type="button"
-                class="load-more-btn mono-nums"
-                onclick={() => (visibleLimit += DEFAULT_VISIBLE_LIMIT)}
-              >
-                {$tr(
-                  `Tampilno +${Math.min(DEFAULT_VISIBLE_LIMIT, searchResults.length - visibleResults.length)} maneh (${searchResults.length - visibleResults.length} turahan)`,
-                  `Muat +${Math.min(DEFAULT_VISIBLE_LIMIT, searchResults.length - visibleResults.length)} lagi (sisa ${searchResults.length - visibleResults.length})`,
-                  `Show +${Math.min(DEFAULT_VISIBLE_LIMIT, searchResults.length - visibleResults.length)} more (${searchResults.length - visibleResults.length} remaining)`
-                )}
-              </button>
-            {/if}
-          </div>
-        {:else}
-          <div class="empty-results-box">
-            <Search size={28} class="empty-icon" />
-            <span class="empty-title">{$tr('Gak nemu koin sing cocok, Rek', 'Tidak ada instrumen yang cocok', 'No matching symbols found')}</span>
-            <span class="empty-subtitle">
-              {$tr('Jajal golek ticker liyane utawa ketik format', 'Coba cari ticker lain atau gunakan format simbol seperti', 'Try another ticker or symbol format such as')} <code>BTC/IDR</code> / <code>BTCUSDT.P</code>
-            </span>
-          </div>
-        {/if}
+              {/each}
+            </div>
+          {:else}
+            <div class="pane-header">
+              <span class="pane-title">{$tr('Bursa & Kontrak', 'Bursa & Kontrak', 'Venues & Contracts')}</span>
+            </div>
+            <div class="empty-state">
+              <p class="empty-sub">{$tr('Pilih aset nang tengah gawe ndelok daftar bursane.', 'Pilih aset di kolom tengah untuk melihat daftar bursanya.', 'Select an asset in the middle column to view available venues.')}</p>
+            </div>
+          {/if}
+        </section>
       </div>
 
-      <!-- Footer: Keyboard Navigation Helper -->
+      <!-- 4. Footer Keyboard Hints -->
       <div class="modal-footer">
-        <div class="shortcut-hints">
-          <span class="shortcut-item">
-            <kbd>↑</kbd> <kbd>↓</kbd> {$tr('Geser', 'Navigasi', 'Navigate')}
-          </span>
-          <span class="shortcut-item">
-            <kbd>↵ Enter</kbd> {$tr('Bukak nang Chart', 'Buka di Chart', 'Open Chart')}
-          </span>
-          <span class="shortcut-item">
-            <kbd>Esc</kbd> {$tr('Tutup', 'Tutup', 'Close')}
-          </span>
+        <div class="footer-keys">
+          <span><kbd class="mono-nums">↑↓</kbd> {$tr('Pilih Aset', 'Pilih Aset', 'Select Asset')}</span>
+          <span><kbd class="mono-nums">→</kbd> {$tr('Pilih Bursa', 'Pilih Bursa', 'Pick Venue')}</span>
+          <span><kbd class="mono-nums">↵</kbd> {$tr('Bukak Chart', 'Buka Chart', 'Open Chart')}</span>
+          <span><kbd class="mono-nums">Esc</kbd> {$tr('Tutup', 'Tutup', 'Close')}</span>
         </div>
-        <div class="footer-tip">
-          <span>{$tr('Tip: Simbol mburi', 'Tip: Simbol berakhiran', 'Tip: Symbols ending in')} <b>.P</b> {$tr('iku Futures Perpetual', 'memuat data Futures Perpetual', 'load Perpetual Futures')}</span>
-        </div>
+        <span class="footer-note">
+          {$tr('Tip: Gambar & watchlist disimpen per bursa', 'Tip: Gambar & watchlist disimpan per bursa', 'Tip: Drawings & watchlist are isolated per exchange')}
+        </span>
       </div>
     </div>
   </div>
@@ -798,14 +976,14 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 1000;
-    background-color: rgba(0, 0, 0, 0.75);
-    backdrop-filter: blur(4px);
+    background-color: rgba(4, 6, 10, 0.72);
+    backdrop-filter: blur(5px);
+    z-index: 9999;
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding-top: 10vh;
-    animation: fadeIn 0.15s ease-out;
+    padding: 56px 16px 24px;
+    animation: fadeIn 0.12s ease-out;
   }
 
   @keyframes fadeIn {
@@ -813,23 +991,19 @@
     to { opacity: 1; }
   }
 
-  .search-modal-card {
-    width: 580px;
-    max-width: 92vw;
-    background-color: var(--bg-surface, #0F0F0F);
-    border: 1px solid var(--border-subtle, #202020);
-    border-radius: var(--radius-xl, 10px);
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  .search-shell {
+    width: 920px;
+    max-width: 100%;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
-    animation: slideDown 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    gap: 8px;
+    animation: slideDown 0.15s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   @keyframes slideDown {
     from {
       opacity: 0;
-      transform: translateY(-12px) scale(0.98);
+      transform: translateY(-8px) scale(0.99);
     }
     to {
       opacity: 1;
@@ -837,408 +1011,537 @@
     }
   }
 
-  /* Header Input Area */
-  .search-input-header {
+  /* 1. Floating Search Input Card */
+  .search-input-card {
     display: flex;
     align-items: center;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border-hairline, #1f2733);
-    background-color: var(--bg-panel, #0f141c);
-    gap: 10px;
+    gap: 8px;
+    padding: 8px 12px;
+    background-color: var(--bg-panel);
+    border: none;
+    border-radius: var(--radius-xl, 10px);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+    transition: box-shadow 0.14s ease;
   }
 
-  .search-input-box {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex: 1;
+  .search-input-card:focus-within {
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5), 0 0 0 2px var(--border-focus, var(--brand-primary));
   }
 
   :global(.search-icon) {
-    color: var(--brand-primary, #00f090);
+    color: var(--text-muted);
     flex-shrink: 0;
+  }
+
+  .context-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    background-color: var(--bg-elevated);
+    border-radius: var(--radius-sm, 5px);
+    font-size: var(--font-size-base, 11px);
+    font-weight: 700;
+    color: var(--text-main);
+    flex-shrink: 0;
+  }
+
+  .context-chip-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    cursor: pointer;
+    padding: 0;
+    margin-left: 2px;
+  }
+
+  .context-chip-close:hover {
+    color: var(--text-main);
   }
 
   .modal-input {
-    background: none;
+    flex: 1;
+    min-width: 0;
+    background: transparent;
     border: none;
     outline: none;
-    font-size: 14px;
+    color: var(--text-main);
+    font-size: var(--font-size-lg, 13px);
     font-weight: 500;
-    color: var(--text-main, #f1f5f9);
-    width: 100%;
-    letter-spacing: 0.02em;
+    padding: 2px 0;
   }
 
   .modal-input::placeholder {
-    color: var(--text-dim, #64748b);
-    font-size: 13px;
+    color: var(--text-dim);
+    font-weight: 400;
   }
 
-  .clear-btn, .close-modal-btn {
-    background: none;
-    border: none;
-    color: var(--text-dim, #64748b);
-    padding: 4px;
-    border-radius: var(--radius-xs, 4px);
-    cursor: pointer;
-    display: flex;
+  .shortcut-hint {
+    font-size: var(--font-size-xs, 10px);
+    font-weight: 600;
+    color: var(--text-dim);
+    background-color: var(--bg-elevated);
+    padding: 3px 6px;
+    border-radius: var(--radius-sm, 5px);
+    flex-shrink: 0;
+  }
+
+  .icon-action-btn {
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: all 0.12s ease;
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-elevated);
+    color: var(--text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
 
-  .clear-btn:hover, .close-modal-btn:hover {
-    color: var(--text-main, #f1f5f9);
-    background-color: var(--bg-hover, rgba(255, 255, 255, 0.08));
+  .icon-action-btn:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-main);
   }
 
-  /* Filter Toolbar */
-  .filter-toolbar {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px 14px;
-    background-color: var(--bg-container, #161e29);
-    border-bottom: 1px solid var(--border-hairline, #1f2733);
-  }
-
-  /* Asset Category Tabs */
-  .asset-category-tabs {
+  /* 2. Category Strip */
+  .category-strip {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    gap: 4px;
+    padding: 4px;
+    background-color: var(--bg-panel);
+    border: none;
+    border-radius: var(--radius-lg, 8px);
+    overflow-x: auto;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
   }
 
-  .category-tab-btn {
-    background: none;
-    border: 1px solid transparent;
-    color: var(--text-dim, #64748b);
-    font-size: 11px;
+  .category-pill {
+    padding: 5px 11px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--font-size-base, 11.5px);
     font-weight: 600;
-    padding: 3px 8px;
-    border-radius: var(--radius-xs, 4px);
+    white-space: nowrap;
     cursor: pointer;
-    transition: all 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
 
-  .category-tab-btn:hover {
-    color: var(--text-main, #f1f5f9);
-    background-color: rgba(255, 255, 255, 0.04);
+  .category-pill:hover {
+    background-color: var(--bg-elevated);
+    color: var(--text-main);
   }
 
-  .category-tab-btn.active {
-    color: var(--brand-primary, #00f090);
-    background-color: rgba(0, 240, 144, 0.08);
-    border-color: rgba(0, 240, 144, 0.25);
+  .category-pill.active {
+    background-color: var(--text-main);
+    color: var(--bg-darkest, #0f0f0f);
   }
 
-  .filter-primary-row {
+  /* 3. Three-Pane Main Card */
+  .three-pane-card {
+    display: grid;
+    grid-template-columns: 185px minmax(0, 1.25fr) minmax(0, 1fr);
+    height: 460px;
+    max-height: calc(100vh - 220px);
+    min-height: 300px;
+    background-color: var(--bg-panel);
+    border: none;
+    border-radius: var(--radius-xl, 10px);
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  }
+
+  /* Left Sidebar */
+  .left-sidebar {
+    display: flex;
+    flex-direction: column;
+    background-color: var(--bg-container);
+    border-right: 1px solid var(--border-subtle);
+    padding: 8px;
+    gap: 12px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  .sidebar-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .sidebar-heading {
+    font-size: var(--font-size-xs, 10px);
+    font-weight: 700;
+    color: var(--text-dim);
+    padding: 2px 8px 4px;
+    letter-spacing: 0.03em;
+  }
+
+  .sidebar-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
-  }
-
-  .sub-filters-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-    padding-top: 4px;
-    border-top: 1px solid rgba(255, 255, 255, 0.04);
-  }
-
-  .chips-group {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .chips-label {
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--text-dim, #64748b);
-    margin-right: 2px;
-  }
-
-  .chips-divider {
-    width: 1px;
-    height: 14px;
-    background-color: var(--border-hairline, #2a3441);
-  }
-
-  .filter-chip {
-    background: none;
-    border: 1px solid var(--border-hairline, #2a3441);
-    color: var(--text-muted, #94a3b8);
-    font-size: 10px;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 8px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--font-size-base, 11.5px);
     font-weight: 500;
-    padding: 2px 7px;
-    border-radius: var(--radius-xs, 4px);
+    text-align: left;
     cursor: pointer;
-    transition: all 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
 
-  .filter-chip:hover {
-    color: var(--text-main, #f1f5f9);
-    background-color: rgba(255, 255, 255, 0.06);
+  .sidebar-item:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-main);
   }
 
-  .filter-chip.active {
-    background-color: rgba(0, 240, 144, 0.12);
-    border-color: rgba(0, 240, 144, 0.35);
-    color: var(--brand-primary, #00f090);
+  .sidebar-item.active {
+    background-color: var(--bg-elevated);
+    color: var(--text-main);
     font-weight: 600;
+    box-shadow: inset 2.5px 0 0 var(--brand-primary);
   }
 
-  .filter-tabs {
-    display: flex;
-    gap: 4px;
+  :global(.sidebar-check) {
+    color: var(--brand-primary);
+    flex-shrink: 0;
   }
 
-  .filter-tab-btn {
-    background: none;
-    border: 1px solid transparent;
-    color: var(--text-muted, #94a3b8);
-    font-size: 11px;
-    font-weight: 600;
-    padding: 3px 8px;
-    border-radius: var(--radius-xs, 4px);
-    cursor: pointer;
-    display: flex;
+  .item-with-dot {
+    display: inline-flex;
     align-items: center;
-    gap: 5px;
-    transition: all 0.12s ease;
-  }
-
-  .filter-tab-btn:hover {
-    color: var(--text-main, #f1f5f9);
-    background-color: var(--bg-hover, rgba(255, 255, 255, 0.05));
-  }
-
-  .filter-tab-btn.active {
-    background-color: rgba(0, 240, 144, 0.12);
-    border-color: rgba(0, 240, 144, 0.3);
-    color: var(--brand-primary, #00f090);
+    gap: 6px;
   }
 
   .perp-dot {
-    width: 5px;
-    height: 5px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
-    background-color: #eab308;
+    background-color: var(--status-warn, #fbbf24);
   }
 
-  .active-feed-info {
+  .exchange-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .ex-badge {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 8.5px;
+    font-weight: 800;
+    background-color: var(--bg-elevated);
+    color: var(--text-main);
+    flex-shrink: 0;
+  }
+
+  .ex-icon-img {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    object-fit: cover;
+    background-color: var(--bg-elevated);
+    flex-shrink: 0;
+  }
+
+  .ex-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sidebar-footer {
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .custom-node-btn {
+    width: 100%;
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 10px;
-  }
-
-  .feed-label {
-    color: var(--text-dim, #64748b);
-  }
-
-  .feed-badge {
-    font-size: 9px;
-    font-weight: 700;
-    padding: 1px 5px;
-    border-radius: 3px;
-    letter-spacing: 0.04em;
-  }
-
-  .feed-badge.indodax {
-    background-color: rgba(37, 99, 235, 0.15);
-    color: #60a5fa;
-    border: 1px solid rgba(37, 99, 235, 0.3);
-  }
-
-  .feed-badge.bitunix {
-    background-color: rgba(6, 182, 212, 0.15);
-    color: #22d3ee;
-    border: 1px solid rgba(6, 182, 212, 0.3);
-  }
-
-  .feed-badge.bybit {
-    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 14%, transparent);
-    color: var(--status-warn, #FBBF24);
-    border: 1px solid color-mix(in srgb, var(--status-warn, #FBBF24) 32%, transparent);
-  }
-
-  .feed-badge.binance {
-    background-color: rgba(245, 158, 11, 0.15);
-    color: #f59e0b;
-    border: 1px solid rgba(245, 158, 11, 0.3);
-  }
-
-  .feed-badge.macro {
-    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
+    padding: 7px 8px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 12%, transparent);
     color: var(--brand-cyan, #38bdf8);
-    border: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 32%, transparent);
-  }
-
-  .feed-badge.yahoo {
-    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 14%, transparent);
-    color: var(--status-warn, #FBBF24);
-    border: none;
-  }
-
-  .feed-badge.dukascopy,
-  .dukascopy-badge {
-    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
-    color: var(--brand-cyan, #38bdf8);
-    border: none;
-  }
-
-  .dukascopy-badge {
-    flex-shrink: 0;
-    font-size: 9px;
-    font-weight: 700;
-    padding: 1px 5px;
-    border-radius: 3px;
-    letter-spacing: 0.04em;
-    line-height: 1.15;
-  }
-
-  /* Banner & Badge Jujur DELAYED 15M + Summary Pagination */
-  .yahoo-delay-banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 7px 14px;
-    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 9%, var(--bg-elevated, #151b24));
-    border: none;
-    font-size: 11px;
-    line-height: 1.35;
-    color: var(--text-muted, #94a3b8);
-  }
-
-  .delay-badge {
-    flex-shrink: 0;
-    font-size: 9px;
-    font-weight: 700;
-    padding: 1px 5px;
-    border-radius: 3px;
-    letter-spacing: 0.04em;
-    line-height: 1.15;
-    background-color: color-mix(in srgb, var(--status-warn, #FBBF24) 16%, transparent);
-    color: var(--status-warn, #FBBF24);
-    border: none;
-  }
-
-  .delay-banner-text {
-    color: var(--text-muted, #94a3b8);
-  }
-
-  .results-summary-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 5px 14px;
-    font-size: 10px;
-    color: var(--text-dim, #64748b);
-    background-color: var(--bg-elevated, rgba(255, 255, 255, 0.02));
-    border: none;
-  }
-
-  .load-more-btn {
-    width: 100%;
-    padding: 9px 14px;
-    border: none;
-    background-color: var(--bg-elevated, rgba(255, 255, 255, 0.03));
-    color: var(--brand-primary, #00f090);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
     cursor: pointer;
+    text-align: left;
     transition: background-color 0.12s ease;
   }
 
-  .load-more-btn:hover {
-    background-color: var(--bg-hover, rgba(255, 255, 255, 0.07));
+  .custom-node-btn:hover {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 20%, transparent);
   }
 
-  /* Recent Searches */
-  .recent-searches-box {
-    padding: 10px 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    background-color: rgba(0, 0, 0, 0.2);
+  /* Middle & Right Panes */
+  .middle-pane,
+  .right-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
   }
 
-  .recent-header {
+  .middle-pane {
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .right-pane {
+    background-color: color-mix(in srgb, var(--bg-container) 35%, var(--bg-panel));
+  }
+
+  .pane-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 7px;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+
+  .pane-title {
+    font-size: var(--font-size-base, 11.5px);
+    font-weight: 700;
+    color: var(--text-muted);
+  }
+
+  .pane-count {
+    font-size: var(--font-size-sm, 10.5px);
+    color: var(--text-dim);
+    font-weight: 600;
+  }
+
+  .delay-chip {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: var(--radius-xs, 4px);
+    background-color: color-mix(in srgb, var(--status-warn, #f59e0b) 14%, transparent);
+    color: var(--status-warn, #f59e0b);
+  }
+
+  /* Recent Searches Strip */
+  .recent-strip {
+    padding: 7px 10px 8px;
+    border-bottom: 1px solid var(--border-subtle);
+    background-color: color-mix(in srgb, var(--bg-container) 55%, transparent);
+    flex-shrink: 0;
+  }
+
+  .recent-strip-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 5px;
   }
 
   .recent-label {
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--text-dim, #64748b);
+    color: var(--text-dim);
   }
 
   .clear-recent-btn {
-    background: none;
     border: none;
+    background: none;
+    color: var(--text-dim);
     font-size: 10px;
-    color: var(--text-dim, #64748b);
     cursor: pointer;
     padding: 0;
   }
 
   .clear-recent-btn:hover {
-    color: #f87171;
+    color: var(--text-main);
   }
 
   .recent-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 5px;
   }
 
   .recent-chip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    background-color: var(--bg-container, #161e29);
-    border: 1px solid var(--border-hairline, #2a3441);
-    color: var(--text-main, #f1f5f9);
-    font-size: 11px;
+    padding: 3px 7px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-elevated);
+    color: var(--text-main);
+    font-size: 10.5px;
     font-weight: 600;
-    padding: 3px 8px;
-    border-radius: var(--radius-xs, 4px);
     cursor: pointer;
-    transition: all 0.12s ease;
+    transition: background-color 0.12s ease;
   }
 
   .recent-chip:hover {
-    background-color: rgba(0, 240, 144, 0.12);
-    border-color: rgba(0, 240, 144, 0.3);
-    color: var(--brand-primary, #00f090);
+    background-color: var(--bg-hover);
+  }
+
+  .recent-venue-tag {
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--text-dim);
+    background-color: var(--bg-container);
+    padding: 1px 4px;
+    border-radius: 3px;
   }
 
   :global(.recent-arrow) {
-    color: var(--text-dim, #64748b);
+    color: var(--text-dim);
   }
 
-  /* Ticker Preview Column */
-  .ticker-preview-col {
+  /* Scrollable Pane List */
+  .pane-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .asset-row,
+  .venue-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: var(--radius-md, 6px);
+    cursor: pointer;
+    transition: background-color 0.1s ease;
+  }
+
+  .asset-row:hover,
+  .venue-row:hover {
+    background-color: var(--bg-hover);
+  }
+
+  .asset-row.selected,
+  .asset-row.highlighted {
+    background-color: var(--bg-elevated);
+    box-shadow: inset 2.5px 0 0 var(--brand-primary);
+  }
+
+  .venue-row.highlighted {
+    background-color: var(--bg-elevated);
+    box-shadow: inset 2.5px 0 0 var(--brand-cyan, #38bdf8);
+  }
+
+  .venue-row.current-active {
+    background-color: color-mix(in srgb, var(--brand-primary) 10%, var(--bg-elevated));
+    box-shadow: inset 2.5px 0 0 var(--brand-primary);
+  }
+
+  .star-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: var(--radius-xs, 4px);
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+    flex-shrink: 0;
+    padding: 0;
+    transition: color 0.12s ease, background-color 0.12s ease;
+  }
+
+  .star-icon-btn:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-main);
+  }
+
+  .star-icon-btn.active {
+    color: var(--status-warn, #fbbf24);
+  }
+
+  .asset-info,
+  .venue-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .asset-title-line,
+  .venue-title-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .asset-ticker,
+  .venue-symbol {
+    font-size: var(--font-size-md, 12px);
+    font-weight: 700;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .venue-count-pill {
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--text-dim);
+    background-color: var(--bg-container);
+    padding: 1px 5px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .asset-name,
+  .venue-provider-name {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .asset-price-col {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    margin-right: 4px;
-    line-height: 1.2;
+    gap: 1px;
+    flex-shrink: 0;
   }
 
   .preview-price {
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 600;
-    color: var(--text-main, #f1f5f9);
+    color: var(--text-main);
   }
 
   .preview-change {
@@ -1247,261 +1550,193 @@
   }
 
   .preview-change.pos {
-    color: var(--brand-primary, #00f090);
+    color: var(--bull-text, var(--bull-color));
   }
 
   .preview-change.neg {
-    color: #ef4444;
+    color: var(--bear-color, #ff69b4);
   }
 
-  /* Results List */
-  .results-container {
-    max-height: 380px;
-    overflow-y: auto;
-    background-color: var(--bg-surface, #121820);
-  }
-
-  .results-list {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .result-item-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 8px 14px;
-    border-bottom: 1px solid rgba(30, 41, 59, 0.3);
-    cursor: pointer;
-    transition: background-color 0.1s ease;
-  }
-
-  .result-item-row:hover,
-  .result-item-row.highlighted {
-    background-color: var(--bg-hover, rgba(255, 255, 255, 0.05));
-  }
-
-  .result-item-row.current-active {
-    border-left: 2px solid var(--brand-primary, #00f090);
-  }
-
-  .item-left {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .item-text-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .symbol-title-row {
+  /* Right Pane Header & Badges */
+  .venue-header-title {
     display: flex;
     align-items: center;
     gap: 5px;
+    min-width: 0;
   }
 
-  .symbol-name {
-    font-size: 13px;
+  .venue-asset-ticker {
+    font-size: var(--font-size-md, 12px);
     font-weight: 700;
-    color: var(--text-main, #f1f5f9);
+    color: var(--text-main);
   }
 
-  .quote-currency {
+  .venue-asset-name {
     font-size: 11px;
-    color: var(--text-dim, #64748b);
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  .type-badge {
+  .type-pill {
     font-size: 9px;
     font-weight: 700;
-    padding: 1px 4px;
+    padding: 1px 5px;
     border-radius: 3px;
-    letter-spacing: 0.04em;
-    line-height: 1;
+    background-color: var(--bg-container);
+    flex-shrink: 0;
   }
 
-  .type-badge.perp {
-    background-color: rgba(234, 179, 8, 0.16);
-    color: #eab308;
-    border: 1px solid rgba(234, 179, 8, 0.3);
+  .type-pill.perp {
+    color: var(--status-warn, #fbbf24);
   }
 
-  .type-badge.spot {
-    background-color: rgba(148, 163, 184, 0.12);
-    color: #94a3b8;
-    border: 1px solid rgba(148, 163, 184, 0.2);
-  }
-
-  .type-badge.index {
-    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
+  .type-pill.spot {
     color: var(--brand-cyan, #38bdf8);
-    border: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 32%, transparent);
   }
 
-  .item-desc {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 11px;
-    color: var(--text-muted, #94a3b8);
+  .type-pill.index {
+    color: var(--brand-primary);
   }
 
-  .separator {
-    color: var(--text-dim, #64748b);
-  }
-
-  .venue-tag {
-    font-size: 10px;
-    color: var(--text-dim, #64748b);
-  }
-
-  .item-right {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .active-chart-badge {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--brand-primary, #00f090);
-    background-color: rgba(0, 240, 144, 0.1);
-    padding: 2px 6px;
-    border-radius: 3px;
-  }
-
-  .live-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background-color: var(--brand-primary, #00f090);
-    box-shadow: 0 0 6px var(--brand-primary, #00f090);
-  }
-
-  .watchlist-toggle-btn {
+  .venue-right-meta {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    font-size: 10px;
-    font-weight: 600;
-    padding: 3px 7px;
-    border-radius: var(--radius-xs, 4px);
-    cursor: pointer;
-    transition: all 0.12s ease;
+    flex-shrink: 0;
   }
 
-  .watchlist-toggle-btn.add-action {
-    background-color: rgba(255, 255, 255, 0.05);
-    border: 1px solid var(--border-hairline, #2a3441);
-    color: var(--text-muted, #94a3b8);
+  .active-badge {
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--brand-primary);
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
+    padding: 2px 6px;
+    border-radius: 4px;
   }
 
-  .watchlist-toggle-btn.add-action:hover {
-    background-color: rgba(0, 240, 144, 0.15);
-    border-color: var(--brand-primary, #00f090);
-    color: var(--brand-primary, #00f090);
+  .meta-tag {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 2px 5px;
+    border-radius: 4px;
   }
 
-  .watchlist-toggle-btn.in-watchlist {
-    background-color: rgba(59, 130, 246, 0.15);
-    border: 1px solid rgba(59, 130, 246, 0.35);
-    color: #60a5fa;
+  .meta-tag.warn {
+    color: var(--status-warn, #f59e0b);
+    background-color: color-mix(in srgb, var(--status-warn, #f59e0b) 14%, transparent);
   }
 
-  .watchlist-toggle-btn.in-watchlist:hover {
-    background-color: rgba(239, 68, 68, 0.15);
-    border-color: rgba(239, 68, 68, 0.35);
-    color: #f87171;
+  .meta-tag.ok {
+    color: var(--status-ok, #22c55e);
+    background-color: color-mix(in srgb, var(--status-ok, #22c55e) 14%, transparent);
   }
 
-  .select-indicator {
-    color: var(--text-dim, #64748b);
+  .meta-tag.cyan {
+    color: var(--brand-cyan, #38bdf8);
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
+  }
+
+  :global(.enter-hint-icon) {
+    color: var(--text-dim);
+    opacity: 0.65;
+  }
+
+  .load-more-wrap {
+    padding: 8px;
     display: flex;
-    align-items: center;
-    padding: 2px;
-  }
-
-  .result-item-row.highlighted .select-indicator {
-    color: var(--brand-primary, #00f090);
-  }
-
-  /* Empty State */
-  .empty-results-box {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
     justify-content: center;
-    padding: 36px 20px;
-    gap: 6px;
-    text-align: center;
   }
 
-  :global(.empty-icon) {
-    color: var(--text-dim, #64748b);
-    margin-bottom: 4px;
-    opacity: 0.6;
+  .load-more-btn {
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+
+  .load-more-btn:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-main);
+  }
+
+  .empty-state {
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--text-dim);
   }
 
   .empty-title {
-    font-size: 13px;
+    margin: 0 0 4px;
+    font-size: 12px;
     font-weight: 600;
-    color: var(--text-muted, #94a3b8);
+    color: var(--text-muted);
   }
 
-  .empty-subtitle {
+  .empty-sub {
+    margin: 0;
     font-size: 11px;
-    color: var(--text-dim, #64748b);
+    line-height: 1.45;
   }
 
-  .empty-subtitle code {
-    background-color: var(--bg-container, #161e29);
-    color: var(--brand-primary, #00f090);
-    padding: 1px 4px;
-    border-radius: 3px;
-    font-family: inherit;
-  }
-
-  /* Modal Footer */
+  /* 4. Modal Footer */
   .modal-footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 7px 14px;
-    background-color: var(--bg-panel, #0f141c);
-    border-top: 1px solid var(--border-hairline, #1f2733);
-    font-size: 10px;
-    color: var(--text-dim, #64748b);
+    gap: 12px;
+    padding: 7px 12px;
+    background-color: var(--bg-container);
+    border: none;
+    border-radius: var(--radius-lg, 8px);
+    font-size: 10.5px;
+    color: var(--text-dim);
   }
 
-  .shortcut-hints {
+  @media (prefers-reduced-motion: reduce) {
+    .modal-backdrop,
+    .search-shell {
+      animation: none;
+    }
+  }
+
+  .footer-keys {
     display: flex;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
   }
 
-  .shortcut-item {
-    display: flex;
-    align-items: center;
-    gap: 3px;
+  .footer-keys kbd {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background-color: var(--bg-elevated);
+    color: var(--text-main);
+    font-size: 10px;
+    font-weight: 600;
+    margin-right: 3px;
   }
 
-  kbd {
-    background-color: var(--bg-container, #161e29);
-    border: 1px solid var(--border-hairline, #2a3441);
-    border-radius: 3px;
-    padding: 1px 4px;
-    font-family: inherit;
-    font-size: 9px;
-    color: var(--text-muted, #94a3b8);
+  .footer-note {
+    white-space: nowrap;
   }
 
-  .footer-tip b {
-    color: var(--brand-primary, #00f090);
+  @media (max-width: 760px) {
+    .three-pane-card {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .left-sidebar {
+      display: none;
+    }
+
+    .footer-note {
+      display: none;
+    }
   }
 </style>

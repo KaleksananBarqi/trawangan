@@ -176,10 +176,10 @@
     <!-- Metrik Pemakaian RAM Real-Time -->
     <div
       class="telemetry-pill interactive mono-nums"
-      title="Pemakaian RAM Real-Time: {telemetry.nativeProcessMb ? `Working Set Windows: ${telemetry.nativeProcessMb} MB` : ''}{telemetry.jsHeapMb ? ` (JS Heap: ${telemetry.jsHeapMb} MB)` : ''}"
+      title="Pemakaian RAM Real-Time: {telemetry.nativeProcessMb ? `Proses Tauri + WebView: ${telemetry.nativeProcessMb} MB` : 'Menunggu pembacaan proses'}{telemetry.jsHeapMb ? ` (JS Heap: ${telemetry.jsHeapMb} MB)` : ''}"
     >
       <span class="icon-dim"><HardDrive size={11} /></span>
-      <span class="pill-text">RAM: {telemetry.memoryMb.toFixed(1)}MB</span>
+      <span class="pill-text">RAM: {telemetry.memoryMb !== null ? `${telemetry.memoryMb.toFixed(1)}MB` : '--'}</span>
     </div>
   </div>
 
@@ -327,41 +327,36 @@
   }
 
   .pill-badge {
-    padding: 1px 4px;
-    border-radius: var(--radius-xs, 3px);
+    padding: 1.5px 5.5px;
+    border-radius: var(--radius-sm, 5px);
     font-weight: 700;
     font-size: 9.5px;
+    border: none;
   }
 
   .badge-bull {
-    color: var(--bull-color);
-    background-color: rgba(0, 240, 144, 0.1);
-    border: 1px solid rgba(0, 240, 144, 0.25);
+    color: var(--status-ok, #22c55e);
+    background-color: color-mix(in srgb, var(--status-ok, #22c55e) 14%, transparent);
   }
 
   .badge-amber {
-    color: #f59e0b;
-    background-color: rgba(245, 158, 11, 0.1);
-    border: 1px solid rgba(245, 158, 11, 0.25);
+    color: var(--status-warn, #f59e0b);
+    background-color: color-mix(in srgb, var(--status-warn, #f59e0b) 14%, transparent);
   }
 
   .badge-cyan {
     color: var(--brand-cyan, #38bdf8);
-    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--brand-cyan, #38bdf8) 32%, transparent);
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
   }
 
   .badge-bear {
     color: var(--bear-color);
-    background-color: rgba(255, 68, 88, 0.1);
-    border: 1px solid rgba(255, 68, 88, 0.25);
+    background-color: color-mix(in srgb, var(--bear-color) 14%, transparent);
   }
 
   .badge-update {
     color: var(--brand-primary);
-    background-color: rgba(255, 105, 180, 0.15);
-    border: 1px solid rgba(255, 105, 180, 0.45);
-    box-shadow: 0 0 6px rgba(255, 105, 180, 0.2);
+    background-color: color-mix(in srgb, var(--brand-primary) 16%, transparent);
   }
 
   .update-status-pill {

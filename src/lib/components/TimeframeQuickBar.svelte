@@ -178,20 +178,21 @@
 
   .timeframe-quick-bar-pill {
     width: 280px;
-    background: rgba(18, 22, 28, 0.95);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow:
-      0 20px 48px -8px rgba(0, 0, 0, 0.75),
-      0 0 0 1px rgba(0, 212, 255, 0.15),
-      0 0 24px -4px rgba(0, 212, 255, 0.1);
-    border-radius: 14px;
+    background: var(--bg-panel);
+    border: none;
+    box-shadow: 0 20px 48px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-subtle);
+    border-radius: var(--radius-xl, 10px);
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
     gap: 10px;
     animation: quickBarSlideDown 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .timeframe-quick-bar-pill {
+      animation: none;
+    }
   }
 
   @keyframes quickBarSlideDown {
@@ -254,16 +255,15 @@
   .input-wrapper {
     display: flex;
     align-items: center;
-    background: rgba(10, 12, 16, 0.8);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 8px;
+    background: var(--bg-elevated);
+    border: none;
+    border-radius: var(--radius-md, 6px);
     padding: 4px 8px 4px 12px;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    transition: box-shadow 0.15s ease;
   }
 
   .input-wrapper:focus-within {
-    border-color: var(--color-primary, #38bdf8);
-    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+    box-shadow: 0 0 0 2px var(--border-focus, var(--brand-primary));
   }
 
   .timeframe-input {
@@ -274,7 +274,7 @@
     font-family: var(--font-mono, monospace);
     font-size: 22px;
     font-weight: 700;
-    color: #ffffff;
+    color: var(--text-main);
     letter-spacing: 0.05em;
     padding: 4px 0;
   }

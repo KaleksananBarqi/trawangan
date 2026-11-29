@@ -101,16 +101,15 @@ describe('Code Review Fixes: Lokalisasi, Kontras Tema Terang, & Status Feed Bybi
     feed.destroy();
   });
 
-  test('3. Lencana .bybit pada WatchlistTab, Header, dan SymbolSearchModal memakai token adaptif tema (bukan #f7a600 hardcoded)', () => {
+  test('3. Lencana .bybit pada WatchlistTab dan Header memakai token adaptif tema (bukan #f7a600 hardcoded)', () => {
     const files = [
       'src/lib/components/right-dock/WatchlistTab.svelte',
       'src/lib/components/Header.svelte',
-      'src/lib/components/SymbolSearchModal.svelte',
     ];
 
     for (const rel of files) {
       const src = readProjectFile(rel);
-      const bybitCssMatch = src.match(/\.(?:venue-badge|provider-pill-btn|feed-badge)\.bybit\s*\{[^}]*\}/s);
+      const bybitCssMatch = src.match(/\.(?:venue-badge|merged-venue-pill|provider-pill-btn|feed-badge)\.bybit(?:,\s*[^{]+)?\s*\{[^}]*\}/s);
       assert.ok(bybitCssMatch, `${rel} harus mendefinisikan style .bybit`);
       const block = bybitCssMatch[0];
       assert.ok(

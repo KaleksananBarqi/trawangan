@@ -509,7 +509,7 @@
 <svelte:window onclick={handleDocumentClick} onkeydown={handleKeyDown} />
 
 <!-- Toolbar Vertikal Utama Trawangan (Docked Structural Rail) -->
-<aside class="drawing-toolbar glass-panel {isCollapsed ? 'collapsed' : ''}" aria-label="Bilah Alat Gambar Teknikal">
+<aside class="drawing-toolbar {isCollapsed ? 'collapsed' : ''}" aria-label="Bilah Alat Gambar Teknikal">
   <div class="toolbar-scroll-container" onscroll={() => { if (openFlyout) openFlyout = null; }}>
   <!-- 1. Flyout Pointer & Navigasi (Cursor, Handpull, Eraser) -->
   <div class="tool-item">
@@ -991,7 +991,7 @@
 {#if isFavoritesBarVisible && favoriteToolIds.length > 0}
   <div
     bind:this={favBarEl}
-    class="favorites-bar glass-panel {isDraggingFavBar ? 'dragging' : ''}"
+    class="favorites-bar {isDraggingFavBar ? 'dragging' : ''}"
     style="left: {favBarPos.x}px; top: {favBarPos.y}px;"
     aria-label="Bilah Alat Favorit"
   >
@@ -1366,7 +1366,7 @@
 
   .flyout-tool-row.active-row {
     background: rgba(0, 240, 255, 0.14);
-    color: #00f0ff;
+    color: var(--brand-primary);
     font-weight: 600;
   }
 
@@ -1476,7 +1476,7 @@
 
   .stamp-chip-btn:hover {
     background: rgba(255, 255, 255, 0.09);
-    border-color: var(--stamp-color, #00f0ff);
+    border-color: var(--stamp-color, var(--brand-primary));
     box-shadow: 0 0 6px rgba(0, 240, 255, 0.2);
   }
 
@@ -1571,7 +1571,7 @@
 
   .flyout-item-row.active {
     background: rgba(0, 240, 255, 0.12);
-    color: #00f0ff;
+    color: var(--brand-primary);
     font-weight: 600;
   }
 
@@ -1636,7 +1636,7 @@
     color: #e5a93c;
   }
 
-  /* ─── Floating Favorites Bar ─── */
+  /* ─── Floating Favorites Bar (Neo-Quant Tonal Shell) ─── */
   .favorites-bar {
     position: fixed;
     z-index: 60;
@@ -1644,20 +1644,18 @@
     align-items: center;
     gap: 3px;
     padding: 4px 6px;
-    background: rgba(16, 16, 20, 0.95);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 6px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
-    backdrop-filter: blur(12px);
+    background: var(--bg-elevated);
+    border: none;
+    border-radius: var(--radius-lg, 8px);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 0 1px var(--border-subtle);
     user-select: none;
     touch-action: none;
     animation: fadeIn 0.15s ease-out;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    transition: box-shadow 0.15s ease, background-color 0.15s ease;
   }
 
   .favorites-bar.dragging {
-    border-color: rgba(0, 240, 255, 0.5);
-    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.85);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65), 0 0 0 1.5px var(--brand-primary);
     cursor: grabbing;
   }
 
@@ -1665,7 +1663,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #666666;
+    color: var(--text-dim);
     padding: 2px 4px;
     cursor: grab;
     transition: color 0.12s ease;
@@ -1673,7 +1671,7 @@
 
   .fav-drag-handle:hover,
   .favorites-bar.dragging .fav-drag-handle {
-    color: #00f0ff;
+    color: var(--brand-primary);
   }
 
   .fav-btn {
@@ -1683,43 +1681,42 @@
     align-items: center;
     justify-content: center;
     background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    color: #a0a0a0;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    color: var(--text-muted);
     cursor: pointer;
-    transition: all 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
     padding: 0;
   }
 
   .fav-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #ffffff;
+    background: var(--bg-hover);
+    color: var(--text-main);
   }
 
   .fav-btn.active {
-    background: rgba(0, 240, 255, 0.14);
-    color: #00f0ff;
-    border-color: rgba(0, 240, 255, 0.4);
-    box-shadow: 0 0 8px rgba(0, 240, 255, 0.2);
+    background: color-mix(in srgb, var(--brand-primary) 16%, transparent);
+    color: var(--brand-primary);
   }
 
   .fav-divider {
     width: 1px;
     height: 16px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--border-subtle);
     margin: 0 2px;
   }
 
   .fav-close-btn {
     background: transparent;
     border: none;
-    color: #666666;
+    color: var(--text-dim);
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 2px;
-    border-radius: 3px;
+    padding: 3px;
+    border-radius: var(--radius-sm, 5px);
+    transition: background-color 0.12s ease, color 0.12s ease;
   }
 
   .fav-close-btn:hover {

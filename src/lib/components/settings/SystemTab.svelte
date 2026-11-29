@@ -150,7 +150,7 @@
           "Estimated RAM Buffer",
         )}</span
       >
-      <span class="card-value">{telemetry.memoryMb.toFixed(1)} MB</span>
+      <span class="card-value">{telemetry.memoryMb !== null ? `${telemetry.memoryMb.toFixed(1)} MB` : '--'}</span>
       <span class="card-sub"
         >{telemetry.nativeProcessMb
           ? "Windows Working Set"

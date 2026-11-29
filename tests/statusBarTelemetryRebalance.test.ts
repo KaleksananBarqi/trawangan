@@ -105,7 +105,7 @@ describe('Tiket #168: StatusBar Simplification and Left-Cluster Live Telemetry R
       assert.match(leftCluster, /\{telemetry\.latencyMs\}ms/, 'Metric Ping latencyMs harus berada di .left-cluster');
       assert.match(leftCluster, /OFFLINE/, 'Status OFFLINE harus berada di .left-cluster');
       assert.match(leftCluster, /DELAYED 15M/, 'Badge DELAYED 15M untuk Yahoo Finance harus berada di .left-cluster');
-      assert.match(leftCluster, /RAM:\s*\{telemetry\.memoryMb\.toFixed\(1\)\}MB/, 'Metric RAM harus berada di .left-cluster');
+      assert.match(leftCluster, /RAM:\s*\{telemetry\.memoryMb !== null \? `\$\{telemetry\.memoryMb\.toFixed\(1\)\}MB` : '--'\}/, 'Metric RAM harus berada di .left-cluster');
 
       // Urutan: Update -> FPS -> Ping -> RAM
       const updateIdx = leftCluster.indexOf('badge-update');

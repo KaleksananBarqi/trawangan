@@ -492,7 +492,7 @@
 
   .tf-count-badge {
     font-size: 9px;
-    background-color: rgba(0, 240, 144, 0.1);
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
     color: var(--brand-primary);
     padding: 1px 5px;
     border-radius: 10px;
@@ -560,7 +560,7 @@
   }
 
   .tf-row.active-row {
-    background-color: rgba(0, 240, 144, 0.06);
+    background-color: color-mix(in srgb, var(--brand-primary) 10%, transparent);
   }
 
   .tf-row-select {

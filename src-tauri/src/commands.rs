@@ -433,12 +433,85 @@ pub fn get_process_memory() -> Result<ProcessMemoryInfo, String> {
             }
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        Ok(read_linux_process_tree_memory(std::process::id()))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         Ok(ProcessMemoryInfo {
             working_set_bytes: 0,
             private_bytes: 0,
         })
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn parse_proc_kb_field(line: &str, prefix: &str) -> Option<usize> {
+    line.strip_prefix(prefix)?
+        .split_whitespace()
+        .next()?
+        .parse::<usize>()
+        .ok()
+        .map(|kb| kb.saturating_mul(1024))
+}
+
+#[cfg(target_os = "linux")]
+fn parse_proc_status_memory_bytes(status_text: &str) -> (usize, usize) {
+    let mut rss_bytes: usize = 0;
+    let mut private_bytes: usize = 0;
+
+    for line in status_text.lines() {
+        if let Some(bytes) = parse_proc_kb_field(line, "VmRSS:") {
+            rss_bytes = bytes;
+        } else if let Some(bytes) = parse_proc_kb_field(line, "RssAnon:") {
+            private_bytes = bytes;
+        }
+    }
+
+    (rss_bytes, private_bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_process_tree_memory(root_pid: u32) -> ProcessMemoryInfo {
+    use std::collections::HashSet;
+    use std::fs;
+
+    let mut visited = HashSet::new();
+    let mut stack = vec![root_pid];
+    let mut total_rss: usize = 0;
+    let mut total_private: usize = 0;
+
+    while let Some(pid) = stack.pop() {
+        if !visited.insert(pid) {
+            continue;
+        }
+
+        if let Ok(status_text) = fs::read_to_string(format!("/proc/{}/status", pid)) {
+            let (rss, priv_mem) = parse_proc_status_memory_bytes(&status_text);
+            total_rss = total_rss.saturating_add(rss);
+            total_private = total_private.saturating_add(priv_mem);
+        }
+
+        if let Ok(tasks) = fs::read_dir(format!("/proc/{}/task", pid)) {
+            for entry in tasks.flatten() {
+                let children_path = entry.path().join("children");
+                if let Ok(children_text) = fs::read_to_string(children_path) {
+                    for token in children_text.split_whitespace() {
+                        if let Ok(child_pid) = token.parse::<u32>() {
+                            if !visited.contains(&child_pid) {
+                                stack.push(child_pid);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ProcessMemoryInfo {
+        working_set_bytes: total_rss,
+        private_bytes: total_private,
     }
 }
 
@@ -817,6 +890,18 @@ mod tests {
         assert!(!is_sub_minute_timeframe("1h"));
         assert!(!is_sub_minute_timeframe("1M"));
         assert!(!is_sub_minute_timeframe("0s"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_parse_proc_status_and_linux_process_memory() {
+        let sample = "Name:\ttrawangan\nVmSize:\t512000 kB\nVmRSS:\t123456 kB\nRssAnon:\t98765 kB\n";
+        let (rss, priv_mem) = parse_proc_status_memory_bytes(sample);
+        assert_eq!(rss, 123456 * 1024);
+        assert_eq!(priv_mem, 98765 * 1024);
+
+        let info = get_process_memory().expect("get_process_memory Linux harus sukses");
+        assert!(info.working_set_bytes > 0, "VmRSS proses Linux harus lebih besar dari 0");
     }
 }
 

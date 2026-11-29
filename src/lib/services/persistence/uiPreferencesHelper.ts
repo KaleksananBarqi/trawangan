@@ -66,17 +66,27 @@ export async function loadRecentSymbolSearches(
 }
 
 /**
- * Mencatat simbol yang baru dipilih ke posisi teratas riwayat pencarian (maksimal 5 entri, deduplikasi uppercase).
+ * Mencatat simbol yang baru dipilih ke posisi teratas riwayat pencarian (maksimal 5 entri).
+ * Jika `providerId` diberikan, disimpan dalam format `providerId:SYMBOL` agar bursa asal terjaga.
  */
 export async function recordRecentSymbolSearch(
   symbol: string,
   currentRecent: string[],
-  persistence: Pick<IPersistenceService, 'setUiPreference'> = storage
+  persistence: Pick<IPersistenceService, 'setUiPreference'> = storage,
+  providerId?: string
 ): Promise<string[]> {
-  const clean = symbol.trim().toUpperCase();
-  if (!clean) return currentRecent;
-  const filtered = currentRecent.filter((s) => s.toUpperCase() !== clean);
-  const next = [clean, ...filtered].slice(0, MAX_RECENT_SEARCHES);
+  const rawSym = symbol.trim();
+  if (!rawSym) return currentRecent;
+
+  const cleanProv = providerId ? providerId.trim().toLowerCase() : '';
+  const normalizedSym = cleanProv === 'mt5' ? rawSym : rawSym.toUpperCase();
+  const entry = cleanProv && !normalizedSym.includes(':')
+    ? `${cleanProv}:${normalizedSym}`
+    : normalizedSym;
+
+  const entryKey = entry.toUpperCase();
+  const filtered = currentRecent.filter((s) => s.toUpperCase() !== entryKey);
+  const next = [entry, ...filtered].slice(0, MAX_RECENT_SEARCHES);
   await persistence.setUiPreference('recent_searches', next);
   return next;
 }

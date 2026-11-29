@@ -12,7 +12,7 @@ export class TelemetryService {
   private state: TelemetryData = {
     fps: 60,
     latencyMs: null,
-    memoryMb: 45.0,
+    memoryMb: null,
     jsHeapMb: null,
     nativeProcessMb: null,
     packetDrops: 0,

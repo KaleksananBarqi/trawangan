@@ -1,7 +1,7 @@
 export interface TelemetryData {
   fps: number;
   latencyMs: number | null;
-  memoryMb: number;
+  memoryMb: number | null;
   jsHeapMb: number | null;
   nativeProcessMb: number | null;
   packetDrops: number;

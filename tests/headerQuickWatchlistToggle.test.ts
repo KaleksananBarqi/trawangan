@@ -23,7 +23,7 @@ describe('Tiket #166: Tombol Bintang Quick Watchlist di Header & Konsolidasi Sea
       assert.match(headerContent, /isWatchlisted\s*=\s*false/);
     });
 
-    test('Tombol .watchlist-star-btn ditempatkan tepat di antara .symbol-badge-btn dan .provider-dropdown-container', () => {
+    test('Tombol .watchlist-star-btn ditempatkan tepat setelah .symbol-badge-btn (dengan .merged-venue-pill) di .symbol-section', () => {
       const symbolSectionMatch = headerContent.match(
         /<div class="symbol-section">([\s\S]*?)<\/div>\s*\n\s*<div class="divider"><\/div>/
       );
@@ -31,15 +31,15 @@ describe('Tiket #166: Tombol Bintang Quick Watchlist di Header & Konsolidasi Sea
       const symbolSection = symbolSectionMatch[1];
 
       const badgeBtnEnd = symbolSection.indexOf('</button>');
+      const mergedVenueIdx = symbolSection.indexOf('merged-venue-pill');
       const starBtnIdx = symbolSection.indexOf('watchlist-star-btn');
-      const providerDropdownIdx = symbolSection.indexOf('provider-dropdown-container');
 
       assert.notEqual(badgeBtnEnd, -1, '.symbol-badge-btn harus ditemukan');
+      assert.notEqual(mergedVenueIdx, -1, '.merged-venue-pill harus menyatu di dalam .symbol-badge-btn');
       assert.notEqual(starBtnIdx, -1, '.watchlist-star-btn harus dirender di dalam .symbol-section');
-      assert.notEqual(providerDropdownIdx, -1, '.provider-dropdown-container harus ditemukan');
       assert.ok(
-        badgeBtnEnd < starBtnIdx && starBtnIdx < providerDropdownIdx,
-        '.watchlist-star-btn harus berada di antara .symbol-badge-btn dan .provider-dropdown-container'
+        mergedVenueIdx < badgeBtnEnd && badgeBtnEnd < starBtnIdx,
+        '.merged-venue-pill harus berada di dalam .symbol-badge-btn dan diikuti oleh .watchlist-star-btn'
       );
     });
 
@@ -142,7 +142,7 @@ describe('Tiket #166: Tombol Bintang Quick Watchlist di Header & Konsolidasi Sea
   describe('3. Kontrak SymbolSearchModal.svelte: Memakai isSymbolInWatchlist dari WatchlistUtils', () => {
     const modalContent = readProjectFile('src/lib/components/SymbolSearchModal.svelte');
 
-    test('SymbolSearchModal.svelte memakai isSymbolInWatchlist dan membersihkan impor parseWatchlistEntry/normalizeProviderId yang mati', () => {
+    test('SymbolSearchModal.svelte memakai isSymbolInWatchlist dan membersihkan impor parseWatchlistEntry yang mati', () => {
       const utilsImportMatch = modalContent.match(
         /import\s*\{([^}]+)\}\s*from\s*'\.\.\/services\/watchlistUtils';/
       );
@@ -150,11 +150,10 @@ describe('Tiket #166: Tombol Bintang Quick Watchlist di Header & Konsolidasi Sea
       assert.match(utilsImportMatch[1], /\bisSymbolInWatchlist\b/);
       assert.match(utilsImportMatch[1], /\bformatWatchlistEntry\b/);
       assert.doesNotMatch(utilsImportMatch[1], /\bparseWatchlistEntry\b/);
-      assert.doesNotMatch(utilsImportMatch[1], /\bnormalizeProviderId\b/);
 
       assert.match(
         modalContent,
-        /\{@const\s+isWatchlisted\s*=\s*isSymbolInWatchlist\(\s*watchlistSymbols,\s*item\.symbol,\s*item\.provider\s*\)\}/
+        /\{@const\s+isWatchlisted\s*=\s*isSymbolInWatchlist\(\s*watchlistSymbols,\s*venue\.symbol,\s*venue\.provider\s*\)\}/
       );
     });
   });

@@ -172,8 +172,8 @@ describe('IDX Complete Catalog & Search Integration Suite (#247)', () => {
       assert.match(modalSrc, /ensureIdxCatalogLoaded/, 'Modal harus memicu lazy-load katalog IDX saat dibuka');
       assert.match(modalSrc, /\^JKLQ45/, 'Filter kategori IDX di modal harus menyertakan ^JKLQ45');
       assert.match(modalSrc, /DEFAULT_VISIBLE_LIMIT\s*=\s*60/, 'Modal wajib membatasi slice render awal maksimal 60 baris');
-      assert.match(modalSrc, /visibleResults/, 'Loop render modal wajib memakai visibleResults yang terpaginasi');
-      assert.match(modalSrc, /searchResults\.length/, 'Modal wajib menampilkan indikator total hasil yang cocok');
+      assert.match(modalSrc, /visibleAssets/, 'Loop render modal wajib memakai visibleAssets yang terpaginasi');
+      assert.match(modalSrc, /groupedAssets\.length/, 'Modal wajib menampilkan indikator total aset yang cocok');
 
       // Konsistensi badge DELAYED 15M di baris modal Yahoo/IDX, banner modal, Header, dan StatusBar
       assert.match(modalSrc, /item\.provider\s*===\s*'Yahoo Finance'.*DELAYED 15M|DELAYED 15M/s);

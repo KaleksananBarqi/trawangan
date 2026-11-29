@@ -276,6 +276,20 @@ export const UPSTREAM_ATTRIBUTION_LEDGER: readonly AttributionEntry[] = [
     },
   },
   {
+    id: 'exchange-venue-icons',
+    category: 'assets',
+    name: 'Exchange & Venue Brand Marks',
+    packageOrScope: 'static/icons/exchanges/ (Binance, Bitunix, Bybit, Hyperliquid, Coinbase, Indodax, Dukascopy, Yahoo Finance, MT5, Macro)',
+    author: 'Respective Exchange Trademark Owners & trawangan (macro.svg)',
+    license: 'Nominative Fair Use (Trademarks of respective owners) · Apache-2.0 (macro.svg)',
+    url: 'https://github.com/KaleksananBarqi/trawangan',
+    role: {
+      jv: 'Ikon bursa resmi lokal nang Modal Pencarian 3-Kolom gawe mbedakno sumber data kanthi cepet.',
+      id: 'Ikon bursa lokal pada Modal Pencarian 3-Kolom untuk mengidentifikasi sumber data pasar secara instan.',
+      en: 'Bundled local exchange and venue icons in the 3-Pane Symbol Search Modal for instant data-source identification.',
+    },
+  },
+  {
     id: 'global-stock-logos',
     category: 'assets',
     name: 'Global Stock Logos',

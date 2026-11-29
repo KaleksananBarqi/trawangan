@@ -274,21 +274,20 @@
     gap: 6px;
     height: 20px;
     padding: 0 7px;
-    border-radius: var(--radius-xs, 4px);
+    border-radius: var(--radius-sm, 5px);
     background: transparent;
-    border: 1px solid transparent;
+    border: none;
     color: var(--text-muted, #94a3b8);
     font-size: 10px;
     font-family: var(--font-mono);
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease;
   }
 
   .market-sessions-pill:hover,
   .market-sessions-pill.active {
     color: var(--text-main, #e2e8f0);
-    background-color: var(--bg-hover, rgba(148, 163, 184, 0.1));
-    border-color: var(--border-hairline, rgba(148, 163, 184, 0.18));
+    background-color: var(--bg-elevated);
   }
 
   .mini-track {
@@ -330,10 +329,10 @@
     right: 0;
     width: 340px;
     padding: 10px 12px;
-    background-color: var(--bg-surface, #121216);
-    border: 1px solid var(--border-hairline, rgba(148, 163, 184, 0.2));
-    border-radius: var(--radius-sm, 6px);
-    box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.65);
+    background-color: var(--bg-panel);
+    border: none;
+    border-radius: var(--radius-lg, 8px);
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--border-subtle);
     z-index: 120;
     pointer-events: none;
     display: flex;

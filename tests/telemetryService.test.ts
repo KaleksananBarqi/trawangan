@@ -18,7 +18,7 @@ describe('Deep Real-Time Telemetry Module Unit Tests', () => {
   test('1. Initial State & Subscription: menerima snapshot telemetri awal', () => {
     const snap = telemetry.getSnapshot();
     assert.strictEqual(typeof snap.fps, 'number');
-    assert.strictEqual(typeof snap.memoryMb, 'number');
+    assert.strictEqual(snap.memoryMb, null);
     assert.strictEqual(snap.packetDrops, 0);
     assert.strictEqual(snap.providerName, 'Binance');
 
@@ -81,12 +81,11 @@ describe('Deep Real-Time Telemetry Module Unit Tests', () => {
     assert.strictEqual(snap.packetDrops, initialDrops + 1);
   });
 
-  test('5. Memory Measurement: membaca heap atau memori proses secara stabil', async () => {
+  test('5. Memory Measurement: membaca heap atau memori proses tanpa fallback dummy', async () => {
     await telemetry.measureMemory();
     const snap = telemetry.getSnapshot();
 
-    assert.ok(snap.memoryMb > 0);
-    assert.strictEqual(typeof snap.memoryMb, 'number');
+    assert.ok(snap.memoryMb === null || (typeof snap.memoryMb === 'number' && snap.memoryMb > 0));
   });
 
   test('6. Unsubscribe Lifecycle: subscriber yang berhenti tidak lagi menerima event', () => {

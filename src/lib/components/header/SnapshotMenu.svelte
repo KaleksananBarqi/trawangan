@@ -230,29 +230,27 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 8px;
+    padding: 3px 9px;
     height: 26px;
-    background-color: var(--bg-base);
-    border: 1px solid var(--border-hairline);
-    border-radius: var(--radius-xs);
+    background-color: var(--bg-elevated);
+    border: none;
+    border-radius: var(--radius-sm, 5px);
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--font-size-base, 11px);
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.14s ease, color 0.14s ease;
     white-space: nowrap;
   }
 
   .snapshot-trigger-btn:hover {
     background-color: var(--bg-hover);
     color: var(--text-main);
-    border-color: var(--border-bright);
   }
 
   .snapshot-trigger-btn.active {
-    background-color: var(--bg-hover);
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
     color: var(--brand-primary);
-    border-color: var(--brand-primary);
   }
 
   .trigger-mini-spinner {

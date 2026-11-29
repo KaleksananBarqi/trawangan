@@ -406,29 +406,31 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 8px;
+    padding: 3px 9px;
     height: 26px;
-    background-color: var(--bg-base);
-    border: 1px solid var(--border-hairline);
-    border-radius: var(--radius-xs);
+    background-color: var(--bg-elevated);
+    border: none;
+    border-radius: var(--radius-sm, 5px);
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--font-size-base, 11px);
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.14s ease, color 0.14s ease;
     white-space: nowrap;
   }
 
   .menu-trigger-btn:hover {
     background-color: var(--bg-hover);
     color: var(--text-main);
-    border-color: var(--border-bright);
   }
 
   .menu-trigger-btn.has-active {
     color: var(--brand-primary);
-    border-color: rgba(0, 240, 144, 0.3);
-    background-color: rgba(0, 240, 144, 0.04);
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
+  }
+
+  .menu-trigger-btn.has-active:hover {
+    background-color: color-mix(in srgb, var(--brand-primary) 22%, transparent);
   }
 
   .trigger-icon {
@@ -531,7 +533,7 @@
   }
 
   .grid-option-card.active {
-    background-color: rgba(0, 240, 144, 0.08);
+    background-color: color-mix(in srgb, var(--brand-primary) 10%, transparent);
     border-color: var(--brand-primary);
   }
 
@@ -621,7 +623,7 @@
   }
 
   .autosave-toggle-btn.active {
-    border-color: rgba(0, 240, 144, 0.4);
+    border-color: color-mix(in srgb, var(--brand-primary) 40%, transparent);
     color: var(--brand-primary);
   }
 
@@ -641,8 +643,8 @@
   }
 
   .active-workspace-card {
-    background-color: rgba(0, 240, 144, 0.05);
-    border: 1px solid rgba(0, 240, 144, 0.25);
+    background-color: color-mix(in srgb, var(--brand-primary) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--brand-primary) 28%, transparent);
     border-radius: var(--radius-xs);
     padding: 6px 8px;
     display: flex;
@@ -705,8 +707,8 @@
     justify-content: center;
     gap: 4px;
     padding: 4px;
-    background-color: rgba(0, 240, 144, 0.12);
-    border: 1px solid rgba(0, 240, 144, 0.35);
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
+    border: none;
     color: var(--brand-primary);
     border-radius: var(--radius-xs);
     font-size: 10px;
@@ -716,7 +718,7 @@
   }
 
   .quick-overwrite-btn:hover {
-    background-color: rgba(0, 240, 144, 0.2);
+    background-color: color-mix(in srgb, var(--brand-primary) 22%, transparent);
   }
 
   .quick-overwrite-btn.saved {
@@ -849,8 +851,8 @@
   }
 
   .workspace-item.is-active {
-    border-color: rgba(0, 240, 144, 0.25);
-    background-color: rgba(0, 240, 144, 0.04);
+    border-color: color-mix(in srgb, var(--brand-primary) 28%, transparent);
+    background-color: color-mix(in srgb, var(--brand-primary) 8%, transparent);
   }
 
   .workspace-load-btn {
@@ -879,7 +881,7 @@
 
   .active-pill {
     font-size: 8px;
-    background-color: rgba(0, 240, 144, 0.15);
+    background-color: color-mix(in srgb, var(--brand-primary) 16%, transparent);
     color: var(--brand-primary);
     padding: 1px 3px;
     border-radius: 2px;
