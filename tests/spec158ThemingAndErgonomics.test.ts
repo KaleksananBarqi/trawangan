@@ -9,16 +9,16 @@ describe('Spec #158: Theming, Context Menu, Watermark & Auto-Save Guard Suite', 
     const contextMenuPath = path.resolve(process.cwd(), 'src/lib/components/ChartContextMenu.svelte');
     const contextMenuContent = fs.readFileSync(contextMenuPath, 'utf8');
 
-    test('1. ChartContextMenu.svelte tidak memuat opsi Pengaturan Grafik atau trigger dialog Vela', () => {
-      assert.doesNotMatch(
+    test('1. ChartContextMenu.svelte menggunakan callback onOpenSettings terpusat (bukan trigger dialog Vela lama)', () => {
+      assert.match(
         contextMenuContent,
-        /Pengaturan Grafik/i,
-        'ChartContextMenu tidak boleh memuat teks "Pengaturan Grafik"'
+        /onOpenSettings/,
+        'ChartContextMenu wajib mengarahkan pengaturan grafik ke callback onOpenSettings terpusat'
       );
       assert.doesNotMatch(
         contextMenuContent,
         /handleOpenSettingsClick/i,
-        'ChartContextMenu tidak boleh mendefinisikan atau memanggil handleOpenSettingsClick'
+        'ChartContextMenu tidak boleh mendefinisikan atau memanggil handleOpenSettingsClick (trigger dialog Vela lama)'
       );
       assert.doesNotMatch(
         contextMenuContent,
