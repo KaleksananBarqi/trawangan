@@ -5,6 +5,7 @@ import {
   extractDrawingPriceBadges,
   extractIndicatorPriceBadges,
 } from '../src/lib/services/priceScaleLabelService';
+import { PineAlertBridge } from '../src/lib/services/pineAlertBridge';
 
 describe('Each-Key Deduplication Guard Suite', () => {
   test('dedupeByKey mempertahankan urutan kemunculan pertama dan membuang key duplikat', () => {
@@ -67,5 +68,21 @@ describe('Each-Key Deduplication Guard Suite', () => {
     const badges = extractIndicatorPriceBadges(dupIndicators, undefined, 'USDT', 'SOLUSDT.P');
     const ids = badges.map((b) => b.id);
     assert.deepStrictEqual(ids, ['ind_ema-20', 'ind_rsi-14']);
+  });
+
+  test('PineAlertBridge.handleAlert menjamin id unik pada alertHistory meski payload membawa id yang sama', () => {
+    const bridge = new PineAlertBridge({
+      alertService: {
+        dispatchPineAlert: () => ({} as any),
+      } as any,
+    });
+
+    bridge.handleAlert({ id: 'pine_same_id', message: 'Sinyal 1', title: 'RSI' }, { symbol: 'BTCUSDT' });
+    bridge.handleAlert({ id: 'pine_same_id', message: 'Sinyal 2', title: 'RSI' }, { symbol: 'BTCUSDT' });
+
+    const history = bridge.getAlertHistory();
+    assert.strictEqual(history.length, 2);
+    const ids = history.map((h) => h.id);
+    assert.strictEqual(new Set(ids).size, ids.length, `PineAlertRecord id harus unik, ditemukan: ${ids.join(', ')}`);
   });
 });

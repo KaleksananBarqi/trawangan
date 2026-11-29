@@ -698,7 +698,7 @@
 
       // Dengarkan event saat Price Alert / Pine Script Alert terpicu secara real-time
       unsubAlertTrigger = alertService.onTrigger((alert, actualPrice) => {
-        triggeredAlertsToasts = [alert, ...triggeredAlertsToasts.slice(0, 3)];
+        triggeredAlertsToasts = [alert, ...triggeredAlertsToasts.filter((a) => a.id !== alert.id).slice(0, 3)];
         if (alert.planRole === 'pine_alert') {
           addSystemLog(`🔔 Pine Alert Terpicu: ${alert.symbol} — ${alert.label || 'Script Alert'}`, 'warn');
         } else {

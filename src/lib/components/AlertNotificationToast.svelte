@@ -3,6 +3,7 @@
   import type { PriceAlert } from '../types/market';
   import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
   import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
+  import { dedupeByKey } from '../utils/dedupeByKey';
 
   interface Props {
     alerts: PriceAlert[];
@@ -15,6 +16,8 @@
     onSelectSymbol,
     onDismiss,
   }: Props = $props();
+
+  const uniqueAlerts = $derived(dedupeByKey(alerts, (a) => a.id));
 
   function formatToastPrice(p?: number, sym?: string): string {
     if (p === undefined || p === null || isNaN(p) || p <= 0) return '--';
@@ -29,7 +32,7 @@
 </script>
 
 <div class="toast-container">
-  {#each alerts as a (a.id)}
+  {#each uniqueAlerts as a (a.id)}
     <div class="alert-toast-card obsidian-panel">
       <!-- Glow Stripe Indicator -->
       <div class="glow-indicator"></div>

@@ -233,7 +233,10 @@ export class PineAlertBridge {
     }
 
     const timestamp = normalized.time || Date.now();
-    const id = normalized.id || `alt_pine_${timestamp}_${Math.random().toString(36).slice(2, 7)}`;
+    const baseId = normalized.id || `alt_pine_${timestamp}_${Math.random().toString(36).slice(2, 7)}`;
+    const id = this.alertHistory.some((item) => item.id === baseId)
+      ? `${baseId}_${timestamp}_${Math.random().toString(36).slice(2, 7)}`
+      : baseId;
     const symbol = (context.symbol || 'CHART').toUpperCase();
 
     const record: PineAlertRecord = {

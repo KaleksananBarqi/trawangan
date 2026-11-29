@@ -14,6 +14,7 @@ import {
 } from './systemNotificationService';
 import { roundToTickSize } from './priceSnapService';
 import { normalizeSymbolForMatching, isSameInstrument } from './instrumentIdentity';
+import { dedupeByKey } from '../utils/dedupeByKey';
 import { buildAutoAlertLabel } from './alertFormHelper';
 import {
   normalizeTrendlineTimestampMs,
@@ -135,11 +136,14 @@ class AlertService {
     try {
       const saved = await loadAlerts();
       if (Array.isArray(saved)) {
-        this.alerts = saved.map((a: any) => ({
-          ...a,
-          frequency: a.frequency || 'once',
-          condition: a.condition || 'crossing',
-        }));
+        this.alerts = dedupeByKey(
+          saved.map((a: any) => ({
+            ...a,
+            frequency: a.frequency || 'once',
+            condition: a.condition || 'crossing',
+          })),
+          (a) => a.id
+        );
       }
       this.isLoaded = true;
       this.notifyChanges();

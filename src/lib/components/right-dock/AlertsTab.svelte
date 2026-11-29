@@ -20,6 +20,7 @@
   import { alertService, computeTrendlinePriceAt } from '../../services/alertService';
   import { pineAlertBridge, type PineAlertRecord } from '../../services/pineAlertBridge';
   import { isSameSymbol } from '../../services/instrumentIdentity';
+  import { dedupeByKey } from '../../utils/dedupeByKey';
   import { parseAdaptiveSymbol } from '../../services/market/symbolSearchService';
   import { formatPriceWithQuoteSymbol } from '../../services/priceScaleLabelService';
   import {
@@ -98,15 +99,16 @@
 
   // Indicator alerts (Pine Script alert() / alertcondition()) yang tampil sesuai filter
   const filteredIndicatorAlerts = $derived.by(() => {
-    if (alertFilterMode === 'all' || alertFilterMode === 'indicator') {
-      return indicatorAlerts;
-    }
-    return indicatorAlerts.filter((a) => isSameSymbol(a.symbol, alertFilterMode));
+    const list =
+      alertFilterMode === 'all' || alertFilterMode === 'indicator'
+        ? indicatorAlerts
+        : indicatorAlerts.filter((a) => isSameSymbol(a.symbol, alertFilterMode));
+    return dedupeByKey(list, (a) => a.id);
   });
 
-  // Pemisahan: aktif (termasuk paused) vs riwayat terpicu
-  const activeAlerts = $derived(filteredAlerts.filter((a) => !a.triggered));
-  const triggeredAlerts = $derived(filteredAlerts.filter((a) => a.triggered));
+  // Pemisahan: aktif (termasuk paused) vs riwayat terpicu (dedupe key untuk mencegah each_key_duplicate)
+  const activeAlerts = $derived(dedupeByKey(filteredAlerts.filter((a) => !a.triggered), (a) => a.id));
+  const triggeredAlerts = $derived(dedupeByKey(filteredAlerts.filter((a) => a.triggered), (a) => a.id));
 
   const inlineSymbolSuggestions = $derived(
     mergeAlertSymbolSuggestions(activeSymbol, availableSymbols, newAlertSymbol)
