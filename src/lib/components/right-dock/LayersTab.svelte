@@ -20,7 +20,7 @@
     Pencil,
     Sparkles
   } from '@lucide/svelte';
-  import { isSameSymbol } from '../../services/instrumentIdentity';
+  import { filterPlansByContractSymbol, isSameSymbol } from '../../services/instrumentIdentity';
   import { dedupeByKey } from '../../utils/dedupeByKey';
   import type { ActiveTradingPlan } from '../../services/tradingPlanLifecycle';
   import type { TradePlanTabSubMode } from '../../services/tradePlanFormService';
@@ -86,7 +86,7 @@
   const uniqueDrawings = $derived(dedupeByKey(activeDrawings, (d) => d.id));
   const scopedPlans = $derived(
     dedupeByKey(
-      activePlans.filter((p) => !p.symbol || isSameSymbol(p.symbol, activeSymbol)),
+      filterPlansByContractSymbol(activePlans, activeSymbol),
       (p) => p.id
     )
   );

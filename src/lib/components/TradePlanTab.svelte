@@ -20,6 +20,7 @@
     resolveSubModeTransition,
     resolveTradePlanCommitAction,
     serializeTradingPlanToMarkdown,
+    syncCreateModeDraftSymbol,
     type ApplyPlanFromTabOptions,
     type PlanFormDraft,
     type PlanFormZoneDraft,
@@ -35,7 +36,7 @@
   } from '../services/persistence';
   import { alertService } from '../services/alertService';
   import { commandDispatcher } from '../services/commandDispatcher';
-  import { isSameSymbol } from '../services/instrumentIdentity';
+  import { filterPlansByContractSymbol, isSameContractSymbol } from '../services/instrumentIdentity';
   import { type ActiveTradingPlan } from '../services/tradingPlanLifecycle';
   import type { SavedTradingPlanRecord } from '../types/market';
   import TradePlanPreviewView from './trade-plan/TradePlanPreviewView.svelte';
@@ -86,7 +87,7 @@
   let editingPlanId = $state<string | null>(null);
   let isExplicitNewMode = $state(false);
   let stackAsAdditional = $state(false);
-  let formDraft = $state<PlanFormDraft>(createEmptyPlanFormDraft('BTCUSDT'));
+  let formDraft = $state<PlanFormDraft>(createEmptyPlanFormDraft(activeSymbol || 'BTCUSDT'));
   let textBuffer = $state('');
   let lastEditedSource = $state<'form' | 'text' | null>(null);
   let isDirty = $state(false);
@@ -115,7 +116,7 @@
   let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   const scopedPlans = $derived.by<ActiveTradingPlan[]>(() =>
-    activePlans.filter((p) => !p.symbol || isSameSymbol(p.symbol, activeSymbol))
+    filterPlansByContractSymbol(activePlans, activeSymbol)
   );
 
   const editingPlan = $derived.by<ActiveTradingPlan | null>(() => {
@@ -123,9 +124,16 @@
     return activePlans.find((p) => p.id === editingPlanId) || null;
   });
 
-  const effectiveFormDraft = $derived.by<PlanFormDraft>(() =>
-    hasCustomRiskPct ? formDraft : { ...formDraft, riskPercent: '' }
+  // Mode create pada tab Form selalu terkunci ketat ke activeSymbol chart pane aktif (#266)
+  const effectiveFormSymbol = $derived<string>(
+    !editingPlanId && subMode === 'form' && activeSymbol ? activeSymbol : formDraft.symbol
   );
+
+  const effectiveFormDraft = $derived.by<PlanFormDraft>(() => ({
+    ...formDraft,
+    symbol: effectiveFormSymbol,
+    riskPercent: hasCustomRiskPct ? formDraft.riskPercent : ''
+  }));
 
   const formPreviewPlan = $derived.by<ParsedTradingPlan>(() =>
     buildParsedPlanFromFormDraft(effectiveFormDraft)
@@ -149,7 +157,7 @@
     resolveTradePlanCommitAction({
       subMode,
       activeSymbol,
-      draftFormSymbol: formDraft.symbol,
+      draftFormSymbol: effectiveFormSymbol,
       textPreviewSymbol: textPreviewPlan.symbol,
       editingPlan,
       activePlans,
@@ -162,7 +170,7 @@
   $effect(() => {
     const targetSym = commitAction.targetSymbol;
     const chartSym = activeSymbol;
-    if (!targetSym || isSameSymbol(targetSym, chartSym)) {
+    if (!targetSym || isSameContractSymbol(targetSym, chartSym)) {
       otherSymbolPrice = null;
       return;
     }
@@ -183,7 +191,7 @@
   });
 
   const effectiveTargetPrice = $derived.by<number | null>(() =>
-    isSameSymbol(commitAction.targetSymbol, activeSymbol) ? currentPrice : otherSymbolPrice
+    isSameContractSymbol(commitAction.targetSymbol, activeSymbol) ? currentPrice : otherSymbolPrice
   );
 
   const liveMarketStatus = $derived.by(() =>
@@ -206,7 +214,7 @@
 
   const filteredHistory = $derived.by<SavedTradingPlanRecord[]>(() => {
     if (historyFilterMode === 'all' || !activeSymbol) return historyRecords;
-    return historyRecords.filter((rec) => isSameSymbol(rec.symbol, activeSymbol));
+    return historyRecords.filter((rec) => isSameContractSymbol(rec.symbol, activeSymbol));
   });
 
   function formatPrice(val: number | null | undefined): string {
@@ -379,15 +387,23 @@
         lastHandledActivationNonce = req.nonce;
         applyExternalActivation(req);
         queueMicrotask(() => onConsumeActivation?.(req.nonce));
-      } else if (plansSnapshot.length > 0) {
+      } else if (plansSnapshot.length > 0 && !isExplicitNewMode) {
         loadActivePlanIntoDraft(plansSnapshot[0]);
         subMode = 'preview';
+      } else if (!editingPlanId && isDirty && subMode === 'form') {
+        // Saat mode create sudah terisi sebagian dan pengguna pindah chart, simbol tetap terikat ketat ke chart aktif
+        formDraft = syncCreateModeDraftSymbol(formDraft, curSym, false);
       } else {
         isExplicitNewMode = false;
         resetDraftToNewEmpty(curSym);
         subMode = 'form';
       }
       return;
+    }
+
+    // Penjaga konsistensi mode create pada Form Setup Trade: simbol selalu sinkron ke activeSymbol pane aktif
+    if (!editingPlanId && subMode === 'form' && curSym && formDraft.symbol !== curSym) {
+      formDraft = syncCreateModeDraftSymbol(formDraft, curSym, false);
     }
 
     if (req && req.nonce > 0 && req.nonce !== lastHandledActivationNonce) {
@@ -550,7 +566,7 @@
         effectiveFormDraft,
         previewPlan: activePreviewPlan,
         activeSymbol: action.targetSymbol,
-        chartTickSize: isSameSymbol(action.targetSymbol, activeSymbol) ? tickSize : undefined,
+        chartTickSize: isSameContractSymbol(action.targetSymbol, activeSymbol) ? tickSize : undefined,
         currentPrice: effectiveTargetPrice
       });
 
@@ -764,6 +780,7 @@
       {scopedPlans}
       {editingPlanId}
       {editingPlan}
+      onSwitchToTextMode={() => handleSwitchSubMode('text')}
       {stackAsAdditional}
       {hasCanvasConflict}
       {deletedActiveNotice}

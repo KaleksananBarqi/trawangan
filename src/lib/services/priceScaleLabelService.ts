@@ -1,5 +1,5 @@
 // Layanan Ekstraksi & Formatter Label Harga pada Skala Kanan (Indikator & Drawing Tools)
-import { roundToTickSize } from './priceSnapService';
+import { getAdaptiveTickSize, roundToTickSize } from './priceSnapService';
 import { formatMacroCompactValue, resolveMacroIndexDescriptor } from './macroIndexCatalog';
 import { dedupeByKey } from '../utils/dedupeByKey';
 
@@ -119,6 +119,71 @@ export function formatPriceWithQuoteSymbol(
     return `$${formatted}`;
   }
   return `${formatted} ${upperQuote}`;
+}
+
+/**
+ * Menghitung jumlah angka desimal dari sebuah tickSize (mendukung notasi ilmiah seperti 1e-8).
+ */
+function countTickDecimals(tickSize: number): number {
+  if (!Number.isFinite(tickSize) || tickSize <= 0 || tickSize >= 1) return 0;
+  const s = tickSize.toString().toLowerCase();
+  if (s.includes('e-')) {
+    const [mantissa, expPart] = s.split('e-');
+    const exp = parseInt(expPart, 10) || 0;
+    const frac = mantissa.includes('.') ? mantissa.split('.')[1].length : 0;
+    return Math.min(exp + frac, 10);
+  }
+  if (s.includes('.')) {
+    return Math.min(s.split('.')[1].length, 10);
+  }
+  return 0;
+}
+
+/**
+ * Memformat harga kursor menjadi string angka desimal polos siap tempel (paste) ke form order CEX:
+ * - Dibulatkan ke kelipatan tickSize instrumen aktif (atau fallback adaptif maks 3 desimal untuk >= 10).
+ * - Bebas simbol mata uang ($/Rp), bebas pemisah ribuan koma, bebas notasi ilmiah, tanpa trailing zero berlebih.
+ */
+export function formatCopyPriceValue(
+  price: number | null | undefined,
+  explicitTickSize?: number,
+  symbol?: string
+): string {
+  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
+    return '';
+  }
+
+  let effectiveTickSize: number;
+  if (typeof explicitTickSize === 'number' && Number.isFinite(explicitTickSize) && explicitTickSize > 0) {
+    effectiveTickSize = explicitTickSize;
+  } else {
+    const macroDesc = symbol ? resolveMacroIndexDescriptor(symbol) : null;
+    if (macroDesc) {
+      effectiveTickSize = getAdaptiveTickSize(price, undefined, symbol);
+    } else {
+      const absPrice = Math.abs(price);
+      if (absPrice >= 1000) {
+        effectiveTickSize = 0.01;
+      } else if (absPrice >= 10) {
+        effectiveTickSize = 0.001;
+      } else if (absPrice >= 1) {
+        effectiveTickSize = 0.0001;
+      } else {
+        effectiveTickSize = getAdaptiveTickSize(price, undefined, symbol);
+      }
+    }
+  }
+
+  const rounded = roundToTickSize(price, effectiveTickSize, symbol);
+  if (!Number.isFinite(rounded) || rounded <= 0) return '';
+
+  const decimals = countTickDecimals(effectiveTickSize);
+  if (decimals <= 0) {
+    return Math.round(rounded).toString();
+  }
+
+  const fixed = rounded.toFixed(decimals);
+  return fixed.replace(/\.?0+$/, '');
 }
 
 /**

@@ -1084,5 +1084,38 @@ test('Deep Command Dispatcher Seam Suite', async (t) => {
     replaySession.close();
     replaySession.bindDriver(null);
   });
+
+  await t.test('29. #265 Alt+J memicu toggle-hide-indicators di kanvas dan ditekan (suppressed) di elemen input', () => {
+    const dispatcher = createDefaultCommandDispatcher();
+    let count = 0;
+    dispatcher.bindHandler('toggle-hide-indicators', () => {
+      count += 1;
+    });
+
+    const cmd = dispatcher.getCommands().find((s) => s.id === 'toggle-hide-indicators');
+    assert.ok(cmd, 'Command toggle-hide-indicators harus terdaftar di CommandDispatcher');
+    assert.deepEqual(cmd.keys, ['Alt', 'J']);
+
+    const makeAltJ = (target: any) =>
+      ({
+        key: 'j',
+        code: 'KeyJ',
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        target,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      }) as unknown as KeyboardEvent;
+
+    // Di kanvas -> tereksekusi
+    assert.equal(dispatcher.dispatch(makeAltJ({ tagName: 'CANVAS' })), true);
+    assert.equal(count, 1);
+
+    // Di input teks -> ditekan (suppressed)
+    assert.equal(dispatcher.dispatch(makeAltJ({ tagName: 'INPUT', type: 'text' })), false);
+    assert.equal(count, 1);
+  });
 });
 

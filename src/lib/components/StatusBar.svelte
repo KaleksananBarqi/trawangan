@@ -12,7 +12,8 @@
     Sparkles,
     Download,
     RefreshCw,
-    Calendar
+    Calendar,
+    EyeOff
   } from '@lucide/svelte';
   import { telemetryService, type TelemetryData } from '../services/telemetryService';
   import {
@@ -43,6 +44,8 @@
     session?: MarketSession;
     sessionAvailable?: boolean;
     onToggleSession?: () => void;
+    areIndicatorsHidden?: boolean;
+    onRestoreIndicators?: () => void;
   }
 
   let {
@@ -56,7 +59,9 @@
     onHideMarketSessionsFooter,
     session = 'regular',
     sessionAvailable = false,
-    onToggleSession
+    onToggleSession,
+    areIndicatorsHidden = false,
+    onRestoreIndicators
   }: Props = $props();
 
   let nowDate = $state(new Date());
@@ -114,6 +119,17 @@
 <footer class="system-status-bar">
   <!-- Kluster Kiri: Notifikasi Update & Telemetri Runtime Live -->
   <div class="left-cluster">
+    {#if areIndicatorsHidden}
+      <button
+        type="button"
+        class="telemetry-pill indicators-hidden-pill mono-nums"
+        title={$tr('Klik gawe nampilna maneh kabeh indikator (Alt+J)', 'Klik untuk menampilkan kembali semua indikator (Alt+J)', 'Click to restore all indicators (Alt+J)')}
+        onclick={() => onRestoreIndicators?.()}
+      >
+        <EyeOff size={11} />
+        <span>{$tr('Indikator Didhelikna (Alt+J)', 'Indikator Disembunyikan (Alt+J)', 'Indicators Hidden (Alt+J)')}</span>
+      </button>
+    {/if}
     {#if shouldShowUpdateBadge(updateState) && updateState.updateInfo}
       {@const pill = getUpdatePillContent(updateState)}
       <button
@@ -531,5 +547,26 @@
     background-color: rgba(255, 105, 180, 0.1) !important;
     border-color: rgba(255, 105, 180, 0.5) !important;
     box-shadow: 0 0 6px rgba(255, 105, 180, 0.2);
+  }
+
+  /* Badge status Indikator Disembunyikan (#265, Neo-Quant Tonal Shell ADR-0029) */
+  .indicators-hidden-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-elevated);
+    box-shadow: inset 2.5px 0 0 var(--brand-primary);
+    color: var(--text-main);
+    font-size: var(--font-size-sm, 10px);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease;
+  }
+
+  .indicators-hidden-pill:hover {
+    background-color: var(--bg-hover);
   }
 </style>

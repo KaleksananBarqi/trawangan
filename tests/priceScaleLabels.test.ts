@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   extractDrawingPriceBadges,
   extractIndicatorPriceBadges,
+  formatCopyPriceValue,
   type PriceScaleBadge
 } from '../src/lib/services/priceScaleLabelService';
 
@@ -383,5 +384,27 @@ test('Price Scale Labels (Indikator & Posisi Drawing) Seam Suite', async (t) => 
     const tp = badges.find((b) => b.kind === 'take_profit');
     assert.ok(tp);
     assert.equal(tp.title, 'Target (-0.50R)');
+  });
+
+  await t.test('11. formatCopyPriceValue (#264): membulatkan harga kursor siap-paste CEX tanpa simbol atau koma ribuan', () => {
+    // Kasus HYPE dari laporan pengguna: float piksel mentah dibulatkan ke 3 desimal
+    assert.equal(formatCopyPriceValue(64.27167321999072, 0.001, 'HYPEUSDT'), '64.272');
+    assert.equal(formatCopyPriceValue(64.27167321999072, undefined, 'HYPEUSDT'), '64.272');
+
+    // Harga besar (BTC): tanpa pemisah ribuan koma, tanpa $, tanpa trailing zero
+    assert.equal(formatCopyPriceValue(95420.5000001, 0.1, 'BTCUSDT'), '95420.5');
+    assert.equal(formatCopyPriceValue(95420.0001, 0.01, 'BTCUSDT'), '95420');
+
+    // Koin mikro (< 1): presisi penuh tanpa notasi ilmiah dan tidak terpotong menjadi 0.000
+    assert.equal(formatCopyPriceValue(0.0000123449, 1e-8, 'PEPEUSDT'), '0.00001234');
+    assert.equal(formatCopyPriceValue(0.0000123449, undefined, 'PEPEUSDT'), '0.00001234');
+
+    // Pair IDR: angka polos tanpa Rp dan tanpa pemisah ribuan
+    assert.equal(formatCopyPriceValue(45000000.4, 1, 'BTCIDR'), '45000000');
+
+    // Nilai tidak valid mengembalikan string kosong
+    assert.equal(formatCopyPriceValue(null), '');
+    assert.equal(formatCopyPriceValue(NaN), '');
+    assert.equal(formatCopyPriceValue(-5), '');
   });
 });

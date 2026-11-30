@@ -1,4 +1,5 @@
-import { getNativeIndicator } from '@luxalgo/vela';
+import { getNativeIndicator, registerIcon, registerLegendAction } from '@luxalgo/vela';
+import { trInstant } from '../i18n';
 import { IndicatorRegistry } from './indicatorRegistry';
 import { normalizeVpvrInputs, toEngineVpvrOptions, type VpvrOptions, type EngineVpvrOptions } from './vpvrProfile';
 export { normalizeVpvrInputs, toEngineVpvrOptions, type VpvrOptions, type EngineVpvrOptions };
@@ -57,6 +58,130 @@ export interface ChartStudyManagerHooks {
     timeoutMs: number
   ) => Promise<void>;
   isDestroyed?: () => boolean;
+}
+
+export interface LegendStudyAction {
+  id: string;
+  icon: string;
+  tooltip: string;
+  run: () => void;
+}
+
+export interface LegendStudyDescriptor {
+  id: string;
+  title?: string;
+  source?: string;
+  language?: StudyLanguage | string;
+  nativeType?: string;
+  hasInputs?: boolean;
+}
+
+export interface LegendActionHandlers {
+  onOpenSettings?: (id: string) => void;
+  onOpenPineEditor?: (id: string, source?: string) => void;
+}
+
+let legendIconsRegistered = false;
+let activeLegendPineHandler: ((id: string, source?: string) => void) | null = null;
+let workspaceLegendActionRegistered = false;
+
+/**
+ * Mendaftarkan ikon khusus Trawangan untuk tombol aksi legend indikator di engine Vela (idempoten).
+ */
+export function ensureTrawanganLegendIconsRegistered(): void {
+  if (legendIconsRegistered) return;
+  legendIconsRegistered = true;
+  try {
+    if (typeof registerIcon === 'function') {
+      registerIcon(
+        'trawangan-pine-edit',
+        '<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9 3l-2 10"/></svg>'
+      );
+    }
+  } catch (_) {}
+}
+
+/**
+ * Mendaftarkan aksi tombol Edit Pine IDE pada registri legend resmi Vela Workspace (`registerLegendAction`),
+ * sehingga tidak pernah tertimpa oleh `legendActionsProviderFor` milik Workspace (#263).
+ */
+export function registerWorkspacePineLegendAction(
+  onOpenPineEditor?: (id: string, source?: string) => void
+): void {
+  ensureTrawanganLegendIconsRegistered();
+  activeLegendPineHandler = onOpenPineEditor ?? null;
+
+  if (workspaceLegendActionRegistered) return;
+  workspaceLegendActionRegistered = true;
+
+  try {
+    if (typeof registerLegendAction === 'function') {
+      registerLegendAction({
+        id: 'trawangan-edit-pine',
+        icon: 'trawangan-pine-edit',
+        tooltip: trInstant('Edit Skrip nang Pine IDE', 'Edit Skrip di Pine IDE', 'Edit Script in Pine IDE'),
+        order: 10,
+        when: (info: { id?: string; title?: string; source?: string }) => {
+          if (!info || !info.id) return false;
+          if (info.id.startsWith('native:') || info.id === 'volume' || info.id === 'vpvr' || info.title === 'Volume') {
+            return false;
+          }
+          return Boolean(info.source);
+        },
+        run: (_ctx: unknown, info: { id: string; source?: string }) => {
+          activeLegendPineHandler?.(info.id, info.source);
+        },
+      });
+    }
+  } catch (_) {}
+}
+
+/**
+ * Membangun daftar tombol aksi host (via chart.setLegendActions) untuk sebuah baris indikator pada legend chart:
+ * - Indikator Pine Script: selalu menyertakan tombol Edit Skrip (</>) ke Pine IDE.
+ * - Indikator Native tanpa tombol gear bawaan (hasInputs === false): menyertakan tombol Edit Settings.
+ */
+export function buildLegendActionsForStudy(
+  study: LegendStudyDescriptor | null | undefined,
+  handlers: LegendActionHandlers
+): LegendStudyAction[] {
+  if (!study || !study.id) return [];
+
+  const isNative =
+    study.language === 'native' ||
+    Boolean(study.nativeType) ||
+    study.id.startsWith('native:') ||
+    study.id === 'volume' ||
+    study.id === 'vpvr';
+
+  const isPine =
+    !isNative &&
+    (study.language === 'pine' ||
+      Boolean(study.source) ||
+      study.id.includes('pine') ||
+      study.language === undefined);
+
+  const actions: LegendStudyAction[] = [];
+
+  if (isPine && handlers.onOpenPineEditor) {
+    actions.push({
+      id: 'trawangan-edit-pine',
+      icon: 'trawangan-pine-edit',
+      tooltip: trInstant('Edit Skrip nang Pine IDE', 'Edit Skrip di Pine IDE', 'Edit Script in Pine IDE'),
+      run: () => handlers.onOpenPineEditor?.(study.id, study.source),
+    });
+  }
+
+  if (isNative && study.hasInputs !== true && handlers.onOpenSettings) {
+    actions.push({
+      id: 'trawangan-edit-settings',
+      icon: 'gear',
+      tooltip: trInstant('Setelan Indikator', 'Pengaturan Indikator', 'Indicator Settings'),
+      run: () => handlers.onOpenSettings?.(study.id),
+    });
+  }
+
+  return actions;
 }
 
 /**
@@ -203,6 +328,60 @@ export class ChartStudyManager {
     this.hooks.onStudiesChanged?.();
     this.hooks.onPersistableChange?.('indicator:visibility');
     return next;
+  }
+
+  private bulkHiddenCells = new WeakSet<object>();
+
+  /**
+   * Memeriksa apakah seluruh indikator pada sel target sedang dalam kondisi disembunyikan (#265).
+   */
+  public areAllStudiesHidden(cell: any): boolean {
+    if (!cell) return false;
+    const chart = cell.chart || cell.inner;
+    const mounted: any[] = typeof chart?.indicators === 'function' ? Array.from(chart.indicators() || []) : [];
+    if (mounted.length > 0) {
+      return mounted.every((ind) => ind?.visible === false);
+    }
+    return this.bulkHiddenCells.has(cell);
+  }
+
+  /**
+   * Toggle visibilitas seluruh studi (Native & Pine) pada satu sel grafik tanpa menghapus konfigurasinya (#265).
+   * Mengembalikan `true` bila sekarang dalam kondisi tersembunyi, atau `false` bila ditampilkan kembali.
+   */
+  public toggleAllStudiesVisibility(cell: any): boolean {
+    if (!cell) return false;
+    const chart = cell.chart || cell.inner;
+    const mounted: any[] = typeof chart?.indicators === 'function' ? Array.from(chart.indicators() || []) : [];
+    const currentlyAllHidden = this.areAllStudiesHidden(cell);
+    const nextVisible = currentlyAllHidden;
+
+    this.runWithSuppressedPersist(() => {
+      for (const ind of mounted) {
+        try {
+          if (typeof ind?.setVisible === 'function') {
+            ind.setVisible(nextVisible);
+          } else if (ind && typeof ind === 'object') {
+            ind.visible = nextVisible;
+          }
+          if (ind?.id) {
+            const found = this.registry.findEntry(ind.id);
+            if (found?.entry) {
+              found.entry.visible = nextVisible;
+            }
+          }
+        } catch (_) {}
+      }
+    });
+
+    if (nextVisible) {
+      this.bulkHiddenCells.delete(cell);
+    } else {
+      this.bulkHiddenCells.add(cell);
+    }
+
+    this.hooks.onStudiesChanged?.();
+    return !nextVisible;
   }
 
   /**

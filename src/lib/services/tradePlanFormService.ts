@@ -4,7 +4,7 @@
  */
 
 import type { SavedTradingPlanRecord } from '../types/market';
-import { isSameSymbol } from './instrumentIdentity';
+import { isSameContractSymbol, isSameSymbol } from './instrumentIdentity';
 import { getAdaptiveTickSize, roundToTickSize } from './priceSnapService';
 import {
   inferZonePolarity,
@@ -1001,16 +1001,16 @@ export function resolveTradePlanCommitAction(
   const isSymbolChangedWhileEditing = Boolean(
     input.editingPlan &&
       cleanExplicitToken &&
-      !isSameSymbol(targetSymbol, editingBaseSymbol)
+      !isSameContractSymbol(targetSymbol, editingBaseSymbol)
   );
 
-  const isDifferentFromActiveChart = !isSameSymbol(targetSymbol, input.activeSymbol || 'BTCUSDT');
+  const isDifferentFromActiveChart = !isSameContractSymbol(targetSymbol, input.activeSymbol || 'BTCUSDT');
 
   const mode: 'update' | 'apply' =
     input.editingPlan && !isSymbolChangedWhileEditing ? 'update' : 'apply';
 
   const existingOnTargetCount = (input.activePlans || []).filter((p) =>
-    isSameSymbol(p.symbol || input.activeSymbol, targetSymbol)
+    isSameContractSymbol(p.symbol || input.activeSymbol, targetSymbol)
   ).length;
 
   const replaceExistingOnSymbol =
@@ -1026,5 +1026,24 @@ export function resolveTradePlanCommitAction(
     isSymbolChangedWhileEditing,
     isDifferentFromActiveChart,
     replaceExistingOnSymbol
+  };
+}
+
+/**
+ * Menjaga field simbol pada draft Form Setup Trade mode buat baru (create) agar selalu
+ * terikat secara deterministik ke simbol chart pane aktif (tidak pernah nyangkut ke simbol lama).
+ * Pada mode edit (isEditing = true), simbol draft dipertahankan sesuai plan yang disunting.
+ */
+export function syncCreateModeDraftSymbol(
+  draft: PlanFormDraft,
+  activeSymbol: string,
+  isEditing: boolean
+): PlanFormDraft {
+  if (isEditing) return draft;
+  const cleanActive = (activeSymbol || '').trim();
+  if (!cleanActive || draft.symbol === cleanActive) return draft;
+  return {
+    ...draft,
+    symbol: cleanActive
   };
 }

@@ -71,18 +71,22 @@ Perbarui nomor versi `X.Y.Z` secara serentak pada keempat berkas berikut:
    ## [X.Y.Z] - YYYY-MM-DD
 
    ### 🚀 Ditambahkan (Added)
-   - **Judul Fitur (#NNN — Usulan Threads: `@user1`, `@user2`):**
-     - Ringkasan perubahan teknis yang terverifikasi.
+   - **Judul Fitur (#NNN — Usulan: `@user1`, `@user2`):**
+     - Penjelasan singkat manfaat dan cara kerja fitur dari sudut pandang pengguna.
 
    ### 🔄 Diubah (Changed)
-   - **Judul Peningkatan (#NNN — Masukan Threads: `@user`):**
-     - Ringkasan peningkatan UX atau arsitektur.
+   - **Judul Peningkatan (#NNN — Masukan: `@user`):**
+     - Penjelasan peningkatan kenyamanan atau alur penggunaan yang dirasakan trader.
 
    ### 🐛 Diperbaiki (Fixed)
-   - **Judul Perbaikan (#NNN — Laporan Threads: `@user`):**
-     - Ringkasan akar masalah dan perbaikannya.
+   - **Judul Perbaikan (#NNN — Laporan: `@user`):**
+     - Penjelasan masalah yang sebelumnya dialami pengguna dan bagaimana sekarang sudah beres.
    ```
-2. Gunakan Bahasa Indonesia yang lugas dan profesional, serta pastikan setiap issue tertutup yang masuk rilis menyebutkan nomor issue dan username pengusul/pelapor Threads (atau keterangan komunitas Threads `trawangan` bila bersifat kolektif).
+2. **Aturan Bahasa Manusia (Wajib):**
+   - Tulis seluruh catatan rilis dengan **bahasa Indonesia yang natural, singkat, dan langsung dipahami pengguna/trader sehari-hari** (bukan catatan internal developer).
+   - **DILARANG** mencantumkan nama berkas kode (seperti `.svelte`, `.ts`, `.rs`, `.css`, `.test.ts`), nama fungsi/kelas/metode internal (seperti `formatCopyPriceValue`, `ChartSessionController`, `dedupeByKey`, `registerLegendAction`), nama hook/IPC, atau jargon implementasi yang tidak relevan bagi pengguna akhir.
+   - Fokus pada **apa yang baru, apa yang lebih enak dipakai, tombol/shortcut apa yang bisa ditekan, dan masalah nyata apa yang hilang**.
+   - Tetap cantumkan nomor issue (`#NNN`) dan kredit `@username` komunitas (Threads/DM/GitHub) untuk menghargai pengusul dan pelapor.
 3. Validasi skrip ekstraksi agar tidak menghasilkan output kosong:
    ```bash
    node scripts/extract-changelog.cjs X.Y.Z

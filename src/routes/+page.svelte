@@ -440,6 +440,7 @@
 
   // Active Indicators State (bersih tanpa dummy)
   let activeIndicators = $state<ActiveIndicatorInfo[]>([]);
+  let areAllIndicatorsHidden = $state(false);
 
   // Active Strategy Performance State
   let activeStrategySummary = $state<StrategyPerformanceSummary | null>(null);
@@ -981,6 +982,12 @@
       commandDispatcher.bindHandler('toggle-hide-drawings', () => {
         const hidden = chartDrawingController.toggleHide();
         addSystemLog(`Visibilitas objek gambar: ${hidden ? 'DISEMBUNYIKAN' : 'DITAMPILKAN'}`, 'info');
+      }),
+      commandDispatcher.bindHandler('toggle-hide-indicators', () => {
+        if (!sessionController) return;
+        const hidden = sessionController.toggleAllIndicatorsVisibility();
+        areAllIndicatorsHidden = hidden;
+        addSystemLog(`Visibilitas seluruh indikator (Alt+J): ${hidden ? 'DISEMBUNYIKAN' : 'DITAMPILKAN'}`, 'info');
       }),
       commandDispatcher.bindHandler('toggle-lock-drawings', () => {
         const locked = chartDrawingController.toggleLock();
@@ -2323,7 +2330,10 @@
           showAlertLines={appSettings.showAlertLines ?? true}
           securityWatermark={appSettings.securityWatermark}
           userProfile={appSettings.userProfile}
-          onActiveIndicatorsChange={(list) => (activeIndicators = list)}
+          onActiveIndicatorsChange={(list) => {
+            activeIndicators = list;
+            areAllIndicatorsHidden = sessionController?.areAllIndicatorsHidden() ?? false;
+          }}
           onActiveCellChange={handleActiveCellChange}
           onPriceStyleChange={(style) => (activePriceStyle = style)}
           onStrategyUpdate={handleStrategyUpdate}
@@ -2333,6 +2343,8 @@
           }
           onRequestEditAlert={(alert) => handleRequestCreateAlert(alert.symbol, alert.targetPrice, alert)}
           onRequestOpenSettings={() => (isSettingsModalOpen = true)}
+          onConfigureIndicator={handleConfigureIndicator}
+          onOpenIndicatorInPine={handleOpenIndicatorInPine}
           onOpenTradePlanPaste={(text) =>
             openRightPlanTab({
               subMode: text ? 'text' : 'form',
@@ -2514,6 +2526,13 @@
     settings={appSettings}
     session={chartSessionState.session}
     sessionAvailable={chartSessionState.sessionAvailable}
+    areIndicatorsHidden={areAllIndicatorsHidden}
+    onRestoreIndicators={() => {
+      if (!sessionController) return;
+      const hidden = sessionController.toggleAllIndicatorsVisibility();
+      areAllIndicatorsHidden = hidden;
+      addSystemLog(`Visibilitas seluruh indikator (Alt+J): ${hidden ? 'DISEMBUNYIKAN' : 'DITAMPILKAN'}`, 'info');
+    }}
     {marketSessionsFooterHidden}
     onHideMarketSessionsFooter={() => {
       marketSessionsFooterHidden = true;

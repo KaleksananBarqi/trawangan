@@ -811,6 +811,14 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       desc: 'Buka atau tutup Pine Script IDE / Editor Strategi',
       match: { alt: true, ctrlOrMeta: false, key: 'e', code: 'KeyE' },
     },
+    {
+      id: 'toggle-hide-indicators',
+      category: 'Analisis & Indikator',
+      keys: ['Alt', 'J'],
+      desc: 'Sembunyikan atau tampilkan kembali seluruh indikator pada chart aktif',
+      allowInInput: false,
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'j', code: 'KeyJ' },
+    },
 
     // --- Skala & Tampilan Grafik ---
     {

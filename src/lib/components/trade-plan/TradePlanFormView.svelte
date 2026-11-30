@@ -62,6 +62,7 @@
     onRemoveContextZone: (index: number) => void;
     onUpdateContextZone: (index: number, patch: Partial<PlanFormZoneDraft>) => void;
     onToggleNarrative: () => void;
+    onSwitchToTextMode?: () => void;
   }
 
   let {
@@ -106,6 +107,7 @@
     onRemoveContextZone,
     onUpdateContextZone,
     onToggleNarrative,
+    onSwitchToTextMode,
   }: Props = $props();
 
   const symbolSuggestions = $derived.by(() =>
@@ -262,7 +264,16 @@
       <div class="field-group">
         <label class="field-label" for="tp-symbol-input">
           <span>Symbol</span>
-          {#if resolvedTargetSymbol && formDraft.symbol.trim() && normalizeInstrumentToken(formDraft.symbol) !== resolvedTargetSymbol}
+          {#if !editingPlanId && onSwitchToTextMode}
+            <button
+              type="button"
+              class="inline-reset-link"
+              title={$tr('Tulis simbol liya liwat mode Teks', 'Targetkan simbol lain melalui mode Teks', 'Target another symbol via Text mode')}
+              onclick={onSwitchToTextMode}
+            >
+              {$tr('Simbol lain? Mode Teks', 'Simbol lain? Teks', 'Other? Text')}
+            </button>
+          {:else if resolvedTargetSymbol && formDraft.symbol.trim() && normalizeInstrumentToken(formDraft.symbol) !== resolvedTargetSymbol}
             <button
               type="button"
               class="inline-reset-link mono-nums"
@@ -273,30 +284,44 @@
             </button>
           {/if}
         </label>
-        <input
-          id="tp-symbol-input"
-          type="text"
-          list="tp-form-symbol-suggestions"
-          class="form-input symbol-input mono-nums"
-          value={formDraft.symbol}
-          placeholder={activeSymbol}
-          aria-label="Symbol Instrumen Trade Plan"
-          oninput={(e) => onPatchDraft({ symbol: e.currentTarget.value.toUpperCase() })}
-          onblur={(e) => {
-            const raw = e.currentTarget.value;
-            const norm = normalizeInstrumentToken(raw);
-            if (norm && norm !== raw) {
-              onPatchDraft({ symbol: norm });
-            } else if (!raw.trim()) {
-              onPatchDraft({ symbol: editingPlan?.symbol || activeSymbol });
-            }
-          }}
-        />
-        <datalist id="tp-form-symbol-suggestions">
-          {#each symbolSuggestions as sym (sym)}
-            <option value={sym}></option>
-          {/each}
-        </datalist>
+        {#if !editingPlanId}
+          <div
+            id="tp-symbol-input"
+            class="locked-symbol-badge mono-nums"
+            role="status"
+            aria-label={$tr('Simbol Chart Aktif Terkunci', 'Simbol Chart Aktif Terkunci', 'Locked Active Chart Symbol')}
+            title={$tr('Tersinkron otomatis karo chart aktif', 'Tersinkron otomatis dengan chart pane aktif', 'Auto-bound to active chart pane')}
+          >
+            <span class="locked-symbol-dot" aria-hidden="true"></span>
+            <span class="locked-symbol-value">{activeSymbol}</span>
+            <span class="locked-symbol-tag">CHART</span>
+          </div>
+        {:else}
+          <input
+            id="tp-symbol-input"
+            type="text"
+            list="tp-form-symbol-suggestions"
+            class="form-input symbol-input mono-nums"
+            value={formDraft.symbol}
+            placeholder={activeSymbol}
+            aria-label="Symbol Instrumen Trade Plan"
+            oninput={(e) => onPatchDraft({ symbol: e.currentTarget.value.toUpperCase() })}
+            onblur={(e) => {
+              const raw = e.currentTarget.value;
+              const norm = normalizeInstrumentToken(raw);
+              if (norm && norm !== raw) {
+                onPatchDraft({ symbol: norm });
+              } else if (!raw.trim()) {
+                onPatchDraft({ symbol: editingPlan?.symbol || activeSymbol });
+              }
+            }}
+          />
+          <datalist id="tp-form-symbol-suggestions">
+            {#each symbolSuggestions as sym (sym)}
+              <option value={sym}></option>
+            {/each}
+          </datalist>
+        {/if}
       </div>
     </div>
 
@@ -1015,6 +1040,50 @@
 
   .risk-unit-strip strong {
     margin-left: auto;
+  }
+
+  /* Badge Simbol Read-Only Mode Create: Neo-Quant Tonal Shell (ADR-0029) */
+  .locked-symbol-badge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 9px;
+    border-radius: var(--radius-md, 6px);
+    background-color: var(--bg-elevated);
+    box-shadow: inset 2.5px 0 0 var(--brand-primary);
+    color: var(--text-main);
+    font-size: var(--font-size-md);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    user-select: text;
+  }
+
+  .locked-symbol-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: var(--brand-primary);
+    flex-shrink: 0;
+  }
+
+  .locked-symbol-value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .locked-symbol-tag {
+    font-size: var(--font-size-xs);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    background-color: var(--bg-panel);
+    padding: 1px 5px;
+    border-radius: var(--radius-sm, 5px);
+    flex-shrink: 0;
   }
 
   .text-cyan {

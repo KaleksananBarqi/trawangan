@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { Bell, Minus, Copy, RotateCcw, Check, LayoutTemplate, ChevronRight, Eraser, Activity, Settings } from '@lucide/svelte';
+  import { Bell, Minus, Copy, RotateCcw, Check, LayoutTemplate, ChevronRight, Eraser, Activity, Settings, Eye, EyeOff } from '@lucide/svelte';
   import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
-  import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
+  import { formatCopyPriceValue, formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
   import { getToolMeta } from '../services/drawingToolsService';
   import type { ChartDrawingItem } from '../services/chartDrawingController';
   import { extractTrendlineGeometryFromDrawing } from '../services/alertService';
@@ -17,11 +17,14 @@
     y: number;
     symbol: string;
     price: number | null;
+    tickSize?: number;
     time: number | null;
     selectedDrawing?: ChartDrawingItem | null;
     activeDrawingTool?: DrawingToolType | null;
     drawingsCount?: number;
     indicatorsCount?: number;
+    hasVolumeOverlay?: boolean;
+    areIndicatorsHidden?: boolean;
     onApplyDrawingTemplate?: (drawingId: string, template: DrawingTemplate) => void;
     onSelectActiveTemplate?: (toolType: string, templateId: string | null) => void;
     onCreateAlert: (symbol: string, price: number) => void;
@@ -29,6 +32,7 @@
     onDrawHorizontalLine?: (price: number) => void;
     onResetChartScale?: () => void;
     onRemoveAllDrawings?: () => void;
+    onToggleHideAllIndicators?: () => void;
     onRemoveAllIndicators?: () => void;
     onOpenSettings?: () => void;
     onClose: () => void;
@@ -40,11 +44,14 @@
     y,
     symbol,
     price,
+    tickSize,
     time,
     selectedDrawing = null,
     activeDrawingTool = null,
     drawingsCount = 0,
     indicatorsCount = 0,
+    hasVolumeOverlay = false,
+    areIndicatorsHidden = false,
     onApplyDrawingTemplate,
     onSelectActiveTemplate,
     onCreateAlert,
@@ -52,6 +59,7 @@
     onDrawHorizontalLine,
     onResetChartScale,
     onRemoveAllDrawings,
+    onToggleHideAllIndicators,
     onRemoveAllIndicators,
     onOpenSettings,
     onClose,
@@ -157,8 +165,13 @@
   async function handleCopyPrice(e?: MouseEvent) {
     e?.stopPropagation();
     if (price !== null) {
+      const formattedCopyPrice = formatCopyPriceValue(price, tickSize, symbol);
+      if (!formattedCopyPrice) {
+        onClose();
+        return;
+      }
       try {
-        await navigator.clipboard.writeText(price.toString());
+        await navigator.clipboard.writeText(formattedCopyPrice);
         copied = true;
         setTimeout(() => {
           copied = false;
@@ -379,6 +392,35 @@
                 {$tr('Busak Kabeh Gambar', 'Hapus Semua Gambar', 'Remove Drawings')}
               </span>
             </div>
+          </button>
+        {/if}
+
+        {#if onToggleHideAllIndicators}
+          <button
+            type="button"
+            class="menu-item"
+            onclick={(e) => {
+              e.stopPropagation();
+              onToggleHideAllIndicators?.();
+              onClose();
+            }}
+            disabled={indicatorsCount <= 0 && !hasVolumeOverlay && !areIndicatorsHidden}
+          >
+            <div class="item-left">
+              <span class="icon-wrap">
+                {#if areIndicatorsHidden}
+                  <Eye size={13} />
+                {:else}
+                  <EyeOff size={13} />
+                {/if}
+              </span>
+              <span class="item-label">
+                {areIndicatorsHidden
+                  ? $tr('Tampilna Kabeh Indikator', 'Tampilkan Semua Indikator', 'Show All Indicators')
+                  : $tr('Dhelikna Kabeh Indikator', 'Sembunyikan Semua Indikator', 'Hide All Indicators')}
+              </span>
+            </div>
+            <span class="shortcut-tag mono-nums">Alt+J</span>
           </button>
         {/if}
 

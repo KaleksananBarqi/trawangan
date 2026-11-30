@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildSymbolSuggestionList,
+  isPerpetualContractSymbol,
+  isSameContractSymbol,
   normalizeInstrumentToken,
 } from '../src/lib/services/instrumentIdentity';
 import {
@@ -16,6 +18,7 @@ import {
   finalizePlanFromTabSubmission,
   resolveSubModeTransition,
   resolveTradePlanCommitAction,
+  syncCreateModeDraftSymbol,
 } from '../src/lib/services/tradePlanFormService';
 
 describe('Bug 1 Regression: Trade Plan Symbol Flexibility (Form, Text & Edit Branch)', () => {
@@ -132,8 +135,8 @@ TP1: 170`;
 
     const sameCoinAction = resolveTradePlanCommitAction({
       subMode: 'form',
-      activeSymbol: 'BTCUSDT',
-      draftFormSymbol: 'BTCUSDT',
+      activeSymbol: 'BTCUSDT.P',
+      draftFormSymbol: 'binance:BTC/USDT.P',
       editingPlan: { id: 'plan_btc_old', symbol: 'BTCUSDT.P' },
       activePlans: [{ id: 'plan_btc_old', symbol: 'BTCUSDT.P' }],
     });
@@ -168,12 +171,22 @@ TP1: 170`;
     const alignedNewAction = resolveTradePlanCommitAction({
       subMode: 'form',
       activeSymbol: 'BTCUSDT',
-      draftFormSymbol: 'BTCUSDT.P',
+      draftFormSymbol: 'BTC/USDT',
       editingPlan: null,
       activePlans: [],
     });
     assert.equal(alignedNewAction.mode, 'apply');
     assert.equal(alignedNewAction.isDifferentFromActiveChart, false);
+
+    // #266: BTCUSDT.P berbeda kontrak dari BTCUSDT spot
+    const perpMismatchAction = resolveTradePlanCommitAction({
+      subMode: 'form',
+      activeSymbol: 'BTCUSDT',
+      draftFormSymbol: 'BTCUSDT.P',
+      editingPlan: null,
+      activePlans: [],
+    });
+    assert.equal(perpMismatchAction.isDifferentFromActiveChart, true);
   });
 
   it('6. SSOT buildSymbolSuggestionList & normalizeInstrumentToken membuang header dan menduplikasi secara bersih', () => {
@@ -206,5 +219,37 @@ TP1: 170`;
     });
     assert.equal(submitted.plan.symbol, 'SOLUSDT');
     assert.ok(submitted.plan.rawText.includes('| Symbol | SOLUSDT |'));
+  });
+
+  it('7. #266 Isolasi kontrak Spot vs Perpetual dan pengikatan ketat simbol mode create terhadap chart aktif', () => {
+    // Spot BTCUSDT tidak boleh dianggap sama dengan Perpetual BTCUSDT.P
+    assert.equal(isPerpetualContractSymbol('BTCUSDT'), false);
+    assert.equal(isPerpetualContractSymbol('BTCUSDT.P'), true);
+    assert.equal(isPerpetualContractSymbol('bybit:HYPEUSDT.P'), true);
+
+    assert.equal(isSameContractSymbol('BTCUSDT', 'BTCUSDT.P'), false);
+    assert.equal(isSameContractSymbol('BTCUSDT.P', 'binance:BTC/USDT.P'), true);
+    assert.equal(isSameContractSymbol('HYPEUSDT', 'HYPE/USDT'), true);
+
+    // Commit action membedakan plan BTCUSDT.P saat chart membuka BTCUSDT spot
+    const perpVsSpotAction = resolveTradePlanCommitAction({
+      subMode: 'form',
+      activeSymbol: 'BTCUSDT',
+      draftFormSymbol: 'BTCUSDT',
+      activePlans: [{ id: 'p_perp', symbol: 'BTCUSDT.P' }],
+    });
+    assert.equal(perpVsSpotAction.replaceExistingOnSymbol, false);
+    assert.equal(perpVsSpotAction.targetSymbol, 'BTCUSDT');
+
+    // Mode create wajib selalu sinkron ke activeSymbol chart aktif (termasuk saat pindah ke HYPEUSDT)
+    const staleDraft = createEmptyPlanFormDraft('BTCUSDT.P');
+    staleDraft.entry = '64.272';
+    const syncedCreate = syncCreateModeDraftSymbol(staleDraft, 'HYPEUSDT', false);
+    assert.equal(syncedCreate.symbol, 'HYPEUSDT');
+    assert.equal(syncedCreate.entry, '64.272');
+
+    // Mode edit mempertahankan simbol milik plan yang sedang diedit
+    const keptEdit = syncCreateModeDraftSymbol(staleDraft, 'HYPEUSDT', true);
+    assert.equal(keptEdit.symbol, 'BTCUSDT.P');
   });
 });

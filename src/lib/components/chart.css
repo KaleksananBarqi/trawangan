@@ -786,6 +786,56 @@
   z-index: 60;
 }
 
+/* ============================================================================
+ * #263: Legend Indikator Chart: Tombol Eye & Edit Langsung (Neo-Quant Tonal Shell, ADR-0029)
+ * ============================================================================ */
+
+/* Tampilkan kontainer kontrol Eye & Edit secara langsung (redup saat idle, penuh saat hover/fokus) */
+.chart-wrapper .vela-container [data-vela-pane] > div {
+  border-radius: var(--radius-sm, 5px) !important;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.chart-wrapper .vela-container [data-vela-pane] > div:hover,
+.chart-wrapper .vela-container [data-vela-pane] > div:focus-within {
+  background: var(--bg-elevated, #1e1e1e) !important;
+  box-shadow: inset 2.5px 0 0 var(--brand-primary, #ff69b4) !important;
+}
+
+/* Pastikan kluster kontrol tampil saat idle untuk Eye, Settings (gear), dan Edit Pine (extras) */
+.chart-wrapper .vela-container [data-vela-pane] > div > span:last-of-type {
+  display: inline-flex !important;
+  align-items: center;
+  opacity: 0.6;
+  transition: opacity 140ms ease;
+}
+
+.chart-wrapper .vela-container [data-vela-pane] > div:hover > span:last-of-type,
+.chart-wrapper .vela-container [data-vela-pane] > div:focus-within > span:last-of-type {
+  opacity: 1;
+}
+
+/* Pastikan container extrasEl milik Vela tampil stabil di WebKitGTK/Linux tanpa bergantung :has() */
+.chart-wrapper .vela-container [data-vela-pane] > div > span:last-of-type > span {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Tombol Settings (gear) & Edit Pine selalu tampil di samping label indikator */
+.chart-wrapper .vela-container [data-vela-pane] > div button[aria-label="Settings"],
+.chart-wrapper .vela-container [data-vela-pane] > div button[data-legend-action="trawangan-edit-pine"],
+.chart-wrapper .vela-container [data-vela-pane] > div button[data-legend-action="trawangan-edit-settings"] {
+  display: inline-flex !important;
+}
+
+/* Tombol Move & Remove tetap tersembunyi saat idle, muncul saat hover atau fokus keyboard */
+.chart-wrapper .vela-container [data-vela-pane] > div:not(:hover):not(:focus-within) button[aria-label="Move to pane"],
+.chart-wrapper .vela-container [data-vela-pane] > div:not(:hover):not(:focus-within) button.vela-ind-close {
+  display: none !important;
+}
+
+
 
 
 

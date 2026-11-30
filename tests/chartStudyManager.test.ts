@@ -1,6 +1,11 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { ChartStudyManager, type StudyDescriptor, type CellStudySnapshot } from '../src/lib/services/chartStudyManager';
+import {
+  ChartStudyManager,
+  buildLegendActionsForStudy,
+  type StudyDescriptor,
+  type CellStudySnapshot
+} from '../src/lib/services/chartStudyManager';
 import { IndicatorRegistry } from '../src/lib/services/indicatorRegistry';
 import { ChartSessionController } from '../src/lib/services/chartSessionController';
 
@@ -362,5 +367,85 @@ describe('ChartStudyManager Deep Cell-Aware Lifecycle (#215)', () => {
     assert.ok(clonedVpvr, 'VPVR harus ter-clone ke cell2 sebagai native indicator');
     assert.strictEqual(clonedVpvr.inputValues().rows, 36);
     assert.strictEqual(clonedVpvr.inputValues().valueAreaPct, 72);
+  });
+
+  it('7. #263 buildLegendActionsForStudy merutekan tombol Edit legend secara akurat untuk Pine dan Native', () => {
+    const openedSettings: string[] = [];
+    const openedPine: Array<{ id: string; source?: string }> = [];
+    const handlers = {
+      onOpenSettings: (id: string) => openedSettings.push(id),
+      onOpenPineEditor: (id: string, source?: string) => openedPine.push({ id, source }),
+    };
+
+    // Pine Script tanpa input parameter tetap memunculkan tombol Edit Pine IDE
+    const pineActions = buildLegendActionsForStudy(
+      { id: 'pine_1', title: 'Custom Signal', language: 'pine', source: '//@version=6\nindicator("S")', hasInputs: false },
+      handlers
+    );
+    assert.strictEqual(pineActions.length, 1);
+    assert.strictEqual(pineActions[0].id, 'trawangan-edit-pine');
+    pineActions[0].run();
+    assert.deepStrictEqual(openedPine, [{ id: 'pine_1', source: '//@version=6\nindicator("S")' }]);
+
+    // Native indicator tanpa gear bawaan (hasInputs: false) mendapat tombol Edit Settings
+    const nativeNoInputs = buildLegendActionsForStudy(
+      { id: 'native:vpvr', title: 'VPVR', language: 'native', nativeType: 'vpvr', hasInputs: false },
+      handlers
+    );
+    assert.strictEqual(nativeNoInputs.length, 1);
+    assert.strictEqual(nativeNoInputs[0].id, 'trawangan-edit-settings');
+    nativeNoInputs[0].run();
+    assert.deepStrictEqual(openedSettings, ['native:vpvr']);
+
+    // Native indicator yang sudah punya gear bawaan Vela tidak diduplikasi
+    const nativeWithInputs = buildLegendActionsForStudy(
+      { id: 'native:sma', title: 'SMA', language: 'native', nativeType: 'sma', hasInputs: true },
+      handlers
+    );
+    assert.strictEqual(nativeWithInputs.length, 0);
+
+    // Studi tidak valid / null aman tanpa error
+    assert.deepStrictEqual(buildLegendActionsForStudy(null, handlers), []);
+  });
+
+  it('8. #265 toggleAllStudiesVisibility menyembunyikan dan memulihkan seluruh studi Native & Pine pada cell aktif saja tanpa menghapusnya', async () => {
+    const cell1 = createFakeCell('c1');
+    const cell2 = createFakeCell('c2');
+
+    await manager.addStudy(cell1, {
+      language: 'pine',
+      title: 'EMA 20',
+      source: '//@version=5\nindicator("EMA 20", overlay=true)\nplot(ta.ema(close, 20))',
+    });
+    await manager.addStudy(cell1, {
+      language: 'native',
+      title: 'VPVR',
+      nativeType: 'vpvr',
+      inputs: { rowCount: 24 },
+    });
+    await manager.addStudy(cell2, {
+      language: 'pine',
+      title: 'RSI 14',
+      source: '//@version=5\nindicator("RSI 14")\nplot(ta.rsi(close, 14))',
+    });
+
+    assert.strictEqual(manager.areAllStudiesHidden(cell1), false);
+    assert.strictEqual(manager.areAllStudiesHidden(cell2), false);
+
+    // Toggle 1: sembunyikan seluruh studi di cell1
+    const hidden = manager.toggleAllStudiesVisibility(cell1);
+    assert.strictEqual(hidden, true);
+    assert.strictEqual(manager.areAllStudiesHidden(cell1), true);
+    assert.strictEqual(cell1.mounted.length, 2, 'Daftar studi di cell1 tidak boleh terhapus');
+    assert.strictEqual(cell1.mounted.every((m) => m.visible === false), true);
+    // Cell2 tidak terpengaruh
+    assert.strictEqual(manager.areAllStudiesHidden(cell2), false);
+    assert.strictEqual(cell2.mounted[0].visible, true);
+
+    // Toggle 2: tampilkan kembali seluruh studi di cell1
+    const hiddenAfterRestore = manager.toggleAllStudiesVisibility(cell1);
+    assert.strictEqual(hiddenAfterRestore, false);
+    assert.strictEqual(manager.areAllStudiesHidden(cell1), false);
+    assert.strictEqual(cell1.mounted.every((m) => m.visible === true), true);
   });
 });

@@ -31,6 +31,7 @@
   import { getToolMeta } from '../services/drawingToolsService';
   import { onPersistenceReady } from '../services/persistence';
   import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
+  import { filterPlansByContractSymbol } from '../services/instrumentIdentity';
   import { priceScaleOverlayController } from '../services/priceScaleOverlayController';
   import { alertService, extractTrendlineGeometryFromDrawing } from '../services/alertService';
   import { resolveAlertLineTone } from '../services/alertLineStyleHelper';
@@ -85,6 +86,8 @@
     onRequestCreateTrendlineAlert?: (symbol: string, drawing: ChartDrawingItem) => void;
     onRequestEditAlert?: (alert: PriceAlert) => void;
     onRequestOpenSettings?: () => void;
+    onConfigureIndicator?: (id: string) => void;
+    onOpenIndicatorInPine?: (id: string, source?: string) => void;
     onOpenTradePlanPaste?: (initialText?: string) => void;
     onEditPlan?: (planId: string) => void;
     onVelaThemeSelect?: (mode: 'dark' | 'light') => void;
@@ -116,7 +119,7 @@
     showDrawingPriceLabels = true, hollowCandles = false, mainPaneObjectsOpacity = 1, showAlertLines = true,
     onActiveIndicatorsChange, onActiveCellChange,
     onPriceStyleChange,
-    onCutoffCancelled, onRequestCreateAlert, onRequestCreateTrendlineAlert, onRequestEditAlert, onRequestOpenSettings, onOpenTradePlanPaste,
+    onCutoffCancelled, onRequestCreateAlert, onRequestCreateTrendlineAlert, onRequestEditAlert, onRequestOpenSettings, onConfigureIndicator, onOpenIndicatorInPine, onOpenTradePlanPaste,
     onEditPlan, onVelaThemeSelect, onPersistableStateChange, onSessionStateChange, securityWatermark, userProfile,
     sessionController = $bindable<ChartSessionController | null>(null),
   }: Props = $props();
@@ -136,6 +139,13 @@
     onVelaThemeSelect, onPersistableStateChange
   });
   sessionController = controller;
+
+  $effect(() => {
+    controller.setLegendEditHandlers({
+      onOpenSettings: onConfigureIndicator,
+      onOpenPineEditor: onOpenIndicatorInPine,
+    });
+  });
 
   /**
    * Mengekspos instance ChartSessionController bertipe ketat untuk pemanggil shell (#217)
@@ -164,6 +174,7 @@
   let isContextMenuOpen = $state(false);
   let contextMenuX = $state(0), contextMenuY = $state(0);
   let contextMenuPrice = $state<number | null>(null), contextMenuTime = $state<number | null>(null);
+  let contextMenuTickSize = $state<number | undefined>(undefined);
   let contextMenuDrawingsCount = $state(0);
   let contextMenuIndicatorsCount = $state(0);
 
@@ -190,7 +201,7 @@
   let showThesisCards = $state(true);
   let scopedActivePlans = $derived(
     dedupeByKey(
-      activePlans.filter((p) => !p.symbol || isSameSymbol(p.symbol, symbol)),
+      filterPlansByContractSymbol(activePlans, symbol),
       (p) => p.id
     )
   );
@@ -988,6 +999,7 @@
     contextMenuX = e.clientX;
     contextMenuY = e.clientY;
     contextMenuPrice = priceScaleOverlayController.getPriceFromClientY(e.clientY);
+    contextMenuTickSize = controller.getActiveTickSize();
     contextMenuTime = Date.now();
     contextMenuDrawingsCount = chartDrawingController.getSnapshot().activeDrawings.length;
     contextMenuIndicatorsCount = controller.getActiveIndicators().length;
@@ -1635,11 +1647,14 @@
     y={contextMenuY}
     {symbol}
     price={contextMenuPrice}
+    tickSize={contextMenuTickSize}
     time={contextMenuTime}
     selectedDrawing={selectedDrawing}
     activeDrawingTool={currentActiveDrawingTool}
     drawingsCount={contextMenuDrawingsCount}
     indicatorsCount={contextMenuIndicatorsCount}
+    hasVolumeOverlay={showVolume}
+    areIndicatorsHidden={controller.areAllIndicatorsHidden()}
     onApplyDrawingTemplate={(drawingId, tpl) => {
       chartDrawingController.applyTemplateToDrawing(drawingId, tpl);
     }}
@@ -1651,6 +1666,7 @@
     onDrawHorizontalLine={() => { chartDrawingController.setTool('hline'); isContextMenuOpen = false; }}
     onResetChartScale={() => controller.fitChart()}
     onRemoveAllDrawings={() => { void chartDrawingController.clearAll(); }}
+    onToggleHideAllIndicators={() => { controller.toggleAllIndicatorsVisibility(); }}
     onRemoveAllIndicators={() => { controller.clearAllIndicators(); }}
     onOpenSettings={onRequestOpenSettings}
     onClose={() => (isContextMenuOpen = false)}

@@ -270,6 +270,43 @@ export function isSameInstrument(a?: string | null, b?: string | null): boolean 
 }
 
 /**
+ * Mendeteksi apakah string simbol merepresentasikan kontrak derivatif perpetual (.P, -PERP, PERP).
+ */
+export function isPerpetualContractSymbol(symbol?: string | null): boolean {
+  if (!symbol) return false;
+  const trimmed = symbol.trim();
+  if (!trimmed) return false;
+  const colonIdx = trimmed.indexOf(':');
+  const rawToken = (colonIdx >= 0 ? trimmed.slice(colonIdx + 1) : trimmed).trim().toUpperCase();
+  return /\.P$|-PERP$|PERP$/i.test(rawToken);
+}
+
+/**
+ * Membandingkan dua simbol instrumen secara ketat terhadap jenis kontrak (Spot vs Perpetual):
+ * BTCUSDT (Spot) tidak pernah dianggap sama dengan BTCUSDT.P (Perpetual),
+ * namun tetap menormalisasi pemisah pair dan awalan bursa (mis. binance:BTC/USDT.P === BTCUSDT.P).
+ */
+export function isSameContractSymbol(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (isPerpetualContractSymbol(a) !== isPerpetualContractSymbol(b)) {
+    return false;
+  }
+  return isSameInstrument(a, b);
+}
+
+/**
+ * Menyaring daftar Trade Plan yang cocok secara ketat terhadap simbol kontrak chart aktif
+ * (memisahkan Spot vs Perpetual .P secara konsisten di satu titik).
+ */
+export function filterPlansByContractSymbol<T extends { symbol?: string | null }>(
+  plans: T[],
+  activeSymbol: string
+): T[] {
+  return plans.filter((p) => !p.symbol || isSameContractSymbol(p.symbol, activeSymbol));
+}
+
+/**
  * Alias kompatibilitas ke belakang untuk isSameInstrument
  */
 export const isSameSymbol = isSameInstrument;

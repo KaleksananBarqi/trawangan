@@ -44,7 +44,17 @@ import {
   type TradeExecution,
 } from './pineRuntimeCoordinator';
 import { IndicatorRegistry } from './indicatorRegistry';
-import { ChartStudyManager } from './chartStudyManager';
+import {
+  ChartStudyManager,
+  buildLegendActionsForStudy,
+  ensureTrawanganLegendIconsRegistered,
+  registerWorkspacePineLegendAction,
+  type LegendActionHandlers,
+} from './chartStudyManager';
+import {
+  attachDrawingGuidePainter,
+  ensureVelaDrawingExtensionsRegistered,
+} from './velaDrawingExtensions';
 import { normalizeVpvrInputs } from './vpvrProfile';
 import { chartDrawingController } from './chartDrawingController';
 import {
@@ -505,7 +515,10 @@ export class ChartSessionController implements WorkspaceChartPort {
     onStudyRemoved: (id) => {
       this.pineRuntime.handleIndicatorRemoved(id, this.getAllCells());
     },
-    onStudiesChanged: () => this.notifyActiveIndicators(),
+    onStudiesChanged: () => {
+      this.notifyActiveIndicators();
+      this.refreshLegendActions();
+    },
     onPersistableChange: (reason) => this.emitPersistableChange(reason),
     onPineStrategyMounted: (cell, handle, cleanTitle) => {
       if (typeof handle?.context === 'function') {
@@ -1265,6 +1278,9 @@ export class ChartSessionController implements WorkspaceChartPort {
       return () => { };
     }
 
+    // Daftarkan ekstensi drawing non-destruktif (#267 Fibo diagonal & #268 Parallel Channel 0.5) sebelum restore workspace
+    ensureVelaDrawingExtensionsRegistered();
+
     // Pasang listener & price line guard ke seluruh cell awal, lalu terapkan warna candle/bars tema aktif ke WebGL2 renderer
     this.lastAppliedThemeColors = this.resolveActiveThemeCandleColors();
     for (const cell of this.getAllCells()) {
@@ -1888,6 +1904,8 @@ export class ChartSessionController implements WorkspaceChartPort {
       this.pineRuntime.attachCell(cell, {
         resolveSymbol: () => getCellMarketIdentity(cell).symbol || this.symbol,
       });
+      this.attachCellLegendActions(cell);
+      attachDrawingGuidePainter(cell);
     }
     // Otoritas Tunggal Tema Trawangan: Sembunyikan 'canvas.theme' dari dialog Vela
     if (chart && typeof chart.setSettingsVisibility === 'function') {
@@ -2528,6 +2546,155 @@ export class ChartSessionController implements WorkspaceChartPort {
    */
   public getIndicatorInputs(idOrType: string): Record<string, any> {
     return this.studyManager.getInputs(idOrType);
+  }
+
+  private legendEditHandlers: LegendActionHandlers = {};
+
+  /**
+   * Mendaftarkan callback host untuk tombol Edit langsung pada legend indikator chart (#263).
+   */
+  public setLegendEditHandlers(handlers: LegendActionHandlers): void {
+    this.legendEditHandlers = { ...handlers };
+    registerWorkspacePineLegendAction((id, source) => {
+      const latest = this.getActiveIndicators().find((item) => item.id === id);
+      this.legendEditHandlers.onOpenPineEditor?.(id, source || latest?.source);
+    });
+    this.refreshLegendActions();
+  }
+
+  /**
+   * Memproyeksikan ulang aksi host pada seluruh sel agar baris legend terbaru selalu menampilkan tombol Edit.
+   */
+  public refreshLegendActions(): void {
+    try {
+      (this.workspace as any)?.refreshActions?.();
+    } catch (_) {}
+    for (const cell of this.getAllCells()) {
+      this.attachCellLegendActions(cell);
+    }
+  }
+
+  /**
+   * Memasang penyedia tombol aksi legend (`chart.setLegendActions`) pada satu sel grafik.
+   */
+  public attachCellLegendActions(cell: any): void {
+    const chart = cell?.chart || cell?.inner;
+    const renderer = chart?.renderer?.renderer || chart?.renderer;
+    const setLegendFn =
+      typeof renderer?.setLegendActions === 'function'
+        ? (provider: any) => renderer.setLegendActions(provider)
+        : typeof chart?.setLegendActions === 'function'
+          ? (provider: any) => chart.setLegendActions(provider)
+          : null;
+    if (!chart || !setLegendFn) return;
+
+    ensureTrawanganLegendIconsRegistered();
+
+    try {
+      setLegendFn((indicatorId: string) => {
+        const activeList = this.getActiveIndicators();
+        const found = activeList.find((item) => item.id === indicatorId);
+        const engineList = typeof chart.indicators === 'function' ? Array.from(chart.indicators() || []) : [];
+        const engineInd: any = engineList.find((item: any) => item?.id === indicatorId);
+
+        const nativeType =
+          engineInd?.nativeType ||
+          (indicatorId.startsWith('native:') ? indicatorId.replace(/^native:/, '') : undefined);
+        const isKnownNative =
+          Boolean(nativeType) ||
+          indicatorId.startsWith('native:') ||
+          indicatorId === 'volume' ||
+          indicatorId === 'vpvr' ||
+          engineInd?.title === 'Volume';
+        const hasInputs =
+          Array.isArray(engineInd?.inputs)
+            ? engineInd.inputs.length > 0
+            : Array.isArray(engineInd?.props)
+              ? engineInd.props.length > 0
+              : undefined;
+
+        return buildLegendActionsForStudy(
+          {
+            id: indicatorId,
+            title: found?.title || engineInd?.title,
+            source: found?.source || engineInd?.source,
+            language: isKnownNative ? 'native' : 'pine',
+            nativeType,
+            hasInputs,
+          },
+          {
+            onOpenSettings: (id) => {
+              if (this.legendEditHandlers.onOpenSettings) {
+                this.legendEditHandlers.onOpenSettings(id);
+              } else {
+                this.openIndicatorSettings(id, cell);
+              }
+            },
+            onOpenPineEditor: (id, source) => {
+              const latest = this.getActiveIndicators().find((item) => item.id === id);
+              this.legendEditHandlers.onOpenPineEditor?.(id, source || latest?.source);
+            },
+          }
+        );
+      });
+    } catch (_) {}
+  }
+
+  /**
+   * Mengembalikan tickSize resmi instrumen pada sel aktif dari metadata engine bila tersedia (#264).
+   */
+  public getActiveTickSize(cell?: any): number | undefined {
+    try {
+      const target = cell || this.getActiveCell();
+      const activeChart = target?.chart || target?.inner;
+      const symInfo =
+        activeChart?.symbolInfo ||
+        activeChart?.renderer?.symbolInfo ||
+        activeChart?.renderer?.renderer?.symbolInfo;
+      if (typeof symInfo?.mintick === 'number' && Number.isFinite(symInfo.mintick) && symInfo.mintick > 0) {
+        return symInfo.mintick;
+      }
+      if (typeof symInfo?.pricescale === 'number' && Number.isFinite(symInfo.pricescale) && symInfo.pricescale > 0) {
+        return 1 / symInfo.pricescale;
+      }
+    } catch (_) {}
+    return undefined;
+  }
+
+  /**
+   * Mengembalikan sel grafik yang sedang aktif/fokus pada workspace.
+   */
+  public getActiveCell(): any {
+    return this.workspace?.active || this.getAllCells()[0] || null;
+  }
+
+  /**
+   * Memeriksa apakah seluruh indikator pada sel target (atau sel aktif) sedang disembunyikan (#265).
+   */
+  public areAllIndicatorsHidden(cell?: any): boolean {
+    const targetCell = cell || this.getActiveCell();
+    if (!targetCell) return false;
+    return this.studyManager.areAllStudiesHidden(targetCell);
+  }
+
+  /**
+   * Toggle visibilitas seluruh indikator (Native, Pine, dan Volume sel) pada sel aktif tanpa menghapus konfigurasinya (#265).
+   * Mengembalikan `true` bila sekarang disembunyikan, `false` bila ditampilkan kembali.
+   */
+  public toggleAllIndicatorsVisibility(cell?: any): boolean {
+    const targetCell = cell || this.getActiveCell();
+    if (!targetCell) return false;
+
+    const nowHidden = this.studyManager.toggleAllStudiesVisibility(targetCell);
+    this.applyCellVolumeVisibility(targetCell, !nowHidden);
+
+    const chart = targetCell.chart || targetCell.inner;
+    try {
+      chart?.renderer?.invalidate?.(4);
+    } catch (_) {}
+
+    this.onActiveIndicatorsChange?.(this.getActiveIndicators());
+    return nowHidden;
   }
 
   /**
