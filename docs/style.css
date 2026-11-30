@@ -1522,6 +1522,60 @@ kbd {
   margin-top: auto;
 }
 
+.os-brew-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.os-brew-badge {
+  display: inline-block;
+  align-self: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(244, 114, 182, 0.12);
+  border: 1px solid rgba(244, 114, 182, 0.35);
+  color: var(--accent-pink);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.os-brew-cmd-bar {
+  padding: 5px 5px 5px 10px;
+}
+
+.os-brew-pill {
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.os-brew-hint {
+  font-size: 0.74rem;
+  color: var(--text-dim);
+  line-height: 1.45;
+  text-align: center;
+}
+
+.os-brew-hint a {
+  color: var(--accent-pink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.os-brew-hint code {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-main);
+}
+
+.os-fallback-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
 .btn-download-os {
   display: inline-flex;
   align-items: center;

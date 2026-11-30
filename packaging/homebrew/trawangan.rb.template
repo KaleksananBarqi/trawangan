@@ -1,0 +1,27 @@
+cask "trawangan" do
+  version "__VERSION__"
+  sha256 "__SHA256_ARM64__"
+
+  url "https://github.com/KaleksananBarqi/trawangan/releases/download/v#{version}/__DMG_FILENAME__"
+  name "trawangan"
+  desc "Ultra-lightweight native crypto charting terminal powered by LuxAlgo Vela WebGL2 and PineTS"
+  homepage "https://github.com/KaleksananBarqi/trawangan"
+
+  depends_on macos: ">= :monterey"
+  depends_on arch: :arm64
+
+  app "trawangan.app"
+
+  postflight do
+    # Hapus atribut karantina Gatekeeper otomatis untuk rilis open-source tanpa notarization Apple
+    system_command "/usr/bin/xattr",
+                   args: ["-cr", "#{appdir}/trawangan.app"]
+  end
+
+  zap trash: [
+    "~/Library/Application Support/com.trawangan.app",
+    "~/Library/Caches/com.trawangan.app",
+    "~/Library/Preferences/com.trawangan.app.plist",
+    "~/Library/Saved Application State/com.trawangan.app.savedState",
+  ]
+end

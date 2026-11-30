@@ -9,7 +9,7 @@ import path from 'node:path';
 const RELEASE_DOWNLOAD_BASE = 'https://github.com/KaleksananBarqi/trawangan/releases/download';
 
 const INSTALLER_EXTENSIONS = ['.exe', '.msi', '.dmg', '.app.tar.gz', '.AppImage', '.deb', '.rpm', '.pkg.tar.zst'];
-const AUXILIARY_RELEASE_FILES = new Set(['PKGBUILD', '.SRCINFO']);
+const AUXILIARY_RELEASE_FILES = new Set(['PKGBUILD', '.SRCINFO', 'trawangan.rb']);
 
 /**
  * @typedef {{ fileName: string; signature: string }} SignedAssetEntry

@@ -20,7 +20,7 @@ const I18N_LANDING = {
     metaBadge1: 'Rilis Stabil Resmi',
     metaBadge3: 'Zero Paywall',
     ctaWin: 'Unduh gawe Windows (.exe)',
-    ctaMac: 'Unduh gawe macOS (.dmg)',
+    ctaMac: 'Pasang via Homebrew (macOS)',
     ctaLin: 'Unduh gawe Linux (.AppImage)',
     ctaSub: 'Gratis pol selawase · Native Rust · Tanpa akun cloud',
     installerLabel: 'Installer resmi multi-platform:',
@@ -98,9 +98,13 @@ const I18N_LANDING = {
     faqA2: 'Default-e OFF total ben chart-mu resik. Nek butuh, bukak Setelan -> Broker & Eksekusi, woco tutorial setup komplit nang jero app, lebokno API Key (dienkripsi lokal nang Rust SQLite) utawa download EA TrawanganMT5Bridge.mq5 gawe MetaTrader 5 lokal. Order wajib diketik MANUAL nang tab Order, terpisah tegas teko Trade Plan!',
     faqQ3: 'Opo aturan lisensi Apache 2.0 + NOTICE nek aplikasi iki di-fork?',
     faqA3: 'Kode sumber terbuka lan bebas dioprek, TAPI sesuai Klausul 4(d) Apache License 2.0 lan berkas NOTICE, saben fork utawa distribusi ulang WAJIB nyantumno kredit pembuat asli (Kaleksanan Barqi Aji Massani) secara jelas lan ketok mata nang dokumentasi lan tampilan Tentang Aplikasi!',
-    faqQ4: 'Yok opo cara pasang trawangan nang macOS nek metu peringatan "damaged" utawa gak isok dibukak?',
-    faqA4Intro: 'Mergo trawangan dirilis gratis nang njaba Mac App Store (durung nganggo notarization Apple Developer), macOS otomatis ngekeki atribut karantina nang file .dmg utawa .app hasil undhuhan. Hapus atribut kuwi lewat Terminal:',
-    faqA4QuickTitle: 'Cara cepet (sakwise nyeret trawangan mlebu folder Applications):',
+    faqQ4: 'Yok opo cara pasang trawangan nang macOS ben gak metu peringatan "damaged" utawa gak isok dibukak?',
+    faqA4Intro: 'Mergo trawangan dirilis gratis nang njaba Mac App Store (durung nganggo notarization Apple Developer), macOS otomatis ngekeki atribut karantina nang file .dmg utawa .app hasil undhuhan browser.',
+    faqA4BrewTitle: 'Cara paling gampang (Rekomendasi: via Homebrew, bebas xattr manual):',
+    faqA4BrewDesc: 'Tap resmi KaleksananBarqi/homebrew-tap otomatis ngresiki karantina pas instalasi rampung (postflight). Bukak Terminal terus jalanno:',
+    faqA4BrewMeta: 'Durung duwe Homebrew? Pasang dhisik teko brew.sh · Update: ',
+    faqA4BrewUninstall: ' · Copot: ',
+    faqA4QuickTitle: 'Opsi cadangan: nek wis kadung undhuh .dmg manual lan nyimpen nang Applications:',
     faqA4DragTitle: 'Utawa cara Drag & Drop (isok gawe file .dmg maupun .app):',
     faqA4Step1: 'Bukak Terminal (pencet Command + Space, ketik Terminal, terus pencet Enter).',
     faqA4Step2a: 'Ketik ',
@@ -110,9 +114,15 @@ const I18N_LANDING = {
     faqA4Step4: 'Pencet Enter (ketik password Mac nek dijaluk sudo; karakter password pancen gak ketok nang layar).',
     faqA4Step5: 'Klik loro file .dmg utawa aplikasi trawangan gawe mbukak kaya biasa.',
     faqA4NotePrefix: 'Alternatif khusus karantina: ',
-    faqA4NoteSuffix: '. Perintah iki mung mbusak tanda karantina nang file sing dipilih lan gak mateni Gatekeeper macOS secara global.',
+    faqA4NoteSuffix: '. Perintah iki (lan postflight Homebrew Cask kita) mung mbusak tanda karantina nang aplikasi trawangan lan gak mateni Gatekeeper macOS secara global.',
     dlHeading: 'Pasang trawangan nang Laptop / PC-mu',
     dlSub: 'Unduh paket installer biner resmi paling anyar langsung teko GitHub Releases sesuai OS-mu, utawa build dewe teko source code.',
+    macReq: 'macOS 12+ (Apple Silicon / seri M)',
+    macBrewBadge: 'Rekomendasi Homebrew · Bebas xattr manual',
+    copyCmdBtn: 'Salin',
+    copiedCmdBtn: 'Kesalin!',
+    macBrewHintPrefix: 'Durung duwe Homebrew? ',
+    macBrewHintSuffix: ' · Update: ',
     buildSourceLabel: 'Utawa oprek lan build langsung teko repositori sumber (Node.js 20+ & Rust):',
     attrKicker: 'Ekosistem Terbuka & Atribusi',
     attrHeading: 'Kredit Engine, Pustaka & Aset Open-Source',
@@ -156,7 +166,7 @@ const I18N_LANDING = {
     metaBadge1: 'Rilis Stabil Resmi',
     metaBadge3: 'Zero Paywall',
     ctaWin: 'Unduh untuk Windows (.exe)',
-    ctaMac: 'Unduh untuk macOS (.dmg)',
+    ctaMac: 'Pasang via Homebrew (macOS)',
     ctaLin: 'Unduh untuk Linux (.AppImage)',
     ctaSub: 'Gratis selamanya · Native Rust · Tanpa akun cloud',
     installerLabel: 'Installer resmi multi-platform:',
@@ -234,9 +244,13 @@ const I18N_LANDING = {
     faqA2: 'Secara bawaan fitur ini OFF total. Anda dapat membukanya di Pengaturan -> Broker & Eksekusi dengan mengikuti tutorial lengkap di dalam aplikasi. Order wajib diinput manual melalui tab Order yang terpisah tegas dari Trade Plan.',
     faqQ3: 'Apa kewajiban lisensi Apache 2.0 + NOTICE jika proyek ini di-fork?',
     faqA3: 'Sesuai Klausul 4(d) Apache License 2.0 dan berkas NOTICE, setiap fork atau distribusi ulang WAJIB mencantumkan atribusi pembuat asli (Kaleksanan Barqi Aji Massani) secara jelas dan terlihat pada dokumentasi dan dialog Tentang Aplikasi.',
-    faqQ4: 'Bagaimana cara memasang trawangan di macOS jika muncul peringatan "damaged" atau tidak bisa dibuka?',
-    faqA4Intro: 'Karena trawangan dirilis gratis di luar Mac App Store (belum melalui notarization Apple Developer), macOS otomatis memberi atribut karantina pada berkas .dmg atau .app hasil unduhan. Hapus atribut tersebut lewat Terminal:',
-    faqA4QuickTitle: 'Cara cepat (setelah menyeret trawangan ke folder Applications):',
+    faqQ4: 'Bagaimana cara memasang trawangan di macOS agar bebas peringatan "damaged" atau tidak bisa dibuka?',
+    faqA4Intro: 'Karena trawangan dirilis gratis di luar Mac App Store (belum melalui notarization Apple Developer), macOS otomatis memberi atribut karantina pada berkas .dmg atau .app hasil unduhan peramban.',
+    faqA4BrewTitle: 'Cara paling praktis (Rekomendasi: via Homebrew, tanpa xattr manual):',
+    faqA4BrewDesc: 'Tap resmi KaleksananBarqi/homebrew-tap otomatis membersihkan karantina setelah instalasi selesai (postflight). Buka Terminal lalu jalankan:',
+    faqA4BrewMeta: 'Belum punya Homebrew? Pasang dulu lewat brew.sh · Update: ',
+    faqA4BrewUninstall: ' · Hapus: ',
+    faqA4QuickTitle: 'Opsi cadangan: jika sudah mengunduh .dmg manual dan menyalinnya ke Applications:',
     faqA4DragTitle: 'Atau cara Drag & Drop (berlaku untuk berkas .dmg maupun .app):',
     faqA4Step1: 'Buka Terminal (tekan Command + Space, ketik Terminal, lalu tekan Enter).',
     faqA4Step2a: 'Ketik ',
@@ -246,9 +260,15 @@ const I18N_LANDING = {
     faqA4Step4: 'Tekan Enter (ketik password Mac jika diminta sudo; karakter password memang tidak tampil di layar).',
     faqA4Step5: 'Klik dua kali berkas .dmg atau aplikasi trawangan untuk membukanya seperti biasa.',
     faqA4NotePrefix: 'Alternatif khusus karantina: ',
-    faqA4NoteSuffix: '. Perintah ini hanya menghapus tanda karantina pada berkas tersebut dan tidak mematikan Gatekeeper macOS secara global.',
+    faqA4NoteSuffix: '. Perintah ini (termasuk postflight Homebrew Cask kami) hanya menghapus tanda karantina pada aplikasi trawangan dan tidak mematikan Gatekeeper macOS secara global.',
     dlHeading: 'Pasang trawangan di Perangkat Anda',
     dlSub: 'Unduh paket installer biner resmi terbaru dari GitHub Releases sesuai sistem operasi Anda, atau kompilasi langsung dari kode sumber.',
+    macReq: 'macOS 12+ (Apple Silicon / seri M)',
+    macBrewBadge: 'Rekomendasi Homebrew · Tanpa xattr manual',
+    copyCmdBtn: 'Salin',
+    copiedCmdBtn: 'Tersalin!',
+    macBrewHintPrefix: 'Belum punya Homebrew? ',
+    macBrewHintSuffix: ' · Update: ',
     buildSourceLabel: 'Atau bangun langsung dari repositori sumber (membutuhkan Node.js 20+ dan Rust):',
     attrKicker: 'Ekosistem Terbuka & Atribusi',
     attrHeading: 'Kredit Engine, Pustaka & Aset Open-Source',
@@ -292,7 +312,7 @@ const I18N_LANDING = {
     metaBadge1: 'Official Stable Release',
     metaBadge3: 'Zero Paywall',
     ctaWin: 'Download for Windows (.exe)',
-    ctaMac: 'Download for macOS (.dmg)',
+    ctaMac: 'Install via Homebrew (macOS)',
     ctaLin: 'Download for Linux (.AppImage)',
     ctaSub: 'Free forever · Native Rust · No cloud account',
     installerLabel: 'Official multi-platform installers:',
@@ -370,9 +390,13 @@ const I18N_LANDING = {
     faqA2: 'It is completely OFF by default. You can unlock it in Settings -> Brokers & Execution with step-by-step tutorials, local Rust credential encryption, and 1-click TrawanganMT5Bridge.mq5 generation. Every order is entered manually in the Order tab, strictly decoupled from Trade Plans.',
     faqQ3: 'What are the Apache 2.0 + NOTICE requirements if I fork this app?',
     faqA3: 'Under Apache License 2.0 Section 4(d) and our NOTICE file, any fork or redistribution MUST prominently retain and display explicit credit to the original author (Kaleksanan Barqi Aji Massani) in documentation and the About UI screen.',
-    faqQ4: 'How do I install trawangan on macOS if it says "damaged" or cannot be opened?',
-    faqA4Intro: 'Because trawangan is distributed free outside the Mac App Store (without paid Apple Developer notarization), macOS automatically adds a quarantine attribute to downloaded .dmg and .app files. Clear it via Terminal:',
-    faqA4QuickTitle: 'Quick method (after dragging trawangan into Applications):',
+    faqQ4: 'How do I install trawangan on macOS without hitting the "damaged" warning?',
+    faqA4Intro: 'Because trawangan is distributed free outside the Mac App Store (without paid Apple Developer notarization), macOS automatically adds a quarantine attribute to browser-downloaded .dmg and .app files.',
+    faqA4BrewTitle: 'Easiest method (Recommended: via Homebrew, no manual xattr needed):',
+    faqA4BrewDesc: 'Our official KaleksananBarqi/homebrew-tap Cask automatically clears quarantine right after installation (postflight). Open Terminal and run:',
+    faqA4BrewMeta: 'Need Homebrew first? Install from brew.sh · Upgrade: ',
+    faqA4BrewUninstall: ' · Uninstall: ',
+    faqA4QuickTitle: 'Manual fallback: if you already downloaded the .dmg and moved it to Applications:',
     faqA4DragTitle: 'Or Drag & Drop method (works for any .dmg or .app):',
     faqA4Step1: 'Open Terminal (press Command + Space, type Terminal, and hit Enter).',
     faqA4Step2a: 'Type ',
@@ -382,9 +406,15 @@ const I18N_LANDING = {
     faqA4Step4: 'Press Enter (type your Mac password if prompted by sudo; characters will not appear as you type).',
     faqA4Step5: 'Double-click the .dmg or trawangan app to open it normally.',
     faqA4NotePrefix: 'Quarantine-only alternative: ',
-    faqA4NoteSuffix: '. This only removes the quarantine flag on that file and does not disable macOS Gatekeeper globally.',
+    faqA4NoteSuffix: '. This (and our Homebrew Cask postflight hook) only removes the quarantine flag on trawangan.app and does not disable macOS Gatekeeper globally.',
     dlHeading: 'Install trawangan on Your Machine',
     dlSub: 'Download the latest official native installer from GitHub Releases for your OS, or compile directly from source.',
+    macReq: 'macOS 12+ (Apple Silicon / M-series)',
+    macBrewBadge: 'Recommended Homebrew · No manual xattr',
+    copyCmdBtn: 'Copy',
+    copiedCmdBtn: 'Copied!',
+    macBrewHintPrefix: 'Need Homebrew? ',
+    macBrewHintSuffix: ' · Upgrade: ',
     buildSourceLabel: 'Or build directly from source repository (requires Node.js 20+ and Rust):',
     attrKicker: 'Open Ecosystem & Attributions',
     attrHeading: 'Open-Source Engines, Libraries & Asset Credits',
@@ -416,6 +446,7 @@ const I18N_LANDING = {
 
 document.addEventListener('DOMContentLoaded', () => {
   const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const ctaBtn = document.getElementById('dynamic-download-cta');
   const ctaLabel = document.getElementById('cta-target-os');
   const userAgent = window.navigator.userAgent.toLowerCase();
   const platform =
@@ -428,6 +459,12 @@ document.addEventListener('DOMContentLoaded', () => {
     detectedOs = 'macos';
   } else if (platform.includes('linux') || userAgent.includes('linux') || userAgent.includes('x11')) {
     detectedOs = 'linux';
+  }
+
+  if (ctaBtn && detectedOs === 'macos') {
+    ctaBtn.setAttribute('href', '#mac-download');
+    ctaBtn.removeAttribute('target');
+    ctaBtn.removeAttribute('rel');
   }
 
   let activeLang = 'jv';
@@ -585,25 +622,39 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // Copy Build Command
-  const copyBtn = document.getElementById('copy-build-cmd');
-  const buildCmdEl = document.getElementById('build-cmd-text');
-  let copyResetTimer = null;
+  // Copy Terminal Command Helper (Homebrew & Source Build)
+  const copyStatusMsg = document.getElementById('copy-status-msg');
 
-  if (copyBtn && buildCmdEl) {
-    copyBtn.addEventListener('click', async () => {
-      const commandText = buildCmdEl.textContent?.trim() || '';
+  function setupCopyCommand(btnId, textId, getDefaultLabel) {
+    const btn = document.getElementById(btnId);
+    const cmdEl = document.getElementById(textId);
+    if (!btn || !cmdEl) return;
+
+    let resetTimer = null;
+    btn.addEventListener('click', async () => {
+      const commandText = cmdEl.textContent?.trim() || '';
       if (!commandText) return;
+      const dict = I18N_LANDING[activeLang] || I18N_LANDING.jv;
+      const copiedLabel = dict.copiedCmdBtn || 'Copied!';
       try {
         await navigator.clipboard.writeText(commandText);
-        copyBtn.textContent = 'Copied!';
+        btn.textContent = copiedLabel;
+        btn.classList.add('copied');
+        if (copyStatusMsg) copyStatusMsg.textContent = `${copiedLabel} ${commandText}`;
       } catch (_) {
-        copyBtn.textContent = 'Ctrl+C';
+        btn.textContent = 'Ctrl+C';
       }
-      if (copyResetTimer) clearTimeout(copyResetTimer);
-      copyResetTimer = setTimeout(() => {
-        copyBtn.textContent = 'Salin Perintah';
+      if (resetTimer) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        btn.textContent = getDefaultLabel();
+        btn.classList.remove('copied');
       }, 2200);
     });
   }
+
+  setupCopyCommand('copy-brew-cmd', 'brew-cmd-text', () => {
+    const dict = I18N_LANDING[activeLang] || I18N_LANDING.jv;
+    return dict.copyCmdBtn || 'Salin';
+  });
+  setupCopyCommand('copy-build-cmd', 'build-cmd-text', () => 'Salin Perintah');
 });

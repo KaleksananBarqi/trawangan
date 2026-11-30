@@ -128,8 +128,15 @@ Tur interaktif 6 langkah menyambut pengguna saat peluncuran pertama (dan dapat d
 `trawangan` adalah **aplikasi desktop native lokal yang 100% gratis (Zero-Paywall)**, bukan aplikasi web yang membutuhkan VPS, hosting, atau konfigurasi database terpisah. Cukup unduh installer resmi dari [GitHub Releases](https://github.com/KaleksananBarqi/trawangan/releases/latest) atau melalui [Landing Page Resmi](https://kaleksananbarqi.github.io/trawangan/):
 
 - **Windows:** Unduh berkas `.exe` (NSIS installer) atau `.msi`, klik dua kali, lalu ikuti langkah instalasi standar.
-- **macOS:** Unduh berkas `.dmg`, buka berkas tersebut, lalu seret ikon `trawangan` ke folder `Applications`. Jika muncul peringatan *"damaged"* atau tidak bisa dibuka karena belum masuk Mac App Store, ikuti panduan hapus karantina pada **FAQ #4** di bawah.
-- **Linux:** Unduh `.AppImage` (beri izin eksekusi `chmod +x` lalu jalankan), `.deb` (Ubuntu/Debian), atau `.rpm` (Fedora/RHEL).
+- **macOS (Apple Silicon / seri M · Rekomendasi via Homebrew, tanpa `xattr` manual):**
+  Buka **Terminal** (`Command + Space`, ketik `Terminal`, lalu tekan `Enter`), kemudian jalankan perintah satu baris berikut:
+  ```bash
+  brew install --cask KaleksananBarqi/tap/trawangan
+  ```
+  - *Belum punya Homebrew?* Pasang terlebih dahulu dari [brew.sh](https://brew.sh), lalu jalankan ulang perintah di atas.
+  - *Pembaruan & hapus aplikasi:* `brew upgrade --cask trawangan` · `brew uninstall --cask trawangan`
+  - *Opsi manual (cadangan):* Unduh berkas `.dmg` (`aarch64.dmg`), buka berkas tersebut, lalu seret ikon `trawangan` ke folder `Applications`. Jika muncul peringatan *"damaged"* karena belum masuk Mac App Store, ikuti panduan pada **FAQ #4** di bawah.
+- **Linux:** Unduh `.AppImage` (beri izin eksekusi `chmod +x` lalu jalankan), `.deb` (Ubuntu/Debian), `.rpm` (Fedora/RHEL), atau `.pkg.tar.zst` (Arch Linux).
 
 ---
 
@@ -163,13 +170,26 @@ Berdasarkan [ADR-0003](docs/adr/0003-core-architecture-and-lightweight-guardrail
 </details>
 
 <details>
-<summary><strong>4. Bagaimana cara memasang trawangan di macOS jika muncul peringatan "is damaged and can't be opened" atau tidak bisa dibuka?</strong></summary>
+<summary><strong>4. Bagaimana cara memasang trawangan di macOS agar bebas peringatan "is damaged and can't be opened"?</strong></summary>
 
-Karena `trawangan` didistribusikan gratis secara *open-source* di luar Mac App Store (belum melalui *notarization* Apple Developer berbayar), macOS otomatis memberi atribut karantina (`com.apple.quarantine`) pada berkas `.dmg` atau `.app` hasil unduhan internet.
+Karena `trawangan` didistribusikan gratis secara *open-source* di luar Mac App Store (belum melalui *notarization* Apple Developer berbayar), macOS otomatis memberi atribut karantina (`com.apple.quarantine`) pada berkas `.dmg` atau `.app` hasil unduhan peramban.
 
-**Cara paling efektif: hapus atribut karantina lewat Terminal**
+**Cara paling praktis (Rekomendasi): Pasang melalui Homebrew**
 
-**Opsi A (Cepat — setelah `trawangan` diseret ke folder `Applications`):**
+Tap resmi `KaleksananBarqi/homebrew-tap` secara otomatis membersihkan atribut karantina setelah instalasi selesai (`postflight`), sehingga Anda **tidak perlu lagi mengetik `xattr` secara manual**:
+
+1. Buka **Terminal** (`Command + Space`, ketik `Terminal`, lalu tekan `Enter`). *(Jika belum memasang Homebrew, instal terlebih dahulu lewat [brew.sh](https://brew.sh).)*
+2. Jalankan perintah berikut:
+   ```bash
+   brew install --cask KaleksananBarqi/tap/trawangan
+   ```
+3. Untuk memperbarui ke versi terbaru jalankan `brew upgrade --cask trawangan`, dan untuk menghapus aplikasi jalankan `brew uninstall --cask trawangan`.
+
+---
+
+**Cara cadangan (jika sudah mengunduh berkas `.dmg` secara manual):**
+
+**Opsi A (Cepat: setelah `trawangan` diseret ke folder `Applications`):**
 1. Buka **Terminal** (tekan `Command + Space`, ketik `Terminal`, lalu tekan `Enter`).
 2. Jalankan perintah berikut:
    ```bash
@@ -178,7 +198,7 @@ Karena `trawangan` didistribusikan gratis secara *open-source* di luar Mac App S
    *(Alternatif spesifik karantina: `xattr -d com.apple.quarantine /Applications/trawangan.app`)*
 3. Buka `trawangan` seperti biasa dari folder `Applications`.
 
-**Opsi B (Drag & Drop — berlaku untuk berkas `.dmg` maupun `.app` di folder mana pun):**
+**Opsi B (Drag & Drop: berlaku untuk berkas `.dmg` maupun `.app` di folder mana pun):**
 1. Buka **Terminal** (`Command + Space`, ketik `Terminal`, tekan `Enter`).
 2. Ketik perintah berikut dengan **spasi di akhir**, tetapi **jangan tekan Enter dulu**:
    ```bash
@@ -189,7 +209,7 @@ Karena `trawangan` didistribusikan gratis secara *open-source* di luar Mac App S
 4. Tekan `Enter` (ketik password Mac jika diminta saat memakai `sudo`; karakter password memang tidak tampil di layar).
 5. Klik dua kali berkas `.dmg` atau aplikasi `trawangan` untuk membukanya secara normal.
 
-> **Catatan keamanan:** Perintah `xattr` hanya menghapus atribut karantina pada berkas yang dipilih dan tidak mematikan fitur keamanan Gatekeeper macOS secara global.
+> **Catatan keamanan:** Perintah `xattr` (termasuk mekanisme `postflight` pada Cask Homebrew resmi kami) hanya menghapus atribut karantina pada berkas `trawangan.app` dan tidak mematikan fitur keamanan Gatekeeper macOS secara global.
 </details>
 
 ---

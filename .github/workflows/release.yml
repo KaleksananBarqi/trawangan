@@ -172,9 +172,69 @@ jobs:
             arch-build/PKGBUILD
             arch-build/.SRCINFO
 
+  package-homebrew:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos-latest' || inputs.platform == '') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Determine release tag
+        id: tag_info
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          if [ -z "$TAG" ]; then
+            TAG="v0.1.0"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download macOS bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: trawangan-bundle-macos-latest
+          path: macos-bundle
+
+      - name: Generate Homebrew Cask (trawangan.rb)
+        shell: bash
+        run: |
+          TAG="${{ steps.tag_info.outputs.tag }}"
+          DMG_PATH=$(find macos-bundle -type f -name '*aarch64.dmg' | head -n 1)
+          if [ -z "$DMG_PATH" ]; then
+            DMG_PATH=$(find macos-bundle -type f -name '*.dmg' | head -n 1)
+          fi
+          if [ -z "$DMG_PATH" ]; then
+            echo "Berkas .dmg tidak ditemukan di artifact macos-latest"
+            exit 1
+          fi
+          node scripts/build-homebrew-cask.mjs \
+            --tag "$TAG" \
+            --dmg "$DMG_PATH" \
+            --output homebrew-build
+
+      - name: Upload Homebrew Cask metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: trawangan-bundle-homebrew
+          path: |
+            homebrew-build/trawangan.rb
+
   publish:
-    needs: [release, package-arch]
-    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.package-arch.result == 'success' || needs.package-arch.result == 'skipped') }}
+    needs: [release, package-arch, package-homebrew]
+    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.package-arch.result == 'success' || needs.package-arch.result == 'skipped') && (needs.package-homebrew.result == 'success' || needs.package-homebrew.result == 'skipped') }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -244,7 +304,7 @@ jobs:
               "### 📦 Paket Installer Biner Resmi:",
               "- **Windows**: `.exe` (NSIS Setup) & `.msi`",
               "- **Linux**: `.pkg.tar.zst` (Arch Linux / Manjaro / EndeavourOS + `PKGBUILD`/`.SRCINFO`), `.rpm` (Fedora/RHEL/openSUSE), `.deb` (Debian/Ubuntu), & `.AppImage` (Universal Linux)",
-              "- **macOS**: `.dmg` & `.app` (Apple Silicon)",
+              "- **macOS (Apple Silicon)**: `brew install --cask KaleksananBarqi/tap/trawangan` (Homebrew Cask tanpa `xattr` manual), atau `.dmg` & `.app`",
               "",
               "---",
               "*Filosofi: Penerawangan (ꦠꦿꦮꦔꦤ꧀) — Visi menembus kabut manipulasi pasar.*"
@@ -264,3 +324,52 @@ jobs:
           else
             gh release create "$TAG" dist-release/* --title "trawangan $TAG" --notes-file release-body.md
           fi
+
+  sync-homebrew-tap:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos-latest' || inputs.platform == '') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Determine release tag
+        id: tag_info
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          if [ -z "$TAG" ]; then
+            TAG="v0.1.0"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download Homebrew Cask artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: trawangan-bundle-homebrew
+          path: homebrew-build
+
+      - name: Push updated Cask to KaleksananBarqi/homebrew-tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "Secret HOMEBREW_TAP_TOKEN belum dikonfigurasi; melewati push otomatis ke KaleksananBarqi/homebrew-tap."
+            exit 0
+          fi
+          TAG="${{ steps.tag_info.outputs.tag }}"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/KaleksananBarqi/homebrew-tap.git" tap-repo
+          mkdir -p tap-repo/Casks
+          cp homebrew-build/trawangan.rb tap-repo/Casks/trawangan.rb
+          cd tap-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet && [ -z "$(git status --porcelain)" ]; then
+            echo "Casks/trawangan.rb sudah mutakhir untuk $TAG."
+            exit 0
+          fi
+          git add Casks/trawangan.rb
+          git commit -m "chore(cask): update trawangan to $TAG"
+          git push origin HEAD:main
