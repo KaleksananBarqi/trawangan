@@ -128,7 +128,7 @@ Tur interaktif 6 langkah menyambut pengguna saat peluncuran pertama (dan dapat d
 `trawangan` adalah **aplikasi desktop native lokal yang 100% gratis (Zero-Paywall)**, bukan aplikasi web yang membutuhkan VPS, hosting, atau konfigurasi database terpisah. Cukup unduh installer resmi dari [GitHub Releases](https://github.com/KaleksananBarqi/trawangan/releases/latest) atau melalui [Landing Page Resmi](https://kaleksananbarqi.github.io/trawangan/):
 
 - **Windows:** Unduh berkas `.exe` (NSIS installer) atau `.msi`, klik dua kali, lalu ikuti langkah instalasi standar.
-- **macOS:** Unduh berkas `.dmg`, buka berkas tersebut, lalu seret ikon `trawangan` ke folder `Applications`.
+- **macOS:** Unduh berkas `.dmg`, buka berkas tersebut, lalu seret ikon `trawangan` ke folder `Applications`. Jika muncul peringatan *"damaged"* atau tidak bisa dibuka karena belum masuk Mac App Store, ikuti panduan hapus karantina pada **FAQ #4** di bawah.
 - **Linux:** Unduh `.AppImage` (beri izin eksekusi `chmod +x` lalu jalankan), `.deb` (Ubuntu/Debian), atau `.rpm` (Fedora/RHEL).
 
 ---
@@ -160,6 +160,36 @@ Berdasarkan [ADR-0003](docs/adr/0003-core-architecture-and-lightweight-guardrail
 - Prinsip **Zero-Paywall Parity** tetap terjaga (gratis selamanya tanpa biaya operasional server bulanan).
 - Privasi dan keamanan mutlak: API key eksekusi, watchlist, serta Trade Plan Vault tersimpan lokal dan tidak pernah dikirim ke server perantara.
 - Aplikasi tetap bebas dari *single point of failure* server pusat. Bila di masa depan ada wacana layanan tambahan berbasis cloud, sifatnya harus tetap **opsional** tanpa mengubah mode lokal gratis.
+</details>
+
+<details>
+<summary><strong>4. Bagaimana cara memasang trawangan di macOS jika muncul peringatan "is damaged and can't be opened" atau tidak bisa dibuka?</strong></summary>
+
+Karena `trawangan` didistribusikan gratis secara *open-source* di luar Mac App Store (belum melalui *notarization* Apple Developer berbayar), macOS otomatis memberi atribut karantina (`com.apple.quarantine`) pada berkas `.dmg` atau `.app` hasil unduhan internet.
+
+**Cara paling efektif: hapus atribut karantina lewat Terminal**
+
+**Opsi A (Cepat — setelah `trawangan` diseret ke folder `Applications`):**
+1. Buka **Terminal** (tekan `Command + Space`, ketik `Terminal`, lalu tekan `Enter`).
+2. Jalankan perintah berikut:
+   ```bash
+   xattr -cr /Applications/trawangan.app
+   ```
+   *(Alternatif spesifik karantina: `xattr -d com.apple.quarantine /Applications/trawangan.app`)*
+3. Buka `trawangan` seperti biasa dari folder `Applications`.
+
+**Opsi B (Drag & Drop — berlaku untuk berkas `.dmg` maupun `.app` di folder mana pun):**
+1. Buka **Terminal** (`Command + Space`, ketik `Terminal`, tekan `Enter`).
+2. Ketik perintah berikut dengan **spasi di akhir**, tetapi **jangan tekan Enter dulu**:
+   ```bash
+   xattr -cr 
+   ```
+   *(Jika muncul galat izin / permission error, gunakan `sudo xattr -rd com.apple.quarantine `)*
+3. Seret (*drag & drop*) berkas `.dmg` atau ikon `trawangan.app` dari folder `Applications` langsung ke jendela Terminal agar path terisi otomatis.
+4. Tekan `Enter` (ketik password Mac jika diminta saat memakai `sudo`; karakter password memang tidak tampil di layar).
+5. Klik dua kali berkas `.dmg` atau aplikasi `trawangan` untuk membukanya secara normal.
+
+> **Catatan keamanan:** Perintah `xattr` hanya menghapus atribut karantina pada berkas yang dipilih dan tidak mematikan fitur keamanan Gatekeeper macOS secara global.
 </details>
 
 ---

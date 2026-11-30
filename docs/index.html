@@ -591,6 +591,35 @@
               </div>
             </div>
           </div>
+
+          <div class="faq-item" id="faq-macos">
+            <button type="button" class="faq-question" aria-expanded="false" aria-controls="faq-ans-4" id="faq-q-4">
+              <span data-i18n="faqQ4">Yok opo cara pasang trawangan nang macOS nek metu peringatan "damaged" utawa gak isok dibukak?</span>
+              <span class="faq-icon" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-answer" id="faq-ans-4" role="region" aria-labelledby="faq-q-4">
+              <div class="faq-answer-inner">
+                <p data-i18n="faqA4Intro">
+                  Mergo trawangan dirilis gratis nang njaba Mac App Store (durung nganggo notarization Apple Developer), macOS otomatis ngekeki atribut karantina nang file .dmg utawa .app hasil undhuhan. Hapus atribut kuwi lewat Terminal:
+                </p>
+                <p class="faq-subtitle" data-i18n="faqA4QuickTitle">Cara cepet (sakwise nyeret trawangan mlebu folder Applications):</p>
+                <pre class="faq-cmd"><code>xattr -cr /Applications/trawangan.app</code></pre>
+                <p class="faq-subtitle" data-i18n="faqA4DragTitle">Utawa cara Drag &amp; Drop (isok gawe file .dmg maupun .app):</p>
+                <ol class="faq-steps">
+                  <li data-i18n="faqA4Step1">Bukak Terminal (pencet Command + Space, ketik Terminal, terus pencet Enter).</li>
+                  <li>
+                    <span data-i18n="faqA4Step2a">Ketik </span><code>xattr -cr </code><span data-i18n="faqA4Step2b"> nganggo spasi nang mburi, tapi ojo dipencet Enter dhisik (nek metu error izin, ganti nganggo </span><code>sudo xattr -rd com.apple.quarantine </code><span data-i18n="faqA4Step2c">).</span>
+                  </li>
+                  <li data-i18n="faqA4Step3">Seret (drag &amp; drop) file .dmg utawa trawangan.app teko folder Applications langsung mlebu jendela Terminal ben path-e keisi otomatis.</li>
+                  <li data-i18n="faqA4Step4">Pencet Enter (ketik password Mac nek dijaluk sudo; karakter password pancen gak ketok nang layar).</li>
+                  <li data-i18n="faqA4Step5">Klik loro file .dmg utawa aplikasi trawangan gawe mbukak kaya biasa.</li>
+                </ol>
+                <p class="faq-note">
+                  <span data-i18n="faqA4NotePrefix">Alternatif khusus karantina: </span><code>xattr -d com.apple.quarantine /Applications/trawangan.app</code><span data-i18n="faqA4NoteSuffix">. Perintah iki mung mbusak tanda karantina nang file sing dipilih lan gak mateni Gatekeeper macOS secara global.</span>
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>

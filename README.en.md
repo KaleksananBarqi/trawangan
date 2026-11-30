@@ -127,7 +127,7 @@ An interactive 6-step onboarding tour guides first-time users (and can be replay
 `trawangan` is a **100% free (Zero-Paywall) local native desktop application**, not a web service, so you do **not** need a VPS, web hosting, or external database setup. Simply download the official installer from [GitHub Releases](https://github.com/KaleksananBarqi/trawangan/releases/latest) or the [Official Landing Page](https://kaleksananbarqi.github.io/trawangan/):
 
 - **Windows:** Download the `.exe` (NSIS installer) or `.msi`, double-click, and follow the standard installer prompts.
-- **macOS:** Download the `.dmg` image, open it, and drag `trawangan` into your `Applications` folder.
+- **macOS:** Download the `.dmg` image, open it, and drag `trawangan` into your `Applications` folder. If macOS displays a *"damaged"* or *"cannot be verified"* Gatekeeper warning because the app is distributed outside the Mac App Store, follow **FAQ #4** below to clear the quarantine flag.
 - **Linux:** Download `.AppImage` (run `chmod +x` then execute), `.deb` (Ubuntu/Debian), or `.rpm` (Fedora/RHEL).
 
 ---
@@ -159,6 +159,36 @@ Per [ADR-0003](docs/adr/0003-core-architecture-and-lightweight-guardrails.md) (*
 - **Zero-Paywall Parity** stays sustainable forever without recurring server hosting bills.
 - User privacy and security remain intact: execution API keys, watchlists, and the Trade Plan Vault never leave your machine.
 - There is no central server single point of failure. Any future cloud/sync capability would remain strictly **opt-in** without gating the free local desktop terminal.
+</details>
+
+<details>
+<summary><strong>4. How do I install trawangan on macOS if it says "is damaged and can't be opened" or cannot be verified?</strong></summary>
+
+Because `trawangan` is distributed free and open-source outside the Mac App Store (without paid Apple Developer notarization), macOS automatically attaches a `com.apple.quarantine` attribute to downloaded `.dmg` and `.app` files.
+
+**Most effective fix: remove the quarantine attribute via Terminal**
+
+**Option A (Quick — after dragging `trawangan` into `Applications`):**
+1. Open **Terminal** (press `Command + Space`, type `Terminal`, and hit `Enter`).
+2. Run:
+   ```bash
+   xattr -cr /Applications/trawangan.app
+   ```
+   *(Quarantine-only alternative: `xattr -d com.apple.quarantine /Applications/trawangan.app`)*
+3. Open `trawangan` normally from your `Applications` folder.
+
+**Option B (Drag & Drop — works for any `.dmg` installer or `.app` bundle):**
+1. Open **Terminal** (`Command + Space`, type `Terminal`, press `Enter`).
+2. Type the following command with a **trailing space**, but **do not press Enter yet**:
+   ```bash
+   xattr -cr 
+   ```
+   *(If you get a permission error, use `sudo xattr -rd com.apple.quarantine ` instead.)*
+3. Drag and drop the `.dmg` file (or `trawangan.app` from your `Applications` folder) directly into the Terminal window to auto-fill its path.
+4. Press `Enter` (type your Mac password if prompted by `sudo`; characters won't appear as you type).
+5. Double-click the `.dmg` or `trawangan` app to open it normally.
+
+> **Security note:** `xattr` only removes the quarantine attribute on the target file and does not disable macOS Gatekeeper globally.
 </details>
 
 ---
