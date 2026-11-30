@@ -5,6 +5,31 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.61.0] - 2026-11-30
+
+### 🚀 Ditambahkan (Added)
+- **Tombol Edit & Sembunyikan Langsung di Samping Nama Indikator (#263):**
+  - Ikon mata (sembunyikan/tampilkan), tombol pengaturan indikator, dan tombol edit skrip Pine (`</>`) kini langsung muncul di samping nama setiap indikator pada chart utama maupun sub-pane bawah tanpa perlu membuka panel kanan terlebih dahulu.
+  - Saat santai tampil lembut agar tidak mengganggu pembacaan candlestick, dan langsung jelas saat diarahkan kursor atau dipilih dengan keyboard.
+- **Pintasan Cepat `Alt + J` untuk Sembunyikan/Tampilkan Semua Indikator (#265):**
+  - Cukup tekan `Alt + J` (atau klik kanan pada chart) untuk menyembunyikan seluruh indikator di chart aktif sekaligus saat ingin melihat pergerakan harga murni, lalu tekan lagi untuk memunculkannya kembali tanpa kehilangan pengaturan indikator.
+  - Saat semua indikator sedang disembunyikan, muncul penanda ringkas di bilah status bawah yang bisa diklik untuk langsung memulihkannya.
+- **Garis Bantu Diagonal pada Fibo Retracement (#267 — Masukan: `@_imronade`):**
+  - Penarikan Fibonacci Retracement kini otomatis menampilkan garis diagonal putus-putus tipis yang menghubungkan titik klik pertama dan titik klik kedua agar posisi jangkar swing terlihat jelas.
+  - Bisa dinyalakan atau dimatikan lewat pengaturan objek gambar dan ikut tersimpan di Template Gambar.
+- **Garis Tengah `0.5` pada Parallel Channel (#268 — Masukan: `@_imronade`):**
+  - Parallel Channel kini otomatis menampilkan garis tengah `0.5` putus-putus tepat di tengah channel untuk memantau area keseimbangan harga.
+  - Bisa dinyalakan atau dimatikan lewat pengaturan objek gambar dan ikut tersimpan di Template Gambar.
+- **Instalasi macOS via Homebrew Cask & Panduan Gatekeeper:**
+  - Pengguna macOS kini bisa menginstal dan memperbarui **trawangan** lebih mudah lewat Homebrew Cask resmi, dilengkapi panduan singkat cara membuka aplikasi apabila muncul peringatan keamanan Gatekeeper di macOS.
+
+### 🐛 Diperbaiki (Fixed)
+- **Salin Harga Kini Ringkas & Langsung Siap Tempel ke CEX (#264):**
+  - Sebelumnya, fitur *Salin Harga* menyalin angka desimal yang terlalu panjang (contohnya `64.27167321999072` di koin HYPE). Kini harga otomatis dibulatkan sesuai presisi koin yang dibuka (misalnya `64.272`) dalam format angka polos tanpa simbol mata uang atau koma pemisah ribuan, sehingga bisa langsung di-*paste* ke form order bursa.
+- **Form Setup Trade Selalu Mengikuti Chart yang Sedang Dibuka (#266):**
+  - Memperbaiki kendala simbol pada Form Setup Trade mode buat baru yang terkadang masih terbaca `BTCUSDT` atau `BTCUSDT.P` padahal sedang membuka chart koin lain seperti HYPE.
+  - Kini simbol pada mode buat plan baru selalu terkunci otomatis mengikuti chart yang sedang aktif (dan memisahkan antara pasar Spot dan Perpetual `.P` agar tidak saling tertukar), sementara opsi menulis simbol lain secara manual tetap tersedia melalui mode Teks.
+
 ## [0.60.1] - 2026-11-30
 
 ### 🐛 Diperbaiki (Fixed)
