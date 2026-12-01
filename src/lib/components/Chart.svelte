@@ -12,7 +12,7 @@
       thesisLayout?: SnapshotThesisLayout
     ): HTMLCanvasElement | null;
     openChartSettings(section?: string): void;
-    focusTimestamp?(timestampMs: number): void;
+    focusTimestamp?(timestampMs: number, endTimeMs?: number): Promise<void> | void;
   }
 </script>
 
@@ -704,22 +704,26 @@
     return controller.getWorkspace()?.replay?.bounds || null;
   }
 
-  function focusCameraOnTimestamp(targetTime: number): void {
+  function focusCameraOnTimestamp(targetTime: number, endTime?: number): void {
     const { chart, renderer, bars } = getActiveChartContext();
     if (!chart || bars.length === 0) return;
 
     let cutIdx = bars.findIndex((b: any) => b.time >= targetTime);
     if (cutIdx === -1) cutIdx = bars.length - 1;
 
-    const leftIdx = Math.max(0, cutIdx - 90);
+    const isPlanRange = typeof endTime === 'number' && endTime > targetTime;
+    const leftIdx = Math.max(0, cutIdx - (isPlanRange ? 25 : 90));
     const barMs = getTimeframeDurationMs(timeframe);
-    const rightPad = barMs * 18;
+    const rightPad = barMs * (isPlanRange ? 12 : 18);
     const fromTime = bars[leftIdx].time;
-    const toTime = bars[cutIdx].time + rightPad;
+    const baseEnd = isPlanRange ? Math.max(bars[cutIdx].time, endTime) : bars[cutIdx].time;
+    const toTime = baseEnd + rightPad;
 
     try {
       if (typeof renderer?.setVisibleRange === 'function') {
         renderer.setVisibleRange({ from: fromTime, to: toTime });
+      } else if (typeof chart?.setVisibleRange === 'function') {
+        chart.setVisibleRange({ from: fromTime, to: toTime });
       } else if (typeof chart?.setMarket === 'function') {
         void chart.setMarket({ visibleRange: { from: fromTime, to: toTime } });
       }
@@ -727,9 +731,9 @@
     } catch (_) {}
   }
 
-  async function ensureHistoricalContext(targetTime: number): Promise<boolean> {
+  async function loadHistoricalBarsToCover(targetTime: number): Promise<any[]> {
     const { chart, bars: initialBars } = getActiveChartContext();
-    if (!chart) return false;
+    if (!chart) return [];
 
     const barMs = getTimeframeDurationMs(timeframe);
     const contextBars = 350;
@@ -751,7 +755,15 @@
       }
     }
 
-    const { bars } = getActiveChartContext();
+    return getActiveChartContext().bars;
+  }
+
+  async function ensureHistoricalContext(targetTime: number): Promise<boolean> {
+    const { chart } = getActiveChartContext();
+    if (!chart) return false;
+
+    const barMs = getTimeframeDurationMs(timeframe);
+    const bars = await loadHistoricalBarsToCover(targetTime);
     if (bars.length < 2) {
       replaySession.notifyDriverState({
         errorMessage: 'Data candle tidak mencukupi untuk memulai replay.',
@@ -1127,7 +1139,16 @@
     else if (r?.openSettingsDialog) r.openSettingsDialog(section);
   }
 
-  export function focusTimestamp(timestampMs: number): void {
+  /**
+   * Menggeser viewport chart ke timestamp target (dan bila `endTimeMs` diberikan untuk Trade Plan
+   * historis, memuat histori candle bila perlu serta membingkai seluruh rentang stage plan).
+   */
+  export async function focusTimestamp(timestampMs: number, endTimeMs?: number): Promise<void> {
+    if (typeof endTimeMs === 'number') {
+      await loadHistoricalBarsToCover(timestampMs);
+      focusCameraOnTimestamp(timestampMs, endTimeMs);
+      return;
+    }
     focusCameraOnTimestamp(timestampMs);
   }
 

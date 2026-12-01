@@ -217,6 +217,7 @@ function filterEnvelopeEntries(
  */
 export interface UpdatePlanOptions {
   anchorTime?: number;
+  stageTimes?: Array<{ startTime: number; endTime: number }>;
   barSpanPerTarget?: number;
   paneId?: string;
   drawContextZones?: boolean;
@@ -312,6 +313,58 @@ export interface TradingPlanHostPort {
   syncPlanAlertPrices?(plan: ActiveTradingPlan): void;
   deleteAlertsByPlanId?(planId: string): void;
   onStateChanged?(): void;
+}
+
+/**
+ * Mengekstrak waktu pasang historis (`anchorTime` & `stageTimes`) secara konsisten dari
+ * `SavedTradingPlanRecord` dengan fallback ke `createdAt` untuk riwayat lama.
+ */
+export function resolveSavedPlanHistoricalAnchor(
+  record?: Pick<SavedTradingPlanRecord, 'anchorTime' | 'stageTimes' | 'createdAt'> | null
+): {
+  anchorTime?: number;
+  stageTimes?: Array<{ startTime: number; endTime: number }>;
+} {
+  if (!record) return {};
+  const stageTimes =
+    Array.isArray(record.stageTimes) && record.stageTimes.length > 0
+      ? record.stageTimes.map((s) => ({ ...s }))
+      : undefined;
+  const anchorTime = stageTimes?.[0]?.startTime ?? record.anchorTime ?? record.createdAt;
+  return { anchorTime, stageTimes };
+}
+
+/**
+ * Menghitung daftar rentang waktu `[startTime, endTime]` tiap stage target dengan mempertahankan
+ * koordinat historis (`customStageTimes`) bila tersedia dan memperpanjang sisa stage secara berurutan.
+ */
+function resolveTargetStageTimes(
+  targetCount: number,
+  defaultAnchorTime: number,
+  stageDuration: number,
+  deltaT: number,
+  customStageTimes?: Array<{ startTime: number; endTime: number }>
+): Array<{ startTime: number; endTime: number }> {
+  const resolved: Array<{ startTime: number; endTime: number }> = [];
+  for (let i = 0; i < targetCount; i++) {
+    const custom = customStageTimes?.[i];
+    if (
+      custom &&
+      typeof custom.startTime === 'number' &&
+      Number.isFinite(custom.startTime) &&
+      typeof custom.endTime === 'number' &&
+      Number.isFinite(custom.endTime) &&
+      custom.endTime > custom.startTime
+    ) {
+      resolved.push({ startTime: custom.startTime, endTime: custom.endTime });
+    } else {
+      const prev = resolved[i - 1];
+      const prevWidth = prev ? Math.max(deltaT, prev.endTime - prev.startTime) : stageDuration;
+      const startTime = prev ? prev.endTime : defaultAnchorTime + i * stageDuration;
+      resolved.push({ startTime, endTime: startTime + prevWidth });
+    }
+  }
+  return resolved;
 }
 
 /**
@@ -786,10 +839,14 @@ export class TradingPlanLifecycle {
       }
     }
 
-    const stageTimes = plan.targets.map((_, i) => {
-      const startTime = t0 + i * stageDuration;
-      return { startTime, endTime: startTime + stageDuration };
-    });
+    const stageTimes = resolveTargetStageTimes(
+      plan.targets.length,
+      t0,
+      stageDuration,
+      deltaT,
+      options?.stageTimes
+    );
+    const firstAnchorTime = stageTimes[0]?.startTime ?? t0;
 
     let createdDrawings: any[] = [];
     let createdDrawingIds: string[] = [];
@@ -838,6 +895,8 @@ export class TradingPlanLifecycle {
           symbol: targetSymbol,
           providerId: ctx.providerId || 'binance',
           timeframe: ctx.timeframe || '15m',
+          anchorTime: firstAnchorTime,
+          stageTimes: stageTimes.map((s) => ({ ...s })),
           createdAt: options?.createdAt || Date.now(),
           updatedAt: Date.now(),
           rawText: plan.rawText || '',
@@ -944,17 +1003,13 @@ export class TradingPlanLifecycle {
       options?.anchorTime ||
       ctx.latestCandleTime ||
       Date.now();
-    const resolvedStageTimes: Array<{ startTime: number; endTime: number }> = [];
-    for (let i = 0; i < updatedPlan.targets.length; i++) {
-      if (preservedStageTimes[i]) {
-        resolvedStageTimes.push({ ...preservedStageTimes[i] });
-      } else {
-        const prev = resolvedStageTimes[i - 1];
-        const prevWidth = prev ? Math.max(deltaT, prev.endTime - prev.startTime) : stageDuration;
-        const startTime = prev ? prev.endTime : baseStart + i * stageDuration;
-        resolvedStageTimes.push({ startTime, endTime: startTime + prevWidth });
-      }
-    }
+    const resolvedStageTimes = resolveTargetStageTimes(
+      updatedPlan.targets.length,
+      baseStart,
+      stageDuration,
+      deltaT,
+      preservedStageTimes
+    );
 
     const autoAlertsBefore = this.hasActiveAlerts(planId);
     const nextAutoAlerts = options?.autoCreateAlerts ?? autoAlertsBefore;
@@ -1029,6 +1084,8 @@ export class TradingPlanLifecycle {
           symbol: targetSymbol,
           providerId: ctx.providerId || 'binance',
           timeframe: ctx.timeframe || '15m',
+          anchorTime: resolvedStageTimes[0]?.startTime ?? baseStart,
+          stageTimes: resolvedStageTimes.map((s) => ({ ...s })),
           createdAt: options?.createdAt || Date.now(),
           updatedAt: Date.now(),
           rawText: updatedPlan.rawText || '',
@@ -1093,6 +1150,7 @@ export class TradingPlanLifecycle {
 
   /**
    * Shortcut ergonomis untuk me-replot SavedTradingPlanRecord dari Trade Plan Vault
+   * pada waktu pasang historis pertamanya (`anchorTime` / `stageTimes`, fallback `createdAt`).
    */
   async replotFromVault(
     record: SavedTradingPlanRecord,
@@ -1101,12 +1159,15 @@ export class TradingPlanLifecycle {
     if (!record?.plan) return null;
     const ctx = this.host.getContext();
     const targetSymbol = record.symbol || record.plan.symbol || ctx.symbol;
+    const { anchorTime, stageTimes } = resolveSavedPlanHistoricalAnchor(record);
     return this.applyPlan(
       {
         ...record.plan,
         symbol: targetSymbol
       },
       {
+        anchorTime,
+        stageTimes,
         autoCreateAlerts: withAlerts,
         skipVaultSave: true
       }

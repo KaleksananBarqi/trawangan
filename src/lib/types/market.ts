@@ -275,6 +275,8 @@ export interface SavedTradingPlanRecord {
   symbol: string;
   providerId?: string;
   timeframe?: string;
+  anchorTime?: number;
+  stageTimes?: Array<{ startTime: number; endTime: number }>;
   createdAt: number;
   updatedAt: number;
   rawText?: string;

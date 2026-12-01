@@ -761,6 +761,12 @@ export class PersistenceService implements IPersistenceService {
           ...record,
           id: list[existingIdx].id,
           symbol: cleanSymbol,
+          // Kunci anchorTime & stageTimes pada waktu pertama kali dipasang ke chart
+          anchorTime: list[existingIdx].anchorTime ?? record.anchorTime,
+          stageTimes:
+            Array.isArray(list[existingIdx].stageTimes) && list[existingIdx].stageTimes.length > 0
+              ? list[existingIdx].stageTimes
+              : record.stageTimes,
           createdAt: list[existingIdx].createdAt || record.createdAt || now,
           updatedAt: now,
           plan: JSON.parse(JSON.stringify(record.plan)),
@@ -770,6 +776,8 @@ export class PersistenceService implements IPersistenceService {
           symbol: cleanSymbol,
           providerId: record.providerId || 'binance',
           timeframe: record.timeframe || '15m',
+          anchorTime: record.anchorTime,
+          stageTimes: record.stageTimes,
           createdAt: record.createdAt || now,
           updatedAt: now,
           rawText: record.rawText || record.plan?.rawText || '',

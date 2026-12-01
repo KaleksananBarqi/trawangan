@@ -65,6 +65,7 @@
   import { replaySession, type ReplaySnapshot } from '../lib/services/replay';
   import { commandDispatcher } from '../lib/services/commandDispatcher';
   import { chartDrawingController, isSameSymbol } from '../lib/services/chartDrawingController';
+  import { resolveSavedPlanHistoricalAnchor } from '../lib/services/tradingPlanLifecycle';
   import { drawingTemplateService } from '../lib/services/drawingTemplateService';
   import { routeVenueForSymbol } from '../lib/services/instrumentIdentity';
   import { canonicalizeMacroIndexSymbol } from '../lib/services/macroIndexCatalog';
@@ -377,12 +378,25 @@
       symbol: targetSym
     };
     const autoCreateAlerts = options?.autoCreateAlerts ?? !options?.isFromHistory;
+    const savedRec = options?.isFromHistory ? options?.savedRecord : undefined;
+    const { anchorTime: historicalAnchorTime, stageTimes: historicalStageTimes } =
+      resolveSavedPlanHistoricalAnchor(savedRec);
+
     const result = await chartDrawingController.applyTradingPlan(planWithSymbol, {
+      anchorTime: historicalAnchorTime,
+      stageTimes: historicalStageTimes,
       autoCreateAlerts,
       skipVaultSave: Boolean(options?.isFromHistory),
       replaceExistingOnSymbol: Boolean(options?.replaceExistingOnSymbol)
     });
     if (result) {
+      if (options?.isFromHistory && historicalAnchorTime) {
+        const stageMaxTime = result.drawings
+          ?.filter((d: any) => d?.type === 'position' && Array.isArray(d.anchors))
+          .flatMap((d: any) => d.anchors.map((a: any) => Number(a?.time || 0)))
+          .reduce((max: number, t: number) => (t > max ? t : max), historicalAnchorTime);
+        void chartView?.focusTimestamp?.(historicalAnchorTime, stageMaxTime);
+      }
       const dualEntryCount =
         Array.isArray(plan.entries) && plan.entries.length > 1 ? plan.entries.length : 0;
       const alertInfo = autoCreateAlerts
