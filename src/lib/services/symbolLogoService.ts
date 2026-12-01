@@ -142,7 +142,15 @@ function resolveFlagUrls(countryCode: string): { primary: string; fallback: stri
 function isCryptoProvider(provider?: string): boolean {
   if (!provider) return false;
   const p = provider.toLowerCase();
-  return p.includes('binance') || p.includes('indodax') || p.includes('bybit') || p.includes('okx');
+  return (
+    p.includes('binance') ||
+    p.includes('indodax') ||
+    p.includes('bybit') ||
+    p.includes('bitunix') ||
+    p.includes('hyperliquid') ||
+    p.includes('coinbase') ||
+    p.includes('okx')
+  );
 }
 
 function stripStockSuffix(raw: string): string {
@@ -432,6 +440,69 @@ export function resolveCoinLogoUrl(
 }
 
 export const resolveAssetLogoUrl = resolveCoinLogoUrl;
+
+const CORS_CLEAN_VELA_LOGO_HOST_RE =
+  /^https:\/\/(?:raw\.githubusercontent\.com|cdn\.jsdelivr\.net)\//i;
+
+function isCorsSafeVelaIconUrl(url: string): boolean {
+  if (!url) return false;
+  if (url.startsWith('/')) return true;
+  return CORS_CLEAN_VELA_LOGO_HOST_RE.test(url);
+}
+
+export interface VelaSymbolIconInput {
+  ticker?: string;
+  symbol?: string;
+  provider?: string;
+  base_currency?: string;
+}
+
+/**
+ * Menyelesaikan URL ikon simbol secara sinkron untuk hook `resolveSymbolIcon` milik Vela.
+ * Memprioritaskan aset lokal `static/icons/` dan hanya mengizinkan URL CDN yang CORS-clean
+ * agar canvas export PNG tidak terkena taint.
+ */
+export function resolveVelaSymbolIconUrl(
+  descriptor: string | VelaSymbolIconInput | null | undefined,
+  fallbackProvider?: string
+): string | undefined {
+  if (!descriptor) return undefined;
+  const rawInput =
+    typeof descriptor === 'string'
+      ? descriptor.trim()
+      : String(descriptor.symbol || descriptor.ticker || '').trim();
+  const explicitProvider =
+    typeof descriptor === 'string'
+      ? (fallbackProvider || '').trim()
+      : String(descriptor.provider || fallbackProvider || '').trim();
+  const baseHint =
+    typeof descriptor === 'object' && descriptor?.base_currency
+      ? descriptor.base_currency.trim()
+      : '';
+
+  const prefixMatch = rawInput.match(/^([A-Za-z0-9_.-]+):(.+)$/);
+  const cleanSymbol = prefixMatch ? prefixMatch[2].trim() : rawInput;
+  const resolvedProvider = explicitProvider || (prefixMatch ? prefixMatch[1].trim() : '');
+  const seed = baseHint || cleanSymbol;
+  if (!seed) return undefined;
+
+  const resolution = resolveCoinLogoUrl(seed, {
+    symbol: cleanSymbol || seed,
+    provider: resolvedProvider || undefined,
+  });
+
+  if (resolution.isLocal && resolution.primary) {
+    return resolution.primary;
+  }
+
+  const candidates = [resolution.primary, ...resolution.fallbacks].filter(Boolean);
+  for (const url of candidates) {
+    if (isCorsSafeVelaIconUrl(url)) {
+      return url;
+    }
+  }
+  return undefined;
+}
 
 export function resolveQuoteLogoUrl(
   quoteAsset: string,

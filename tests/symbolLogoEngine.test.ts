@@ -5,12 +5,14 @@ import path from 'node:path';
 import {
   resolveCoinLogoUrl,
   resolveQuoteLogoUrl,
+  resolveVelaSymbolIconUrl,
   shouldShowDualAssetBadge,
   classifySymbolForLogo,
   getMonogramInitials,
   getMonogramColor,
   LOCAL_COIN_SVGS,
 } from '../src/lib/services/symbolLogoService';
+import { StreamGuardCoordinator, wrapProviderWithStreamGuard } from '../src/lib/services/streamHealthGuard';
 import {
   buildLogoCacheKey,
   clearLogoCache,
@@ -147,6 +149,54 @@ describe('Ticket 3 (#89) & Multi-Asset Logo Engine', () => {
 
       const colorEth = getMonogramColor('ETH');
       assert.notEqual(color1, colorEth, 'Koin berbeda sebaiknya menghasilkan warna berbeda');
+    });
+  });
+
+  describe('5. Integrasi Vela Chart Statusline (resolveVelaSymbolIconUrl & wrapProviderWithStreamGuard)', () => {
+    test('resolveVelaSymbolIconUrl menyelesaikan ikon lokal untuk Bitunix BTCUSDT.P, Binance, Saham US, Forex, dan Komoditas', () => {
+      assert.equal(
+        resolveVelaSymbolIconUrl({ ticker: 'BTCUSDT', provider: 'bitunix' }),
+        '/icons/coins/btc.svg'
+      );
+      assert.equal(
+        resolveVelaSymbolIconUrl({ ticker: 'BITUNIX:BTCUSDT.P' }),
+        '/icons/coins/btc.svg'
+      );
+      assert.equal(
+        resolveVelaSymbolIconUrl({ ticker: 'ETHUSDT', provider: 'binance' }),
+        '/icons/coins/eth.svg'
+      );
+      assert.equal(
+        resolveVelaSymbolIconUrl({ ticker: 'AAPL', provider: 'yahoo' }),
+        '/icons/stocks/aapl.svg'
+      );
+      assert.equal(
+        resolveVelaSymbolIconUrl({ ticker: 'EURUSD', provider: 'dukascopy' }),
+        '/icons/flags/eu.svg'
+      );
+      assert.equal(
+        resolveVelaSymbolIconUrl({ ticker: 'XAUUSD', provider: 'mt5' }),
+        '/icons/commodities/gold.svg'
+      );
+    });
+
+    test('resolveVelaSymbolIconUrl menolak URL non-CORS (seperti Google favicons) agar export PNG chart tidak tainted', () => {
+      // Saham IDX non-bundel lokal (PGEO.JK) memiliki fallback google.com/s2/favicons -> harus disaring undefined untuk canvas Vela
+      const nonBundledIdx = resolveVelaSymbolIconUrl({ ticker: 'PGEO.JK', provider: 'yahoo' });
+      assert.equal(nonBundledIdx, undefined);
+    });
+
+    test('wrapProviderWithStreamGuard menyuntikkan resolveSymbolIcon ke provider tanpa method bawaan (Bitunix, Bybit, Indodax, MT5)', () => {
+      const coord = new StreamGuardCoordinator();
+      const dummyBitunixProvider = {
+        getBars: async () => [],
+      };
+      const wrapped = wrapProviderWithStreamGuard(dummyBitunixProvider, 'bitunix', coord);
+      assert.equal(typeof (wrapped as any).resolveSymbolIcon, 'function');
+      assert.equal(
+        (wrapped as any).resolveSymbolIcon({ ticker: 'BTCUSDT.P', provider: 'bitunix' }),
+        '/icons/coins/btc.svg'
+      );
     });
   });
 });

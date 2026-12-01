@@ -4,6 +4,7 @@
 
 import type { FeedConnectionState } from './market/types';
 import { isDukascopyMarketOpen } from './dukascopyProvider';
+import { resolveVelaSymbolIconUrl } from './symbolLogoService';
 
 export interface StreamHealthSink {
   reportStreamState(
@@ -442,6 +443,13 @@ export function wrapProviderWithStreamGuard<T extends Record<string, any>>(
       unregister();
     };
   };
+
+  // Sambungkan resolver ikon simbol SSOT untuk seluruh provider Vela (aman CORS untuk PNG export)
+  const innerResolveSymbolIcon =
+    typeof wrapper.resolveSymbolIcon === 'function' ? wrapper.resolveSymbolIcon : undefined;
+  wrapper.resolveSymbolIcon = (symbolDescriptor: any) =>
+    resolveVelaSymbolIconUrl(symbolDescriptor, providerId) ??
+    innerResolveSymbolIcon?.(symbolDescriptor);
 
   return wrapper as T;
 }
