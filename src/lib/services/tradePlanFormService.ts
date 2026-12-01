@@ -7,11 +7,14 @@ import type { SavedTradingPlanRecord } from '../types/market';
 import { isSameContractSymbol, isSameSymbol } from './instrumentIdentity';
 import { getAdaptiveTickSize, roundToTickSize } from './priceSnapService';
 import {
+  formatConfluenceDelta,
   inferZonePolarity,
   normalizePlanSymbolToken,
   parseTradingPlan,
   resolveCanonicalPlanSymbol,
+  summarizeConfluenceScore,
   validatePlanSanity,
+  type ConfluenceItem,
   type ContextZone,
   type ParsedTarget,
   type ParsedTradingPlan,
@@ -73,6 +76,14 @@ export interface PreservedEntryLabels {
   e2?: string;
 }
 
+export interface PlanFormConfluenceDraft {
+  id: string;
+  passed: boolean;
+  scoreDelta: number;
+  title: string;
+  detail: string;
+}
+
 /**
  * Representasi lengkap draf Form interaktif Trade Plan untuk sinkronisasi Form <-> ParsedTradingPlan <-> Markdown.
  */
@@ -94,7 +105,8 @@ export interface PlanFormDraft {
   contextZones: PlanFormZoneDraft[];
   entryReason: string;
   stopLossReason: string;
-  definition: string;
+  tradeThesis: string;
+  confluenceItems: PlanFormConfluenceDraft[];
   confluenceScore: string;
   confluenceMax: string;
   probability: string;
@@ -231,9 +243,14 @@ export function computePlanFingerprint(plan: ParsedTradingPlan): string {
       high: z.high
     })),
     setupStatus: plan.setupStatus || '',
-    definition: plan.definition || '',
+    tradeThesis: plan.tradeThesis || plan.definition || '',
     reasons: plan.reasons || {},
     confluenceScore: plan.confluenceScore || null,
+    confluenceItems: (plan.confluenceItems || []).map((c) => ({
+      scoreDelta: c.scoreDelta,
+      title: c.title,
+      detail: c.detail || ''
+    })),
     conclusion: plan.conclusion || null
   });
 }
@@ -258,7 +275,8 @@ export function createEmptyPlanFormDraft(defaultSymbol = ''): PlanFormDraft {
     contextZones: [],
     entryReason: '',
     stopLossReason: '',
-    definition: '',
+    tradeThesis: '',
+    confluenceItems: [],
     confluenceScore: '',
     confluenceMax: '5',
     probability: '',
@@ -345,7 +363,16 @@ export function planToFormDraft(
     contextZones,
     entryReason: plan.reasons?.entry || '',
     stopLossReason: plan.reasons?.stopLoss || '',
-    definition: plan.definition || '',
+    tradeThesis: plan.tradeThesis || plan.definition || '',
+    confluenceItems: Array.isArray(plan.confluenceItems)
+      ? plan.confluenceItems.map((c, idx) => ({
+          id: c.id || `conf_${idx + 1}`,
+          passed: c.scoreDelta > 0,
+          scoreDelta: c.scoreDelta,
+          title: c.title || '',
+          detail: c.detail || ''
+        }))
+      : [],
     confluenceScore:
       plan.confluenceScore && typeof plan.confluenceScore.score === 'number'
         ? String(plan.confluenceScore.score)
@@ -468,9 +495,10 @@ export function serializeTradingPlanToMarkdown(plan: Partial<ParsedTradingPlan>)
     });
   }
 
-  if (plan.definition && plan.definition.trim()) {
+  const thesisText = (plan.tradeThesis || plan.definition || '').trim();
+  if (thesisText) {
     lines.push('');
-    lines.push(`**Definisi:** ${plan.definition.trim()}`);
+    lines.push(`**Trade Thesis:** ${thesisText}`);
   }
 
   // Zona Konteks wajib berada sebelum heading Kesimpulan agar dipindai extractContextZones
@@ -491,11 +519,21 @@ export function serializeTradingPlanToMarkdown(plan: Partial<ParsedTradingPlan>)
     }
   }
 
-  if (plan.confluenceScore) {
+  const confItems = Array.isArray(plan.confluenceItems) ? plan.confluenceItems : [];
+  const resolvedConfScore = plan.confluenceScore ?? summarizeConfluenceScore(confItems);
+
+  if (resolvedConfScore) {
     lines.push('');
     lines.push(
-      `- Skor Konfluensi (${plan.confluenceScore.score} / ${plan.confluenceScore.max} Poin)`
+      `- **Skor Konfluensi (${resolvedConfScore.score} / ${resolvedConfScore.max} Poin):**`
     );
+    for (const item of confItems) {
+      const sign = formatConfluenceDelta(item.scoreDelta);
+      const body = item.detail?.trim()
+        ? `**(${sign}) ${item.title}:** ${item.detail.trim()}`
+        : `**(${sign}) ${item.title}**`;
+      lines.push(`  - ${body}`);
+    }
   }
 
   const hasConclusion =
@@ -685,12 +723,28 @@ export function buildParsedPlanFromFormDraft(
 
   const validation = validatePlanSanity(bias, entry, stopLoss, targets, entries);
 
+  const confluenceItems: ConfluenceItem[] = (draft.confluenceItems || [])
+    .map((c, idx) => {
+      const title = c.title?.trim() || '';
+      const detail = c.detail?.trim() || undefined;
+      const scoreDelta = c.passed ? (c.scoreDelta > 0 ? c.scoreDelta : 1) : 0;
+      return {
+        id: c.id || `conf_${idx + 1}`,
+        scoreDelta,
+        passed: scoreDelta > 0,
+        title,
+        ...(detail ? { detail } : {})
+      };
+    })
+    .filter((c) => Boolean(c.title || c.detail));
+
   const rawScore = parseDraftNumber(draft.confluenceScore);
   const rawMax = parseDraftNumber(draft.confluenceMax);
   const confluenceScore =
-    draft.confluenceScore.trim() !== '' && rawMax > 0
+    summarizeConfluenceScore(confluenceItems) ??
+    (draft.confluenceScore.trim() !== '' && rawMax > 0
       ? { score: rawScore, max: rawMax }
-      : undefined;
+      : undefined);
 
   const prob = draft.probability?.trim();
   const probNotes = draft.probabilityNotes?.trim();
@@ -704,7 +758,7 @@ export function buildParsedPlanFromFormDraft(
         }
       : undefined;
 
-  const definition = draft.definition?.trim() || undefined;
+  const tradeThesis = draft.tradeThesis?.trim() || undefined;
 
   const planObj: ParsedTradingPlan = {
     bias,
@@ -715,12 +769,13 @@ export function buildParsedPlanFromFormDraft(
     riskAmount,
     ...(typeof riskPercent === 'number' && !isNaN(riskPercent) ? { riskPercent } : {}),
     ...(confluenceScore ? { confluenceScore } : {}),
+    ...(confluenceItems.length > 0 ? { confluenceItems } : {}),
     reasons,
     contextZones,
     rawText: '',
     validation,
     ...(conclusion ? { conclusion } : {}),
-    ...(definition ? { definition } : {}),
+    ...(tradeThesis ? { tradeThesis } : {}),
     ...(symbol ? { symbol } : {}),
     ...(setupStatus ? { setupStatus } : {})
   };
@@ -786,7 +841,9 @@ export function resolveSubModeTransition(input: SubModeTransitionInput): SubMode
         (formPreviewPlan.targets || []).some((t) => t.price > 0) ||
         (formPreviewPlan.contextZones || []).length > 0 ||
         formPreviewPlan.setupStatus?.trim() ||
+        formPreviewPlan.tradeThesis?.trim() ||
         formPreviewPlan.definition?.trim() ||
+        (formPreviewPlan.confluenceItems || []).length > 0 ||
         Object.values(formPreviewPlan.reasons || {}).some((r) => Boolean(r?.trim())) ||
         Boolean(
           resolvedFormSymbol &&

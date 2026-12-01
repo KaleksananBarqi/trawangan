@@ -201,10 +201,10 @@
   const filledNarrativeCount = $derived.by(() => {
     let count = 0;
     if (formDraft.setupStatus.trim()) count++;
-    if (formDraft.confluenceScore.trim()) count++;
+    if (formDraft.confluenceScore.trim() || formDraft.confluenceItems.length > 0) count++;
     if (formDraft.probability.trim()) count++;
     if (formDraft.probabilityNotes.trim()) count++;
-    if (formDraft.definition.trim()) count++;
+    if (formDraft.tradeThesis.trim()) count++;
     if (formDraft.invalidationScenario.trim()) count++;
     if (formDraft.entryReason.trim()) count++;
     if (formDraft.stopLossReason.trim()) count++;

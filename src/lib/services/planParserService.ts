@@ -78,6 +78,36 @@ export interface PlanConclusion {
   invalidationScenario?: string;
 }
 
+export interface ConfluenceItem {
+  id: string;
+  scoreDelta: number;
+  passed: boolean;
+  title: string;
+  detail?: string;
+}
+
+/**
+ * Menghitung ringkasan skor konfluensi `{ score, max }` dari daftar item konfluensi secara terpusat.
+ */
+export function summarizeConfluenceScore(
+  items: ReadonlyArray<{ scoreDelta: number; passed?: boolean }> | null | undefined
+): { score: number; max: number } | undefined {
+  if (!Array.isArray(items) || items.length === 0) return undefined;
+  const score = items.reduce(
+    (sum, item) =>
+      sum + (item.passed === false ? 0 : typeof item.scoreDelta === 'number' ? item.scoreDelta : 0),
+    0
+  );
+  return { score, max: items.length };
+}
+
+/**
+ * Memformat delta skor konfluensi secara konsisten (`+1`, `+0`, `-1`).
+ */
+export function formatConfluenceDelta(scoreDelta: number): string {
+  return scoreDelta >= 0 ? `+${scoreDelta}` : `${scoreDelta}`;
+}
+
 export interface ParsedTradingPlan {
   bias: TradeBias;
   entry: number;
@@ -87,11 +117,14 @@ export interface ParsedTradingPlan {
   riskAmount: number;
   riskPercent?: number;
   confluenceScore?: { score: number; max: number };
+  confluenceItems?: ConfluenceItem[];
   reasons: Record<string, string>;
   contextZones: ContextZone[];
   rawText: string;
   validation: PlanValidationResult;
   conclusion?: PlanConclusion;
+  tradeThesis?: string;
+  /** @deprecated Gunakan `tradeThesis`. Dipertahankan sebagai fallback kompatibilitas riwayat lama. */
   definition?: string;
   symbol?: string;
   setupStatus?: string;
@@ -513,24 +546,42 @@ function extractContextZones(
 }
 
 /**
- * Mengekstrak bagian Definisi dan Kesimpulan & Skenario Invalidasi (#115).
+ * Mengekstrak bagian Trade Thesis (dengan fallback Definisi lama) dan Kesimpulan & Skenario Invalidasi (#115).
  */
 function extractConclusionAndDefinition(text: string): {
   conclusion?: PlanConclusion;
+  tradeThesis?: string;
   definition?: string;
 } {
+  let tradeThesis: string | undefined;
   let definition: string | undefined;
   let conclusion: PlanConclusion | undefined;
 
-  // 1. Ekstraksi Definisi (misal: *Definisi: ...* atau **Definisi & Kalkulasi R:**)
-  const singleLineMatch = text.match(/(?:^|\n|\r)\s*(?:[-*]\s*)?(?:\*\*)?(?:Definisi|Definition)(?:\s+(?:&\s+Kalkulasi\s+R|Umum|Setup))?(?:\*\*)?[*_\s]*:[*_\s]*([^\n\r]+)/i);
+  // 1a. Ekstraksi Trade Thesis (mendukung single-line maupun multiline hingga bullet/heading/tabel berikutnya)
+  const thesisMatch = text.match(
+    /(?:^|\n|\r)\s*(?:[-*•]\s*)?(?:\*\*|__)?(?:Trade\s+Thesis|Tesis\s+Trade|Tesis\s+Perdagangan)(?:\*\*|__)?[*_\s]*:[*_\s]*([\s\S]+?)(?=\r?\n\s*(?:[-*•]\s+|\||#{1,4}\s+|\r?\n)|$)/i
+  );
+  if (thesisMatch && thesisMatch[1].trim()) {
+    tradeThesis = stripInlineMarkdown(thesisMatch[1]);
+  }
+
+  // 1b. Ekstraksi Definisi lama sebagai fallback kompatibilitas mundur
+  const singleLineMatch = text.match(
+    /(?:^|\n|\r)\s*(?:[-*]\s*)?(?:\*\*)?(?:Definisi|Definition)(?:\s+(?:&\s+Kalkulasi\s+R|Umum|Setup))?(?:\*\*)?[*_\s]*:[*_\s]*([^\n\r]+)/i
+  );
   if (singleLineMatch && singleLineMatch[1].trim()) {
     definition = stripInlineMarkdown(singleLineMatch[1]);
   } else {
-    const multiLineMatch = text.match(/(?:^|\n|\r)\s*(?:[-*]\s*)?(?:\*\*)?(?:Definisi|Definition)(?:\s+(?:&\s+Kalkulasi\s+R|Umum|Setup))?(?:\*\*)?[*_\s]*:[*_\s]*(?:\r?\n)+([\s\S]+?)(?=\r?\n\s*\||\r?\n\s*#{1,4}\s+|$)/i);
+    const multiLineMatch = text.match(
+      /(?:^|\n|\r)\s*(?:[-*]\s*)?(?:\*\*)?(?:Definisi|Definition)(?:\s+(?:&\s+Kalkulasi\s+R|Umum|Setup))?(?:\*\*)?[*_\s]*:[*_\s]*(?:\r?\n)+([\s\S]+?)(?=\r?\n\s*\||\r?\n\s*#{1,4}\s+|$)/i
+    );
     if (multiLineMatch && multiLineMatch[1].trim()) {
       definition = stripInlineMarkdown(multiLineMatch[1]);
     }
+  }
+
+  if (!tradeThesis && definition) {
+    tradeThesis = definition;
   }
 
   // 2. Ekstraksi Kesimpulan / Confidence Level / Skenario Invalidasi
@@ -546,17 +597,30 @@ function extractConclusionAndDefinition(text: string): {
     probNotes = stripInlineMarkdown(probNotesMatch[1]);
   }
 
-  // Pencocokan Probabilitas / Confidence Level (mengecualikan baris "Catatan Probabilitas")
-  const probMatch = text.match(
-    /(?<!Catatan\s+)(?:(?:Confidence(?:\s+Level)?|Probabilitas(?:\s+Setup)?|Probability))\s*[:=]\s*\*?\*?([^\n\r]+)/i
-  );
+  // Pencocokan Probabilitas / Confidence Level (prioritaskan baris khusus non-tabel agar "(Probabilitas: ...)" di sel Bias tidak membayangi Confidence Level)
+  const conclusionIdx = text.search(/\n\s*#{1,4}\s+(?:6\.|kesimpulan|conclusion)/i);
+  const probScope = conclusionIdx !== -1 ? text.substring(conclusionIdx) : text;
+  const probMatch =
+    probScope.match(
+      /(?:^|\n|\r)\s*(?:[-*•]\s*)?(?:\*\*|__)?(?<!Catatan\s+)(?:Confidence(?:\s+Level)?|Probabilitas(?:\s+Setup)?|Probability)(?:\*\*|__)?[*_\s]*[:=]\s*\*?\*?([^\n\r]+)/i
+    ) ||
+    probScope.match(
+      /(?<!Catatan\s+)(?:Confidence(?:\s+Level)?|Probabilitas(?:\s+Setup)?|Probability)\s*[:=]\s*\*?\*?([^\n\r]+)/i
+    );
   if (probMatch) {
     const raw = probMatch[1].trim();
     const dashMatch = raw.match(/^(.*?)\s*(?:[—–]|\s+-\s+|\.\s+)\s*(.*)$/);
     if (dashMatch) {
-      prob = stripInlineMarkdown(dashMatch[1]);
-      if (!probNotes) {
-        probNotes = stripInlineMarkdown(dashMatch[2]);
+      const leftClean = stripInlineMarkdown(dashMatch[1]);
+      const openParens = (leftClean.match(/\(/g) || []).length;
+      const closeParens = (leftClean.match(/\)/g) || []).length;
+      if (openParens === closeParens) {
+        prob = leftClean;
+        if (!probNotes) {
+          probNotes = stripInlineMarkdown(dashMatch[2]);
+        }
+      } else {
+        prob = stripInlineMarkdown(raw);
       }
     } else {
       prob = stripInlineMarkdown(raw);
@@ -577,7 +641,77 @@ function extractConclusionAndDefinition(text: string): {
     };
   }
 
-  return { conclusion, definition };
+  return { conclusion, tradeThesis, definition };
+}
+
+/**
+ * Mengekstrak daftar poin konfluensi berpola eksplisit `(+1)` / `(+0)` / `(-1)`
+ * di bawah seksi `Skor Konfluensi` / `Confluence Score` (atau di dalam seksi Kesimpulan).
+ */
+function extractConfluenceItems(text: string): ConfluenceItem[] {
+  if (!text) return [];
+
+  // Prioritaskan pemindaian mulai dari baris "Skor Konfluensi" / "Confluence Score", atau fallback ke seksi Kesimpulan
+  const confHeaderIdx = text.search(/(?:Skor\s+Konfluensi|Confluence\s+Score)/i);
+  const conclusionIdx = text.search(/\n\s*#{1,4}\s+(?:6\.|kesimpulan|conclusion)/i);
+  const scopeStart =
+    confHeaderIdx !== -1 ? confHeaderIdx : conclusionIdx !== -1 ? conclusionIdx : 0;
+  const scopedText = text.substring(scopeStart);
+
+  const items: ConfluenceItem[] = [];
+  const lines = scopedText.split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    // Berhenti saat memasuki metadata kesimpulan non-konfluensi atau heading baru setelah item mulai terkumpul
+    if (
+      items.length > 0 &&
+      (/^(?:#{1,4}\s+)/.test(trimmed) ||
+        /^(?:[-*•]\s*)?(?:\*\*|__)?(?:Confidence|Probabilitas|Trade\s+Thesis|Tesis|Invalidasi|Skenario\s+Invalidasi)\b/i.test(
+          trimmed
+        ))
+    ) {
+      break;
+    }
+
+    // Wajib memuat tanda +/- eksplisit (`(+1)`, `(+0)`, `(-1)`) agar daftar bernomor biasa `-(1)` tidak salah terdeteksi
+    const itemMatch = trimmed.match(
+      /^(?:[-*•+]|\d+[.)])\s*(\*\*|__)?\(\s*([+-]\d+)\s*\)\s*(.+)$/
+    );
+    if (!itemMatch) continue;
+
+    const openBold = itemMatch[1] || '';
+    const scoreDelta = parseInt(itemMatch[2], 10);
+    if (isNaN(scoreDelta)) continue;
+
+    const rawBody = openBold ? `${openBold}${itemMatch[3]}` : itemMatch[3];
+    const cleanBody = stripInlineMarkdown(rawBody);
+    if (!cleanBody) continue;
+
+    let title = cleanBody;
+    let detail: string | undefined;
+    const colonIdx = cleanBody.indexOf(':');
+    if (colonIdx > 0 && colonIdx <= 100) {
+      const candidateTitle = cleanBody.slice(0, colonIdx).trim();
+      const candidateDetail = cleanBody.slice(colonIdx + 1).trim();
+      if (candidateTitle) {
+        title = candidateTitle;
+        if (candidateDetail) detail = candidateDetail;
+      }
+    }
+
+    items.push({
+      id: `conf_${items.length + 1}`,
+      scoreDelta,
+      passed: scoreDelta > 0,
+      title,
+      ...(detail ? { detail } : {}),
+    });
+  }
+
+  return items;
 }
 
 /**
@@ -1244,17 +1378,22 @@ export function parseTradingPlan(
   // Validasi Sanity Guard
   const validation = validatePlanSanity(bias, entry, stopLoss, targets, entries);
 
-  // Ekstraksi Kesimpulan dan Definisi (#115)
-  const { conclusion, definition } = extractConclusionAndDefinition(text);
+  // Ekstraksi Kesimpulan, Trade Thesis, dan fallback Definisi (#115)
+  const { conclusion, tradeThesis, definition } = extractConclusionAndDefinition(text);
 
-  // Ekstraksi Skor Konfluensi (misal "Skor Konfluensi (4 / 5 Poin)")
+  // Ekstraksi rincian poin Konfluensi dan Skor Konfluensi (mendukung ": 4 / 5" maupun "(4 / 5 Poin)")
+  const confluenceItems = extractConfluenceItems(text);
   let parsedConfluenceScore: { score: number; max: number } | undefined;
-  const confMatch = text.match(/(?:Skor\s+Konfluensi|Confluence\s+Score)[^:\n\r]*\(\s*(\d+)\s*\/\s*(\d+)\s*(?:poin|pts|points)?\s*\)/i);
+  const confMatch = text.match(
+    /(?:Skor\s+Konfluensi|Confluence\s+Score)[^\n\r]*?(?:\(\s*|:\s*)(\d+)\s*\/\s*(\d+)\s*(?:poin|pts|points)?(?:\s*\))?/i
+  );
   if (confMatch) {
     parsedConfluenceScore = {
       score: parseInt(confMatch[1], 10),
       max: parseInt(confMatch[2], 10),
     };
+  } else if (confluenceItems.length > 0) {
+    parsedConfluenceScore = summarizeConfluenceScore(confluenceItems);
   }
 
   // Fallback deteksi simbol koin dari teks jika belum ada di tabel parameter
@@ -1274,11 +1413,13 @@ export function parseTradingPlan(
     riskAmount,
     ...(typeof parsedRiskPercent === 'number' ? { riskPercent: parsedRiskPercent } : {}),
     ...(parsedConfluenceScore ? { confluenceScore: parsedConfluenceScore } : {}),
+    ...(confluenceItems.length > 0 ? { confluenceItems } : {}),
     reasons,
     contextZones,
     rawText: text,
     validation,
     ...(conclusion ? { conclusion } : {}),
+    ...(tradeThesis ? { tradeThesis } : {}),
     ...(definition ? { definition } : {}),
     ...(parsedSymbol ? { symbol: parsedSymbol } : {}),
     ...(parsedSetupStatus ? { setupStatus: parsedSetupStatus } : {}),

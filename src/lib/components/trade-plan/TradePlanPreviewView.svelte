@@ -8,6 +8,7 @@
     Pencil,
     Copy,
     Check,
+    CheckCircle2,
     Trash2,
     Plus,
     Sparkles,
@@ -221,10 +222,15 @@
         </div>
       </div>
 
-      {#if vm.definition}
-        <div class="definition-banner">
-          <Info size={12} class="def-icon" />
-          <span class="def-text">{vm.definition}</span>
+      {#if vm.tradeThesisSegments && vm.tradeThesisSegments.length > 0}
+        <div class="thesis-banner">
+          <div class="thesis-banner-head">
+            <Info size={12} class="def-icon" />
+            <span class="thesis-banner-label">TRADE THESIS</span>
+          </div>
+          <div class="def-text">
+            {@render epistemicText(vm.tradeThesisSegments)}
+          </div>
         </div>
       {/if}
 
@@ -326,6 +332,37 @@
           {/each}
         </div>
       </div>
+
+      <!-- Rincian Konfluensi -->
+      {#if vm.confluenceSection && vm.confluenceSection.items.length > 0}
+        <div class="thesis-section confluence-section">
+          <div class="section-title-row">
+            <span class="section-icon tp"><CheckCircle2 size={12} /></span>
+            <span class="section-label">{vm.confluenceSection.title}</span>
+            {#if vm.confluenceSection.scoreText}
+              <span class="conf-tag mono-nums">{vm.confluenceSection.scoreText}</span>
+            {/if}
+          </div>
+
+          <div class="confluence-list">
+            {#each vm.confluenceSection.items as item (item.id)}
+              <div class="confluence-item">
+                <div class="confluence-item-head">
+                  <span class="conf-delta-badge mono-nums {item.passed ? 'passed' : 'missed'}">
+                    {item.scoreLabel}
+                  </span>
+                  <span class="conf-item-title">{item.title}</span>
+                </div>
+                {#if item.detailSegments.length > 0}
+                  <div class="conf-item-detail">
+                    {@render epistemicText(item.detailSegments)}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
 
       <!-- Risk & Probability Summary -->
       {#if vm.riskFooter}
@@ -591,17 +628,30 @@
     color: var(--status-warn);
   }
 
-  .definition-banner {
+  .thesis-banner {
     display: flex;
-    align-items: flex-start;
-    gap: 7px;
+    flex-direction: column;
+    gap: 4px;
     padding: 8px 10px;
     border-radius: 6px;
     background: color-mix(in srgb, var(--brand-cyan) 9%, transparent);
     border-left: 2.5px solid var(--brand-cyan);
-    font-size: 11px;
-    line-height: 1.45;
+    font-size: var(--font-size-base);
+    line-height: 1.48;
     color: var(--chart-thesis-text, var(--text-main));
+  }
+
+  .thesis-banner-head {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .thesis-banner-label {
+    font-size: var(--font-size-xs);
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    color: var(--brand-cyan);
   }
 
   :global(.def-icon) {
@@ -820,6 +870,57 @@
     opacity: 0.8;
     font-size: 9px;
     margin-left: 3px;
+  }
+
+  .confluence-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .confluence-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px 8px;
+    border-radius: 5px;
+    background: var(--chart-thesis-item-bg, var(--bg-elevated));
+  }
+
+  .confluence-item-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .conf-delta-badge {
+    flex-shrink: 0;
+    font-size: var(--font-size-xs);
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  .conf-delta-badge.passed {
+    background: color-mix(in srgb, var(--chart-thesis-bull, var(--bull-color)) 16%, transparent);
+    color: var(--chart-thesis-bull, var(--bull-color));
+  }
+
+  .conf-delta-badge.missed {
+    background: color-mix(in srgb, var(--status-warn) 16%, transparent);
+    color: var(--status-warn);
+  }
+
+  .conf-item-title {
+    font-size: var(--font-size-base);
+    font-weight: 700;
+    color: var(--chart-thesis-text, var(--text-main));
+  }
+
+  .conf-item-detail {
+    font-size: var(--font-size-sm);
+    line-height: 1.45;
+    color: var(--chart-thesis-muted, var(--text-muted));
   }
 
   .risk-meta-row {

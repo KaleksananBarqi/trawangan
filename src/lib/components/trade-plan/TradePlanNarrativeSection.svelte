@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { ChevronDown, ChevronRight } from '@lucide/svelte';
-  import type { PlanFormDraft } from '../../services/tradePlanFormService';
+  import { ChevronDown, ChevronRight, Plus, Trash2 } from '@lucide/svelte';
+  import { formatConfluenceDelta, summarizeConfluenceScore } from '../../services/planParserService';
+  import type { PlanFormConfluenceDraft, PlanFormDraft } from '../../services/tradePlanFormService';
 
   interface Props {
     draft: PlanFormDraft;
@@ -19,6 +20,70 @@
     onPatchDraft,
     onUpdateTargetReason,
   }: Props = $props();
+
+  const hasConfluenceItems = $derived(draft.confluenceItems.length > 0);
+  const confluenceSummary = $derived(summarizeConfluenceScore(draft.confluenceItems));
+  const syncedScore = $derived(
+    confluenceSummary ? String(confluenceSummary.score) : draft.confluenceScore
+  );
+  const syncedMax = $derived(
+    confluenceSummary ? String(confluenceSummary.max) : draft.confluenceMax
+  );
+
+  function syncConfluencePatch(nextItems: PlanFormConfluenceDraft[]) {
+    const summary = summarizeConfluenceScore(nextItems);
+    if (!summary) {
+      onPatchDraft({
+        confluenceItems: [],
+        confluenceScore: '',
+        confluenceMax: draft.confluenceMax || '5',
+      });
+      return;
+    }
+    onPatchDraft({
+      confluenceItems: nextItems,
+      confluenceScore: String(summary.score),
+      confluenceMax: String(summary.max),
+    });
+  }
+
+  function handleAddConfluenceItem() {
+    const nextId = `conf_${Date.now()}_${draft.confluenceItems.length + 1}`;
+    syncConfluencePatch([
+      ...draft.confluenceItems,
+      {
+        id: nextId,
+        passed: true,
+        scoreDelta: 1,
+        title: '',
+        detail: '',
+      },
+    ]);
+  }
+
+  function handleToggleConfluenceItem(index: number) {
+    const next = draft.confluenceItems.map((item, idx) => {
+      if (idx !== index) return item;
+      const nextPassed = !item.passed;
+      return {
+        ...item,
+        passed: nextPassed,
+        scoreDelta: nextPassed ? 1 : 0,
+      };
+    });
+    syncConfluencePatch(next);
+  }
+
+  function handleUpdateConfluenceItem(index: number, patch: Partial<PlanFormConfluenceDraft>) {
+    const next = draft.confluenceItems.map((item, idx) =>
+      idx === index ? { ...item, ...patch } : item
+    );
+    syncConfluencePatch(next);
+  }
+
+  function handleRemoveConfluenceItem(index: number) {
+    syncConfluencePatch(draft.confluenceItems.filter((_, idx) => idx !== index));
+  }
 </script>
 
 <div class="form-card collapsible-card">
@@ -56,13 +121,14 @@
           />
         </div>
         <div class="field-group">
-          <span class="field-label">Konfluensi (Skor / Max)</span>
+          <span class="field-label">Konfluensi ({hasConfluenceItems ? 'Otomatis' : 'Skor / Max'})</span>
           <div class="confluence-inputs">
             <input
               type="text"
               inputmode="numeric"
               class="form-input mono-nums"
-              value={draft.confluenceScore}
+              value={syncedScore}
+              readonly={hasConfluenceItems}
               placeholder="4"
               aria-label="Skor Konfluensi"
               oninput={(e) => onPatchDraft({ confluenceScore: e.currentTarget.value })}
@@ -72,13 +138,77 @@
               type="text"
               inputmode="numeric"
               class="form-input mono-nums"
-              value={draft.confluenceMax}
+              value={syncedMax}
+              readonly={hasConfluenceItems}
               placeholder="5"
               aria-label="Skor Maksimal Konfluensi"
               oninput={(e) => onPatchDraft({ confluenceMax: e.currentTarget.value })}
             />
           </div>
         </div>
+      </div>
+
+      <div class="field-group">
+        <div class="confluence-list-header">
+          <span class="field-label">Rincian Konfluensi ({draft.confluenceItems.length})</span>
+          <button
+            type="button"
+            class="btn-add-conf"
+            onclick={handleAddConfluenceItem}
+            title="Tambah poin konfluensi"
+          >
+            <Plus size={11} />
+            <span>Tambah Poin</span>
+          </button>
+        </div>
+
+        {#if draft.confluenceItems.length > 0}
+          <div class="confluence-items-editor">
+            {#each draft.confluenceItems as item, cIdx (item.id + '_' + cIdx)}
+              <div class="confluence-item-row">
+                <div class="conf-item-top">
+                  <button
+                    type="button"
+                    class="conf-score-toggle mono-nums {item.passed ? 'passed' : 'missed'}"
+                    onclick={() => handleToggleConfluenceItem(cIdx)}
+                    aria-pressed={item.passed}
+                    aria-label="Status poin konfluensi {cIdx + 1}: {item.passed ? 'Terpenuhi (+1)' : 'Belum terpenuhi (+0)'}"
+                    title="Klik untuk ubah status (+1 / +0)"
+                  >
+                    {formatConfluenceDelta(item.passed ? (item.scoreDelta > 0 ? item.scoreDelta : 1) : 0)}
+                  </button>
+                  <input
+                    type="text"
+                    class="form-input"
+                    value={item.title}
+                    aria-label="Judul poin konfluensi {cIdx + 1}"
+                    placeholder="Judul konfluensi (mis. HTF DOL Searah)..."
+                    oninput={(e) =>
+                      handleUpdateConfluenceItem(cIdx, { title: e.currentTarget.value })}
+                  />
+                  <button
+                    type="button"
+                    class="btn-del-conf"
+                    onclick={() => handleRemoveConfluenceItem(cIdx)}
+                    title="Hapus poin konfluensi"
+                    aria-label="Hapus poin konfluensi {cIdx + 1}"
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  class="form-input conf-detail-input"
+                  value={item.detail}
+                  aria-label="Penjelasan poin konfluensi {cIdx + 1}"
+                  placeholder="Penjelasan singkat konfluensi..."
+                  oninput={(e) =>
+                    handleUpdateConfluenceItem(cIdx, { detail: e.currentTarget.value })}
+                />
+              </div>
+            {/each}
+          </div>
+        {/if}
       </div>
 
       <div class="form-row-2col">
@@ -107,14 +237,14 @@
       </div>
 
       <div class="field-group">
-        <label class="field-label" for="tp-definition">Definisi Setup</label>
+        <label class="field-label" for="tp-trade-thesis">Trade Thesis</label>
         <textarea
-          id="tp-definition"
-          rows="2"
+          id="tp-trade-thesis"
+          rows="3"
           class="form-textarea"
-          value={draft.definition}
-          placeholder="Ringkasan definisi setup & konteks struktur..."
-          oninput={(e) => onPatchDraft({ definition: e.currentTarget.value })}
+          value={draft.tradeThesis}
+          placeholder="Ringkasan tesis eksekusi, konteks struktur, dan target..."
+          oninput={(e) => onPatchDraft({ tradeThesis: e.currentTarget.value })}
         ></textarea>
       </div>
 
@@ -290,5 +420,98 @@
   .conf-slash {
     color: var(--text-dim);
     font-size: var(--font-size-base);
+  }
+
+  .confluence-list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .btn-add-conf {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-hairline);
+    background-color: var(--bg-container);
+    color: var(--brand-cyan);
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .btn-add-conf:hover {
+    border-color: color-mix(in srgb, var(--brand-cyan) 45%, transparent);
+  }
+
+  .confluence-items-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .confluence-item-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-container);
+    border: 1px solid var(--border-hairline);
+  }
+
+  .conf-item-top {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .conf-score-toggle {
+    flex-shrink: 0;
+    min-width: 28px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    font-size: var(--font-size-xs);
+    font-weight: 800;
+    cursor: pointer;
+  }
+
+  .conf-score-toggle.passed {
+    background-color: color-mix(in srgb, var(--bull-color) 16%, transparent);
+    border-color: color-mix(in srgb, var(--bull-color) 35%, transparent);
+    color: var(--bull-text);
+  }
+
+  .conf-score-toggle.missed {
+    background-color: color-mix(in srgb, var(--status-warn) 14%, transparent);
+    border-color: color-mix(in srgb, var(--status-warn) 35%, transparent);
+    color: var(--status-warn);
+  }
+
+  .btn-del-conf {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+
+  .btn-del-conf:hover {
+    color: var(--status-danger);
+    background-color: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  }
+
+  .conf-detail-input {
+    font-size: var(--font-size-sm);
   }
 </style>

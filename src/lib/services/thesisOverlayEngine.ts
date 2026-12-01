@@ -19,7 +19,12 @@
  */
 
 import { THEME_PRESETS, type ThemeConfig } from '../constants/themes';
-import { formatPlanPrice, inferZonePolarity, type ParsedTradingPlan } from './planParserService';
+import {
+  formatConfluenceDelta,
+  formatPlanPrice,
+  inferZonePolarity,
+  type ParsedTradingPlan
+} from './planParserService';
 import { deriveSurfaceColor, ensureReadableTextColor, isDarkColor } from '../utils/colorUtils';
 
 export type ThesisOverlayVariant = 'floating-card' | 'side-panel';
@@ -83,7 +88,20 @@ export interface ThesisPresentationModel {
     collapsedSubtitle: string;
     rightEntrySummary: { label: 'Entry'; formattedPrice: string };
   };
-  definition?: string;
+  tradeThesisText?: string;
+  tradeThesisSegments?: EpistemicTextSegment[];
+  confluenceSection?: {
+    title: string;
+    scoreText?: string;
+    items: Array<{
+      id: string;
+      scoreLabel: string;
+      passed: boolean;
+      title: string;
+      detailText?: string;
+      detailSegments: EpistemicTextSegment[];
+    }>;
+  };
   entrySection: {
     title: 'BLENDED ENTRY' | 'KATALIS ENTRY';
     formattedPrimaryPrice: string;
@@ -235,12 +253,9 @@ export interface MeasuredThesisLayout {
     };
     dividerY?: number;
   };
-  definitionBox?: LayoutBox & {
-    lines: string[];
-    lineHeight: number;
-    font: string;
-    textStartX: number;
-    firstLineY: number;
+  tradeThesisBox?: LayoutBox & {
+    badgeBox: LayoutBox & { text: string; font: string; textX: number; textY: number };
+    contentBlock: MeasuredEpistemicBlock;
   };
   entryBlock: {
     headerY: number;
@@ -288,6 +303,30 @@ export interface MeasuredThesisLayout {
         borderColor?: string;
       };
       reasonBlock?: MeasuredEpistemicBlock;
+    }>;
+  };
+  confluenceBlock?: {
+    dividerY?: number;
+    headerY: number;
+    headerTitle: string;
+    headerFont: string;
+    items: Array<{
+      box: LayoutBox;
+      badgeBox: LayoutBox & {
+        text: string;
+        textX: number;
+        centerY: number;
+        color: string;
+        bgColor: string;
+        borderColor: string;
+        font: string;
+      };
+      titleLines: string[];
+      titleX: number;
+      titleFirstY: number;
+      titleLineHeight: number;
+      titleFont: string;
+      detailBlock?: MeasuredEpistemicBlock;
     }>;
   };
   riskBlock?: {
@@ -753,6 +792,25 @@ export function buildThesisPresentationModel(
     };
   }
 
+  const rawThesisText = (plan.tradeThesis || plan.definition || '').trim();
+  const tradeThesisSegments = rawThesisText ? tokenizeEpistemicText(rawThesisText) : undefined;
+
+  let confluenceSection: ThesisPresentationModel['confluenceSection'];
+  if (Array.isArray(plan.confluenceItems) && plan.confluenceItems.length > 0) {
+    confluenceSection = {
+      title: 'KONFLUENSI',
+      scoreText: confluenceBadge?.shortText,
+      items: plan.confluenceItems.map((c, idx) => ({
+        id: c.id || `conf_${idx + 1}`,
+        scoreLabel: formatConfluenceDelta(c.scoreDelta),
+        passed: c.scoreDelta > 0,
+        title: c.title,
+        ...(c.detail ? { detailText: c.detail } : {}),
+        detailSegments: tokenizeEpistemicText(c.detail)
+      }))
+    };
+  }
+
   return {
     variant,
     isBearish,
@@ -768,7 +826,8 @@ export function buildThesisPresentationModel(
         formattedPrice: fmt(plan.entry)
       }
     },
-    definition: plan.definition || undefined,
+    ...(rawThesisText ? { tradeThesisText: rawThesisText, tradeThesisSegments } : {}),
+    ...(confluenceSection ? { confluenceSection } : {}),
     entrySection: {
       title: dualEntries.length > 0 ? 'BLENDED ENTRY' : 'KATALIS ENTRY',
       formattedPrimaryPrice: fmt(plan.entry),
@@ -1187,32 +1246,44 @@ export function measureThesisOverlayLayout(
   const bodyLineHeight = Math.round((isSidePanel ? 15 : 13) * scaleY);
   const subFontSize = Math.max(8, Math.round((isSidePanel ? 9 : 8.5) * scaleY));
 
-  // --- DEFINITION BANNER ---
-  let definitionBox: MeasuredThesisLayout['definitionBox'];
-  if (model.definition) {
-    const defFont = `italic ${subFontSize}px "Plus Jakarta Sans", sans-serif`;
-    if (measureCtx) measureCtx.font = defFont;
-    const defLines = wrapPlainLines(
+  // --- TRADE THESIS BANNER ---
+  let tradeThesisBox: MeasuredThesisLayout['tradeThesisBox'];
+  if (model.tradeThesisText) {
+    const thesisLineH = Math.round((isSidePanel ? 14 : 13) * scaleY);
+    const innerPadX = Math.round((isSidePanel ? 8 : 7) * scaleX);
+    const contentBlock = measureEpistemicBlock(
       measureCtx,
-      model.definition,
-      contentW - Math.round((isSidePanel ? 16 : 14) * scaleX),
-      5.5 * scaleX
+      model.tradeThesisText,
+      contentLeft + innerPadX,
+      currentY + Math.round((isSidePanel ? 25 : 22) * scaleY),
+      contentW - innerPadX * 2,
+      thesisLineH,
+      scaleY
     );
-    const defLineH = isSidePanel ? Math.round(14 * scaleY) : bodyLineHeight;
-    const defBoxH = defLines.length * defLineH + Math.round((isSidePanel ? 12 : 8) * scaleY);
+    const thesisBoxH = contentBlock.height + Math.round((isSidePanel ? 24 : 21) * scaleY);
+    const thesisBadgeFont = `bold ${Math.round((isSidePanel ? 8 : 7.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
+    const thesisBadgeW =
+      measureTextW('TRADE THESIS', thesisBadgeFont, 5.5 * scaleX) + Math.round(8 * scaleX);
+    const thesisBadgeH = Math.round((isSidePanel ? 13 : 12) * scaleY);
 
-    definitionBox = {
+    tradeThesisBox = {
       x: contentLeft,
       y: currentY,
       w: contentW,
-      h: defBoxH,
-      lines: defLines,
-      lineHeight: defLineH,
-      font: defFont,
-      textStartX: contentLeft + Math.round(8 * scaleX),
-      firstLineY: currentY + Math.round((isSidePanel ? 10 : 8) * scaleY)
+      h: thesisBoxH,
+      badgeBox: {
+        x: contentLeft + innerPadX,
+        y: currentY + Math.round(5 * scaleY),
+        w: thesisBadgeW,
+        h: thesisBadgeH,
+        text: 'TRADE THESIS',
+        font: thesisBadgeFont,
+        textX: contentLeft + innerPadX + Math.round(4 * scaleX),
+        textY: currentY + Math.round(5 * scaleY) + thesisBadgeH / 2
+      },
+      contentBlock
     };
-    currentY += defBoxH + Math.round(10 * scaleY);
+    currentY += thesisBoxH + Math.round(10 * scaleY);
   }
 
   // --- SEKSI 1: KATALIS ENTRY / BLENDED ENTRY ---
@@ -1520,6 +1591,96 @@ export function measureThesisOverlayLayout(
     };
   }
 
+  // --- SEKSI 3b: RINCIAN KONFLUENSI (Side-Panel: penuh; Floating Card: ringkas) ---
+  let confluenceBlock: MeasuredThesisLayout['confluenceBlock'];
+  if (model.confluenceSection && model.confluenceSection.items.length > 0) {
+    let confDividerY: number | undefined;
+    if (isSidePanel) {
+      confDividerY = currentY;
+      currentY += Math.round(10 * scaleY);
+    } else {
+      currentY += Math.round(4 * scaleY);
+    }
+
+    const confHeaderY = currentY;
+    const confHeaderTitle = model.confluenceSection.scoreText
+      ? `✅ ${model.confluenceSection.title} (${model.confluenceSection.scoreText})`
+      : `✅ ${model.confluenceSection.title}`;
+    currentY += Math.round(14 * scaleY);
+
+    const confItems: NonNullable<MeasuredThesisLayout['confluenceBlock']>['items'] = [];
+    const confBadgeFont = `bold ${Math.round((isSidePanel ? 8 : 7.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
+    const confTitleFont = `600 ${Math.round((isSidePanel ? 9 : 8.5) * scaleY)}px "Plus Jakarta Sans", sans-serif`;
+    const confTitleLineH = Math.round((isSidePanel ? 13 : 12) * scaleY);
+    const confDetailLineH = Math.round(13 * scaleY);
+
+    for (const cItem of model.confluenceSection.items) {
+      const boxPadX = Math.round((isSidePanel ? 7 : 6) * scaleX);
+      const boxPadY = Math.round((isSidePanel ? 6 : 4) * scaleY);
+      const badgeW = Math.round((isSidePanel ? 24 : 22) * scaleX);
+      const badgeH = Math.round((isSidePanel ? 14 : 13) * scaleY);
+      const badgeColor = cItem.passed ? palette.bullColor : palette.warningColor;
+
+      const titleX = contentLeft + boxPadX + badgeW + Math.round(6 * scaleX);
+      const titleMaxW = Math.max(40, contentLeft + contentW - boxPadX - titleX);
+      if (measureCtx) measureCtx.font = confTitleFont;
+      const titleLines = wrapPlainLines(measureCtx, cItem.title || '-', titleMaxW, 5.2 * scaleX);
+      const titleBlockH = Math.max(badgeH, titleLines.length * confTitleLineH);
+
+      let detailBlock: MeasuredEpistemicBlock | undefined;
+      if (isSidePanel && cItem.detailText) {
+        const detailStartY = currentY + boxPadY + titleBlockH + Math.round(7 * scaleY);
+        detailBlock = measureEpistemicBlock(
+          measureCtx,
+          cItem.detailText,
+          contentLeft + boxPadX,
+          detailStartY,
+          contentW - boxPadX * 2,
+          confDetailLineH,
+          scaleY
+        );
+      }
+
+      const itemH =
+        boxPadY * 2 +
+        titleBlockH +
+        (detailBlock && detailBlock.height > 0 ? detailBlock.height + Math.round(2 * scaleY) : 0);
+
+      confItems.push({
+        box: { x: contentLeft, y: currentY, w: contentW, h: itemH },
+        badgeBox: {
+          x: contentLeft + boxPadX,
+          y: currentY + boxPadY,
+          w: badgeW,
+          h: badgeH,
+          text: cItem.scoreLabel,
+          textX: contentLeft + boxPadX + Math.round(4 * scaleX),
+          centerY: currentY + boxPadY + badgeH / 2,
+          color: badgeColor,
+          bgColor: colorToRgba(badgeColor, 0.16),
+          borderColor: colorToRgba(badgeColor, 0.35),
+          font: confBadgeFont
+        },
+        titleLines,
+        titleX,
+        titleFirstY: currentY + boxPadY + Math.round(badgeH / 2),
+        titleLineHeight: confTitleLineH,
+        titleFont: confTitleFont,
+        detailBlock
+      });
+
+      currentY += itemH + Math.round((isSidePanel ? 5 : 4) * scaleY);
+    }
+
+    confluenceBlock = {
+      dividerY: confDividerY,
+      headerY: confHeaderY,
+      headerTitle: confHeaderTitle,
+      headerFont: sectionHeaderFont,
+      items: confItems
+    };
+  }
+
   // --- SEKSI 4: UNIT RISIKO (R) & CATATAN PROBABILITAS ---
   let riskBlock: MeasuredThesisLayout['riskBlock'];
   if (model.riskFooter) {
@@ -1600,7 +1761,7 @@ export function measureThesisOverlayLayout(
       rightEntry,
       dividerY: headerDividerY
     },
-    definitionBox,
+    tradeThesisBox,
     entryBlock: {
       headerY: entryHeaderY,
       headerTitle: entryHeaderTitle,
@@ -1625,6 +1786,7 @@ export function measureThesisOverlayLayout(
       dividerY: invDividerY
     },
     targetsBlock,
+    confluenceBlock,
     riskBlock
   };
 }
@@ -1694,10 +1856,11 @@ export function drawMeasuredThesisLayout(
     contentLeft,
     contentW,
     header,
-    definitionBox,
+    tradeThesisBox,
     entryBlock,
     invalidationBlock,
     targetsBlock,
+    confluenceBlock,
     riskBlock
   } = layout;
   const isSidePanel = variant === 'side-panel';
@@ -1770,34 +1933,43 @@ export function drawMeasuredThesisLayout(
     ctx.stroke();
   }
 
-  // 3. Definition Banner
-  if (definitionBox) {
+  // 3. Trade Thesis Banner
+  if (tradeThesisBox) {
     drawRoundedRect(
       ctx,
-      definitionBox.x,
-      definitionBox.y,
-      definitionBox.w,
-      definitionBox.h,
+      tradeThesisBox.x,
+      tradeThesisBox.y,
+      tradeThesisBox.w,
+      tradeThesisBox.h,
       isSidePanel ? 4 * scaleX : { tl: 0, bl: 0, tr: 4 * scaleX, br: 4 * scaleX }
     );
-    ctx.fillStyle = colorToRgba(palette.surfaceBorder, 0.25);
+    ctx.fillStyle = colorToRgba(palette.brandCyan, 0.08);
     ctx.fill();
 
     ctx.beginPath();
-    ctx.moveTo(definitionBox.x, definitionBox.y);
-    ctx.lineTo(definitionBox.x, definitionBox.y + definitionBox.h);
+    ctx.moveTo(tradeThesisBox.x, tradeThesisBox.y);
+    ctx.lineTo(tradeThesisBox.x, tradeThesisBox.y + tradeThesisBox.h);
     ctx.strokeStyle = palette.brandCyan;
     ctx.lineWidth = Math.round(2 * scaleX);
     ctx.stroke();
 
-    ctx.font = definitionBox.font;
-    ctx.fillStyle = palette.textMuted;
+    const tbBadge = tradeThesisBox.badgeBox;
+    drawRoundedRect(ctx, tbBadge.x, tbBadge.y, tbBadge.w, tbBadge.h, 2 * scaleX);
+    ctx.fillStyle = colorToRgba(palette.brandCyan, 0.16);
+    ctx.fill();
+    ctx.font = tbBadge.font;
+    ctx.fillStyle = palette.brandCyan;
     ctx.textAlign = 'left';
-    let defLineY = definitionBox.firstLineY;
-    for (const dLine of definitionBox.lines) {
-      ctx.fillText(dLine, definitionBox.textStartX, defLineY);
-      defLineY += definitionBox.lineHeight;
-    }
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tbBadge.text, tbBadge.textX, tbBadge.textY);
+
+    drawMeasuredEpistemicBlock(
+      ctx,
+      tradeThesisBox.contentBlock,
+      scaleY,
+      palette.textPrimary,
+      palette
+    );
   }
 
   // 4. Seksi KATALIS ENTRY / BLENDED ENTRY
@@ -1994,6 +2166,66 @@ export function drawMeasuredThesisLayout(
 
       if (item.reasonBlock) {
         drawMeasuredEpistemicBlock(ctx, item.reasonBlock, scaleY, palette.textMuted, palette);
+      }
+    }
+  }
+
+  // 6b. Seksi RINCIAN KONFLUENSI
+  if (confluenceBlock) {
+    if (typeof confluenceBlock.dividerY === 'number') {
+      ctx.beginPath();
+      ctx.moveTo(contentLeft, confluenceBlock.dividerY);
+      ctx.lineTo(contentLeft + contentW, confluenceBlock.dividerY);
+      ctx.strokeStyle = colorToRgba(palette.surfaceBorder, 0.5);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    ctx.font = confluenceBlock.headerFont;
+    ctx.fillStyle = palette.textMuted;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(confluenceBlock.headerTitle, contentLeft, confluenceBlock.headerY);
+
+    for (const cItem of confluenceBlock.items) {
+      drawRoundedRect(
+        ctx,
+        cItem.box.x,
+        cItem.box.y,
+        cItem.box.w,
+        cItem.box.h,
+        (isSidePanel ? 4 : 5) * scaleX
+      );
+      ctx.fillStyle = palette.itemBg;
+      ctx.fill();
+      ctx.strokeStyle = colorToRgba(palette.surfaceBorder, 0.35);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      const cb = cItem.badgeBox;
+      drawRoundedRect(ctx, cb.x, cb.y, cb.w, cb.h, 2 * scaleX);
+      ctx.fillStyle = cb.bgColor;
+      ctx.fill();
+      ctx.strokeStyle = cb.borderColor;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.font = cb.font;
+      ctx.fillStyle = cb.color;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cb.text, cb.textX, cb.centerY);
+
+      ctx.font = cItem.titleFont;
+      ctx.fillStyle = palette.textPrimary;
+      let tY = cItem.titleFirstY;
+      for (const tLine of cItem.titleLines) {
+        ctx.fillText(tLine, cItem.titleX, tY);
+        tY += cItem.titleLineHeight;
+      }
+
+      if (cItem.detailBlock) {
+        drawMeasuredEpistemicBlock(ctx, cItem.detailBlock, scaleY, palette.textMuted, palette);
       }
     }
   }

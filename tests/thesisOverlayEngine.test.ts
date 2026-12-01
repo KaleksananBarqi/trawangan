@@ -97,7 +97,11 @@ function createRichDualEntryPlan(): ParsedTradingPlan {
       invalidationScenario:
         'Jika harga menembus 93500 dengan volume tinggi pada sesi NY [INFERENSI], maka potensi kapitulasi menuju support mingguan [SPEKULASI].'
     },
-    definition: 'Rencana posisi Dual-Entry dengan alokasi 40% E1 agresif dan 60% E2 moderat.'
+    tradeThesis: 'Rencana posisi Dual-Entry dengan alokasi 40% E1 agresif dan 60% E2 moderat [FAKTA].',
+    confluenceItems: [
+      { id: 'c1', scoreDelta: 1, passed: true, title: 'HTF DOL Searah', detail: 'Tren H4 bullish utuh [FAKTA].' },
+      { id: 'c2', scoreDelta: 0, passed: false, title: 'Konfirmasi MSS LTF', detail: 'Menunggu close M5 di atas trigger.' }
+    ]
   };
 }
 
@@ -410,6 +414,51 @@ describe('Thesis Overlay Engine Suite (Pass 0, Pass 1, Pass 2 & Paritas Tiga Jal
 
       assert.ok(layout.outerBox.h > 500);
       assert.ok(fillTexts.length > 20);
+    });
+
+    it('merender Trade Thesis + rincian Confluence penuh di side-panel, dan ringkas (hanya judul Confluence) di floating-card', () => {
+      const plan = createRichDualEntryPlan();
+
+      const sideRec = createRecordingCanvasContext();
+      renderDedicatedThesisSidePanel(
+        sideRec.ctx,
+        plan,
+        0,
+        0,
+        SNAPSHOT_SIDE_PANEL_WIDTH,
+        900,
+        1,
+        THEME_PRESETS.signature
+      );
+      const sideStrings = sideRec.fillTexts.map((t) => t.text);
+      assert.ok(sideStrings.some((t) => t === 'TRADE THESIS'));
+      assert.ok(sideStrings.some((t) => t.includes('KONFLUENSI')));
+      assert.ok(sideStrings.some((t) => t === '+1'));
+      assert.ok(sideStrings.some((t) => t === '+0'));
+      assert.ok(sideStrings.some((t) => t.includes('HTF DOL Searah')));
+      assert.ok(sideStrings.some((t) => t.includes('Tren'))); // Detail dirender di side-panel
+
+      const floatRec = createRecordingCanvasContext();
+      drawThesisCardOnCanvas(
+        floatRec.ctx,
+        { ...plan, id: 'plan-dual-float' },
+        1,
+        1,
+        (p) => (p != null ? `$${p.toLocaleString('en-US')}` : '-'),
+        16,
+        56,
+        360,
+        undefined,
+        false,
+        THEME_PRESETS.signature
+      );
+      const floatStrings = floatRec.fillTexts.map((t) => t.text);
+      assert.ok(floatStrings.some((t) => t === 'TRADE THESIS'));
+      assert.ok(floatStrings.some((t) => t.includes('HTF DOL Searah')));
+      assert.ok(
+        !floatStrings.some((t) => t.includes('trigger.')),
+        'Floating card hanya boleh menampilkan judul konfluensi tanpa detail panjang'
+      );
     });
   });
 });

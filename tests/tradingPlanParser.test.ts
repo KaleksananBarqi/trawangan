@@ -749,5 +749,94 @@ TP1: 130.0
         'Harus memberikan warning jika E1 lebih rendah dari E2 pada Bullish pullback'
       );
     });
+
+    it('mengurai Trade Thesis dan seluruh rincian poin Confluence (+1 / +0) pada format skor ": X / Y"', () => {
+      const text = `
+### 5. Trading Plan (Dual-Entry & Blended Reference)
+| Parameter | Nilai |
+| --- | --- |
+| Bias | Bullish (Probabilitas: Medium-High setelah konfirmasi MSS LTF) |
+| Status Setup | PENDING (Conditional) — Mode Sweep / Reversal |
+| Entry 1 (Aggressive) | \`60524.5\` (40% Size / Opsi Agresif) |
+| Entry 2 (Moderate) | \`60436.0\` (60% Size / Opsi Moderat) |
+| Entry | \`60471.4\` (Blended Entry: \`(0.4 × 60524.5) + (0.6 × 60436.0)\` — acuan 1R & RRR) |
+| Alasan Entry | Menunggu penutupan candle 5m di atas 60736.4 [INFERENSI] |
+| Stop Loss | \`60160.0\` |
+| Jarak Risiko (1R) | \`311.4\` poin (\`0.51%\` dari Blended Entry \`60471.4\`) |
+| Alasan SL | Di bawah protected Higher Low 60220.0 [FAKTA] |
+| TP1 | \`60979.4\` |
+| R multiple TP1 | \`1.63R\` (Blended: \`508.0 / 311.4\`) / \`1.25R\` (Entry 1: \`454.9 / 364.5\`) |
+| Alasan TP1 | Consequent Encroachment MTF BEAR FVG [FAKTA] |
+| TP2 | \`61479.0\` |
+| R multiple TP2 | \`3.24R\` (Blended: \`1007.6 / 311.4\`) / \`2.62R\` (Entry 1: \`954.5 / 364.5\`) |
+| Alasan TP2 | Untested Swing High 61479.0 [FAKTA] |
+
+### 6. Kesimpulan, Rubrik Confidence & Invalidasi
+* **Skor Konfluensi (Rubrik Trend / Sweep): 4 / 5**
+* **(+1) HTF DOL Searah:** Struktur 1H berada dalam tren *bullish* (\`HL 60220.0\` utuh).
+* **(+1) Posisi Discount MTF:** Harga \`60545.7\` berada di zona *Discount*.
+* **(+1) Sweep IDM Segar:** Sapuan likuiditas internal baru saja selesai di \`60336.7\`.
+* **(+0) Konfirmasi MSS LTF Belum Tertutup:** Penutupan *candle* 5m di atas \`60736.4\` belum terjadi.
+* **(+1) RRR Memenuhi Syarat:** Rasio risiko mencapai \`1.63R\` pada TP1 dan \`3.24R\` pada TP2.
+* **Confidence Level:** **High Confidence (4/5 — Bersyarat Konfirmasi Close 5m di atas \`60736.4\`)**
+* **Trade Thesis:** Dalam tren *bullish* 1H yang sedang terkoreksi ke zona *Discount*, BTCUSDT baru saja melakukan sapuan likuiditas di \`60336.7\`.
+* **Invalidasi & Skenario Flip:** Setup *bullish* ini batal apabila harga menembus \`60220.0\`.
+      `.trim();
+
+      const plan = parseTradingPlan(text);
+      assert.equal(plan.validation.valid, true);
+      assert.deepEqual(plan.confluenceScore, { score: 4, max: 5 });
+      assert.equal(plan.confluenceItems?.length, 5);
+      assert.deepEqual(plan.confluenceItems?.[0], {
+        id: 'conf_1',
+        scoreDelta: 1,
+        passed: true,
+        title: 'HTF DOL Searah',
+        detail: 'Struktur 1H berada dalam tren bullish (HL 60220.0 utuh).'
+      });
+      assert.deepEqual(plan.confluenceItems?.[3], {
+        id: 'conf_4',
+        scoreDelta: 0,
+        passed: false,
+        title: 'Konfirmasi MSS LTF Belum Tertutup',
+        detail: 'Penutupan candle 5m di atas 60736.4 belum terjadi.'
+      });
+      assert.equal(
+        plan.tradeThesis,
+        'Dalam tren bullish 1H yang sedang terkoreksi ke zona Discount, BTCUSDT baru saja melakukan sapuan likuiditas di 60336.7.'
+      );
+      assert.equal(
+        plan.conclusion?.probability,
+        'High Confidence (4/5 — Bersyarat Konfirmasi Close 5m di atas 60736.4)'
+      );
+    });
+
+    it('menangkap Trade Thesis multiline dan mengabaikan daftar bernomor biasa -(1) di luar konfluensi', () => {
+      const text = `
+### 1. Catatan Umum
+- (1) Catatan internal: bukan poin konfluensi.
+- (2) Observasi volume: tidak boleh terhitung skor.
+
+| Parameter | Nilai |
+| --- | --- |
+| Bias | Bullish |
+| Entry | 60500 |
+| Stop Loss | 60000 |
+| TP1 | 61500 |
+
+### 6. Kesimpulan
+* **Trade Thesis:** Baris pertama tesis eksekusi
+lanjutan baris kedua yang masih satu paragraf.
+* **Invalidasi:** Close di bawah 60000.
+      `.trim();
+
+      const plan = parseTradingPlan(text);
+      assert.equal(plan.confluenceItems, undefined);
+      assert.equal(plan.confluenceScore, undefined);
+      assert.equal(
+        plan.tradeThesis,
+        'Baris pertama tesis eksekusi lanjutan baris kedua yang masih satu paragraf.'
+      );
+    });
   });
 });

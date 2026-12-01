@@ -185,7 +185,7 @@ describe('Trade Plan Right Panel Form, Markdown Serializer & In-Place Update Sui
           kind: 'OB'
         }
       ];
-      draft.definition = 'Setup counter-trend di premium array.';
+      draft.tradeThesis = 'Setup counter-trend di premium array.';
       draft.confluenceScore = '7';
       draft.confluenceMax = '10';
       draft.probability = 'Tinggi';
@@ -232,7 +232,7 @@ describe('Trade Plan Right Panel Form, Markdown Serializer & In-Place Update Sui
       assert.equal(reparsed.conclusion?.probability, 'Tinggi');
       assert.equal(reparsed.conclusion?.probabilityNotes, 'Sejalan orderflow 4H [INFERENSI]');
       assert.equal(reparsed.conclusion?.invalidationScenario, 'Close H1 solid di atas 81450 [FAKTA]');
-      assert.equal(reparsed.definition, 'Setup counter-trend di premium array.');
+      assert.equal(reparsed.tradeThesis, 'Setup counter-trend di premium array.');
     });
 
     it('menjaga probabilityNotes lossless tanpa menyisipkan "Sedang" saat probability kosong', () => {
@@ -936,6 +936,139 @@ describe('Trade Plan Right Panel Form, Markdown Serializer & In-Place Update Sui
       assert.equal(listeners.get('pointerup')?.size, 0);
       assert.equal(listeners.get('pointercancel')?.size, 0);
       session.cancel();
+    });
+  });
+
+  describe('8. Memori Waktu Pasang Historis Vault (anchorTime & stageTimes) dan Trade Thesis + Confluence Round-Trip', () => {
+    it('menyimpan anchorTime & stageTimes pertama kali dipasang ke Vault dan mereplot tepat di waktu & durasi historis aslinya lintas timeframe', async () => {
+      const savedVaultRecords: any[] = [];
+      const createdCanvasDrawings: any[] = [];
+      const firstCandleTime = 1764590400000; // candle 5m historis
+      let currentLatestTime = firstCandleTime;
+      let currentDeltaT = 300_000; // 5m
+
+      const host: TradingPlanHostPort = {
+        getContext: () => ({
+          hasActiveCanvas: true,
+          symbol: 'BTCUSDT.P',
+          providerId: 'bitunix',
+          timeframe: currentDeltaT === 300_000 ? '5m' : '1h',
+          deltaT: currentDeltaT,
+          latestCandleTime: currentLatestTime
+        }),
+        getCanvasDrawings: () => createdCanvasDrawings,
+        createCanvasDrawing: (spec) => {
+          const rec = { ...spec, id: `drw_${createdCanvasDrawings.length + 1}` };
+          createdCanvasDrawings.push(rec);
+          return rec;
+        },
+        removeCanvasDrawings: (ids) => {
+          for (const id of ids) {
+            const idx = createdCanvasDrawings.findIndex((d) => d.id === id);
+            if (idx !== -1) createdCanvasDrawings.splice(idx, 1);
+          }
+        },
+        saveToVault: (rec) => {
+          savedVaultRecords.push(rec);
+        }
+      };
+
+      const lifecycle = new TradingPlanLifecycle(host);
+      const parsed = parseTradingPlan(`
+| Parameter | Nilai |
+| --- | --- |
+| Bias | Bullish |
+| Symbol | BTCUSDT.P |
+| Entry | 60500 |
+| Stop Loss | 60160 |
+| TP1 | 60980 |
+| TP2 | 61480 |
+      `.trim());
+
+      const applied = await lifecycle.applyPlan(parsed);
+      assert.ok(applied);
+      assert.equal(savedVaultRecords.length, 1);
+      const vaultRec = savedVaultRecords[0];
+      assert.equal(vaultRec.anchorTime, firstCandleTime);
+      assert.equal(vaultRec.stageTimes?.length, 2);
+      assert.deepEqual(vaultRec.stageTimes[0], {
+        startTime: firstCandleTime,
+        endTime: firstCandleTime + 25 * 300_000
+      });
+      assert.deepEqual(vaultRec.stageTimes[1], {
+        startTime: firstCandleTime + 25 * 300_000,
+        endTime: firstCandleTime + 50 * 300_000
+      });
+
+      // Simulasikan waktu berjalan maju & chart berpindah ke 1H
+      createdCanvasDrawings.length = 0;
+      currentDeltaT = 3_600_000;
+      currentLatestTime = firstCandleTime + 72 * 3_600_000;
+
+      const replotted = await lifecycle.replotFromVault(vaultRec, false);
+      assert.ok(replotted);
+      const posDrawings = replotted.drawings
+        .filter((d) => d.type === 'position')
+        .sort((a, b) => a.metadata.stageIndex - b.metadata.stageIndex);
+      assert.equal(posDrawings.length, 2);
+      assert.equal(posDrawings[0].anchors[0].time, firstCandleTime);
+      assert.equal(posDrawings[0].anchors[2].time, firstCandleTime + 25 * 300_000);
+      assert.equal(posDrawings[1].anchors[0].time, firstCandleTime + 25 * 300_000);
+      assert.equal(posDrawings[1].anchors[2].time, firstCandleTime + 50 * 300_000);
+
+      // Uji fallback riwayat lama tanpa anchorTime/stageTimes -> fallback ke createdAt
+      createdCanvasDrawings.length = 0;
+      const legacyCreatedAt = firstCandleTime - 10_000_000;
+      const legacyReplot = await lifecycle.replotFromVault(
+        {
+          id: 'legacy_plan_1',
+          symbol: 'BTCUSDT.P',
+          createdAt: legacyCreatedAt,
+          updatedAt: legacyCreatedAt,
+          plan: parsed
+        },
+        false
+      );
+      assert.ok(legacyReplot);
+      const legacyPos = legacyReplot.drawings.find((d) => d.type === 'position');
+      assert.equal(legacyPos.anchors[0].time, legacyCreatedAt);
+    });
+
+    it('menjaga round-trip lossless Trade Thesis, rincian Confluence Items, dan fallback Definisi lama di Form', () => {
+      const draft = createEmptyPlanFormDraft('BTCUSDT.P');
+      draft.bias = 'bullish';
+      draft.entry = '60471.4';
+      draft.stopLoss = '60160';
+      draft.targets = [{ id: 'tp1', label: 'TP1', price: '60979.4', reason: 'CE FVG [INFERENSI]' }];
+      draft.tradeThesis = 'Sweep IDM bervolume tinggi di Discount 1H [FAKTA].';
+      draft.confluenceItems = [
+        { id: 'c1', passed: true, scoreDelta: 1, title: 'HTF DOL Searah', detail: '1H bullish utuh [FAKTA]' },
+        { id: 'c2', passed: false, scoreDelta: 0, title: 'MSS LTF', detail: 'Menunggu close 5m' }
+      ];
+
+      const built = buildParsedPlanFromFormDraft(draft);
+      assert.deepEqual(built.confluenceScore, { score: 1, max: 2 });
+      assert.equal(built.confluenceItems?.length, 2);
+      assert.equal(built.tradeThesis, draft.tradeThesis);
+      assert.ok(built.rawText.includes('**Trade Thesis:**'));
+      assert.ok(built.rawText.includes('**(+1) HTF DOL Searah:**'));
+      assert.ok(built.rawText.includes('**(+0) MSS LTF:**'));
+      assert.ok(!built.rawText.includes('**Definisi:**'));
+
+      const reparsed = parseTradingPlan(built.rawText);
+      assert.equal(reparsed.tradeThesis, draft.tradeThesis);
+      assert.deepEqual(reparsed.confluenceScore, { score: 1, max: 2 });
+      assert.equal(reparsed.confluenceItems?.length, 2);
+      assert.equal(reparsed.confluenceItems?.[0].passed, true);
+      assert.equal(reparsed.confluenceItems?.[1].passed, false);
+
+      // Uji fallback kompatibilitas plan.definition lama -> planToFormDraft.tradeThesis
+      const legacyDraft = planToFormDraft({
+        ...reparsed,
+        tradeThesis: undefined,
+        definition: 'Definisi setup lama dari riwayat'
+      });
+      assert.equal(legacyDraft.tradeThesis, 'Definisi setup lama dari riwayat');
     });
   });
 });
