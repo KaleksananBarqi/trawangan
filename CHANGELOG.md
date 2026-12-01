@@ -5,6 +5,28 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.62.0] - 2026-12-01
+
+### 🚀 Ditambahkan (Added)
+- **Memori Waktu Pasang Historis pada Riwayat Trade Plan:**
+  - Setiap Trade Plan kini otomatis mengingat waktu candle pertama kali dipasang ke chart beserta lebar durasi tiap targetnya.
+  - Saat menekan **Proyeksikan** (atau **+ Alert**) pada rencana lama di tab Riwayat, posisi langsung terpasang tepat di tanggal historis aslinya (bahkan saat chart dibuka di timeframe berbeda) dan chart otomatis bergeser ke waktu tersebut untuk memudahkan evaluasi trade lampau.
+  - Tombol **Buka di Form** pada Riwayat tetap diperlakukan sebagai rencana baru di waktu sekarang bila ingin memakai ulang susunan level lama.
+- **Ekstraksi & Tampilan Rincian Poin Konfluensi (`+1` / `+0`) pada Trade Plan:**
+  - Daftar poin rubrik konfluensi (beserta skor `+1`/`+0`, judul, dan penjelasannya) kini otomatis diekstrak dari teks rencana trading dan tampil sebagai checklist visual di tab **Preview**.
+  - Tab **Form** dilengkapi editor daftar konfluensi dinamis (tambah/hapus poin, klik untuk ubah `+1`/`+0`, edit judul & catatan) yang otomatis menyinkronkan total skor konfluensi serta tetap utuh saat disalin ke Markdown.
+  - Saat export **Snapshot PNG**, rincian konfluensi tampil penuh di mode **Side-Panel** dan tampil ringkas (badge + judul) di mode **Floating Card** agar tidak memenuhi area chart.
+
+### 🔄 Diubah (Changed)
+- **Trade Thesis Menggantikan Definisi Setup:**
+  - Bagian **Definisi Setup** kini diganti menjadi **Trade Thesis** di tab Preview, Form, hasil salinan Markdown, maupun gambar Snapshot PNG.
+  - Catatan dan riwayat lama yang masih memakai label `Definisi` tetap otomatis terbaca sebagai Trade Thesis sehingga tidak ada data lama yang hilang.
+
+### 🐛 Diperbaiki (Fixed)
+- **Logo Simbol Kini Muncul di Legend Chart:**
+  - Memperbaiki logo aset di sudut kiri atas chart yang sebelumnya hanya menampilkan lingkaran inisial huruf (seperti `BT` pada pair `BTCUSDT.P` Bitunix).
+  - Kini seluruh bursa dan kelas aset (kripto, saham, forex, komoditas, dan indeks makro) menampilkan logo simbol aslinya secara konsisten dan tetap aman saat export gambar chart.
+
 ## [0.61.0] - 2026-11-30
 
 ### 🚀 Ditambahkan (Added)
