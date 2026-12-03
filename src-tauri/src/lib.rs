@@ -101,6 +101,12 @@ pub fn run() {
             broker_bridge::cancel_manual_broker_order,
             broker_bridge::close_manual_broker_position,
             broker_bridge::modify_manual_broker_position,
+            broker_bridge::modify_pending_broker_order,
+            broker_bridge::set_mt5_position_protection,
+            broker_bridge::clear_mt5_position_protection,
+            broker_bridge::get_mt5_protections,
+            broker_bridge::get_broker_trade_history,
+            broker_bridge::close_all_broker_positions,
             broker_bridge::get_mt5_symbols,
             broker_bridge::fetch_mt5_candles,
             broker_bridge::set_mt5_watch_symbols

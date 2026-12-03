@@ -12,7 +12,12 @@ import {
   type NotificationFetchFn,
 } from '../src/lib/services/systemNotificationService';
 import { DEFAULT_APP_SETTINGS, resolveAppSettings } from '../src/lib/constants/defaults';
+import { alertService } from '../src/lib/services/alertService';
 import { PineAlertBridge } from '../src/lib/services/pineAlertBridge';
+import {
+  readMutedIndicatorAlertKeys,
+  saveMutedIndicatorAlertKeys,
+} from '../src/lib/services/persistence/uiPreferencesHelper';
 
 describe('Multi-Channel Alert Notification Suite (Desktop, Telegram, Discord)', () => {
   test('1. Validasi kredensial Telegram Bot & Discord Webhook URL', () => {
@@ -233,5 +238,67 @@ describe('Multi-Channel Alert Notification Suite (Desktop, Telegram, Discord)', 
     assert.equal(resolved.telegramChatId, '123456789');
     assert.equal(resolved.discordNotificationEnabled, true);
     assert.equal(resolved.discordWebhookUrl, 'https://discord.com/api/webhooks/1/2');
+  });
+
+  test('8. indicatorNotificationsEnabled default aktif, dapat dimatikan, dan daftar mute tersimpan persisten', async () => {
+    assert.equal(DEFAULT_APP_SETTINGS.indicatorNotificationsEnabled, true);
+    assert.equal(resolveAppSettings(undefined).indicatorNotificationsEnabled, true);
+    assert.equal(resolveAppSettings({ indicatorNotificationsEnabled: false }).indicatorNotificationsEnabled, false);
+
+    let stored: unknown = null;
+    const mockPersistence = {
+      getUiPreferenceSync: <T>() => stored as T | null,
+      setUiPreference: async (_key: any, val: unknown) => {
+        stored = val;
+      },
+    };
+
+    assert.deepEqual(readMutedIndicatorAlertKeys(mockPersistence), []);
+    const saved = await saveMutedIndicatorAlertKeys(['ind_a', 'ind_a', '', 'EMA Cross'], mockPersistence);
+    assert.deepEqual(saved, ['ind_a', 'EMA Cross']);
+    assert.deepEqual(readMutedIndicatorAlertKeys(mockPersistence), ['ind_a', 'EMA Cross']);
+  });
+
+  test('9. Price Alert biasa tetap memicu notifikasi meski notifikasi indikator dimatikan', async () => {
+    const triggeredEvents: Array<{ symbol: string; planRole?: string }> = [];
+    const unsubTrigger = alertService.onTrigger((alert) => {
+      triggeredEvents.push({ symbol: alert.symbol, planRole: alert.planRole });
+    });
+
+    const bridge = new PineAlertBridge({ alertService });
+    bridge.setNotificationsEnabled(false);
+
+    const created = await alertService.addAlert({
+      symbol: 'BTCUSDT',
+      targetPrice: 95000,
+      condition: 'crossing_up',
+      frequency: 'once',
+      label: 'Breakout 95k',
+    });
+
+    try {
+      // Alert indikator ditahan (tidak diteruskan ke alertService.onTrigger)
+      bridge.handleAlert(
+        {
+          id: 'alt_ind_muted_global',
+          indicatorId: 'ind_rsi',
+          title: 'RSI',
+          message: 'Overbought',
+        },
+        { symbol: 'BTCUSDT' }
+      );
+      assert.equal(triggeredEvents.length, 0);
+
+      // Price Alert biasa tetap memicu onTrigger saat harga menembus target
+      alertService.evaluateAlerts('BTCUSDT', 94900, 1000);
+      const fired = alertService.evaluateAlerts('BTCUSDT', 95100, 2000);
+      assert.equal(fired.length, 1);
+      assert.equal(triggeredEvents.length, 1);
+      assert.equal(triggeredEvents[0].symbol, 'BTCUSDT');
+      assert.notEqual(triggeredEvents[0].planRole, 'pine_alert');
+    } finally {
+      unsubTrigger();
+      await alertService.deleteAlert(created.id);
+    }
   });
 });

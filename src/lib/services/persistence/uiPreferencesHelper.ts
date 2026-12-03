@@ -120,3 +120,26 @@ export async function setMarketSessionsFooterHidden(
   await persistence.setUiPreference('market_sessions_footer_hidden', hidden);
   return hidden;
 }
+
+/**
+ * Membaca daftar kunci indikator yang notifikasinya dibisukan dari cache PersistenceService.
+ */
+export function readMutedIndicatorAlertKeys(
+  persistence: Pick<IPersistenceService, 'getUiPreferenceSync'> = storage
+): string[] {
+  const saved = persistence.getUiPreferenceSync<unknown>('muted_indicator_alerts');
+  if (!Array.isArray(saved)) return [];
+  return saved.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+}
+
+/**
+ * Menyimpan daftar kunci indikator yang notifikasinya dibisukan ke PersistenceService.
+ */
+export async function saveMutedIndicatorAlertKeys(
+  keys: string[],
+  persistence: Pick<IPersistenceService, 'setUiPreference'> = storage
+): Promise<string[]> {
+  const cleaned = Array.from(new Set(keys.filter((k) => typeof k === 'string' && k.trim().length > 0)));
+  await persistence.setUiPreference('muted_indicator_alerts', cleaned);
+  return cleaned;
+}

@@ -301,6 +301,19 @@
     </div>
   </div>
 
+  <!-- Notifikasi Indikator (Pine Script) -->
+  <div class="setting-row">
+    <div class="setting-info">
+      <span class="setting-label">{$tr('Notifikasi Indikator (Pine Script)', 'Notifikasi Indikator (Pine Script)', 'Indicator Notifications (Pine Script)')}</span>
+      <span class="setting-desc">{$tr('Aktifno utawa mateni toast, suoro, desktop, Telegram & Discord soko alert() indikator. Ora ngganggu Price Alert.', 'Aktifkan atau matikan toast, suara, desktop, Telegram & Discord dari alert() indikator. Tidak memengaruhi Price Alert.', 'Enable or disable toast, sound, desktop, Telegram & Discord notifications from indicator alert() calls. Price Alerts stay active.')}</span>
+    </div>
+    <ToggleSwitch
+      checked={settings.indicatorNotificationsEnabled !== false}
+      ariaLabel="Notifikasi Indikator"
+      onchange={(next) => onUpdateSettings({ indicatorNotificationsEnabled: next })}
+    />
+  </div>
+
   <!-- Notifikasi Bot Telegram -->
   <div class="setting-row">
     <div class="setting-info">

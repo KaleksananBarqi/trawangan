@@ -39,6 +39,16 @@ pub struct Mt5MarketWatchSymbol {
     pub ask: f64,
     pub spread: i64,
     pub updated_at_ms: i64,
+    #[serde(default)]
+    pub contract_size: f64,
+    #[serde(default)]
+    pub tick_value: f64,
+    #[serde(default)]
+    pub volume_min: f64,
+    #[serde(default)]
+    pub volume_step: f64,
+    #[serde(default)]
+    pub volume_max: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +61,104 @@ pub struct Mt5TickPayload {
     pub volume: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerProtectionRule {
+    pub ticket: String,
+    pub symbol: String,
+    #[serde(default)]
+    pub bep_enabled: bool,
+    #[serde(default)]
+    pub bep_trigger_r: f64,
+    #[serde(default)]
+    pub bep_trigger_price: f64,
+    #[serde(default)]
+    pub bep_offset_pts: f64,
+    #[serde(default)]
+    pub initial_risk_price: f64,
+    #[serde(default)]
+    pub bep_done: bool,
+    #[serde(default)]
+    pub trail_enabled: bool,
+    #[serde(default)]
+    pub trail_dist_pts: f64,
+    #[serde(default)]
+    pub trail_step_pts: f64,
+    #[serde(default)]
+    pub trail_act_pts: f64,
+    #[serde(default)]
+    pub partial_enabled: bool,
+    #[serde(default)]
+    pub partial_price: f64,
+    #[serde(default)]
+    pub partial_pct: f64,
+    #[serde(default)]
+    pub bep_after_partial: bool,
+    #[serde(default)]
+    pub partial_done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerTradeHistoryItem {
+    pub id: String,
+    pub symbol: String,
+    pub side: String,
+    pub volume: f64,
+    pub entry_price: f64,
+    pub exit_price: f64,
+    pub realized_pnl: f64,
+    pub closed_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModifyPendingOrderInput {
+    pub broker_id: String,
+    pub symbol: String,
+    pub order_id: String,
+    pub side: String,
+    pub order_type: String,
+    pub quantity: f64,
+    pub price: f64,
+    pub stop_loss: Option<f64>,
+    pub take_profit: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloseAllPositionReport {
+    pub position_id: String,
+    pub symbol: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloseAllResult {
+    pub success: bool,
+    pub total: usize,
+    pub closed: usize,
+    pub failed: usize,
+    pub reports: Vec<CloseAllPositionReport>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetMt5ProtectionInput {
+    pub ticket: String,
+    pub symbol: String,
+    pub bep_enabled: bool,
+    pub bep_trigger_r: f64,
+    pub bep_trigger_price: f64,
+    pub bep_offset_pts: f64,
+    pub initial_risk_price: f64,
+    pub trail_enabled: bool,
+    pub trail_dist_pts: f64,
+    pub trail_step_pts: f64,
+    pub trail_act_pts: f64,
+    pub partial_enabled: bool,
+    pub partial_price: f64,
+    pub partial_pct: f64,
+    pub bep_after_partial: bool,
+}
+
 #[derive(Default)]
 struct Mt5Cache {
     expected_token: String,
@@ -58,9 +166,11 @@ struct Mt5Cache {
     summary: Option<BrokerAccountSummary>,
     positions: Vec<BrokerPositionItem>,
     orders: Vec<BrokerOpenOrderItem>,
+    protections: Vec<BrokerProtectionRule>,
     pending_commands: VecDeque<serde_json::Value>,
     pending_acks: HashMap<String, oneshot::Sender<Mt5CommandAck>>,
     pending_rates: HashMap<String, oneshot::Sender<Result<Vec<crate::db::Candle>, String>>>,
+    pending_history: HashMap<String, oneshot::Sender<Result<Vec<BrokerTradeHistoryItem>, String>>>,
     symbols: Vec<Mt5MarketWatchSymbol>,
     watch_symbols: HashSet<String>,
 }
@@ -430,6 +540,9 @@ fn process_mt5_http_request(
             if let Some(arr) = val.get("orders").and_then(|v| v.as_array()) {
                 guard.orders = parse_mt5_orders(arr);
             }
+            if let Some(arr) = val.get("protections").and_then(|v| v.as_array()) {
+                guard.protections = parse_mt5_protections(arr);
+            }
             let watch_list: Vec<serde_json::Value> = guard
                 .watch_symbols
                 .iter()
@@ -509,6 +622,11 @@ fn process_mt5_http_request(
                         ask: pick_json_f64(item, &["ask"]).unwrap_or(0.0),
                         spread: item.get("spread").and_then(|v| v.as_i64()).unwrap_or(0),
                         updated_at_ms: now_ms,
+                        contract_size: pick_json_f64(item, &["contractSize", "contract_size"]).unwrap_or(1.0),
+                        tick_value: pick_json_f64(item, &["tickValue", "tick_value"]).unwrap_or(0.0),
+                        volume_min: pick_json_f64(item, &["volumeMin", "volume_min"]).unwrap_or(0.01),
+                        volume_step: pick_json_f64(item, &["volumeStep", "volume_step"]).unwrap_or(0.01),
+                        volume_max: pick_json_f64(item, &["volumeMax", "volume_max"]).unwrap_or(100.0),
                     });
                 }
             }
@@ -649,6 +767,65 @@ fn process_mt5_http_request(
                 "HTTP/1.1 200 OK",
                 serde_json::json!({ "ok": true, "count": ticks.len() }).to_string(),
             )
+        }
+        "/mt5-history" => {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+                return (
+                    "HTTP/1.1 400 Bad Request",
+                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
+                );
+            };
+            let cmd_id = pick_json_string(&val, &["cmdId", "queueId", "cmd_id"]);
+            if cmd_id.is_empty() {
+                return (
+                    "HTTP/1.1 400 Bad Request",
+                    serde_json::json!({ "error": "Missing cmdId" }).to_string(),
+                );
+            }
+            let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(true);
+            let err_msg = pick_json_string(&val, &["message", "error"]);
+            let result = if !ok {
+                Err(if err_msg.is_empty() {
+                    "Gagal mengambil riwayat trade MT5".to_string()
+                } else {
+                    err_msg
+                })
+            } else {
+                let mut items = Vec::new();
+                if let Some(arr) = val.get("trades").and_then(|v| v.as_array()) {
+                    for t in arr {
+                        let sym = pick_json_string(t, &["symbol"]);
+                        if sym.is_empty() {
+                            continue;
+                        }
+                        let raw_time = t
+                            .get("timeMs")
+                            .or_else(|| t.get("time_ms"))
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(0);
+                        items.push(BrokerTradeHistoryItem {
+                            id: pick_json_string(t, &["ticket", "id"]),
+                            symbol: sym,
+                            side: normalize_position_side(&pick_json_string(t, &["side"])),
+                            volume: pick_json_f64(t, &["volume"]).unwrap_or(0.0),
+                            entry_price: pick_json_f64(t, &["entryPrice", "entry_price"]).unwrap_or(0.0),
+                            exit_price: pick_json_f64(t, &["exitPrice", "exit_price"]).unwrap_or(0.0),
+                            realized_pnl: pick_json_f64(t, &["profit", "realizedPnl"]).unwrap_or(0.0),
+                            closed_at_ms: raw_time,
+                        });
+                    }
+                }
+                Ok(items)
+            };
+            let tx = {
+                let mut guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
+                guard.last_seen_ms = chrono::Utc::now().timestamp_millis();
+                guard.pending_history.remove(&cmd_id)
+            };
+            if let Some(sender) = tx {
+                let _ = sender.send(result);
+            }
+            ("HTTP/1.1 200 OK", serde_json::json!({ "ok": true }).to_string())
         }
         _ => (
             "HTTP/1.1 200 OK",
@@ -951,6 +1128,52 @@ pub fn parse_mt5_orders(arr: &[serde_json::Value]) -> Vec<BrokerOpenOrderItem> {
                 stop_loss: pick_json_f64(o, &["sl", "stopLoss"]).filter(|v| *v > 0.0),
                 take_profit: pick_json_f64(o, &["tp", "takeProfit"]).filter(|v| *v > 0.0),
             }
+        })
+        .collect()
+}
+
+fn pick_json_bool(obj: &serde_json::Value, keys: &[&str]) -> bool {
+    for k in keys {
+        if let Some(val) = obj.get(*k) {
+            if let Some(b) = val.as_bool() {
+                return b;
+            }
+            if let Some(n) = val.as_i64() {
+                return n != 0;
+            }
+        }
+    }
+    false
+}
+
+/// Mengurai array aturan proteksi native EA MT5 (Auto-BEP, Trailing Stop, Auto Partial TP).
+pub fn parse_mt5_protections(arr: &[serde_json::Value]) -> Vec<BrokerProtectionRule> {
+    arr.iter()
+        .filter_map(|p| {
+            let ticket = pick_json_string(p, &["ticket"]);
+            let symbol = pick_json_string(p, &["symbol"]);
+            if ticket.is_empty() || symbol.is_empty() {
+                return None;
+            }
+            Some(BrokerProtectionRule {
+                ticket,
+                symbol,
+                bep_enabled: pick_json_bool(p, &["bepEnabled", "bep_enabled"]),
+                bep_trigger_r: pick_json_f64(p, &["bepTriggerR", "bep_trigger_r"]).unwrap_or(0.0),
+                bep_trigger_price: pick_json_f64(p, &["bepTriggerPrice", "bep_trigger_price"]).unwrap_or(0.0),
+                bep_offset_pts: pick_json_f64(p, &["bepOffsetPts", "bep_offset_pts"]).unwrap_or(0.0),
+                initial_risk_price: pick_json_f64(p, &["initialRiskPrice", "initial_risk_price"]).unwrap_or(0.0),
+                bep_done: pick_json_bool(p, &["bepDone", "bep_done"]),
+                trail_enabled: pick_json_bool(p, &["trailEnabled", "trail_enabled"]),
+                trail_dist_pts: pick_json_f64(p, &["trailDistPts", "trail_dist_pts"]).unwrap_or(0.0),
+                trail_step_pts: pick_json_f64(p, &["trailStepPts", "trail_step_pts"]).unwrap_or(0.0),
+                trail_act_pts: pick_json_f64(p, &["trailActPts", "trail_act_pts"]).unwrap_or(0.0),
+                partial_enabled: pick_json_bool(p, &["partialEnabled", "partial_enabled"]),
+                partial_price: pick_json_f64(p, &["partialPrice", "partial_price"]).unwrap_or(0.0),
+                partial_pct: pick_json_f64(p, &["partialPct", "partial_pct"]).unwrap_or(0.0),
+                bep_after_partial: pick_json_bool(p, &["bepAfterPartial", "bep_after_partial"]),
+                partial_done: pick_json_bool(p, &["partialDone", "partial_done"]),
+            })
         })
         .collect()
 }
@@ -1543,6 +1766,34 @@ async fn fetch_account_summary_internal(
     }
 }
 
+/// Menunggu heartbeat pertama EA MT5 masuk hingga batas `wait_ms` sebelum mengembalikan error verifikasi.
+async fn wait_for_mt5_heartbeat(
+    cache: &Arc<Mutex<Mt5Cache>>,
+    port: u16,
+    wait_ms: u64,
+) -> Result<BrokerAccountSummary, String> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+    loop {
+        {
+            let guard = cache.lock().map_err(|e| e.to_string())?;
+            let now = chrono::Utc::now().timestamp_millis();
+            if let Some(s) = &guard.summary {
+                if now - guard.last_seen_ms <= 20_000 {
+                    return Ok(s.clone());
+                }
+            }
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(format!(
+                "Listener MT5 aktif di 127.0.0.1:{}, tetapi EA TrawanganMT5Bridge.mq5 belum mengirim heartbeat. Pastikan EA sudah dipasang di chart MT5 & Algo Trading berwarna hijau.",
+                port
+            ));
+        }
+        tokio::time::sleep(remaining.min(std::time::Duration::from_millis(150))).await;
+    }
+}
+
 #[tauri::command]
 pub async fn verify_broker_connection(
     app: AppHandle,
@@ -1561,17 +1812,7 @@ pub async fn verify_broker_connection(
             .map(|(_, p)| p)
             .unwrap_or(DEFAULT_MT5_BRIDGE_PORT);
         ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-        let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
-        let now = chrono::Utc::now().timestamp_millis();
-        match &guard.summary {
-            Some(s) if now - guard.last_seen_ms <= 20_000 => s.clone(),
-            _ => {
-                return Err(format!(
-                    "Listener MT5 aktif di 127.0.0.1:{}, tetapi EA TrawanganMT5Bridge.mq5 belum mengirim heartbeat. Pastikan EA sudah dipasang di chart MT5 & Algo Trading berwarna hijau.",
-                    port
-                ))
-            }
-        }
+        wait_for_mt5_heartbeat(&mt5_state.cache, port, 2_500).await?
     } else {
         fetch_account_summary_internal(&broker_id, &cfg).await?
     };
@@ -1689,19 +1930,44 @@ pub async fn get_broker_account_state(
         {
             if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
                 for o in arr {
+                    let otype = o.get("type").and_then(|v| v.as_str()).unwrap_or("LIMIT").to_string();
+                    let side = o.get("side").and_then(|v| v.as_str()).unwrap_or("BUY").to_string();
+                    let sym = o.get("symbol").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let price_val = o
+                        .get("price")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .filter(|p| *p > 0.0)
+                        .or_else(|| {
+                            o.get("stopPrice")
+                                .and_then(|v| v.as_str())
+                                .and_then(|s| s.parse::<f64>().ok())
+                                .filter(|p| *p > 0.0)
+                        })
+                        .unwrap_or(0.0);
+                    let close_pos = o.get("closePosition").and_then(|v| v.as_bool()).unwrap_or(false);
+                    if close_pos && (otype == "STOP_MARKET" || otype == "TAKE_PROFIT_MARKET") && price_val > 0.0 {
+                        let target_pos_side = if side == "SELL" { "LONG" } else { "SHORT" };
+                        for p in &mut positions {
+                            if p.symbol == sym && p.side == target_pos_side {
+                                if otype == "STOP_MARKET" {
+                                    p.stop_loss = Some(price_val);
+                                } else {
+                                    p.take_profit = Some(price_val);
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     open_orders.push(BrokerOpenOrderItem {
                         order_id: o
                             .get("orderId")
                             .map(|v| v.to_string().trim_matches('"').to_string())
                             .unwrap_or_default(),
-                        symbol: o.get("symbol").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        side: o.get("side").and_then(|v| v.as_str()).unwrap_or("BUY").to_string(),
-                        order_type: o.get("type").and_then(|v| v.as_str()).unwrap_or("LIMIT").to_string(),
-                        price: o
-                            .get("price")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(0.0),
+                        symbol: sym,
+                        side,
+                        order_type: otype,
+                        price: price_val,
                         quantity: o
                             .get("origQty")
                             .and_then(|v| v.as_str())
@@ -1709,6 +1975,60 @@ pub async fn get_broker_account_state(
                             .unwrap_or(0.0),
                         stop_loss: None,
                         take_profit: None,
+                    });
+                }
+            }
+        }
+    } else if broker_id == "bitunix" {
+        let base = if cfg.endpoint_url.trim().is_empty() {
+            "https://fapi.bitunix.com"
+        } else {
+            cfg.endpoint_url.trim().trim_end_matches('/')
+        };
+        if let Ok(json) = bitunix_get_json(&client, base, "/api/v1/futures/position/get_pending_positions", "", &cfg.api_key, &cfg.api_secret_plain).await {
+            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let qty = pick_json_f64(item, &["qty", "positionQty"]).unwrap_or(0.0);
+                    if qty.abs() <= 0.0 {
+                        continue;
+                    }
+                    let sym = pick_json_string(item, &["symbol"]);
+                    let side = normalize_position_side(&pick_json_string(item, &["side"]));
+                    let pid = pick_json_string(item, &["positionId", "id"]);
+                    positions.push(BrokerPositionItem {
+                        id: if pid.is_empty() { format!("{}:{}", sym, side) } else { pid },
+                        symbol: sym,
+                        side,
+                        size: qty.abs(),
+                        entry_price: pick_json_f64(item, &["avgOpenPrice", "entryPrice"]).unwrap_or(0.0),
+                        unrealized_pnl: pick_json_f64(item, &["unrealizedPNL", "unrealizedPnl"]).unwrap_or(0.0),
+                        leverage: parse_leverage_opt(item),
+                        current_price: pick_json_f64(item, &["markPrice", "lastPrice"]),
+                        stop_loss: pick_json_f64(item, &["slPrice"]).filter(|v| *v > 0.0),
+                        take_profit: pick_json_f64(item, &["tpPrice"]).filter(|v| *v > 0.0),
+                    });
+                }
+            }
+        }
+        if let Ok(json) = bitunix_get_json(&client, base, "/api/v1/futures/trade/get_pending_orders", "", &cfg.api_key, &cfg.api_secret_plain).await {
+            let list = json
+                .get("data")
+                .and_then(|d| d.get("orderList").or_else(|| Some(d)))
+                .and_then(|v| v.as_array());
+            if let Some(arr) = list {
+                for o in arr {
+                    open_orders.push(BrokerOpenOrderItem {
+                        order_id: pick_json_string(o, &["orderId", "id"]),
+                        symbol: pick_json_string(o, &["symbol"]),
+                        side: normalize_order_side(&pick_json_string(o, &["side"])),
+                        order_type: {
+                            let ot = pick_json_string(o, &["orderType", "type"]);
+                            if ot.is_empty() { "LIMIT".to_string() } else { ot.to_ascii_uppercase() }
+                        },
+                        price: pick_json_f64(o, &["price"]).unwrap_or(0.0),
+                        quantity: pick_json_f64(o, &["qty", "origQty"]).unwrap_or(0.0),
+                        stop_loss: pick_json_f64(o, &["slPrice"]).filter(|v| *v > 0.0),
+                        take_profit: pick_json_f64(o, &["tpPrice"]).filter(|v| *v > 0.0),
                     });
                 }
             }
@@ -2012,6 +2332,21 @@ pub async fn cancel_manual_broker_order(
             }
             Ok(format!("Order #{} dibatalkan.", order_id))
         }
+        "bitunix" => {
+            let sym = clean_exchange_symbol(&symbol);
+            let base = bitunix_base_url(&cfg.endpoint_url);
+            let body = serde_json::json!({
+                "symbol": sym,
+                "orderList": [{ "orderId": order_id.trim() }]
+            });
+            let json = bitunix_post_json(&client, base, "/api/v1/futures/trade/cancel_orders", &body, &cfg.api_key, &cfg.api_secret_plain).await?;
+            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            if code != 0 {
+                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal batalkan order Bitunix");
+                return Err(format!("Bitunix Cancel Error: {}", msg));
+            }
+            Ok(format!("Order Bitunix #{} dibatalkan.", order_id))
+        }
         "mt5" => {
             if is_local_mt5_loopback(&cfg.endpoint_url) {
                 ensure_mt5_loopback_listener(
@@ -2169,6 +2504,49 @@ pub async fn close_manual_broker_position(
                 message: format!("Posisi {} ditutup ({} {}).", sym, close_vol, close_side),
             })
         }
+        "bitunix" => {
+            if close_vol <= 0.0 {
+                return Err("Volume penutupan posisi Bitunix wajib lebih besar dari 0.".to_string());
+            }
+            let sym = clean_exchange_symbol(&symbol);
+            let close_side = if side.trim().eq_ignore_ascii_case("LONG")
+                || side.trim().eq_ignore_ascii_case("BUY")
+            {
+                "SELL"
+            } else {
+                "BUY"
+            };
+            let base = bitunix_base_url(&cfg.endpoint_url);
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let body = serde_json::json!({
+                "symbol": sym,
+                "side": close_side,
+                "tradeSide": "CLOSE",
+                "orderType": "MARKET",
+                "qty": close_vol.to_string(),
+                "positionId": position_id.trim(),
+            });
+            let json = bitunix_post_json(&client, base, "/api/v1/futures/trade/place_order", &body, &cfg.api_key, &cfg.api_secret_plain).await?;
+            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            if code != 0 {
+                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal menutup posisi Bitunix");
+                return Err(format!("Bitunix Close Error: {}", msg));
+            }
+            let oid = json
+                .get("data")
+                .and_then(|d| d.get("orderId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&position_id)
+                .to_string();
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: oid,
+                message: format!("Posisi Bitunix {} ditutup ({} {}).", sym, close_vol, close_side),
+            })
+        }
         _ => Err("Penutupan posisi satu-klik untuk broker ini belum didukung; gunakan order berlawanan atau terminal broker.".to_string()),
     }
 }
@@ -2190,61 +2568,839 @@ pub async fn modify_manual_broker_position(
     if !cfg.is_verified {
         return Err("Broker belum terverifikasi.".to_string());
     }
-    if broker_id != "mt5" {
-        return Err("Modify SL/TP posisi saat ini hanya didukung untuk MT5.".to_string());
-    }
 
     let next_sl = sl.filter(|v| *v > 0.0).unwrap_or(0.0);
     let next_tp = tp.filter(|v| *v > 0.0).unwrap_or(0.0);
-    if is_local_mt5_loopback(&cfg.endpoint_url) {
-        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-        let cmd = serde_json::json!({
-            "action": "MODIFY",
-            "ticket": position_id.trim(),
-            "symbol": symbol.trim(),
-            "sl": next_sl,
-            "tp": next_tp,
-        });
-        let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
-        let ticket = ack.ticket.unwrap_or_else(|| position_id.clone());
-        return Ok(ManualOrderResponse {
-            success: true,
-            order_id: ticket.clone(),
-            message: format!(
-                "SL/TP posisi MT5 #{} ({}) diperbarui (SL: {}, TP: {}).",
-                ticket,
-                symbol.trim(),
-                next_sl,
-                next_tp
-            ),
-        });
-    }
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let base = cfg.endpoint_url.trim().trim_end_matches('/');
+    match broker_id.as_str() {
+        "mt5" => {
+            if is_local_mt5_loopback(&cfg.endpoint_url) {
+                ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
+                let cmd = serde_json::json!({
+                    "action": "MODIFY",
+                    "ticket": position_id.trim(),
+                    "symbol": symbol.trim(),
+                    "sl": next_sl,
+                    "tp": next_tp,
+                });
+                let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
+                let ticket = ack.ticket.unwrap_or_else(|| position_id.clone());
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: ticket.clone(),
+                    message: format!(
+                        "SL/TP posisi MT5 #{} ({}) diperbarui (SL: {}, TP: {}).",
+                        ticket,
+                        symbol.trim(),
+                        next_sl,
+                        next_tp
+                    ),
+                });
+            }
+
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let base = cfg.endpoint_url.trim().trim_end_matches('/');
+            let resp = client
+                .post(format!("{}/modify", base))
+                .header("X-Trawangan-Token", &cfg.api_secret_plain)
+                .json(&serde_json::json!({
+                    "ticket": position_id.trim(),
+                    "symbol": symbol.trim(),
+                    "sl": next_sl,
+                    "tp": next_tp,
+                }))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                let txt = resp.text().await.unwrap_or_default();
+                return Err(format!("Gagal memodifikasi SL/TP MT5: {}", txt));
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: position_id,
+                message: format!("SL/TP posisi {} diperbarui.", symbol.trim()),
+            })
+        }
+        "binance" => {
+            if cfg.market_mode == "spot" {
+                return Err("Binance Spot tidak mendukung SL/TP terpasang pada posisi; gunakan pending order atau Futures.".to_string());
+            }
+            let sym = clean_exchange_symbol(&symbol);
+            let close_side = if position_id.to_ascii_uppercase().ends_with(":SHORT") {
+                "BUY"
+            } else {
+                "SELL"
+            };
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+
+            // Batalkan order STOP_MARKET / TAKE_PROFIT_MARKET closePosition lama untuk simbol & sisi tutup terkait.
+            let ts = chrono::Utc::now().timestamp_millis();
+            let q = format!("symbol={}&timestamp={}&recvWindow=5000", sym, ts);
+            let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
+            if let Ok(resp) = client
+                .get(format!("https://fapi.binance.com/fapi/v1/openOrders?{}&signature={}", q, sig))
+                .header("X-MBX-APIKEY", &cfg.api_key)
+                .send()
+                .await
+            {
+                if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
+                    for o in arr {
+                        let otype = o.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                        let oside = o.get("side").and_then(|v| v.as_str()).unwrap_or("");
+                        let close_pos = o.get("closePosition").and_then(|v| v.as_bool()).unwrap_or(false);
+                        if close_pos && oside == close_side && (otype == "STOP_MARKET" || otype == "TAKE_PROFIT_MARKET") {
+                            let oid = o.get("orderId").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default();
+                            if !oid.is_empty() {
+                                let ts_del = chrono::Utc::now().timestamp_millis();
+                                let q_del = format!("symbol={}&orderId={}&timestamp={}&recvWindow=5000", sym, oid, ts_del);
+                                let sig_del = hmac_sha256_hex(&cfg.api_secret_plain, &q_del);
+                                let _ = client
+                                    .delete(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q_del, sig_del))
+                                    .header("X-MBX-APIKEY", &cfg.api_key)
+                                    .send()
+                                    .await;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if next_sl > 0.0 {
+                place_binance_futures_close_tpsl(&client, &cfg, &sym, close_side, "STOP_MARKET", next_sl).await?;
+            }
+            if next_tp > 0.0 {
+                place_binance_futures_close_tpsl(&client, &cfg, &sym, close_side, "TAKE_PROFIT_MARKET", next_tp).await?;
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: position_id,
+                message: format!("SL/TP posisi Binance {} diperbarui (SL: {}, TP: {}).", sym, next_sl, next_tp),
+            })
+        }
+        "bitunix" => {
+            let sym = clean_exchange_symbol(&symbol);
+            let base = bitunix_base_url(&cfg.endpoint_url);
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let mut body = serde_json::json!({
+                "symbol": sym,
+                "positionId": position_id.trim(),
+            });
+            if next_tp > 0.0 {
+                body["tpPrice"] = serde_json::Value::String(next_tp.to_string());
+                body["tpStopType"] = serde_json::Value::String("LAST_PRICE".to_string());
+            }
+            if next_sl > 0.0 {
+                body["slPrice"] = serde_json::Value::String(next_sl.to_string());
+                body["slStopType"] = serde_json::Value::String("LAST_PRICE".to_string());
+            }
+            if next_tp <= 0.0 && next_sl <= 0.0 {
+                // Batalkan order TPSL yang masih aktif untuk posisi ini di Bitunix
+                let tpsl_path = format!("/api/v1/futures/tpsl/get_pending_orders?symbol={}", sym);
+                let q_concat = format!("symbol{}", sym);
+                if let Ok(list_json) = bitunix_get_json(&client, base, &tpsl_path, &q_concat, &cfg.api_key, &cfg.api_secret_plain).await {
+                    let orders = list_json
+                        .get("data")
+                        .and_then(|d| d.get("orderList").or_else(|| Some(d)))
+                        .and_then(|v| v.as_array());
+                    if let Some(arr) = orders {
+                        for item in arr {
+                            let pid = pick_json_string(item, &["positionId"]);
+                            let oid = pick_json_string(item, &["id", "orderId"]);
+                            if !oid.is_empty() && (pid.is_empty() || pid == position_id.trim()) {
+                                let cancel_body = serde_json::json!({
+                                    "symbol": sym,
+                                    "orderId": oid,
+                                });
+                                let _ = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/cancel_order", &cancel_body, &cfg.api_key, &cfg.api_secret_plain).await;
+                            }
+                        }
+                    }
+                }
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: position_id,
+                    message: format!("SL/TP posisi Bitunix {} dibatalkan.", sym),
+                });
+            }
+            let mod_res = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/position/modify_order", &body, &cfg.api_key, &cfg.api_secret_plain).await;
+            let ok = match &mod_res {
+                Ok(v) => v.get("code").and_then(|c| c.as_i64()) == Some(0),
+                Err(_) => false,
+            };
+            if !ok {
+                let place_json = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/position/place_order", &body, &cfg.api_key, &cfg.api_secret_plain).await?;
+                let code = place_json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+                if code != 0 {
+                    let msg = place_json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal modify SL/TP Bitunix");
+                    return Err(format!("Bitunix TPSL Error: {}", msg));
+                }
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: position_id,
+                message: format!("SL/TP posisi Bitunix {} diperbarui.", sym),
+            })
+        }
+        _ => Err("Broker tidak didukung untuk modifikasi posisi.".to_string()),
+    }
+}
+
+fn bitunix_base_url(endpoint_url: &str) -> &str {
+    let trimmed = endpoint_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        "https://fapi.bitunix.com"
+    } else {
+        trimmed
+    }
+}
+
+async fn bitunix_get_json(
+    client: &reqwest::Client,
+    base: &str,
+    path: &str,
+    query_concat: &str,
+    api_key: &str,
+    secret: &str,
+) -> Result<serde_json::Value, String> {
+    let ts = chrono::Utc::now().timestamp_millis().to_string();
+    let nonce = format!("trwget{}", ts);
+    let sign = bitunix_sign(&nonce, &ts, api_key, query_concat, "", secret);
+    let url = format!("{}{}", base, path);
     let resp = client
-        .post(format!("{}/modify", base))
-        .header("X-Trawangan-Token", &cfg.api_secret_plain)
-        .json(&serde_json::json!({
-            "ticket": position_id.trim(),
-            "symbol": symbol.trim(),
-            "sl": next_sl,
-            "tp": next_tp,
-        }))
+        .get(&url)
+        .header("api-key", api_key)
+        .header("nonce", &nonce)
+        .header("timestamp", &ts)
+        .header("sign", &sign)
+        .header("Content-Type", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("Gagal menghubungi Bitunix: {}", e))?;
+    resp.json::<serde_json::Value>().await.map_err(|e| e.to_string())
+}
+
+async fn bitunix_post_json(
+    client: &reqwest::Client,
+    base: &str,
+    path: &str,
+    body: &serde_json::Value,
+    api_key: &str,
+    secret: &str,
+) -> Result<serde_json::Value, String> {
+    let ts = chrono::Utc::now().timestamp_millis().to_string();
+    let nonce = format!("trwpost{}", ts);
+    let body_str = serde_json::to_string(body).map_err(|e| e.to_string())?;
+    let sign = bitunix_sign(&nonce, &ts, api_key, "", &body_str, secret);
+    let url = format!("{}{}", base, path);
+    let resp = client
+        .post(&url)
+        .header("api-key", api_key)
+        .header("nonce", &nonce)
+        .header("timestamp", &ts)
+        .header("sign", &sign)
+        .header("Content-Type", "application/json")
+        .body(body_str)
+        .send()
+        .await
+        .map_err(|e| format!("Gagal mengirim request ke Bitunix: {}", e))?;
+    resp.json::<serde_json::Value>().await.map_err(|e| e.to_string())
+}
+
+async fn place_binance_futures_close_tpsl(
+    client: &reqwest::Client,
+    cfg: &StoredBrokerRow,
+    sym: &str,
+    close_side: &str,
+    order_type: &str,
+    stop_price: f64,
+) -> Result<(), String> {
+    let ts = chrono::Utc::now().timestamp_millis();
+    let q = format!(
+        "symbol={}&side={}&type={}&stopPrice={}&closePosition=true&workingType=MARK_PRICE&timestamp={}&recvWindow=5000",
+        sym, close_side, order_type, stop_price, ts
+    );
+    let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
+    let resp = client
+        .post(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q, sig))
+        .header("X-MBX-APIKEY", &cfg.api_key)
         .send()
         .await
         .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        let txt = resp.text().await.unwrap_or_default();
-        return Err(format!("Gagal memodifikasi SL/TP MT5: {}", txt));
+    let status = resp.status();
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal memasang SL/TP Binance");
+        return Err(format!("Binance TPSL Error: {}", msg));
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn modify_pending_broker_order(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: ModifyPendingOrderInput,
+) -> Result<ManualOrderResponse, String> {
+    if input.price <= 0.0 {
+        return Err("Harga order baru wajib lebih besar dari 0.".to_string());
+    }
+    let cfg = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        load_stored_broker(&conn, &input.broker_id)?
+    };
+    if !cfg.is_verified {
+        return Err("Broker belum terverifikasi.".to_string());
+    }
+    let next_sl = input.stop_loss.filter(|v| *v > 0.0).unwrap_or(0.0);
+    let next_tp = input.take_profit.filter(|v| *v > 0.0).unwrap_or(0.0);
+
+    match input.broker_id.as_str() {
+        "mt5" => {
+            if is_local_mt5_loopback(&cfg.endpoint_url) {
+                ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
+                let cmd = serde_json::json!({
+                    "action": "MODIFY_ORDER",
+                    "ticket": input.order_id.trim(),
+                    "symbol": input.symbol.trim(),
+                    "price": input.price,
+                    "sl": next_sl,
+                    "tp": next_tp,
+                });
+                let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
+                let ticket = ack.ticket.unwrap_or_else(|| input.order_id.clone());
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: ticket.clone(),
+                    message: format!("Pending order MT5 #{} diperbarui @ {}.", ticket, input.price),
+                });
+            }
+            Err("Modify pending order membutuhkan Local MT5 Bridge.".to_string())
+        }
+        "binance" => {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let sym = clean_exchange_symbol(&input.symbol);
+            let is_spot = cfg.market_mode == "spot";
+            let base = if is_spot { "https://api.binance.com" } else { "https://fapi.binance.com" };
+            let path = if is_spot { "/api/v3/order" } else { "/fapi/v1/order" };
+
+            let ts_del = chrono::Utc::now().timestamp_millis();
+            let q_del = format!("symbol={}&orderId={}&timestamp={}&recvWindow=5000", sym, input.order_id.trim(), ts_del);
+            let sig_del = hmac_sha256_hex(&cfg.api_secret_plain, &q_del);
+            let del_resp = client
+                .delete(format!("{}{}?{}&signature={}", base, path, q_del, sig_del))
+                .header("X-MBX-APIKEY", &cfg.api_key)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !del_resp.status().is_success() {
+                let txt = del_resp.text().await.unwrap_or_default();
+                return Err(format!("Gagal membatalkan order lama Binance: {}", txt));
+            }
+
+            let ts_new = chrono::Utc::now().timestamp_millis();
+            let otype_upper = input.order_type.trim().to_uppercase();
+            let side_upper = input.side.trim().to_uppercase();
+            let mut params_new = vec![
+                format!("symbol={}", sym),
+                format!("side={}", side_upper),
+                format!("type={}", otype_upper),
+                format!("quantity={}", input.quantity),
+            ];
+            if otype_upper == "STOP_MARKET" || otype_upper == "TAKE_PROFIT_MARKET" {
+                params_new.push(format!("stopPrice={}", input.price));
+            } else if otype_upper == "STOP" || otype_upper == "TAKE_PROFIT" {
+                params_new.push("timeInForce=GTC".to_string());
+                params_new.push(format!("stopPrice={}", input.price));
+                params_new.push(format!("price={}", input.price));
+            } else {
+                params_new.push("timeInForce=GTC".to_string());
+                params_new.push(format!("price={}", input.price));
+            }
+            params_new.push(format!("timestamp={}", ts_new));
+            params_new.push("recvWindow=5000".to_string());
+            let q_new = params_new.join("&");
+            let sig_new = hmac_sha256_hex(&cfg.api_secret_plain, &q_new);
+            let new_resp = client
+                .post(format!("{}{}?{}&signature={}", base, path, q_new, sig_new))
+                .header("X-MBX-APIKEY", &cfg.api_key)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = new_resp.status();
+            let json: serde_json::Value = new_resp.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal pasang ulang order Binance");
+                return Err(format!("Binance Replace Error: {}", msg));
+            }
+            let new_id = json
+                .get("orderId")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or_else(|| input.order_id.clone());
+
+            // Teruskan SL/TP untuk Binance Futures agar tidak hilang saat cancel-replace
+            if cfg.market_mode != "spot" && (next_sl > 0.0 || next_tp > 0.0) {
+                let close_side = if side_upper == "BUY" { "SELL" } else { "BUY" };
+                if next_sl > 0.0 {
+                    let ts_sl = chrono::Utc::now().timestamp_millis();
+                    let q_sl = format!(
+                        "symbol={}&side={}&type=STOP_MARKET&stopPrice={}&closePosition=true&timestamp={}&recvWindow=5000",
+                        sym, close_side, next_sl, ts_sl
+                    );
+                    let sig_sl = hmac_sha256_hex(&cfg.api_secret_plain, &q_sl);
+                    let _ = client
+                        .post(format!("{}{}?{}&signature={}", base, path, q_sl, sig_sl))
+                        .header("X-MBX-APIKEY", &cfg.api_key)
+                        .send()
+                        .await;
+                }
+                if next_tp > 0.0 {
+                    let ts_tp = chrono::Utc::now().timestamp_millis();
+                    let q_tp = format!(
+                        "symbol={}&side={}&type=TAKE_PROFIT_MARKET&stopPrice={}&closePosition=true&timestamp={}&recvWindow=5000",
+                        sym, close_side, next_tp, ts_tp
+                    );
+                    let sig_tp = hmac_sha256_hex(&cfg.api_secret_plain, &q_tp);
+                    let _ = client
+                        .post(format!("{}{}?{}&signature={}", base, path, q_tp, sig_tp))
+                        .header("X-MBX-APIKEY", &cfg.api_key)
+                        .send()
+                        .await;
+                }
+            }
+
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: new_id.clone(),
+                message: format!("Pending order Binance {} digeser ke {} (ID baru: {}).", sym, input.price, new_id),
+            })
+        }
+        "bitunix" => {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let sym = clean_exchange_symbol(&input.symbol);
+            let base = bitunix_base_url(&cfg.endpoint_url);
+            let mut body = serde_json::json!({
+                "orderId": input.order_id.trim(),
+                "symbol": sym,
+                "price": input.price.to_string(),
+                "qty": input.quantity.to_string(),
+            });
+            if next_tp > 0.0 {
+                body["tpPrice"] = serde_json::Value::String(next_tp.to_string());
+            }
+            if next_sl > 0.0 {
+                body["slPrice"] = serde_json::Value::String(next_sl.to_string());
+            }
+            let json = bitunix_post_json(&client, base, "/api/v1/futures/trade/modify_order", &body, &cfg.api_key, &cfg.api_secret_plain).await?;
+            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            if code == 0 {
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: input.order_id,
+                    message: format!("Pending order Bitunix {} diperbarui @ {}.", sym, input.price),
+                });
+            }
+
+            // Fallback cancel-replace jika modify_order Bitunix ditolak
+            let cancel_body = serde_json::json!({
+                "symbol": sym,
+                "orderList": [{ "orderId": input.order_id.trim() }],
+            });
+            let cancel_json = bitunix_post_json(
+                &client,
+                base,
+                "/api/v1/futures/trade/cancel_orders",
+                &cancel_body,
+                &cfg.api_key,
+                &cfg.api_secret_plain,
+            )
+            .await?;
+            let cancel_code = cancel_json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            if cancel_code != 0 {
+                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal modify pending order Bitunix");
+                return Err(format!("Bitunix Modify Order Error: {}", msg));
+            }
+
+            let mut place_body = serde_json::json!({
+                "symbol": sym,
+                "qty": input.quantity.to_string(),
+                "price": input.price.to_string(),
+                "side": input.side.trim().to_uppercase(),
+                "tradeSide": "OPEN",
+                "orderType": "LIMIT",
+                "effect": "GTC",
+            });
+            if next_tp > 0.0 {
+                place_body["tpPrice"] = serde_json::Value::String(next_tp.to_string());
+            }
+            if next_sl > 0.0 {
+                place_body["slPrice"] = serde_json::Value::String(next_sl.to_string());
+            }
+            let place_json = bitunix_post_json(
+                &client,
+                base,
+                "/api/v1/futures/trade/place_order",
+                &place_body,
+                &cfg.api_key,
+                &cfg.api_secret_plain,
+            )
+            .await?;
+            let place_code = place_json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            if place_code != 0 {
+                let msg = place_json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal replace pending order Bitunix");
+                return Err(format!("Bitunix Replace Order Error: {}", msg));
+            }
+            let new_id = place_json
+                .get("data")
+                .and_then(|d| d.get("orderId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&input.order_id)
+                .to_string();
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: new_id.clone(),
+                message: format!("Pending order Bitunix {} digeser via cancel-replace @ {} (ID: {}).", sym, input.price, new_id),
+            })
+        }
+        _ => Err("Broker tidak didukung.".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn set_mt5_position_protection(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: SetMt5ProtectionInput,
+) -> Result<ManualOrderResponse, String> {
+    let cfg = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        load_stored_broker(&conn, "mt5")?
+    };
+    if !cfg.is_verified || !is_local_mt5_loopback(&cfg.endpoint_url) {
+        return Err("Local MT5 Bridge belum aktif/terverifikasi.".to_string());
+    }
+    ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
+    let cmd = serde_json::json!({
+        "action": "SET_PROTECTION",
+        "ticket": input.ticket.trim(),
+        "symbol": input.symbol.trim(),
+        "bepEnabled": input.bep_enabled,
+        "bepTriggerR": input.bep_trigger_r,
+        "bepTriggerPrice": input.bep_trigger_price,
+        "bepOffsetPts": input.bep_offset_pts,
+        "initialRiskPrice": input.initial_risk_price,
+        "trailEnabled": input.trail_enabled,
+        "trailDistPts": input.trail_dist_pts,
+        "trailStepPts": input.trail_step_pts,
+        "trailActPts": input.trail_act_pts,
+        "partialEnabled": input.partial_enabled,
+        "partialPrice": input.partial_price,
+        "partialPct": input.partial_pct,
+        "bepAfterPartial": input.bep_after_partial,
+    });
+    let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
     Ok(ManualOrderResponse {
         success: true,
-        order_id: position_id,
-        message: format!("SL/TP posisi {} diperbarui.", symbol.trim()),
+        order_id: ack.ticket.unwrap_or(input.ticket),
+        message: if ack.message.is_empty() {
+            "Aturan proteksi EA MT5 diaktifkan.".to_string()
+        } else {
+            ack.message
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn clear_mt5_position_protection(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    ticket: String,
+) -> Result<ManualOrderResponse, String> {
+    let cfg = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        load_stored_broker(&conn, "mt5")?
+    };
+    if !cfg.is_verified || !is_local_mt5_loopback(&cfg.endpoint_url) {
+        return Err("Local MT5 Bridge belum aktif/terverifikasi.".to_string());
+    }
+    ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
+    let cmd = serde_json::json!({
+        "action": "CLEAR_PROTECTION",
+        "ticket": ticket.trim(),
+    });
+    let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
+    Ok(ManualOrderResponse {
+        success: true,
+        order_id: ticket,
+        message: if ack.message.is_empty() {
+            "Aturan proteksi EA MT5 dihapus.".to_string()
+        } else {
+            ack.message
+        },
+    })
+}
+
+#[tauri::command]
+pub fn get_mt5_protections(
+    mt5_state: State<'_, Mt5BridgeState>,
+) -> Result<Vec<BrokerProtectionRule>, String> {
+    let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
+    Ok(guard.protections.clone())
+}
+
+async fn fetch_mt5_history_from_cache(
+    cache: &Arc<Mutex<Mt5Cache>>,
+    days: u32,
+    timeout_ms: u64,
+) -> Result<Vec<BrokerTradeHistoryItem>, String> {
+    let cmd_id = next_mt5_cmd_id("mt5hist");
+    let cmd = serde_json::json!({
+        "action": "HISTORY",
+        "cmdId": cmd_id,
+        "days": days.clamp(1, 90),
+    });
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut guard = cache.lock().map_err(|e| e.to_string())?;
+        guard.pending_history.insert(cmd_id.clone(), tx);
+        guard.pending_commands.push_back(cmd);
+    }
+
+    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), rx).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(_)) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.pending_history.remove(&cmd_id);
+            }
+            Err("Kanal riwayat trade MT5 terputus.".to_string())
+        }
+        Err(_) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.pending_history.remove(&cmd_id);
+            }
+            Err("Timeout mengambil riwayat trade MT5.".to_string())
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn get_broker_trade_history(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+    days: Option<u32>,
+) -> Result<Vec<BrokerTradeHistoryItem>, String> {
+    let cfg = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        load_stored_broker(&conn, &broker_id)?
+    };
+    if !cfg.is_verified {
+        return Err("Broker belum terverifikasi.".to_string());
+    }
+    let lookback_days = days.unwrap_or(7).clamp(1, 90);
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let start_ms = now_ms - (lookback_days as i64) * 86_400_000;
+
+    match broker_id.as_str() {
+        "mt5" => {
+            if is_local_mt5_loopback(&cfg.endpoint_url) {
+                ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
+                return fetch_mt5_history_from_cache(&mt5_state.cache, lookback_days, 10_000).await;
+            }
+            Ok(Vec::new())
+        }
+        "binance" => {
+            if cfg.market_mode == "spot" {
+                return Ok(Vec::new());
+            }
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+            // Binance Futures /fapi/v1/userTrades membatasi jendela maksimal 7 hari per panggilan.
+            // Pecah rentang > 7 hari (misalnya 30 hari) menjadi beberapa chunk 7 harian.
+            let max_window_ms: i64 = 7 * 86_400_000 - 1_000;
+            let mut cursor_end = now_ms;
+            let mut seen_ids = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            while cursor_end > start_ms {
+                let chunk_start = (cursor_end - max_window_ms).max(start_ms);
+                let req_ts = chrono::Utc::now().timestamp_millis();
+                let q = format!(
+                    "startTime={}&endTime={}&limit=100&timestamp={}&recvWindow=5000",
+                    chunk_start, cursor_end, req_ts
+                );
+                let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
+                let resp = client
+                    .get(format!("https://fapi.binance.com/fapi/v1/userTrades?{}&signature={}", q, sig))
+                    .header("X-MBX-APIKEY", &cfg.api_key)
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
+                    for item in arr.into_iter().rev() {
+                        let pnl = pick_json_f64(&item, &["realizedPnl"]).unwrap_or(0.0);
+                        if pnl.abs() < 1e-10 {
+                            continue;
+                        }
+                        let sym = pick_json_string(&item, &["symbol"]);
+                        let tid = pick_json_string(&item, &["id", "orderId"]);
+                        let t_ms = item.get("time").and_then(|v| v.as_i64()).unwrap_or(now_ms);
+                        let item_id = if tid.is_empty() { format!("{}-{}", sym, t_ms) } else { tid };
+                        if !seen_ids.insert(item_id.clone()) {
+                            continue;
+                        }
+                        let raw_side = pick_json_string(&item, &["side"]).to_ascii_uppercase();
+                        // Trade penutup SELL menutup posisi LONG; trade penutup BUY menutup posisi SHORT.
+                        let pos_side = if raw_side == "BUY" { "SHORT" } else { "LONG" };
+                        let qty = pick_json_f64(&item, &["qty"]).unwrap_or(0.0);
+                        let exit_px = pick_json_f64(&item, &["price"]).unwrap_or(0.0);
+                        out.push(BrokerTradeHistoryItem {
+                            id: item_id,
+                            symbol: sym,
+                            side: pos_side.to_string(),
+                            volume: qty,
+                            entry_price: 0.0,
+                            exit_price: exit_px,
+                            realized_pnl: pnl,
+                            closed_at_ms: t_ms,
+                        });
+                    }
+                }
+                if chunk_start <= start_ms {
+                    break;
+                }
+                cursor_end = chunk_start - 1;
+            }
+            out.sort_by(|a, b| b.closed_at_ms.cmp(&a.closed_at_ms));
+            Ok(out)
+        }
+        "bitunix" => {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let base = bitunix_base_url(&cfg.endpoint_url);
+            let path = format!("/api/v1/futures/position/get_history_positions?startTime={}&endTime={}&limit=100", start_ms, now_ms);
+            let q_concat = format!("endTime{}limit100startTime{}", now_ms, start_ms);
+            let json = bitunix_get_json(&client, base, &path, &q_concat, &cfg.api_key, &cfg.api_secret_plain).await?;
+            let mut out = Vec::new();
+            let list = json
+                .get("data")
+                .and_then(|d| d.get("positionList").or_else(|| Some(d)))
+                .and_then(|v| v.as_array());
+            if let Some(arr) = list {
+                for item in arr {
+                    out.push(BrokerTradeHistoryItem {
+                        id: pick_json_string(item, &["positionId", "id"]),
+                        symbol: pick_json_string(item, &["symbol"]),
+                        side: normalize_position_side(&pick_json_string(item, &["side"])),
+                        volume: pick_json_f64(item, &["maxQty", "qty"]).unwrap_or(0.0),
+                        entry_price: pick_json_f64(item, &["entryPrice", "avgOpenPrice"]).unwrap_or(0.0),
+                        exit_price: pick_json_f64(item, &["closePrice", "avgClosePrice"]).unwrap_or(0.0),
+                        realized_pnl: pick_json_f64(item, &["realizedPNL", "realizedPnl"]).unwrap_or(0.0),
+                        closed_at_ms: item
+                            .get("mtime")
+                            .or_else(|| item.get("ctime"))
+                            .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
+                            .unwrap_or(now_ms),
+                    });
+                }
+            }
+            Ok(out)
+        }
+        _ => Err("Broker tidak didukung.".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn close_all_broker_positions(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+) -> Result<CloseAllResult, String> {
+    let (_, positions, _) =
+        get_broker_account_state(app, db.clone(), mt5_state.clone(), broker_id.clone()).await?;
+    let total = positions.len();
+    if total == 0 {
+        return Ok(CloseAllResult {
+            success: true,
+            total: 0,
+            closed: 0,
+            failed: 0,
+            reports: Vec::new(),
+            message: "Tidak ada posisi terbuka untuk ditutup.".to_string(),
+        });
+    }
+
+    let mut closed = 0usize;
+    let mut failed = 0usize;
+    let mut reports = Vec::with_capacity(total);
+    for pos in positions {
+        let vol = if broker_id == "mt5" { None } else { Some(pos.size) };
+        match close_manual_broker_position(
+            db.clone(),
+            mt5_state.clone(),
+            broker_id.clone(),
+            pos.symbol.clone(),
+            pos.id.clone(),
+            pos.side.clone(),
+            vol,
+        )
+        .await
+        {
+            Ok(resp) => {
+                closed += 1;
+                reports.push(CloseAllPositionReport {
+                    position_id: pos.id,
+                    symbol: pos.symbol,
+                    ok: true,
+                    message: resp.message,
+                });
+            }
+            Err(e) => {
+                failed += 1;
+                reports.push(CloseAllPositionReport {
+                    position_id: pos.id,
+                    symbol: pos.symbol,
+                    ok: false,
+                    message: e,
+                });
+            }
+        }
+    }
+
+    let message = if failed == 0 {
+        format!("Seluruh {} posisi berhasil ditutup.", closed)
+    } else if closed > 0 {
+        format!("{} dari {} posisi ditutup ({} gagal).", closed, total, failed)
+    } else {
+        format!("Gagal menutup {} posisi.", failed)
+    };
+
+    Ok(CloseAllResult {
+        success: failed == 0,
+        total,
+        closed,
+        failed,
+        reports,
+        message,
     })
 }
 
@@ -2811,5 +3967,94 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
         assert_eq!(v["ticket"], "987654321");
         assert!((v["volume"].as_f64().unwrap() - 0.05).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn test_wait_for_mt5_heartbeat_waits_for_sync_and_times_out_when_missing() {
+        let cache = auth_cache("tok-wait");
+        let cache_bg = Arc::clone(&cache);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            let (st, _) = call_mt5(
+                &cache_bg,
+                None,
+                "POST",
+                "/mt5-sync",
+                "tok-wait",
+                r#"{"currency":"USD","server":"Headway-Demo","balance":1000,"equity":1000,"freeMargin":950}"#,
+            );
+            assert_eq!(st, "HTTP/1.1 200 OK");
+        });
+
+        let summary = wait_for_mt5_heartbeat(&cache, 15555, 800)
+            .await
+            .expect("Harus menerima heartbeat yang masuk dalam jendela tunggu");
+        assert_eq!(summary.server_info, "Headway-Demo");
+
+        let empty_cache = auth_cache("tok-empty");
+        let err = wait_for_mt5_heartbeat(&empty_cache, 16666, 80)
+            .await
+            .unwrap_err();
+        assert!(err.contains("16666"), "Pesan error harus memuat port dinamis: {}", err);
+    }
+
+    #[tokio::test]
+    async fn test_contract_specs_protections_and_history_endpoints() {
+        let cache = auth_cache("tok-v21");
+
+        // 1. /mt5-symbols menerima contractSize, tickValue, volumeMin, volumeStep, volumeMax
+        let sym_body = r#"{"symbols":[{"symbol":"XAUUSD","description":"Gold","digits":2,"point":0.01,"tickSize":0.01,"bid":3680.0,"ask":3680.25,"spread":25,"contractSize":100.0,"tickValue":1.0,"volumeMin":0.01,"volumeStep":0.01,"volumeMax":50.0}]}"#;
+        let (st, _) = call_mt5(&cache, None, "POST", "/mt5-symbols", "tok-v21", sym_body);
+        assert_eq!(st, "HTTP/1.1 200 OK");
+        {
+            let g = cache.lock().unwrap();
+            assert!((g.symbols[0].contract_size - 100.0).abs() < 1e-6);
+            assert!((g.symbols[0].tick_value - 1.0).abs() < 1e-6);
+            assert!((g.symbols[0].volume_step - 0.01).abs() < 1e-6);
+        }
+
+        // 2. /mt5-sync memparsing protections array
+        let sync_body = r#"{"currency":"USD","server":"Headway-Demo","balance":10000,"equity":10015,"freeMargin":9900,"positions":[],"orders":[],"protections":[{"ticket":"777","symbol":"XAUUSD","bepEnabled":true,"bepTriggerR":1.0,"bepOffsetPts":2,"bepDone":false,"trailEnabled":true,"trailDistPts":30,"trailStepPts":10,"partialEnabled":true,"partialPrice":3690.0,"partialPct":50,"bepAfterPartial":true,"partialDone":false}]}"#;
+        let (st_sync, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-v21", sync_body);
+        assert_eq!(st_sync, "HTTP/1.1 200 OK");
+        {
+            let g = cache.lock().unwrap();
+            assert_eq!(g.protections.len(), 1);
+            assert_eq!(g.protections[0].ticket, "777");
+            assert!(g.protections[0].bep_enabled);
+            assert!(g.protections[0].trail_enabled);
+            assert!(g.protections[0].partial_enabled);
+            assert!((g.protections[0].partial_pct - 50.0).abs() < 1e-6);
+        }
+
+        // 3. fetch_mt5_history_from_cache -> /mt5-sync (HISTORY) -> /mt5-history
+        let cache_bg = Arc::clone(&cache);
+        let hist_fut = fetch_mt5_history_from_cache(&cache, 7, 2000);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            let (_, resp) = call_mt5(&cache_bg, None, "POST", "/mt5-sync", "tok-v21", r#"{"balance":10000}"#);
+            let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
+            assert_eq!(v["action"], "HISTORY");
+            let cmd_id = v["cmdId"].as_str().unwrap();
+            let hbody = serde_json::json!({
+                "cmdId": cmd_id,
+                "ok": true,
+                "trades": [{
+                    "ticket": "9001",
+                    "symbol": "XAUUSD",
+                    "side": "LONG",
+                    "volume": 0.05,
+                    "entryPrice": 3670.0,
+                    "exitPrice": 3682.0,
+                    "profit": 60.0,
+                    "timeMs": 1796280000000i64
+                }]
+            }).to_string();
+            call_mt5(&cache_bg, None, "POST", "/mt5-history", "tok-v21", &hbody);
+        });
+        let history = hist_fut.await.expect("Riwayat MT5 harus diterima");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].symbol, "XAUUSD");
+        assert!((history[0].realized_pnl - 60.0).abs() < 1e-6);
     }
 }

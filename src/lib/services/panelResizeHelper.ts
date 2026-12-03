@@ -162,3 +162,101 @@ export function startEdgeResizeSession(options: EdgeResizeOptions): EdgeResizeSe
     cancel: () => finish(false)
   };
 }
+
+export interface VerticalResizeWindowTarget {
+  innerHeight: number;
+  addEventListener: (type: 'pointermove' | 'pointerup' | 'pointercancel', listener: (ev: any) => void) => void;
+  removeEventListener: (type: 'pointermove' | 'pointerup' | 'pointercancel', listener: (ev: any) => void) => void;
+  dispatchEvent?: (event: Event) => boolean;
+}
+
+export interface VerticalResizeOptions {
+  startClientY: number;
+  startHeight: number;
+  minHeight: number;
+  maxCap: number;
+  viewportMaxRatio?: number;
+  onResize: (nextHeight: number) => void;
+  onEnd?: (finalHeight: number, committed: boolean) => void;
+  windowTarget?: VerticalResizeWindowTarget | null;
+}
+
+/**
+ * Mengunci tinggi Bottom Trading Drawer agar tetap dalam batas nyaman terhadap tinggi layar.
+ */
+export function clampDrawerHeight(
+  candidateHeight: number,
+  minHeight: number,
+  maxCap: number,
+  viewportHeight?: number,
+  viewportMaxRatio = 0.55
+): number {
+  const viewportMax =
+    typeof viewportHeight === 'number' && viewportHeight > 0
+      ? Math.floor(viewportHeight * viewportMaxRatio)
+      : maxCap;
+  const effectiveMax = Math.max(minHeight, Math.min(maxCap, viewportMax));
+  return Math.round(Math.max(minHeight, Math.min(effectiveMax, candidateHeight)));
+}
+
+/**
+ * Sesi resize vertikal (menarik ke atas memperbesar drawer bawah) dengan pembersihan otomatis.
+ */
+export function startVerticalResizeSession(options: VerticalResizeOptions): EdgeResizeSession {
+  const target: VerticalResizeWindowTarget | null =
+    options.windowTarget !== undefined
+      ? options.windowTarget
+      : typeof window !== 'undefined'
+        ? (window as unknown as VerticalResizeWindowTarget)
+        : null;
+
+  if (!target) {
+    return { cancel: () => {} };
+  }
+
+  const ratio = options.viewportMaxRatio ?? 0.55;
+  let latestHeight = options.startHeight;
+  let active = true;
+
+  const cleanup = () => {
+    target.removeEventListener('pointermove', handlePointerMove);
+    target.removeEventListener('pointerup', handlePointerUp);
+    target.removeEventListener('pointercancel', handlePointerCancel);
+  };
+
+  const handlePointerMove = (ev: { clientY?: number }) => {
+    if (!active || typeof ev?.clientY !== 'number') return;
+    const deltaUp = options.startClientY - ev.clientY;
+    latestHeight = clampDrawerHeight(
+      options.startHeight + deltaUp,
+      options.minHeight,
+      options.maxCap,
+      target.innerHeight,
+      ratio
+    );
+    options.onResize(latestHeight);
+  };
+
+  const finish = (committed: boolean) => {
+    if (!active) return;
+    active = false;
+    cleanup();
+    if (committed && typeof target.dispatchEvent === 'function' && typeof Event !== 'undefined') {
+      try {
+        target.dispatchEvent(new Event('resize'));
+      } catch (_) {}
+    }
+    options.onEnd?.(latestHeight, committed);
+  };
+
+  const handlePointerUp = () => finish(true);
+  const handlePointerCancel = () => finish(false);
+
+  target.addEventListener('pointermove', handlePointerMove);
+  target.addEventListener('pointerup', handlePointerUp);
+  target.addEventListener('pointercancel', handlePointerCancel);
+
+  return {
+    cancel: () => finish(false)
+  };
+}

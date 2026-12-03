@@ -99,6 +99,8 @@ export class PriceScaleOverlayController {
 
   private rafId: number | null = null;
   private continuousSyncTimer: any = null;
+  private continuousSyncUntil = 0;
+  private liveSyncActive = false;
   private drawingsDirty = false;
   private indicatorsDirty = false;
   private lastExtractedDrawingQuote = '';
@@ -136,6 +138,8 @@ export class PriceScaleOverlayController {
         cancelAnimationFrame(this.continuousSyncTimer);
         this.continuousSyncTimer = null;
       }
+      this.continuousSyncUntil = 0;
+      this.liveSyncActive = false;
     };
   }
 
@@ -512,36 +516,54 @@ export class PriceScaleOverlayController {
   }
 
   /**
-   * Jadwalkan sinkronisasi berkelanjutan selama durasi ms tertentu (misal saat auto-scale/pan/zoom easing berjalan)
+   * Menyalakan sinkronisasi rAF penuh selama interaksi drag/pan berlangsung agar garis overlay
+   * terkunci 1:1 (60/120 FPS) dengan pergerakan kanvas tanpa pernah tertinggal.
+   */
+  startLiveSync(): void {
+    this.liveSyncActive = true;
+    this.ensureSyncLoopRunning();
+  }
+
+  /**
+   * Menghentikan sinkronisasi drag aktif dan meneruskan ekor rAF untuk menangkap inertia/auto-scale.
+   */
+  stopLiveSync(tailDurationMs = 280): void {
+    this.liveSyncActive = false;
+    this.scheduleContinuousSync(tailDurationMs);
+  }
+
+  /**
+   * Jadwalkan sinkronisasi berkelanjutan selama durasi ms tertentu (misal saat auto-scale/pan/zoom easing berjalan).
+   * Jika loop rAF sudah berjalan, cukup perpanjang deadline tanpa membatalkan frame yang sedang antre.
    */
   scheduleContinuousSync(durationMs = 200): void {
-    const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.continuousSyncUntil = Math.max(this.continuousSyncUntil, now + durationMs);
+    this.ensureSyncLoopRunning();
+  }
+
+  private ensureSyncLoopRunning(): void {
+    if (typeof requestAnimationFrame !== 'function') {
+      this.scheduleUpdate();
+      return;
+    }
+    if (this.continuousSyncTimer !== null) {
+      return;
+    }
+
     const loop = () => {
       if (this.computeAllPositions()) {
         this.notify();
       }
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - startTime < durationMs) {
-        if (typeof requestAnimationFrame === 'function') {
-          this.continuousSyncTimer = requestAnimationFrame(loop);
-        }
+      if (this.liveSyncActive || now < this.continuousSyncUntil) {
+        this.continuousSyncTimer = requestAnimationFrame(loop);
       } else {
         this.continuousSyncTimer = null;
       }
     };
 
-    if (this.continuousSyncTimer) {
-      if (typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(this.continuousSyncTimer);
-      }
-      this.continuousSyncTimer = null;
-    }
-
-    if (typeof requestAnimationFrame === 'function') {
-      this.continuousSyncTimer = requestAnimationFrame(loop);
-    } else {
-      this.scheduleUpdate();
-    }
+    this.continuousSyncTimer = requestAnimationFrame(loop);
   }
 
   /**
@@ -622,13 +644,34 @@ export class PriceScaleOverlayController {
     // 3. Alerts positions
     const nextAlertMap = this.computeAlertPositionMap(ctx);
 
-    // 4. Tanda tangan viewport horizontal (pan/zoom/resize) agar overlay sumbu waktu selalu sinkron
+    // 4. Tanda tangan viewport horizontal + vertikal (pan/zoom/auto-scale/resize) agar seluruh overlay sinkron 1:1
     const coords = ctx?.coords;
+    const scale = ctx?.scale;
     const rightEdge = typeof coords?.rightEdgeLogical === 'number' ? coords.rightEdgeLogical.toFixed(3) : '';
     const pxPerBar = typeof coords?.pxPerBar === 'function' ? Number(coords.pxPerBar()).toFixed(3) : '';
     const plotW = typeof coords?.width === 'number' ? Math.round(coords.width) : '';
     const plotH = typeof ctx?.height === 'number' ? Math.round(ctx.height) : '';
-    const nextTimeViewportSignature = `${rightEdge}|${pxPerBar}|${plotW}|${plotH}`;
+    const plotTop = typeof ctx?.top === 'number' ? Math.round(ctx.top) : '';
+    const plotOff = typeof ctx?.plotOffset === 'number' ? Math.round(ctx.plotOffset) : '';
+
+    // Lacak perubahan skala harga vertikal (min/max, invert, log, atau probe yToPrice)
+    let priceRangeSig = '';
+    const rawMin = typeof scale?.min === 'number' ? scale.min : typeof scale?.minPrice === 'number' ? scale.minPrice : null;
+    const rawMax = typeof scale?.max === 'number' ? scale.max : typeof scale?.maxPrice === 'number' ? scale.maxPrice : null;
+    if (rawMin !== null && rawMax !== null && Number.isFinite(rawMin) && Number.isFinite(rawMax)) {
+      priceRangeSig = `${rawMin.toPrecision(8)}:${rawMax.toPrecision(8)}`;
+    } else if (ctx && typeof coords?.yToPrice === 'function' && ctx.bounds) {
+      try {
+        const pTop = coords.yToPrice(ctx.top, scale, ctx.bounds);
+        const pBot = coords.yToPrice(ctx.top + Math.min(ctx.height, 2000), scale, ctx.bounds);
+        if (typeof pTop === 'number' && typeof pBot === 'number' && Number.isFinite(pTop) && Number.isFinite(pBot)) {
+          priceRangeSig = `${pTop.toPrecision(8)}:${pBot.toPrecision(8)}`;
+        }
+      } catch (_) {}
+    }
+    const scaleFlags = `${scale?.invert ? '1' : '0'}:${scale?.log || scale?.mode || ''}`;
+
+    const nextTimeViewportSignature = `${rightEdge}|${pxPerBar}|${plotW}|${plotH}|${plotTop}|${plotOff}|${priceRangeSig}|${scaleFlags}`;
     const timeViewportChanged = nextTimeViewportSignature !== this.lastTimeViewportSignature;
 
     const changed =
@@ -718,6 +761,8 @@ export class PriceScaleOverlayController {
       cancelAnimationFrame(this.continuousSyncTimer);
       this.continuousSyncTimer = null;
     }
+    this.continuousSyncUntil = 0;
+    this.liveSyncActive = false;
     this.subscribers.clear();
   }
 }

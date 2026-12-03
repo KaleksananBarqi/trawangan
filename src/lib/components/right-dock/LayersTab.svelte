@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount, onDestroy } from 'svelte';
   import {
     TrendingUp,
     ChevronRight,
@@ -18,9 +19,12 @@
     Type,
     Minus,
     Pencil,
-    Sparkles
+    Sparkles,
+    Bell,
+    BellOff
   } from '@lucide/svelte';
   import { filterPlansByContractSymbol, isSameSymbol } from '../../services/instrumentIdentity';
+  import { pineAlertBridge } from '../../services/pineAlertBridge';
   import { dedupeByKey } from '../../utils/dedupeByKey';
   import type { ActiveTradingPlan } from '../../services/tradingPlanLifecycle';
   import type { TradePlanTabSubMode } from '../../services/tradePlanFormService';
@@ -28,7 +32,7 @@
 
   interface Props {
     activeSymbol: string;
-    activeIndicators?: { id: string; title: string; visible: boolean; source?: string; inputs?: any }[];
+    activeIndicators?: { id: string; title: string; language?: 'pine' | 'native'; visible: boolean; source?: string; inputs?: any }[];
     activeDrawings?: any[];
     selectedDrawingId?: string | null;
     showVolume?: boolean;
@@ -81,6 +85,31 @@
   let isIndicatorsGroupOpen = $state(true);
   let isPlansGroupOpen = $state(true);
   let isDrawingsGroupOpen = $state(true);
+  let mutedIndicatorKeys = $state<Set<string>>(new Set(pineAlertBridge.getMutedIndicatorIds()));
+  let unsubPineChange: (() => void) | null = null;
+
+  onMount(() => {
+    unsubPineChange = pineAlertBridge.onChange(() => {
+      mutedIndicatorKeys = new Set(pineAlertBridge.getMutedIndicatorIds());
+    });
+  });
+
+  onDestroy(() => {
+    if (unsubPineChange) {
+      unsubPineChange();
+      unsubPineChange = null;
+    }
+  });
+
+  function isPineLayerIndicator(ind: { id: string; language?: 'pine' | 'native'; source?: string }): boolean {
+    if (ind.id.startsWith('native:') || ind.language === 'native') return false;
+    return ind.language === 'pine' || Boolean(ind.source) || ind.id.includes('pine');
+  }
+
+  function handleToggleIndicatorNotifMute(id: string) {
+    const nextMuted = !pineAlertBridge.isIndicatorAlertMuted(id);
+    pineAlertBridge.setIndicatorAlertMuted(id, nextMuted);
+  }
 
   const uniqueIndicators = $derived(dedupeByKey(activeIndicators, (i) => i.id));
   const uniqueDrawings = $derived(dedupeByKey(activeDrawings, (d) => d.id));
@@ -222,11 +251,30 @@
                 <Settings size={12} />
               </button>
 
-              {#if ind.source || ind.id.includes('pine')}
+              {#if isPineLayerIndicator(ind)}
+                {@const isMuted = mutedIndicatorKeys.has(ind.id)}
+                {@const muteTitle = isMuted
+                  ? $tr('Uripno notifikasi indikator iki', 'Aktifkan notifikasi indikator ini', 'Unmute indicator notifications')
+                  : $tr('Bisuno notifikasi indikator iki', 'Bisukan notifikasi indikator ini', 'Mute indicator notifications')}
+                <button
+                  type="button"
+                  class="icon-action-btn {isMuted ? 'notif-muted' : 'notif-active'}"
+                  title={muteTitle}
+                  aria-label={muteTitle}
+                  onclick={() => handleToggleIndicatorNotifMute(ind.id)}
+                >
+                  {#if isMuted}
+                    <BellOff size={12} />
+                  {:else}
+                    <Bell size={12} />
+                  {/if}
+                </button>
+
                 <button
                   type="button"
                   class="icon-action-btn pine-btn"
                   title="Buka Skrip di Pine IDE"
+                  aria-label="Buka Skrip di Pine IDE"
                   onclick={() => onOpenIndicatorInPine?.(ind.id, ind.source)}
                 >
                   <Code size={12} />
@@ -710,6 +758,15 @@
 
   .icon-action-btn.locked {
     color: var(--status-warn);
+  }
+
+  .icon-action-btn.notif-muted {
+    color: var(--status-warn);
+  }
+
+  .icon-action-btn.notif-active:hover {
+    color: var(--brand-cyan);
+    background-color: color-mix(in srgb, var(--brand-cyan) 14%, transparent);
   }
 
   .icon-action-btn.edit:hover {

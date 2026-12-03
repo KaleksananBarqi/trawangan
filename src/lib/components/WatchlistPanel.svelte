@@ -37,6 +37,7 @@
     activeIndicators?: {
       id: string;
       title: string;
+      language?: "pine" | "native";
       visible: boolean;
       source?: string;
       inputs?: any;
@@ -62,6 +63,8 @@
     onRequestEditAlert?: (alert: PriceAlert) => void;
     showAlertLines?: boolean;
     onToggleAlertLines?: () => void;
+    indicatorNotificationsEnabled?: boolean;
+    onToggleIndicatorNotifications?: () => void;
     activePlans?: ActiveTradingPlan[];
     showThesisCards?: boolean;
     onToggleThesisCards?: () => void;
@@ -83,6 +86,16 @@
     onOpenPlanTab?: (subMode?: TradePlanTabSubMode) => void;
     onFocusEventTimestamp?: (timestampMs: number) => void;
     activeBrokerId?: BrokerId;
+    brokerInstantDrag?: boolean;
+    brokerOneClickOrder?: boolean;
+    brokerShowChartLines?: boolean;
+    brokerFloatingQuickTrade?: boolean;
+    onUpdateBrokerPrefs?: (patch: {
+      brokerInstantDrag?: boolean;
+      brokerOneClickOrder?: boolean;
+      brokerShowChartLines?: boolean;
+      brokerFloatingQuickTrade?: boolean;
+    }) => void;
     onSelectBroker?: (brokerId: BrokerId) => void;
     onOpenBrokerSettings?: () => void;
     onLog?: (msg: string, level?: "info" | "success" | "warn") => void;
@@ -117,6 +130,8 @@
     onRequestEditAlert,
     showAlertLines = true,
     onToggleAlertLines,
+    indicatorNotificationsEnabled = true,
+    onToggleIndicatorNotifications,
     activePlans = [],
     showThesisCards = true,
     onToggleThesisCards,
@@ -131,6 +146,11 @@
     onOpenPlanTab,
     onFocusEventTimestamp,
     activeBrokerId = "binance",
+    brokerInstantDrag = false,
+    brokerOneClickOrder = false,
+    brokerShowChartLines = true,
+    brokerFloatingQuickTrade = false,
+    onUpdateBrokerPrefs,
     onSelectBroker,
     onOpenBrokerSettings,
     onLog,
@@ -414,6 +434,8 @@
         {onRequestEditAlert}
         {showAlertLines}
         {onToggleAlertLines}
+        {indicatorNotificationsEnabled}
+        {onToggleIndicatorNotifications}
       />
     {:else if activeTab === "objects"}
       <LayersTab
@@ -450,6 +472,11 @@
         {activeSymbol}
         {currentPrice}
         {activeBrokerId}
+        {brokerInstantDrag}
+        {brokerOneClickOrder}
+        {brokerShowChartLines}
+        {brokerFloatingQuickTrade}
+        {onUpdateBrokerPrefs}
         {onSelectBroker}
         {onOpenBrokerSettings}
         {onLog}

@@ -57,6 +57,8 @@
   import ChartContextMenu from './ChartContextMenu.svelte';
   import RangePresetBar from './RangePresetBar.svelte';
   import MacroEventStripOverlay from './MacroEventStripOverlay.svelte';
+  import ChartTradingOverlay from './chart/ChartTradingOverlay.svelte';
+  import FloatingQuickTradeBar from './chart/FloatingQuickTradeBar.svelte';
   import type { MacroCalendarEvent } from '../services/timelineMarksController';
   import type {
     Timeframe, ActiveIndicatorInfo, DrawingToolType, MultiChartSyncConfig,
@@ -105,6 +107,13 @@
     hollowCandles?: boolean;
     mainPaneObjectsOpacity?: number;
     showAlertLines?: boolean;
+    executionBridgeEnabled?: boolean;
+    brokerShowChartLines?: boolean;
+    brokerInstantDrag?: boolean;
+    brokerOneClickOrder?: boolean;
+    brokerFloatingQuickTrade?: boolean;
+    livePrice?: number | null;
+    onBrokerLog?: (msg: string, level?: 'info' | 'success' | 'warn') => void;
     sessionController?: ChartSessionController | null;
   }
 
@@ -117,6 +126,8 @@
     syncConfig = { crosshair: true, viewport: true, symbol: false, drawings: true, indicators: true },
     showWatermark = true, showCurrentPriceLine = true, showPriceScaleCountdown = false, showVolume = true, showIndicatorPriceLabels = true,
     showDrawingPriceLabels = true, hollowCandles = false, mainPaneObjectsOpacity = 1, showAlertLines = true,
+    executionBridgeEnabled = false, brokerShowChartLines = true, brokerInstantDrag = false,
+    brokerOneClickOrder = false, brokerFloatingQuickTrade = false, livePrice = null, onBrokerLog,
     onActiveIndicatorsChange, onActiveCellChange,
     onPriceStyleChange,
     onCutoffCancelled, onRequestCreateAlert, onRequestCreateTrendlineAlert, onRequestEditAlert, onRequestOpenSettings, onConfigureIndicator, onOpenIndicatorInPine, onOpenTradePlanPaste,
@@ -247,9 +258,13 @@
 
   function scheduleBadgePositionUpdate() { priceScaleOverlayController.scheduleUpdate(); }
 
+  function handleChartWrapperWheel() {
+    priceScaleOverlayController.scheduleContinuousSync(320);
+  }
+
   function handleChartWrapperPointerDown(e: PointerEvent) {
     lastPointerClientY = e.clientY;
-    scheduleBadgePositionUpdate();
+    priceScaleOverlayController.startLiveSync();
   }
 
   function handleChartWrapperPointerMove(e: PointerEvent) {
@@ -264,14 +279,18 @@
         currentActiveDrawingTool === 'handpull' ||
         currentActiveDrawingTool === 'measure')
     ) {
-      scheduleBadgePositionUpdate();
+      priceScaleOverlayController.startLiveSync();
     }
   }
 
   function handleChartWrapperPointerUp() {
     chartDrawingController.clearDraftInteractionState();
-    priceScaleOverlayController.scheduleContinuousSync(200);
+    priceScaleOverlayController.stopLiveSync(280);
     controller.capturePaneLayoutIfChanged();
+  }
+
+  function handleWindowPointerRelease() {
+    priceScaleOverlayController.stopLiveSync(280);
   }
   function formatPrice(p: number | null): string { return priceScaleOverlayController.formatPrice(p); }
   function getPriceY(p: number | null): number | null {
@@ -1379,14 +1398,19 @@
   });
 </script>
 
-<svelte:window onkeydown={handleWindowKeyDown} onkeyup={handleWindowKeyUp} />
+<svelte:window
+  onkeydown={handleWindowKeyDown}
+  onkeyup={handleWindowKeyUp}
+  onpointerup={handleWindowPointerRelease}
+  onpointercancel={handleWindowPointerRelease}
+/>
 
 <div 
   class="chart-wrapper {isSelectingCutoff ? 'selecting-cutoff' : ''} {isHandpullActive ? 'handpull-mode' : ''} {isGestureActive ? 'gesture-mode' : ''}"
   data-custom-bg={customChartBackground?.mode === 'solid' || customChartBackground?.mode === 'gradient' ? 'true' : 'false'}
   style={chartBackgroundStyle}
   oncontextmenu={handleContainerContextMenu}
-  onwheel={scheduleBadgePositionUpdate}
+  onwheel={handleChartWrapperWheel}
   onpointerdown={handleChartWrapperPointerDown}
   onpointermove={handleChartWrapperPointerMove}
   onpointerup={handleChartWrapperPointerUp}
@@ -1526,6 +1550,26 @@
       <div class="snap-halo-dot"></div>
       <div class="snap-halo-pulse"></div>
     </div>
+  {/if}
+
+  {#if executionBridgeEnabled}
+    <ChartTradingOverlay
+      {symbol}
+      {providerId}
+      visible={brokerShowChartLines}
+      instantDrag={brokerInstantDrag}
+      oneClickOrder={brokerOneClickOrder}
+      {overlayTick}
+      getCandles={() => controller.getActiveBars() ?? cachedCandles}
+      onLog={onBrokerLog}
+    />
+    <FloatingQuickTradeBar
+      {symbol}
+      currentPrice={livePrice}
+      visible={brokerFloatingQuickTrade}
+      oneClickOrder={brokerOneClickOrder}
+      onLog={onBrokerLog}
+    />
   {/if}
 
   {#if showDrawingPriceLabels}

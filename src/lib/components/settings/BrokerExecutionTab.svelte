@@ -61,6 +61,7 @@
   let showMt5Code = $state(false);
   let showMt5Tutorial = $state(false);
   let copiedEa = $state(false);
+  let copiedMt5Url = $state(false);
 
   const mt5Port = $derived(extractMt5PortFromEndpoint(mt5Endpoint));
   const mt5WebRequestUrl = $derived(buildMt5WebRequestUrl(mt5Endpoint));
@@ -230,6 +231,14 @@
       await navigator.clipboard.writeText(code);
       copiedEa = true;
       setTimeout(() => (copiedEa = false), 1800);
+    }
+  }
+
+  async function handleCopyMt5WebRequestUrl() {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(mt5WebRequestUrl);
+      copiedMt5Url = true;
+      setTimeout(() => (copiedMt5Url = false), 1800);
     }
   }
 </script>
@@ -529,6 +538,73 @@
       </div>
     </div>
 
+    <!-- PREFERENSI KENYAMANAN & KEAMANAN TRADING (OPT-IN) -->
+    <div class="config-card">
+      <div class="tutorial-header">
+        <Zap size={14} class="text-cyan" />
+        <h4 style="margin:0; font-size:12px;">
+          {$tr('Preferensi Kenyamanan & Keamanan Trading (Opsional)', 'Preferensi Kenyamanan & Keamanan Trading (Opsional)', 'Trading UX & Confirmation Preferences (Optional)')}
+        </h4>
+      </div>
+
+      <div class="ux-pref-list">
+        <div class="ux-pref-row">
+          <div>
+            <strong>{$tr('Tampilno Garis Posisi, Order, SL & TP nang Chart', 'Tampilkan Garis Posisi, Order, SL & TP di Chart', 'Show Position, Order, SL & TP Lines on Chart')}</strong>
+            <span>{$tr('Garis interaktif nang grafik lengkap karo estimasi $ & R:R.', 'Menampilkan garis visual di grafik beserta estimasi $ & R:R.', 'Displays interactive trading lines with $ & R:R estimates on chart.')}</span>
+          </div>
+          <ToggleSwitch
+            checked={settings.brokerShowChartLines !== false}
+            onchange={(val) => onUpdateSettings({ brokerShowChartLines: val })}
+          />
+        </div>
+
+        <div class="ux-pref-row">
+          <div>
+            <strong>{$tr('Drag SL/TP & Pending Order Instan (Tanpa Konfirmasi)', 'Drag SL/TP & Pending Order Instan (Tanpa Konfirmasi)', 'Instant Chart Drag (Skip Confirm Bar)')}</strong>
+            <span>{$tr('Default MATI: pas ngeser garis nang chart metu bar konfirmasi disik.', 'Default MATI: melepas garis SL/TP/Order di chart memunculkan bar konfirmasi dahulu.', 'Default OFF: dragging lines shows a floating confirmation bar first.')}</span>
+          </div>
+          <ToggleSwitch
+            checked={Boolean(settings.brokerInstantDrag)}
+            onchange={(val) => onUpdateSettings({ brokerInstantDrag: val })}
+          />
+        </div>
+
+        <div class="ux-pref-row">
+          <div>
+            <strong>{$tr('One-Click Order & Close (Tanpa Popup Konfirmasi)', 'One-Click Order & Close (Tanpa Popup Konfirmasi)', 'One-Click Order & Close (Skip Confirmation)')}</strong>
+            <span>{$tr('Default MATI: tombol Buy, Sell, Close, lan BEP tetep njaluk konfirmasi.', 'Default MATI: tombol Buy, Sell, Close, dan BEP tetap meminta konfirmasi.', 'Default OFF: Buy, Sell, Close, and BEP actions ask for confirmation.')}</span>
+          </div>
+          <ToggleSwitch
+            checked={Boolean(settings.brokerOneClickOrder)}
+            onchange={(val) => onUpdateSettings({ brokerOneClickOrder: val })}
+          />
+        </div>
+
+        <div class="ux-pref-row">
+          <div>
+            <strong>{$tr('Floating Quick Buy/Sell Pill nang Chart', 'Floating Quick Buy/Sell Pill di Chart', 'Floating Quick Buy/Sell Pill on Chart')}</strong>
+            <span>{$tr('Default MATI: tombol mini SELL/BUY ngambang nang pojok kiwo dhuwur grafik.', 'Default MATI: widget mini SELL/BUY mengambang di pojok kiri atas grafik.', 'Default OFF: compact floating SELL/BUY widget at top-left of chart.')}</span>
+          </div>
+          <ToggleSwitch
+            checked={Boolean(settings.brokerFloatingQuickTrade)}
+            onchange={(val) => onUpdateSettings({ brokerFloatingQuickTrade: val })}
+          />
+        </div>
+
+        <div class="ux-pref-row">
+          <div>
+            <strong>{$tr('Sworo Feedback Eksekusi & Proteksi EA', 'Suara Feedback Eksekusi & Proteksi EA', 'Execution & EA Protection Audio Feedback')}</strong>
+            <span>{$tr('Bunyi alus pas order keisi, posisi ketutup, utawa Auto-BEP aktif.', 'Bunyi halus saat order terisi, posisi tertutup, atau Auto-BEP terpicu.', 'Subtle sound cues on fills, closes, and Auto-BEP triggers.')}</span>
+          </div>
+          <ToggleSwitch
+            checked={settings.brokerAudioFeedback !== false}
+            onchange={(val) => onUpdateSettings({ brokerAudioFeedback: val })}
+          />
+        </div>
+      </div>
+    </div>
+
     <!-- COMPLETE STEP-BY-STEP USER TUTORIAL -->
     <div class="tutorial-section">
       <div class="tutorial-header">
@@ -604,7 +680,21 @@
             <li>{$tr('Mbalik nang MT5, bukak Tools -> Options -> Expert Advisors:', 'Kembali ke jendela utama MT5, buka menu Tools -> Options -> Expert Advisors:', 'Back in MT5, open Tools -> Options -> Expert Advisors:')}
               <ul>
                 <li>{$tr('Centang Allow Algorithmic Trading.', 'Centang Allow Algorithmic Trading.', 'Enable Allow Algorithmic Trading.')}</li>
-                <li>{$tr(`Centang Allow WebRequest for listed URL terus tambahno ${mt5WebRequestUrl}.`, `Centang Allow WebRequest for listed URL dan tambahkan URL ${mt5WebRequestUrl}.`, `Enable Allow WebRequest for listed URL and add ${mt5WebRequestUrl}.`)}</li>
+                <li>
+                  <span>{$tr('Centang Allow WebRequest for listed URL terus tambahno:', 'Centang Allow WebRequest for listed URL dan tambahkan URL:', 'Enable Allow WebRequest for listed URL and add:')}</span>
+                  <span class="inline-copy-group">
+                    <code class="guide-code mono-nums">{mt5WebRequestUrl}</code>
+                    <button type="button" class="btn-copy-inline" onclick={handleCopyMt5WebRequestUrl}>
+                      {#if copiedMt5Url}
+                        <Check size={11} />
+                        <span>{$tr('Kesalin', 'Tersalin', 'Copied')}</span>
+                      {:else}
+                        <Copy size={11} />
+                        <span>{$tr('Salin', 'Salin', 'Copy')}</span>
+                      {/if}
+                    </button>
+                  </span>
+                </li>
               </ul>
             </li>
             <li>{$tr('Seret (drag & drop) TrawanganMT5Bridge teko Navigator nang salah siji chart MT5, samakno InpSecretToken karo Local Security Token nang dhuwur, lan pastikno tombol Algo Trading warna ijo!', 'Tarik (drag & drop) TrawanganMT5Bridge dari panel Navigator ke salah satu chart di MT5, pastikan nilai InpSecretToken sama persis dengan Local Security Token di atas, dan pastikan tombol Algo Trading di toolbar atas MT5 berwarna hijau.', 'Attach TrawanganMT5Bridge onto any MT5 chart, match InpSecretToken with your Local Security Token above, and ensure Algo Trading is green.')}</li>
@@ -1044,7 +1134,74 @@
     gap: 5px;
   }
 
+  .inline-copy-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 4px;
+    vertical-align: middle;
+  }
+
+  .guide-code {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--brand-cyan);
+    font-size: 10.5px;
+  }
+
+  .btn-copy-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: none;
+    background: var(--bg-elevated);
+    color: var(--text-main);
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .btn-copy-inline:hover {
+    background: var(--bg-hover);
+  }
+
   .text-warn { color: var(--status-warn, #f59e0b); }
   .text-bull { color: var(--bull-color, #00ff88); }
   .text-cyan { color: var(--brand-cyan, #38bdf8); }
+
+  .ux-pref-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .ux-pref-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+  }
+
+  .ux-pref-row > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ux-pref-row strong {
+    font-size: 11px;
+    color: var(--text-main);
+  }
+
+  .ux-pref-row span {
+    font-size: 10px;
+    color: var(--text-muted);
+    line-height: 1.35;
+  }
 </style>

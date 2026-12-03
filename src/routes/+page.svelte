@@ -21,6 +21,8 @@
   import ShortcutCheatsheetModal from '../lib/components/ShortcutCheatsheetModal.svelte';
   import DrawByHoldingModal from '../lib/components/DrawByHoldingModal.svelte';
   import StartupTutorialModal from '../lib/components/StartupTutorialModal.svelte';
+  import BottomTradingDrawer from '../lib/components/broker/BottomTradingDrawer.svelte';
+  import { brokerSessionStore } from '../lib/services/brokerSessionStore';
   import { setAppLanguage, tr, trInstant } from '../lib/i18n';
   import type {
     TradePlanActivationRequest,
@@ -54,6 +56,7 @@
     saveCsvToFile
   } from '../lib/services/chartCsvExportService';
   import { alertService } from '../lib/services/alertService';
+  import { pineAlertBridge } from '../lib/services/pineAlertBridge';
   import { workspaceShellService, type WorkspaceShellState } from '../lib/services/workspaceShellService';
   import { hydrateDrawingToolsFromPersistence } from '../lib/services/drawingToolsService';
   import {
@@ -109,7 +112,9 @@
   } from '../lib/services/persistence';
   import {
     readClampedPanelWidth,
-    readMarketSessionsFooterHidden
+    readMarketSessionsFooterHidden,
+    readMutedIndicatorAlertKeys,
+    saveMutedIndicatorAlertKeys
   } from '../lib/services/persistence/uiPreferencesHelper';
   import { chartTabsService, type ChartTabItem } from '../lib/services/chartTabsService';
   import { macroEventsService } from '../lib/services/macroEventsService';
@@ -226,6 +231,18 @@
       workspaceShellService.openRightDockTab('watchlist');
     }
   });
+
+  // Sinkronisasi preferensi eksekusi opt-in ke BrokerSessionStore
+  $effect(() => {
+    brokerSessionStore.setPreferences({
+      bridgeActive: Boolean(appSettings.executionBridgeEnabled),
+      selectedBroker: appSettings.activeBrokerId ?? 'binance',
+      audioEnabled: appSettings.brokerAudioFeedback !== false,
+    });
+  });
+
+  let brokerExecutionToast = $state<{ id: string; message: string; kind: string } | null>(null);
+  let brokerToastTimer: ReturnType<typeof setTimeout> | null = null;
 
   function handleCycleColorMode() {
     const patch = transitionThemeState(appSettings, { type: 'CYCLE_COLOR_MODE' }, { systemIsDark });
@@ -505,6 +522,7 @@
   ]);
 
   let unsubAlertTrigger: (() => void) | null = null;
+  let unsubPineBridgePersist: (() => void) | null = null;
   let unsubReplay: (() => void) | null = null;
 
   $effect(() => {
@@ -696,6 +714,18 @@
       alertService.setSoundEnabled(appSettings.soundEnabled);
       alertService.setSystemNotificationEnabled(appSettings.systemNotificationEnabled !== false);
       alertService.setNotificationChannelsConfig(extractNotificationChannelsConfig(appSettings));
+      pineAlertBridge.setNotificationsEnabled(appSettings.indicatorNotificationsEnabled !== false);
+      const initialMutedIndicatorKeys = readMutedIndicatorAlertKeys(storage);
+      pineAlertBridge.hydrateMutedIndicators(initialMutedIndicatorKeys);
+      let lastPersistedMutedJson = JSON.stringify(pineAlertBridge.getMutedIndicatorIds());
+      unsubPineBridgePersist = pineAlertBridge.onChange(() => {
+        const currentMuted = pineAlertBridge.getMutedIndicatorIds();
+        const serialized = JSON.stringify(currentMuted);
+        if (serialized !== lastPersistedMutedJson) {
+          lastPersistedMutedJson = serialized;
+          void saveMutedIndicatorAlertKeys(currentMuted, storage).catch(() => {});
+        }
+      });
 
       // Verifikasi izin notifikasi native desktop sistem
       ensureNotificationPermission().then((granted) => {
@@ -1106,6 +1136,55 @@
         e.preventDefault();
         handleQuickCopySnapshot();
       }),
+      // Shortcut Broker & Eksekusi (Opt-In Execution Bridge)
+      commandDispatcher.bindHandler('toggle-order-tab', () => {
+        if (!appSettings.executionBridgeEnabled) {
+          addSystemLog('Shortcut Order Manual: aktifkan Execution Bridge terlebih dahulu (Alt+Shift+B)', 'info');
+          return;
+        }
+        if (workspaceMode === 'pine') {
+          handleWorkspaceModeChange('terminal');
+        }
+        workspaceShellService.toggleRightDockTab('order');
+        addSystemLog('Shortcut: Beralih tab Order Manual di panel kanan (Alt+Shift+O)', 'info');
+      }),
+      commandDispatcher.bindHandler('toggle-bottom-trading-drawer', () => {
+        if (!appSettings.executionBridgeEnabled) {
+          addSystemLog('Shortcut Trading Drawer: aktifkan Execution Bridge terlebih dahulu (Alt+Shift+B)', 'info');
+          return;
+        }
+        workspaceShellService.toggleBottomTradingDrawer();
+        addSystemLog('Shortcut: Buka/lipat Bottom Trading Drawer (Alt+Shift+P)', 'info');
+      }),
+      commandDispatcher.bindHandler('toggle-broker-chart-lines', () => {
+        if (!appSettings.executionBridgeEnabled) {
+          addSystemLog('Shortcut Garis Trading: aktifkan Execution Bridge terlebih dahulu (Alt+Shift+B)', 'info');
+          return;
+        }
+        const nextVal = !(appSettings.brokerShowChartLines ?? true);
+        handleUpdateSettings({ brokerShowChartLines: nextVal });
+        addSystemLog(
+          `Garis Trading Broker di grafik: ${nextVal ? 'TAMPIL' : 'TERSEMBUNYI'} (Alt+Shift+L)`,
+          'info'
+        );
+      }),
+      commandDispatcher.bindHandler('toggle-floating-quick-trade', () => {
+        if (!appSettings.executionBridgeEnabled) {
+          addSystemLog('Shortcut Quick Bar: aktifkan Execution Bridge terlebih dahulu (Alt+Shift+B)', 'info');
+          return;
+        }
+        const nextVal = !(appSettings.brokerFloatingQuickTrade ?? false);
+        handleUpdateSettings({ brokerFloatingQuickTrade: nextVal });
+        addSystemLog(
+          `Floating Quick Trade Bar: ${nextVal ? 'TAMPIL' : 'TERSEMBUNYI'} (Alt+Shift+Q)`,
+          'info'
+        );
+      }),
+      commandDispatcher.bindHandler('open-broker-settings', () => {
+        settingsInitialTab = 'broker';
+        isSettingsModalOpen = true;
+        addSystemLog('Shortcut: Buka Pengaturan Broker & Eksekusi (Alt+Shift+B)', 'info');
+      }),
     ];
 
     const unsubDrawingState = chartDrawingController.subscribe((state) => {
@@ -1132,6 +1211,16 @@
         await handleSymbolChange(targetSym);
         await tick();
       }
+    });
+
+    const unsubBrokerEvent = brokerSessionStore.onExecutionEvent((ev) => {
+      const level = ev.kind === 'loss' ? 'warn' : 'success';
+      addSystemLog(ev.message, level);
+      brokerExecutionToast = { id: ev.id, message: ev.message, kind: ev.kind };
+      if (brokerToastTimer) clearTimeout(brokerToastTimer);
+      brokerToastTimer = setTimeout(() => {
+        brokerExecutionToast = null;
+      }, 4200);
     });
 
     const unbindGlobalListener = commandDispatcher.attachGlobalListener(window);
@@ -1169,6 +1258,8 @@
       unsubTypeToSearch();
       unsubTypeTimeframe();
       unsubDrawingState();
+      unsubBrokerEvent();
+      if (brokerToastTimer) clearTimeout(brokerToastTimer);
       commandUnbinds.forEach((u) => u());
     };
   });
@@ -1180,6 +1271,7 @@
     activePineResizeSession = null;
     if (unsubTicker) unsubTicker();
     if (unsubAlertTrigger) unsubAlertTrigger();
+    if (unsubPineBridgePersist) unsubPineBridgePersist();
     if (unsubReplay) unsubReplay();
     if (unsubShell) unsubShell();
     if (unsubAlertsList) unsubAlertsList();
@@ -1497,6 +1589,9 @@
     }
     if (newSettings.systemNotificationEnabled !== undefined) {
       alertService.setSystemNotificationEnabled(newSettings.systemNotificationEnabled);
+    }
+    if (newSettings.indicatorNotificationsEnabled !== undefined) {
+      pineAlertBridge.setNotificationsEnabled(newSettings.indicatorNotificationsEnabled);
     }
     if (
       newSettings.systemNotificationEnabled !== undefined ||
@@ -2285,100 +2380,120 @@
 
       <!-- 2. FLUID CENTER: Chart Canvas Area (Mulai tepat di sebelah kanan toolbar kiri) -->
       <div class="chart-canvas-area">
-        <!-- Dynamic Floating Signal Badge (Tampil hanya saat mode Pine IDE dan ada strategi) -->
-        {#if workspaceMode === 'pine' && activeStrategySummary}
-          <div class="floating-strategy-badge obsidian-panel mono-nums">
-            <div class="badge-item">
-              <span class="badge-pip {activeStrategySummary.currentPosition.direction === 'long' ? 'badge-pip-bull' : activeStrategySummary.currentPosition.direction === 'short' ? 'badge-pip-bear' : ''}"></span>
-              <span class="badge-bold">
-                POSITION: {activeStrategySummary.currentPosition.direction.toUpperCase()}
-                {#if activeStrategySummary.currentPosition.direction !== 'flat'}
-                  ({activeStrategySummary.currentPosition.size} {activeSymbol.replace('USDT', '')})
-                {/if}
-              </span>
+        <div class="chart-stage-wrap">
+          <!-- Dynamic Floating Signal Badge (Tampil hanya saat mode Pine IDE dan ada strategi) -->
+          {#if workspaceMode === 'pine' && activeStrategySummary}
+            <div class="floating-strategy-badge obsidian-panel mono-nums">
+              <div class="badge-item">
+                <span class="badge-pip {activeStrategySummary.currentPosition.direction === 'long' ? 'badge-pip-bull' : activeStrategySummary.currentPosition.direction === 'short' ? 'badge-pip-bear' : ''}"></span>
+                <span class="badge-bold">
+                  POSITION: {activeStrategySummary.currentPosition.direction.toUpperCase()}
+                  {#if activeStrategySummary.currentPosition.direction !== 'flat'}
+                    ({activeStrategySummary.currentPosition.size} {activeSymbol.replace('USDT', '')})
+                  {/if}
+                </span>
+              </div>
+              <div class="badge-divider"></div>
+              <div class="badge-item">
+                <span class="badge-label">NET PnL:</span>
+                <span class="{activeStrategySummary.netProfit >= 0 ? 'badge-val-bull' : 'badge-val-bear'}">
+                  {activeStrategySummary.netProfit >= 0 ? '+' : ''}${activeStrategySummary.netProfit.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  ({activeStrategySummary.netProfitPercent >= 0 ? '+' : ''}{activeStrategySummary.netProfitPercent}%)
+                </span>
+              </div>
+              <div class="badge-divider"></div>
+              <div class="badge-item">
+                <span class="badge-label">WIN RATE:</span>
+                <span class="badge-val">{activeStrategySummary.winRate}%</span>
+              </div>
             </div>
-            <div class="badge-divider"></div>
-            <div class="badge-item">
-              <span class="badge-label">NET PnL:</span>
-              <span class="{activeStrategySummary.netProfit >= 0 ? 'badge-val-bull' : 'badge-val-bear'}">
-                {activeStrategySummary.netProfit >= 0 ? '+' : ''}${activeStrategySummary.netProfit.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                ({activeStrategySummary.netProfitPercent >= 0 ? '+' : ''}{activeStrategySummary.netProfitPercent}%)
-              </span>
-            </div>
-            <div class="badge-divider"></div>
-            <div class="badge-item">
-              <span class="badge-label">WIN RATE:</span>
-              <span class="badge-val">{activeStrategySummary.winRate}%</span>
-            </div>
-          </div>
-        {/if}
+          {/if}
 
-        <!-- WebGL2 Vela Chart Core (PERSISTENT SINGLETON INSTANCE) -->
-        <Chart
-          bind:this={chartView}
-          bind:sessionController={sessionController}
-          symbol={activeSymbol}
-          timeframe={activeTimeframe}
-          defaultTimeframe={appSettings.defaultTimeframe || '15m'}
-          layout={currentLayout}
-          providerId={activeProviderId}
-          workspaceId={activeWorkspace?.id || 'default_workspace'}
-          gridMode={appSettings.gridMode || 'normal'}
-          themePreset={effectiveChartThemePreset as any}
-          customPalette={appSettings.syncChartWithAppTheme !== false ? appSettings.customPalette : undefined}
-          customBullColor={appSettings.customBullColor}
-          customBearColor={appSettings.customBearColor}
-          customChartBackground={appSettings.customChartBackground}
-          fontSize={appSettings.fontSize || 12}
-          timezone={appSettings.timezone || 'Asia/Jakarta'}
-          marketSession={appSettings.marketSession ?? 'regular'}
-          {syncConfig}
-          showWatermark={appSettings.showWatermark}
-          showCurrentPriceLine={appSettings.showCurrentPriceLine ?? true}
-          showPriceScaleCountdown={appSettings.showPriceScaleCountdown ?? false}
-          showVolume={appSettings.showVolume ?? true}
-          showIndicatorPriceLabels={appSettings.showIndicatorPriceLabels ?? true}
-          showDrawingPriceLabels={appSettings.showDrawingPriceLabels ?? true}
-          hollowCandles={appSettings.hollowCandles ?? false}
-          mainPaneObjectsOpacity={appSettings.mainPaneObjectsOpacity ?? 1}
-          showAlertLines={appSettings.showAlertLines ?? true}
-          securityWatermark={appSettings.securityWatermark}
-          userProfile={appSettings.userProfile}
-          onActiveIndicatorsChange={(list) => {
-            activeIndicators = list;
-            areAllIndicatorsHidden = sessionController?.areAllIndicatorsHidden() ?? false;
-          }}
-          onActiveCellChange={handleActiveCellChange}
-          onPriceStyleChange={(style) => (activePriceStyle = style)}
-          onStrategyUpdate={handleStrategyUpdate}
-          onRequestCreateAlert={handleRequestCreateAlert}
-          onRequestCreateTrendlineAlert={(sym, drawing) =>
-            handleRequestCreateAlert(sym, undefined, null, drawing)
-          }
-          onRequestEditAlert={(alert) => handleRequestCreateAlert(alert.symbol, alert.targetPrice, alert)}
-          onRequestOpenSettings={() => (isSettingsModalOpen = true)}
-          onConfigureIndicator={handleConfigureIndicator}
-          onOpenIndicatorInPine={handleOpenIndicatorInPine}
-          onOpenTradePlanPaste={(text) =>
-            openRightPlanTab({
-              subMode: text ? 'text' : 'form',
-              initialText: text || ''
-            })
-          }
-          onEditPlan={(planId) => openRightPlanTab({ subMode: 'form', planId })}
-          onVelaThemeSelect={handleVelaThemeSelect}
-          onSessionStateChange={(st) => {
-            chartSessionState = st;
-          }}
-          onPersistableStateChange={() => (chartDirtyTick += 1)}
-        />
-
-        {#if replaySnapshot.active}
-          <ReplayBar
-            onClose={() => {
-              replaySession.close();
-              addSystemLog('Bar Replay ditutup. Kembali ke data pasar live.', 'info');
+          <!-- WebGL2 Vela Chart Core (PERSISTENT SINGLETON INSTANCE) -->
+          <Chart
+            bind:this={chartView}
+            bind:sessionController={sessionController}
+            symbol={activeSymbol}
+            timeframe={activeTimeframe}
+            defaultTimeframe={appSettings.defaultTimeframe || '15m'}
+            layout={currentLayout}
+            providerId={activeProviderId}
+            workspaceId={activeWorkspace?.id || 'default_workspace'}
+            gridMode={appSettings.gridMode || 'normal'}
+            themePreset={effectiveChartThemePreset as any}
+            customPalette={appSettings.syncChartWithAppTheme !== false ? appSettings.customPalette : undefined}
+            customBullColor={appSettings.customBullColor}
+            customBearColor={appSettings.customBearColor}
+            customChartBackground={appSettings.customChartBackground}
+            fontSize={appSettings.fontSize || 12}
+            timezone={appSettings.timezone || 'Asia/Jakarta'}
+            marketSession={appSettings.marketSession ?? 'regular'}
+            {syncConfig}
+            showWatermark={appSettings.showWatermark}
+            showCurrentPriceLine={appSettings.showCurrentPriceLine ?? true}
+            showPriceScaleCountdown={appSettings.showPriceScaleCountdown ?? false}
+            showVolume={appSettings.showVolume ?? true}
+            showIndicatorPriceLabels={appSettings.showIndicatorPriceLabels ?? true}
+            showDrawingPriceLabels={appSettings.showDrawingPriceLabels ?? true}
+            hollowCandles={appSettings.hollowCandles ?? false}
+            mainPaneObjectsOpacity={appSettings.mainPaneObjectsOpacity ?? 1}
+            showAlertLines={appSettings.showAlertLines ?? true}
+            executionBridgeEnabled={Boolean(appSettings.executionBridgeEnabled)}
+            brokerShowChartLines={appSettings.brokerShowChartLines !== false}
+            brokerInstantDrag={Boolean(appSettings.brokerInstantDrag)}
+            brokerOneClickOrder={Boolean(appSettings.brokerOneClickOrder)}
+            brokerFloatingQuickTrade={Boolean(appSettings.brokerFloatingQuickTrade)}
+            livePrice={ticker?.price ?? null}
+            onBrokerLog={(msg, level) => addSystemLog(msg, level || 'info')}
+            securityWatermark={appSettings.securityWatermark}
+            userProfile={appSettings.userProfile}
+            onActiveIndicatorsChange={(list) => {
+              activeIndicators = list;
+              areAllIndicatorsHidden = sessionController?.areAllIndicatorsHidden() ?? false;
             }}
+            onActiveCellChange={handleActiveCellChange}
+            onPriceStyleChange={(style) => (activePriceStyle = style)}
+            onStrategyUpdate={handleStrategyUpdate}
+            onRequestCreateAlert={handleRequestCreateAlert}
+            onRequestCreateTrendlineAlert={(sym, drawing) =>
+              handleRequestCreateAlert(sym, undefined, null, drawing)
+            }
+            onRequestEditAlert={(alert) => handleRequestCreateAlert(alert.symbol, alert.targetPrice, alert)}
+            onRequestOpenSettings={() => (isSettingsModalOpen = true)}
+            onConfigureIndicator={handleConfigureIndicator}
+            onOpenIndicatorInPine={handleOpenIndicatorInPine}
+            onOpenTradePlanPaste={(text) =>
+              openRightPlanTab({
+                subMode: text ? 'text' : 'form',
+                initialText: text || ''
+              })
+            }
+            onEditPlan={(planId) => openRightPlanTab({ subMode: 'form', planId })}
+            onVelaThemeSelect={handleVelaThemeSelect}
+            onSessionStateChange={(st) => {
+              chartSessionState = st;
+            }}
+            onPersistableStateChange={() => (chartDirtyTick += 1)}
+          />
+
+          {#if replaySnapshot.active}
+            <ReplayBar
+              onClose={() => {
+                replaySession.close();
+                addSystemLog('Bar Replay ditutup. Kembali ke data pasar live.', 'info');
+              }}
+            />
+          {/if}
+        </div>
+
+        {#if appSettings.executionBridgeEnabled && workspaceMode === 'terminal'}
+          <BottomTradingDrawer
+            oneClickOrder={Boolean(appSettings.brokerOneClickOrder)}
+            showChartLines={appSettings.brokerShowChartLines !== false}
+            onToggleChartLines={() =>
+              handleUpdateSettings({ brokerShowChartLines: appSettings.brokerShowChartLines === false })
+            }
+            onLog={(msg, level) => addSystemLog(msg, level || 'info')}
           />
         {/if}
       </div>
@@ -2434,6 +2549,8 @@
           onToggleVolumeVisibility={handleToggleVolumeVisibility}
           showAlertLines={appSettings.showAlertLines ?? true}
           onToggleAlertLines={() => handleUpdateSettings({ showAlertLines: appSettings.showAlertLines === false })}
+          indicatorNotificationsEnabled={appSettings.indicatorNotificationsEnabled !== false}
+          onToggleIndicatorNotifications={() => handleUpdateSettings({ indicatorNotificationsEnabled: appSettings.indicatorNotificationsEnabled === false })}
           onSelectSymbol={handleSymbolChange}
           onWatchlistChange={handleWatchlistChange}
           onToggleIndicatorVisibility={handleToggleIndicatorVisibility}
@@ -2461,6 +2578,11 @@
           onOpenPlanTab={(subMode = 'preview') => openRightPlanTab({ subMode })}
           onFocusEventTimestamp={(ts) => chartView?.focusTimestamp?.(ts)}
           activeBrokerId={appSettings.activeBrokerId ?? 'binance'}
+          brokerInstantDrag={Boolean(appSettings.brokerInstantDrag)}
+          brokerOneClickOrder={Boolean(appSettings.brokerOneClickOrder)}
+          brokerShowChartLines={appSettings.brokerShowChartLines !== false}
+          brokerFloatingQuickTrade={Boolean(appSettings.brokerFloatingQuickTrade)}
+          onUpdateBrokerPrefs={(patch) => handleUpdateSettings(patch)}
           onSelectBroker={(bId) => handleUpdateSettings({ activeBrokerId: bId })}
           onOpenBrokerSettings={() => {
             settingsInitialTab = 'broker';
@@ -2712,8 +2834,19 @@
   <AlertNotificationToast
     alerts={triggeredAlertsToasts}
     onSelectSymbol={handleSymbolChange}
+    onMuteIndicator={(muteKey) => {
+      pineAlertBridge.setIndicatorAlertMuted(muteKey, true);
+      addSystemLog(`Notifikasi indikator dibisukan (${muteKey}).`, 'info');
+    }}
     onDismiss={handleDismissAlertToast}
   />
+
+  {#if brokerExecutionToast}
+    <div class="broker-exec-toast obsidian-panel mono-nums kind-{brokerExecutionToast.kind}">
+      <span>{brokerExecutionToast.message}</span>
+      <button type="button" onclick={() => (brokerExecutionToast = null)}><X size={12} /></button>
+    </div>
+  {/if}
 
   <!-- Snapshot Quick Toast Feedback (#94) -->
   <SnapshotToast
@@ -2814,6 +2947,42 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  .chart-stage-wrap {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .broker-exec-toast {
+    position: fixed;
+    right: 54px;
+    bottom: 42px;
+    z-index: 1620;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 7px;
+    background: var(--bg-surface);
+    border: 1px solid var(--brand-cyan);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    font-size: 11px;
+    color: var(--text-main);
+  }
+  .broker-exec-toast.kind-profit { border-color: var(--bull-color); }
+  .broker-exec-toast.kind-loss { border-color: var(--bear-color); }
+  .broker-exec-toast.kind-protection { border-color: var(--status-warn, #f59e0b); }
+  .broker-exec-toast button {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 0;
   }
 
   /* Draggable Splitter Handle between Chart and Pine IDE */

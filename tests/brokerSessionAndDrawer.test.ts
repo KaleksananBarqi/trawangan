@@ -1,0 +1,288 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import {
+  BrokerSessionStore,
+  diffBrokerExecutionEvents,
+} from '../src/lib/services/brokerSessionStore';
+import { WorkspaceShellService } from '../src/lib/services/workspaceShellService';
+import {
+  clampDrawerHeight,
+  startVerticalResizeSession,
+} from '../src/lib/services/panelResizeHelper';
+import { createDefaultCommandDispatcher } from '../src/lib/services/commandDispatcher';
+
+describe('BrokerSessionStore, Diff Feedback, & Bottom Trading Drawer', () => {
+  test('diffBrokerExecutionEvents mendeteksi posisi terbuka, close profit/loss, dan Auto-BEP/Partial', () => {
+    const events1 = diffBrokerExecutionEvents({
+      prevPositions: [],
+      nextPositions: [
+        {
+          id: '101',
+          symbol: 'XAUUSD',
+          side: 'LONG',
+          size: 0.05,
+          entry_price: 3680,
+          unrealized_pnl: 0,
+        },
+      ],
+      prevOrders: [
+        { order_id: 'ord-1', symbol: 'XAUUSD', side: 'BUY', order_type: 'LIMIT', price: 3680, quantity: 0.05 },
+      ],
+      nextOrders: [],
+      prevProtections: [],
+      nextProtections: [],
+    });
+    assert.strictEqual(events1.length, 1);
+    assert.strictEqual(events1[0].kind, 'filled');
+
+    const events2 = diffBrokerExecutionEvents({
+      prevPositions: [
+        {
+          id: '101',
+          symbol: 'XAUUSD',
+          side: 'LONG',
+          size: 0.05,
+          entry_price: 3680,
+          unrealized_pnl: 42.5,
+        },
+      ],
+      nextPositions: [],
+      prevOrders: [],
+      nextOrders: [],
+      prevProtections: [
+        {
+          ticket: '102',
+          symbol: 'EURUSD',
+          bep_enabled: true,
+          bep_trigger_r: 1,
+          bep_trigger_price: 0,
+          bep_offset_pts: 2,
+          initial_risk_price: 0.002,
+          bep_done: false,
+          trail_enabled: false,
+          trail_dist_pts: 0,
+          trail_step_pts: 0,
+          trail_act_pts: 0,
+          partial_enabled: true,
+          partial_price: 1.09,
+          partial_pct: 50,
+          bep_after_partial: true,
+          partial_done: false,
+        },
+      ],
+      nextProtections: [
+        {
+          ticket: '102',
+          symbol: 'EURUSD',
+          bep_enabled: true,
+          bep_trigger_r: 1,
+          bep_trigger_price: 0,
+          bep_offset_pts: 2,
+          initial_risk_price: 0.002,
+          bep_done: true,
+          trail_enabled: false,
+          trail_dist_pts: 0,
+          trail_step_pts: 0,
+          trail_act_pts: 0,
+          partial_enabled: true,
+          partial_price: 1.09,
+          partial_pct: 50,
+          bep_after_partial: true,
+          partial_done: true,
+        },
+      ],
+    });
+    assert.ok(events2.some((e) => e.kind === 'profit'));
+    assert.ok(events2.filter((e) => e.kind === 'protection').length === 2);
+  });
+
+  test('BrokerSessionStore mematikan state saat bridgeActive=false dan memicu audio saat diff terdeteksi', async () => {
+    const played: string[] = [];
+    let pollStep = 0;
+
+    const store = new BrokerSessionStore({
+      listBrokerConfigsFn: async () => [
+        {
+          broker_id: 'mt5',
+          market_mode: 'cfd',
+          api_key_masked: 'MT5_••••',
+          has_secret: true,
+          endpoint_url: 'http://127.0.0.1:15555',
+          is_verified: true,
+          updated_at: Date.now(),
+        },
+      ],
+      getBrokerAccountStateFn: async () => {
+        pollStep += 1;
+        return {
+          summary: {
+            broker_id: 'mt5',
+            connected: true,
+            currency: 'USD',
+            balance: 10_000,
+            equity: 10_020,
+            available_margin: 9_800,
+            server_info: 'Headway-Demo',
+          },
+          positions:
+            pollStep >= 2
+              ? [
+                  {
+                    id: '555',
+                    symbol: 'XAUUSD',
+                    side: 'LONG',
+                    size: 0.05,
+                    entry_price: 3680,
+                    unrealized_pnl: 20,
+                  },
+                ]
+              : [],
+          openOrders: [],
+        };
+      },
+      getMt5ProtectionsFn: async () => [],
+      getMt5SymbolsFn: async () => [],
+      playSoundFn: (kind, enabled) => {
+        if (enabled) played.push(kind);
+      },
+    });
+
+    store.setPreferences({ bridgeActive: true, selectedBroker: 'mt5', audioEnabled: true });
+    await store.refreshAccount(false);
+    await store.refreshAccount(true);
+
+    assert.strictEqual(store.getSnapshot().positions.length, 1);
+    assert.deepStrictEqual(played, ['filled']);
+
+    // Saat bridge dimatikan, seluruh state posisi/summary dibersihkan
+    store.setPreferences({ bridgeActive: false });
+    const cleared = store.getSnapshot();
+    assert.strictEqual(cleared.summary, null);
+    assert.strictEqual(cleared.positions.length, 0);
+  });
+
+  test('WorkspaceShellService & startVerticalResizeSession mengelola tinggi/tab Bottom Trading Drawer', () => {
+    const storeMap = new Map<string, unknown>();
+    const fakePersistence = {
+      getUiPreferenceSync: <T,>(k: string) => (storeMap.get(k) as T) ?? null,
+      setUiPreference: async (k: string, v: unknown) => {
+        storeMap.set(k, v);
+      },
+    };
+
+    const shell = new WorkspaceShellService(fakePersistence as any);
+    assert.strictEqual(shell.getSnapshot().bottomTradingDrawer.isOpen, false);
+
+    shell.setBottomTradingTab('history');
+    shell.setBottomTradingHeight(280);
+    assert.strictEqual(shell.getSnapshot().bottomTradingDrawer.isOpen, true);
+    assert.strictEqual(shell.getSnapshot().bottomTradingDrawer.activeTab, 'history');
+    assert.strictEqual(shell.getSnapshot().bottomTradingDrawer.heightPx, 280);
+
+    const reloaded = new WorkspaceShellService(fakePersistence as any);
+    assert.strictEqual(reloaded.getSnapshot().bottomTradingDrawer.activeTab, 'history');
+    assert.strictEqual(reloaded.getSnapshot().bottomTradingDrawer.heightPx, 280);
+
+    // Uji clampDrawerHeight & startVerticalResizeSession
+    assert.strictEqual(clampDrawerHeight(900, 130, 460, 800, 0.5), 400);
+    const listeners: Record<string, (ev: any) => void> = {};
+    let resizedTo = 210;
+    const fakeWin = {
+      innerHeight: 900,
+      addEventListener: (t: string, fn: (ev: any) => void) => {
+        listeners[t] = fn;
+      },
+      removeEventListener: (t: string) => {
+        delete listeners[t];
+      },
+    };
+    const sess = startVerticalResizeSession({
+      startClientY: 500,
+      startHeight: 210,
+      minHeight: 130,
+      maxCap: 460,
+      onResize: (h) => {
+        resizedTo = h;
+      },
+      windowTarget: fakeWin,
+    });
+    listeners.pointermove?.({ clientY: 420 }); // tarik ke atas 80px -> 290
+    assert.strictEqual(resizedTo, 290);
+    listeners.pointerup?.({});
+    assert.strictEqual(listeners.pointermove, undefined);
+    sess.cancel();
+  });
+
+  test('BrokerSessionStore.onDraftDragged memicu listener sinkron sebelum notify saat garis preview diseret', () => {
+    const store = new BrokerSessionStore();
+    const orderLog: string[] = [];
+
+    store.setDraftPreview({
+      brokerId: 'mt5',
+      symbol: 'XAUUSD',
+      side: 'BUY',
+      orderType: 'LIMIT',
+      entryPrice: 2650,
+      stopLoss: 2640,
+      takeProfit: 2670,
+      quantity: 0.1,
+    });
+
+    const unsubDrag = store.onDraftDragged((patch) => {
+      orderLog.push(`drag:${patch.entryPrice ?? ''}:${patch.stopLoss ?? ''}`);
+    });
+    let subCalls = 0;
+    const unsubSnap = store.subscribe(() => {
+      subCalls += 1;
+      if (subCalls > 1) orderLog.push('notify');
+    });
+
+    store.updateDraftFromChart({ entryPrice: 2655.5 });
+    assert.strictEqual(store.getSnapshot().draftPreview?.entryPrice, 2655.5);
+    assert.deepStrictEqual(orderLog, ['drag:2655.5:', 'notify']);
+
+    unsubDrag();
+    unsubSnap();
+  });
+
+  test('CommandDispatcher mendaftarkan 5 shortcut Broker & Eksekusi tanpa konflik', () => {
+    const dispatcher = createDefaultCommandDispatcher();
+    const fired: string[] = [];
+    const expected: Array<{ id: string; key: string; code: string }> = [
+      { id: 'toggle-order-tab', key: 'o', code: 'KeyO' },
+      { id: 'toggle-bottom-trading-drawer', key: 'p', code: 'KeyP' },
+      { id: 'toggle-broker-chart-lines', key: 'l', code: 'KeyL' },
+      { id: 'toggle-floating-quick-trade', key: 'q', code: 'KeyQ' },
+      { id: 'open-broker-settings', key: 'b', code: 'KeyB' },
+    ];
+
+    for (const item of expected) {
+      const def = dispatcher.get(item.id);
+      assert.ok(def, `Shortcut ${item.id} harus terdaftar`);
+      assert.strictEqual(def?.category, 'Broker & Eksekusi');
+      dispatcher.bindHandler(item.id, () => {
+        fired.push(item.id);
+      });
+    }
+
+    for (const item of expected) {
+      const handled = dispatcher.dispatch({
+        altKey: true,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        key: item.key,
+        code: item.code,
+        target: null,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as KeyboardEvent);
+      assert.strictEqual(handled, true, `Shortcut ${item.id} harus tertangani`);
+    }
+
+    assert.deepStrictEqual(
+      fired,
+      expected.map((e) => e.id)
+    );
+  });
+});

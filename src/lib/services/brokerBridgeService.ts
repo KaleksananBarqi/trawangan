@@ -83,6 +83,22 @@ export interface ManualOrderResponse {
   message: string;
 }
 
+export interface CloseAllPositionReport {
+  position_id: string;
+  symbol: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface CloseAllResult {
+  success: boolean;
+  total: number;
+  closed: number;
+  failed: number;
+  reports: CloseAllPositionReport[];
+  message: string;
+}
+
 export interface Mt5MarketWatchSymbol {
   symbol: string;
   description: string;
@@ -93,6 +109,56 @@ export interface Mt5MarketWatchSymbol {
   ask: number;
   spread: number;
   updated_at_ms: number;
+  contract_size?: number;
+  tick_value?: number;
+  volume_min?: number;
+  volume_step?: number;
+  volume_max?: number;
+}
+
+export interface BrokerProtectionRule {
+  ticket: string;
+  symbol: string;
+  bep_enabled: boolean;
+  bep_trigger_r: number;
+  bep_trigger_price: number;
+  bep_offset_pts: number;
+  initial_risk_price: number;
+  bep_done: boolean;
+  trail_enabled: boolean;
+  trail_dist_pts: number;
+  trail_step_pts: number;
+  trail_act_pts: number;
+  partial_enabled: boolean;
+  partial_price: number;
+  partial_pct: number;
+  bep_after_partial: boolean;
+  partial_done: boolean;
+}
+
+export type SetMt5ProtectionInput = Omit<BrokerProtectionRule, 'bep_done' | 'partial_done'>;
+
+export interface BrokerTradeHistoryItem {
+  id: string;
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  volume: number;
+  entry_price: number;
+  exit_price: number;
+  realized_pnl: number;
+  closed_at_ms: number;
+}
+
+export interface ModifyPendingOrderInput {
+  broker_id: BrokerId;
+  symbol: string;
+  order_id: string;
+  side: 'BUY' | 'SELL';
+  order_type: string;
+  quantity: number;
+  price: number;
+  stop_loss?: number | null;
+  take_profit?: number | null;
 }
 
 export interface Mt5TickEvent {
@@ -215,6 +281,19 @@ export function extractMt5PortFromEndpoint(endpointUrl?: string | null): number 
 export function buildMt5WebRequestUrl(endpointUrl?: string | null): string {
   const port = extractMt5PortFromEndpoint(endpointUrl);
   return `http://127.0.0.1:${port}`;
+}
+
+/**
+ * Mengurai nilai input numerik Svelte (`string | number | null | undefined`) secara aman
+ * karena `<input type="number">` menghasilkan `number` atau `null` saat diubah pengguna.
+ */
+export function parseManualNumericInput(val: string | number | null | undefined): number | undefined {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : undefined;
+  const trimmed = val.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 export function isRiskAcknowledgementValid(rawInput: string): boolean {
@@ -391,6 +470,86 @@ export async function modifyManualBrokerPosition(
     sl: sl ?? null,
     tp: tp ?? null
   });
+}
+
+export async function modifyPendingBrokerOrder(
+  input: ModifyPendingOrderInput
+): Promise<ManualOrderResponse> {
+  if (input.price <= 0 || Number.isNaN(input.price)) {
+    throw new Error('Harga order baru wajib lebih besar dari 0.');
+  }
+  if (!isTauriEnvironment()) {
+    return {
+      success: true,
+      order_id: input.order_id,
+      message: `[Simulated] Pending order #${input.order_id} (${input.symbol}) digeser ke ${input.price}.`
+    };
+  }
+  return invokeTauri<ManualOrderResponse>('modify_pending_broker_order', {
+    input: {
+      ...input,
+      stop_loss: input.stop_loss ?? null,
+      take_profit: input.take_profit ?? null
+    }
+  });
+}
+
+export async function setMt5PositionProtection(
+  input: SetMt5ProtectionInput
+): Promise<ManualOrderResponse> {
+  if (!isTauriEnvironment()) {
+    return {
+      success: true,
+      order_id: input.ticket,
+      message: `[Simulated] Proteksi EA MT5 untuk #${input.ticket} (${input.symbol}) aktif.`
+    };
+  }
+  return invokeTauri<ManualOrderResponse>('set_mt5_position_protection', { input });
+}
+
+export async function clearMt5PositionProtection(ticket: string): Promise<ManualOrderResponse> {
+  if (!isTauriEnvironment()) {
+    return {
+      success: true,
+      order_id: ticket,
+      message: `[Simulated] Proteksi EA MT5 #${ticket} dihapus.`
+    };
+  }
+  return invokeTauri<ManualOrderResponse>('clear_mt5_position_protection', { ticket });
+}
+
+export async function getMt5Protections(): Promise<BrokerProtectionRule[]> {
+  if (!isTauriEnvironment()) {
+    return [];
+  }
+  return invokeTauri<BrokerProtectionRule[]>('get_mt5_protections');
+}
+
+export async function getBrokerTradeHistory(
+  brokerId: BrokerId,
+  days = 7
+): Promise<BrokerTradeHistoryItem[]> {
+  if (!isTauriEnvironment()) {
+    return [];
+  }
+  return invokeTauri<BrokerTradeHistoryItem[]>('get_broker_trade_history', {
+    brokerId,
+    days
+  });
+}
+
+export async function closeAllBrokerPositions(brokerId: BrokerId): Promise<CloseAllResult> {
+  if (!isTauriEnvironment()) {
+    return {
+      success: true,
+      total: 0,
+      closed: 0,
+      failed: 0,
+      reports: [],
+      message: `[Simulated] Seluruh posisi ${brokerId.toUpperCase()} ditutup.`
+    };
+  }
+  return invokeTauri<CloseAllResult>('close_all_broker_positions', { brokerId });
 }
 
 export async function getMt5Symbols(): Promise<Mt5MarketWatchSymbol[]> {

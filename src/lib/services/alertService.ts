@@ -813,6 +813,7 @@ class AlertService {
     symbol: string;
     message: string;
     indicatorTitle?: string;
+    indicatorMuteKey?: string;
     timestamp?: number;
     freq?: string;
     barIndex?: number;
@@ -835,6 +836,7 @@ class AlertService {
       triggeredAt: now,
       triggeredPrice: undefined,
       planRole: 'pine_alert',
+      ...(params.indicatorMuteKey ? { indicatorMuteKey: params.indicatorMuteKey } : {}),
     };
 
     if (this.soundEnabled) {

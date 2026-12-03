@@ -33,6 +33,7 @@
     "Analisis & Indikator",
     "Skala & Tampilan Grafik",
     "Timeframe Cepat",
+    "Broker & Eksekusi",
     "Sistem & Bantuan",
   ];
 

@@ -36,3 +36,16 @@ Pada fase awal (`ADR-0001` & `ADR-0003`), `trawangan` menetapkan `Pure Charting 
 ## Konsekuensi
 - Pengguna yang hanya ingin melakukan charting murni tetap mendapatkan pengalaman bebas distraksi seperti semula.
 - Trader aktif dapat mengeksekusi order manual ke Binance, Bitunix, dan MT5 CFD dalam satu terminal dengan keamanan kredensial lokal dan pemisahan psikologis yang jelas antara *merencanakan setup* (Tab `Plan`) dan *mengeksekusi transaksi* (Tab `Order`).
+
+## Amandemen v2 (3 Desember 2026) — Chart Trading, Proteksi Native EA MT5, & Docked Bottom Drawer
+Memperluas kenyamanan pengalaman trading pihak ketiga tanpa melanggar prinsip *100% Opt-In (Default OFF)* dan *Decoupled Trade Plan*:
+1. **Chart Trading Visual & Drag Berbasis Konfirmasi**:
+   - Ketika *Execution Bridge* aktif, posisi aktif, *pending order*, *Stop Loss*, *Take Profit*, dan *preview draft order* dapat ditampilkan langsung di atas kanvas grafik dengan informasi estimasi risiko/imbalan (`$` & `R-multiple`).
+   - Menggeser garis SL/TP atau *pending order* memunculkan *Floating Confirm Bar* di dekat garis secara bawaan; pengguna dapat mengaktifkan **dua sakelar mode instan terpisah (keduanya Default OFF)**: `brokerInstantDrag` (drag garis tanpa konfirmasi) dan `brokerOneClickOrder` (eksekusi/tutup/BEP tanpa modal konfirmasi).
+   - *Floating Quick Buy/Sell Pill* di kanvas bersifat opt-in terpisah (**Default OFF**).
+2. **Smart Order Ticket & Risk Calculator**:
+   - Tiket order manual mendukung 3 mode ukuran: *Manual Lot/Qty*, *Risk % Balance*, dan *Risk $ Nominal* berbasis spesifikasi kontrak instrumen asli.
+3. **Proteksi Posisi Native EA MT5 (`TrawanganMT5Bridge.mq5` v2.10)**:
+   - *Quick BEP*, *Auto-BEP*, *Trailing Stop* (jarak, *step*, & *activation*), dan *Auto Partial TP* (1 level) berjalan *native* di dalam EA MT5 serta dipersistensikan di `MQL5/Files/trawangan_protections.csv` agar tetap menjaga posisi meskipun aplikasi `trawangan` ditutup atau MT5 di-restart.
+4. **Parity Modify & Bottom Trading Drawer**:
+   - Menambahkan dukungan modify SL/TP & pending order untuk Binance Futures dan Bitunix agar interaksi drag di grafik konsisten di ketiga broker, serta menambahkan *Docked & Resizable Bottom Trading Drawer* untuk daftar posisi, pending order, dan riwayat trade tertutup.

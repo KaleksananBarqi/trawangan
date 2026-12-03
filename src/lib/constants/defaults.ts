@@ -23,9 +23,15 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   executionBridgeEnabled: false,
   executionRiskAccepted: false,
   activeBrokerId: 'binance',
+  brokerInstantDrag: false,
+  brokerOneClickOrder: false,
+  brokerFloatingQuickTrade: false,
+  brokerShowChartLines: true,
+  brokerAudioFeedback: true,
   timezone: 'Asia/Jakarta',
   soundEnabled: true,
   systemNotificationEnabled: true,
+  indicatorNotificationsEnabled: true,
   telegramNotificationEnabled: false,
   telegramBotToken: '',
   telegramChatId: '',
@@ -173,6 +179,16 @@ export function resolveAppSettings(saved?: Partial<AppSettings> | null): AppSett
       saved.activeBrokerId === 'mt5'
         ? saved.activeBrokerId
         : 'binance',
+    brokerInstantDrag:
+      typeof saved.brokerInstantDrag === 'boolean' ? saved.brokerInstantDrag : false,
+    brokerOneClickOrder:
+      typeof saved.brokerOneClickOrder === 'boolean' ? saved.brokerOneClickOrder : false,
+    brokerFloatingQuickTrade:
+      typeof saved.brokerFloatingQuickTrade === 'boolean' ? saved.brokerFloatingQuickTrade : false,
+    brokerShowChartLines:
+      typeof saved.brokerShowChartLines === 'boolean' ? saved.brokerShowChartLines : true,
+    brokerAudioFeedback:
+      typeof saved.brokerAudioFeedback === 'boolean' ? saved.brokerAudioFeedback : true,
     gridMode:
       saved.gridMode === 'normal' || saved.gridMode === 'dimmed' || saved.gridMode === 'hidden'
         ? saved.gridMode
@@ -240,6 +256,10 @@ export function resolveAppSettings(saved?: Partial<AppSettings> | null): AppSett
       ...DEFAULT_WORLD_CLOCK_CITIES,
     ],
     defaultTimeframe: saved.defaultTimeframe ?? DEFAULT_APP_SETTINGS.defaultTimeframe ?? '15m',
+    indicatorNotificationsEnabled:
+      typeof saved.indicatorNotificationsEnabled === 'boolean'
+        ? saved.indicatorNotificationsEnabled
+        : (DEFAULT_APP_SETTINGS.indicatorNotificationsEnabled ?? true),
     telegramNotificationEnabled:
       typeof saved.telegramNotificationEnabled === 'boolean'
         ? saved.telegramNotificationEnabled

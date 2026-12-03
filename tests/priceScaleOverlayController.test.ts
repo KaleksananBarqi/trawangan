@@ -173,4 +173,71 @@ test('PriceScaleOverlayController Deep Module Suite', async (t) => {
     // clientY (230) - plotRect.top (130) = localY (100) -> price = (500 - 100) / 2 = 200.
     assert.equal(controller.getPriceFromClientY(230), 200);
   });
+
+  await t.test('6. Perubahan skala harga vertikal (scale.min/max) menaikkan tick overlay meski tanpa drawing/alert', () => {
+    const controller = new PriceScaleOverlayController();
+    const scaleState = { min: 100, max: 200, invert: false };
+    const mockCoords = {
+      rightEdgeLogical: 50,
+      width: 800,
+      pxPerBar: () => 10,
+      priceToY: (p: number) => 500 - ((p - scaleState.min) / (scaleState.max - scaleState.min)) * 400,
+    };
+    const panesMap = new Map([
+      ['price', { scale: scaleState, bounds: { top: 0, height: 500 } }],
+    ]);
+    const mockWorkspace = {
+      active: {
+        chart: {
+          renderer: { renderer: { coords: mockCoords, scene: { panes: panesMap } } },
+        },
+      },
+    };
+
+    const ticks: number[] = [];
+    controller.subscribe((snap) => ticks.push(snap.tick));
+    controller.attachChart(null, mockWorkspace as any);
+    const tickAfterAttach = controller.getSnapshot().tick;
+
+    // Ubah skala vertikal saja (misalnya drag sumbu harga / auto-scale)
+    scaleState.min = 120;
+    scaleState.max = 240;
+    controller.scheduleUpdate();
+
+    assert.ok(
+      controller.getSnapshot().tick > tickAfterAttach,
+      'Tick overlay harus bertambah saat skala harga vertikal berubah'
+    );
+    controller.destroy();
+  });
+
+  await t.test('7. scheduleContinuousSync tidak membatalkan rAF yang sedang antre saat event pan/zoom masuk berturut-turut', () => {
+    const controller = new PriceScaleOverlayController();
+    const origRaf = (globalThis as any).requestAnimationFrame;
+    const origCaf = (globalThis as any).cancelAnimationFrame;
+    let rafQueued = 0;
+    let cafCalled = 0;
+    const callbacks: FrameRequestCallback[] = [];
+
+    (globalThis as any).requestAnimationFrame = (cb: FrameRequestCallback) => {
+      rafQueued += 1;
+      callbacks.push(cb);
+      return rafQueued;
+    };
+    (globalThis as any).cancelAnimationFrame = () => {
+      cafCalled += 1;
+    };
+
+    try {
+      controller.scheduleContinuousSync(150);
+      controller.scheduleContinuousSync(150);
+      controller.scheduleContinuousSync(150);
+      assert.equal(rafQueued, 1, 'Cukup 1 loop rAF aktif walau dipanggil berkali-kali');
+      assert.equal(cafCalled, 0, 'Jangan membatalkan rAF yang sedang antre saat user sedang pan/zoom');
+    } finally {
+      controller.destroy();
+      (globalThis as any).requestAnimationFrame = origRaf;
+      (globalThis as any).cancelAnimationFrame = origCaf;
+    }
+  });
 });

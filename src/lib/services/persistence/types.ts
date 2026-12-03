@@ -25,7 +25,9 @@ export type UiPreferenceKey =
   | 'chart_tabs_state'
   | 'market_sessions_footer_hidden'
   | 'macro_events_cache'
-  | 'macro_marks_high_impact_only';
+  | 'macro_marks_high_impact_only'
+  | 'muted_indicator_alerts'
+  | 'bottom_trading_drawer_state';
 
 export type AppPreferenceKey =
   | 'app_settings'

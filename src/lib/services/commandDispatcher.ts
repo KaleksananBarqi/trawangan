@@ -26,6 +26,7 @@ export type CommandCategory =
   | 'Analisis & Indikator'
   | 'Skala & Tampilan Grafik'
   | 'Timeframe Cepat'
+  | 'Broker & Eksekusi'
   | 'Sistem & Bantuan';
 
 export interface KeyMatcher {
@@ -970,6 +971,47 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
         key: 's',
         code: 'KeyS',
       },
+    },
+    // ─── Broker & Eksekusi (Opt-In Execution Bridge) ───
+    {
+      id: 'toggle-order-tab',
+      category: 'Broker & Eksekusi',
+      keys: ['Alt', 'Shift', 'O'],
+      desc: 'Buka atau tutup tab Order Manual di panel kanan (saat Execution Bridge aktif)',
+      allowInInput: true,
+      match: { alt: true, shift: true, exactModifiers: true, key: 'o', code: 'KeyO' },
+    },
+    {
+      id: 'toggle-bottom-trading-drawer',
+      category: 'Broker & Eksekusi',
+      keys: ['Alt', 'Shift', 'P'],
+      desc: 'Buka atau lipat Bottom Trading Drawer (Posisi, Pending Order, Riwayat)',
+      allowInInput: true,
+      match: { alt: true, shift: true, exactModifiers: true, key: 'p', code: 'KeyP' },
+    },
+    {
+      id: 'toggle-broker-chart-lines',
+      category: 'Broker & Eksekusi',
+      keys: ['Alt', 'Shift', 'L'],
+      desc: 'Tampilkan atau sembunyikan Garis Trading (Entry, SL, TP, Pending) di grafik',
+      allowInInput: true,
+      match: { alt: true, shift: true, exactModifiers: true, key: 'l', code: 'KeyL' },
+    },
+    {
+      id: 'toggle-floating-quick-trade',
+      category: 'Broker & Eksekusi',
+      keys: ['Alt', 'Shift', 'Q'],
+      desc: 'Tampilkan atau sembunyikan Floating Quick Buy/Sell Bar di grafik',
+      allowInInput: true,
+      match: { alt: true, shift: true, exactModifiers: true, key: 'q', code: 'KeyQ' },
+    },
+    {
+      id: 'open-broker-settings',
+      category: 'Broker & Eksekusi',
+      keys: ['Alt', 'Shift', 'B'],
+      desc: 'Buka Pengaturan Broker & Execution Bridge',
+      allowInInput: true,
+      match: { alt: true, shift: true, exactModifiers: true, key: 'b', code: 'KeyB' },
     },
   ];
 

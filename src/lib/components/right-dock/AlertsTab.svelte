@@ -3,6 +3,7 @@
   import {
     Plus,
     Bell,
+    BellOff,
     Trash2,
     Play,
     Pause,
@@ -18,7 +19,7 @@
   } from '@lucide/svelte';
   import { marketFeed } from '../../services/market';
   import { alertService, computeTrendlinePriceAt } from '../../services/alertService';
-  import { pineAlertBridge, type PineAlertRecord } from '../../services/pineAlertBridge';
+  import { pineAlertBridge, resolveIndicatorMuteKey, type PineAlertRecord } from '../../services/pineAlertBridge';
   import { isSameSymbol } from '../../services/instrumentIdentity';
   import { dedupeByKey } from '../../utils/dedupeByKey';
   import { parseAdaptiveSymbol } from '../../services/market/symbolSearchService';
@@ -41,6 +42,8 @@
     onRequestEditAlert?: (alert: PriceAlert) => void;
     showAlertLines?: boolean;
     onToggleAlertLines?: () => void;
+    indicatorNotificationsEnabled?: boolean;
+    onToggleIndicatorNotifications?: () => void;
   }
 
   let {
@@ -51,11 +54,17 @@
     onRequestEditAlert,
     showAlertLines = true,
     onToggleAlertLines,
+    indicatorNotificationsEnabled = true,
+    onToggleIndicatorNotifications,
   }: Props = $props();
 
   let alerts = $state<PriceAlert[]>(alertService.getAlerts());
   let indicatorAlerts = $state<PineAlertRecord[]>([...pineAlertBridge.getAlertHistory()].reverse());
-  let pineBridgeRev = $state(0);
+  let mutedIndicatorKeys = $state<Set<string>>(new Set(pineAlertBridge.getMutedIndicatorIds()));
+  let bridgeNotificationsEnabled = $state(pineAlertBridge.isNotificationsEnabled());
+  const effectiveIndicatorNotificationsEnabled = $derived(
+    onToggleIndicatorNotifications ? indicatorNotificationsEnabled : bridgeNotificationsEnabled
+  );
   // Filter simbol: 'all' = tampilkan semua, 'indicator' = khusus indicator alert, string lain = simbol spesifik
   let alertFilterMode = $state<string>('all');
   let newAlertSymbol = $state('');
@@ -165,7 +174,8 @@
     });
     const syncIndicatorAlerts = () => {
       indicatorAlerts = [...pineAlertBridge.getAlertHistory()].reverse();
-      pineBridgeRev += 1;
+      mutedIndicatorKeys = new Set(pineAlertBridge.getMutedIndicatorIds());
+      bridgeNotificationsEnabled = pineAlertBridge.isNotificationsEnabled();
     };
     syncIndicatorAlerts();
     unsubPineAlerts = pineAlertBridge.onAlert(() => syncIndicatorAlerts());
@@ -192,17 +202,9 @@
     clearConfirmTimer();
   });
 
-  function getIndicatorMuteKey(record: PineAlertRecord): string {
-    return record.indicatorId || record.indicatorTitle;
-  }
-
-  function isIndicatorMuted(record: PineAlertRecord, _rev: number): boolean {
-    return pineAlertBridge.isIndicatorAlertMuted(getIndicatorMuteKey(record));
-  }
-
   function handleToggleIndicatorMute(e: Event, record: PineAlertRecord) {
     e.stopPropagation();
-    const key = getIndicatorMuteKey(record);
+    const key = resolveIndicatorMuteKey(record);
     const nextMuted = !pineAlertBridge.isIndicatorAlertMuted(key);
     pineAlertBridge.setIndicatorAlertMuted(key, nextMuted);
   }
@@ -853,13 +855,19 @@
   {/if}
 
   <!-- Section: Indicator Alerts (Pine Script alert() & alertcondition()) -->
-  {#if filteredIndicatorAlerts.length > 0 || alertFilterMode === 'indicator'}
+  {#if filteredIndicatorAlerts.length > 0 || alertFilterMode === 'indicator' || (!effectiveIndicatorNotificationsEnabled && alertFilterMode === 'all')}
+    {@const toggleTitle = effectiveIndicatorNotificationsEnabled
+      ? $tr('Mateni kabeh notifikasi indikator', 'Matikan semua notifikasi indikator', 'Disable all indicator notifications')
+      : $tr('Uripno maneh notifikasi indikator', 'Aktifkan kembali notifikasi indikator', 'Enable indicator notifications')}
     <div class="section-header indicator-header">
       <div class="section-header-left">
         <button
           type="button"
           class="section-toggle-btn"
           title={indicatorSectionOpen
+            ? $tr('Tutup riwayat indikator', 'Tutup riwayat indikator', 'Collapse indicator alerts')
+            : $tr('Bukak riwayat indikator', 'Buka riwayat indikator', 'Expand indicator alerts')}
+          aria-label={indicatorSectionOpen
             ? $tr('Tutup riwayat indikator', 'Tutup riwayat indikator', 'Collapse indicator alerts')
             : $tr('Bukak riwayat indikator', 'Buka riwayat indikator', 'Expand indicator alerts')}
           onclick={() => (indicatorSectionOpen = !indicatorSectionOpen)}
@@ -874,23 +882,53 @@
           {$tr('Alert Indikator', 'Alert Indikator', 'Indicator Alerts')}
         </span>
         <span class="section-count indicator">{filteredIndicatorAlerts.length}</span>
+        {#if !effectiveIndicatorNotificationsEnabled}
+          <span class="badge-alert notif-off-pill">
+            {$tr('Notif Mati', 'Notif Mati', 'Notif Off')}
+          </span>
+        {/if}
       </div>
-      {#if indicatorAlerts.length > 0}
+      <div class="section-header-actions">
         <button
           type="button"
-          class="clear-triggered-btn"
-          onclick={handleClearIndicatorHistory}
+          class="indicator-notif-toggle-btn {effectiveIndicatorNotificationsEnabled ? 'active' : 'muted'}"
+          title={toggleTitle}
+          aria-label={toggleTitle}
+          onclick={(e) => {
+            e.stopPropagation();
+            if (onToggleIndicatorNotifications) {
+              onToggleIndicatorNotifications();
+            } else {
+              pineAlertBridge.setNotificationsEnabled(!pineAlertBridge.isNotificationsEnabled());
+            }
+          }}
         >
-          {$tr('Resiki', 'Bersihkan', 'Clear')}
+          {#if effectiveIndicatorNotificationsEnabled}
+            <Bell size={11} />
+          {:else}
+            <BellOff size={11} />
+          {/if}
         </button>
-      {/if}
+        {#if indicatorAlerts.length > 0}
+          <button
+            type="button"
+            class="clear-triggered-btn"
+            onclick={handleClearIndicatorHistory}
+          >
+            {$tr('Resiki', 'Bersihkan', 'Clear')}
+          </button>
+        {/if}
+      </div>
     </div>
 
     {#if indicatorSectionOpen}
       {#if filteredIndicatorAlerts.length > 0}
         {#each filteredIndicatorAlerts as ind (ind.id)}
-          {@const muted = isIndicatorMuted(ind, pineBridgeRev)}
+          {@const muted = mutedIndicatorKeys.has(resolveIndicatorMuteKey(ind))}
           {@const isActiveCoin = isSameSymbol(ind.symbol, activeSymbol)}
+          {@const itemMuteTitle = muted
+            ? $tr('Uripno maneh alert indikator iki', 'Aktifkan kembali alert indikator ini', 'Unmute alerts for this indicator')
+            : $tr('Bisuno alert indikator iki', 'Bisukan alert indikator ini', 'Mute alerts for this indicator')}
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div
@@ -907,6 +945,10 @@
                 <span class="badge-cond cyan">{ind.indicatorTitle}</span>
                 {#if muted}
                   <span class="badge-alert paused">MUTED</span>
+                {:else if ind.silenced}
+                  <span class="badge-alert notif-off-pill">
+                    {$tr('Notif Mati', 'Notifikasi Dimatikan', 'Notif Off')}
+                  </span>
                 {:else}
                   <span class="badge-alert indicator-live">PINE</span>
                 {/if}
@@ -931,9 +973,8 @@
               <button
                 type="button"
                 class="icon-alert-btn toggle {muted ? '' : 'active'}"
-                title={muted
-                  ? $tr('Uripno maneh alert indikator iki', 'Aktifkan kembali alert indikator ini', 'Unmute alerts for this indicator')
-                  : $tr('Bisuno alert indikator iki', 'Bisukan alert indikator ini', 'Mute alerts for this indicator')}
+                title={itemMuteTitle}
+                aria-label={itemMuteTitle}
                 onclick={(e) => handleToggleIndicatorMute(e, ind)}
               >
                 {#if muted}
@@ -1279,6 +1320,44 @@
     display: flex;
     align-items: center;
     gap: 4px;
+  }
+
+  .section-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .notif-off-pill {
+    background-color: color-mix(in srgb, var(--status-warn) 16%, transparent);
+    color: var(--status-warn);
+  }
+
+  .indicator-notif-toggle-btn {
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-xs);
+    color: var(--text-dim);
+    cursor: pointer;
+    padding: 2px 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.12s ease;
+  }
+
+  .indicator-notif-toggle-btn:hover {
+    color: var(--text-main);
+    background-color: var(--bg-hover);
+  }
+
+  .indicator-notif-toggle-btn.active {
+    color: var(--brand-cyan);
+  }
+
+  .indicator-notif-toggle-btn.muted {
+    color: var(--status-warn);
+    background-color: color-mix(in srgb, var(--status-warn) 14%, transparent);
   }
 
   .section-toggle-btn {

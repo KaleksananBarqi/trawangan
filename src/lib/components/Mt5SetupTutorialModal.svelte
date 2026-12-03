@@ -232,7 +232,13 @@
                   <li>
                     <strong>{$tr('Centangen "Allow WebRequest for listed URL"', 'Centang "Allow WebRequest for listed URL"', 'Check "Allow WebRequest for listed URL"')}</strong>
                     {$tr(' banjur klik ikon + terus tempel URL iki persis:', ' lalu klik baris baru (+) dan tempel URL persis ini:', ' then double-click + to add this exact URL:')}
-                    <code class="inline-code mono-nums">{webRequestUrl}</code>
+                    <span class="inline-copy-wrap">
+                      <code class="inline-code mono-nums">{webRequestUrl}</code>
+                      <button type="button" class="mini-action-btn inline-copy-btn" onclick={handleCopyUrl}>
+                        {#if copiedUrl}<Check size={11} />{:else}<Copy size={11} />{/if}
+                        <span>{copiedUrl ? $tr('Kesalin', 'Tersalin', 'Copied') : $tr('Salin', 'Salin', 'Copy')}</span>
+                      </button>
+                    </span>
                   </li>
                 </ol>
               </div>
@@ -338,7 +344,13 @@
                     'URL jembatan lokal belum dimasukkan ke whitelist MT5. Buka Tools -> Options -> Expert Advisors -> centang Allow WebRequest for listed URL -> tambahkan URL persis:',
                     'Local bridge URL is not whitelisted in MT5. Open Tools -> Options -> Expert Advisors -> check Allow WebRequest for listed URL -> add exact URL:'
                   )}
-                  <code class="inline-code mono-nums">{webRequestUrl}</code>
+                  <span class="inline-copy-wrap">
+                    <code class="inline-code mono-nums">{webRequestUrl}</code>
+                    <button type="button" class="mini-action-btn inline-copy-btn" onclick={handleCopyUrl}>
+                      {#if copiedUrl}<Check size={11} />{:else}<Copy size={11} />{/if}
+                      <span>{copiedUrl ? $tr('Kesalin', 'Tersalin', 'Copied') : $tr('Salin', 'Salin', 'Copy')}</span>
+                    </button>
+                  </span>
                 </p>
               </div>
             </div>
@@ -717,6 +729,18 @@
     background: var(--bg-elevated);
     color: var(--brand-cyan);
     font-size: 11px;
+  }
+
+  .inline-copy-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    vertical-align: middle;
+  }
+
+  .inline-copy-btn {
+    padding: 2px 7px;
+    font-size: 10px;
   }
 
   .algo-banner {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import {
     Zap,
     RefreshCw,
@@ -10,29 +10,51 @@
     Check,
     Trash2,
     SlidersHorizontal,
-    Scissors
+    Scissors,
+    Shield,
+    PanelBottom,
+    Eye,
+    EyeOff,
   } from '@lucide/svelte';
   import type { BrokerId } from '../../types/market';
   import {
-    listBrokerConfigs,
-    getBrokerAccountState,
     placeManualBrokerOrder,
     cancelManualBrokerOrder,
     closeManualBrokerPosition,
     modifyManualBrokerPosition,
+    setMt5PositionProtection,
     localizeBrokerBridgeError,
-    type BrokerAccountSummary,
-    type BrokerConfigPublic,
-    type BrokerOpenOrderItem,
-    type BrokerPositionItem
+    parseManualNumericInput,
+    type BrokerPositionItem,
   } from '../../services/brokerBridgeService';
+  import {
+    brokerSessionStore,
+    type BrokerSessionState,
+  } from '../../services/brokerSessionStore';
+  import {
+    buildRiskSpecFromMt5Symbol,
+    calculateManualOrderSize,
+    type OrderSizingMode,
+  } from '../../services/brokerRiskCalculator';
+  import { workspaceShellService } from '../../services/workspaceShellService';
   import Mt5SetupTutorialModal from '../Mt5SetupTutorialModal.svelte';
+  import BrokerProtectionModal from '../broker/BrokerProtectionModal.svelte';
   import { t, tr, trInstant } from '../../i18n';
 
   interface Props {
     activeSymbol: string;
     currentPrice?: number | null;
     activeBrokerId?: BrokerId;
+    brokerInstantDrag?: boolean;
+    brokerOneClickOrder?: boolean;
+    brokerShowChartLines?: boolean;
+    brokerFloatingQuickTrade?: boolean;
+    onUpdateBrokerPrefs?: (patch: {
+      brokerInstantDrag?: boolean;
+      brokerOneClickOrder?: boolean;
+      brokerShowChartLines?: boolean;
+      brokerFloatingQuickTrade?: boolean;
+    }) => void;
     onSelectBroker?: (brokerId: BrokerId) => void;
     onOpenBrokerSettings?: () => void;
     onLog?: (msg: string, level?: 'info' | 'success' | 'warn') => void;
@@ -42,41 +64,65 @@
     activeSymbol,
     currentPrice = null,
     activeBrokerId = 'binance',
+    brokerInstantDrag = false,
+    brokerOneClickOrder = false,
+    brokerShowChartLines = true,
+    brokerFloatingQuickTrade = false,
+    onUpdateBrokerPrefs,
     onSelectBroker,
     onOpenBrokerSettings,
-    onLog
+    onLog,
   }: Props = $props();
 
-  let verifiedBrokers = $state<BrokerConfigPublic[]>([]);
-  let selectedBroker = $state<BrokerId>('binance');
+  let session = $state<BrokerSessionState>(brokerSessionStore.getSnapshot());
+  const verifiedBrokers = $derived(session.verifiedBrokers);
+  const selectedBroker = $derived(session.selectedBroker);
+  const summary = $derived(session.summary);
+  const positions = $derived(session.positions);
+  const openOrders = $derived(session.openOrders);
+  const isLoadingState = $derived(session.isLoadingState);
+  const stateError = $derived(session.stateError);
 
   $effect(() => {
-    if (activeBrokerId) {
-      selectedBroker = activeBrokerId;
+    if (activeBrokerId && activeBrokerId !== session.selectedBroker) {
+      brokerSessionStore.selectBroker(activeBrokerId);
     }
   });
-  let summary = $state<BrokerAccountSummary | null>(null);
-  let positions = $state<BrokerPositionItem[]>([]);
-  let openOrders = $state<BrokerOpenOrderItem[]>([]);
-  let isLoadingState = $state(false);
-  let stateError = $state<string | null>(null);
 
-  // Manual Order Form State (100% Manual Input, Decoupled from Trade Plan - ADR-0031)
+  // State form order manual (100% input manual, terpisah dari Trade Plan - ADR-0031)
   let orderSymbol = $state('');
   let side = $state<'BUY' | 'SELL'>('BUY');
   let orderType = $state<'MARKET' | 'LIMIT' | 'STOP'>('LIMIT');
   let limitPrice = $state('');
-  let quantity = $state('');
+  let sizingMode = $state<OrderSizingMode>('lot');
+  let riskValueInput = $state('1.0');
+  let quantity = $state('0.01');
   let leverage = $state('10');
   let stopLoss = $state('');
   let takeProfit = $state('');
+  let showDraftOnChart = $state(true);
 
-  // Per-Position Close & Modify SL/TP inline controls
+  // Konfigurasi proteksi EA native untuk order MARKET MT5 baru
+  let showNewOrderProtection = $state(false);
+  let newBepEnabled = $state(false);
+  let newBepTriggerR = $state('1.0');
+  let newBepOffsetPts = $state('2');
+  let newTrailEnabled = $state(false);
+  let newTrailDistPts = $state('300');
+  let newTrailStepPts = $state('50');
+  let newTrailActPts = $state('0');
+  let newPartialEnabled = $state(false);
+  let newPartialPrice = $state('');
+  let newPartialPct = $state('50');
+  let newBepAfterPartial = $state(true);
+
+  // State tutup posisi, ubah SL/TP, dan proteksi per-posisi
   let closingPosId = $state<string | null>(null);
   let closeVolumeInput = $state('');
   let modifyingPosId = $state<string | null>(null);
   let modifySlInput = $state('');
   let modifyTpInput = $state('');
+  let editingProtectionPos = $state<BrokerPositionItem | null>(null);
   let isMutatingPosition = $state(false);
 
   let showConfirmDialog = $state(false);
@@ -84,7 +130,6 @@
   let isSubmittingOrder = $state(false);
   let orderFeedback = $state<{ ok: boolean; text: string } | null>(null);
   let lastTrackedChartSymbol = '';
-  let silentRefreshInFlight = false;
 
   const mt5Config = $derived(verifiedBrokers.find((b) => b.broker_id === 'mt5') || null);
 
@@ -95,57 +140,125 @@
     }
   });
 
-  async function refreshBrokersAndAccount(silent = false) {
-    if (silent && silentRefreshInFlight) return;
-    if (silent) {
-      silentRefreshInFlight = true;
-    } else {
-      isLoadingState = true;
-      stateError = null;
+  const cleanOrderSym = $derived(String(orderSymbol ?? '').trim());
+  const activeContractSpec = $derived(
+    selectedBroker === 'mt5'
+      ? buildRiskSpecFromMt5Symbol(session.symbolSpecs[cleanOrderSym])
+      : null
+  );
+
+  const effectiveEntryPrice = $derived.by(() => {
+    if (orderType === 'MARKET') {
+      const mt5Sym = session.symbolSpecs[cleanOrderSym];
+      if (mt5Sym && mt5Sym.bid > 0 && mt5Sym.ask > 0) {
+        return side === 'BUY' ? mt5Sym.ask : mt5Sym.bid;
+      }
+      return currentPrice ?? 0;
     }
-    try {
-      const all = await listBrokerConfigs();
-      verifiedBrokers = all.filter((c) => c.is_verified);
-      if (verifiedBrokers.length === 0) {
-        summary = null;
-        positions = [];
-        openOrders = [];
-        return;
-      }
-      if (!verifiedBrokers.some((b) => b.broker_id === selectedBroker)) {
-        selectedBroker = verifiedBrokers[0].broker_id;
-      }
-      const res = await getBrokerAccountState(selectedBroker);
-      summary = res.summary;
-      positions = res.positions;
-      openOrders = res.openOrders;
-      if (silent) stateError = null;
-    } catch (err: any) {
-      stateError = localizeBrokerBridgeError(err);
-    } finally {
-      if (silent) {
-        silentRefreshInFlight = false;
-      } else {
-        isLoadingState = false;
-      }
+    return parseManualNumericInput(limitPrice) ?? currentPrice ?? 0;
+  });
+
+  const riskCalc = $derived.by(() => {
+    const sizingVal =
+      sizingMode === 'lot'
+        ? (parseManualNumericInput(quantity) ?? 0)
+        : (parseManualNumericInput(riskValueInput) ?? 0);
+    return calculateManualOrderSize({
+      sizingMode,
+      sizingValue: sizingVal,
+      accountBalance: summary?.balance ?? 0,
+      entryPrice: effectiveEntryPrice,
+      stopLossPrice: parseManualNumericInput(stopLoss),
+      takeProfitPrice: parseManualNumericInput(takeProfit),
+      spec: activeContractSpec,
+    });
+  });
+
+  const resolvedOrderQuantity = $derived(
+    sizingMode === 'lot' ? (parseManualNumericInput(quantity) ?? 0) : riskCalc.quantity
+  );
+
+  // Sinkronisasi form ke garis preview putus-putus di chart
+  $effect(() => {
+    if (!showDraftOnChart || verifiedBrokers.length === 0 || !cleanOrderSym || effectiveEntryPrice <= 0) {
+      if (session.draftPreview) brokerSessionStore.setDraftPreview(null);
+      return;
     }
-  }
+    const slNum = parseManualNumericInput(stopLoss);
+    const tpNum = parseManualNumericInput(takeProfit);
+    const isPendingType = orderType === 'LIMIT' || orderType === 'STOP';
+    if (!isPendingType && !(slNum && slNum > 0) && !(tpNum && tpNum > 0)) {
+      if (session.draftPreview) brokerSessionStore.setDraftPreview(null);
+      return;
+    }
+    const prev = session.draftPreview;
+    const same =
+      prev &&
+      prev.brokerId === selectedBroker &&
+      prev.symbol === cleanOrderSym &&
+      prev.side === side &&
+      prev.orderType === orderType &&
+      Math.abs(prev.entryPrice - effectiveEntryPrice) < 1e-8 &&
+      (prev.stopLoss ?? 0) === (slNum ?? 0) &&
+      (prev.takeProfit ?? 0) === (tpNum ?? 0) &&
+      Math.abs(prev.quantity - resolvedOrderQuantity) < 1e-8;
+    if (!same) {
+      brokerSessionStore.setDraftPreview({
+        brokerId: selectedBroker,
+        symbol: cleanOrderSym,
+        side,
+        orderType,
+        entryPrice: effectiveEntryPrice,
+        stopLoss: slNum && slNum > 0 ? slNum : undefined,
+        takeProfit: tpNum && tpNum > 0 ? tpNum : undefined,
+        quantity: resolvedOrderQuantity,
+        riskUsd: riskCalc.riskUsd,
+        rrMultiple: riskCalc.rrMultiple,
+      });
+    }
+  });
 
   onMount(() => {
     orderSymbol = activeSymbol.replace(/^[^:]+:/, '');
-    void refreshBrokersAndAccount(false);
-
-    // Auto-refresh posisi & saldo live saat jembatan aktif (terutama MT5 lokal setiap 1.5s)
-    const timer = setInterval(() => {
-      if (verifiedBrokers.length > 0 && selectedBroker === 'mt5') {
-        void refreshBrokersAndAccount(true);
+    const unsub = brokerSessionStore.subscribe((snap) => {
+      session = snap;
+    });
+    // Sinkronisasi balik sinkron dari drag garis preview di chart ke input form tanpa race condition
+    const unsubDrag = brokerSessionStore.onDraftDragged((patch) => {
+      if (patch.entryPrice !== undefined && patch.entryPrice > 0) {
+        if (orderType === 'MARKET') {
+          orderType = 'LIMIT';
+        }
+        limitPrice = String(patch.entryPrice);
       }
-    }, 1500);
-
+      if (patch.stopLoss !== undefined && patch.stopLoss > 0) {
+        stopLoss = String(patch.stopLoss);
+      }
+      if (patch.takeProfit !== undefined && patch.takeProfit > 0) {
+        takeProfit = String(patch.takeProfit);
+      }
+    });
+    const releasePoll = brokerSessionStore.acquirePolling();
     return () => {
-      clearInterval(timer);
+      unsub();
+      unsubDrag();
+      releasePoll();
+      brokerSessionStore.setDraftPreview(null);
     };
   });
+
+  onDestroy(() => {
+    brokerSessionStore.setDraftPreview(null);
+  });
+
+  function switchSizingMode(next: OrderSizingMode) {
+    sizingMode = next;
+    if (next === 'risk_pct' && (!parseManualNumericInput(riskValueInput) || riskValueInput === '50')) {
+      riskValueInput = '1.0';
+    } else if (next === 'risk_usd' && (!parseManualNumericInput(riskValueInput) || riskValueInput === '1.0')) {
+      riskValueInput = '25';
+    }
+  }
 
   function handleFillCurrentMarketPrice() {
     if (currentPrice && currentPrice > 0) {
@@ -155,21 +268,27 @@
 
   function handlePrepareSubmit() {
     orderFeedback = null;
-    const qtyNum = parseFloat(quantity);
-    if (!orderSymbol.trim() || Number.isNaN(qtyNum) || qtyNum <= 0) {
+    const qtyNum = resolvedOrderQuantity;
+    if (!cleanOrderSym || Number.isNaN(qtyNum) || qtyNum <= 0) {
       orderFeedback = {
         ok: false,
-        text: trInstant(
-          'Isien dhisik Simbol karo Quantity / Lot (> 0) secara manual, Rek!',
-          'Isi Simbol dan Ukuran Quantity / Lot (> 0) secara manual.',
-          'Enter Symbol and Quantity / Lot (> 0) manually.'
-        )
+        text: sizingMode !== 'lot' && !(parseManualNumericInput(stopLoss) ?? 0)
+          ? trInstant(
+              'Lebokno Stop Loss disik ben Lot otomatis keitung!',
+              'Isi Stop Loss terlebih dahulu agar Lot otomatis terhitung dari risiko.',
+              'Enter Stop Loss first so Lot size calculates from risk.'
+            )
+          : trInstant(
+              'Isien dhisik Simbol karo Quantity / Lot (> 0) secara manual, Rek!',
+              'Isi Simbol dan Ukuran Quantity / Lot (> 0) secara manual.',
+              'Enter Symbol and Quantity / Lot (> 0) manually.'
+            )
       };
       return;
     }
     if (orderType === 'LIMIT' || orderType === 'STOP') {
-      const pNum = parseFloat(limitPrice);
-      if (Number.isNaN(pNum) || pNum <= 0) {
+      const pNum = parseManualNumericInput(limitPrice);
+      if (pNum === undefined || pNum <= 0) {
         orderFeedback = {
           ok: false,
           text: trInstant(
@@ -181,7 +300,11 @@
         return;
       }
     }
-    showConfirmDialog = true;
+    if (brokerOneClickOrder) {
+      void handleConfirmSendOrder();
+    } else {
+      showConfirmDialog = true;
+    }
   }
 
   async function handleConfirmSendOrder() {
@@ -189,29 +312,64 @@
     isSubmittingOrder = true;
     orderFeedback = null;
     try {
-      const qtyNum = parseFloat(quantity);
+      const qtyNum = resolvedOrderQuantity;
       const priceNum =
-        orderType === 'LIMIT' || orderType === 'STOP' ? parseFloat(limitPrice) : undefined;
-      const slNum = stopLoss.trim() ? parseFloat(stopLoss) : undefined;
-      const tpNum = takeProfit.trim() ? parseFloat(takeProfit) : undefined;
-      const levNum = leverage.trim() ? parseInt(leverage, 10) : undefined;
+        orderType === 'LIMIT' || orderType === 'STOP'
+          ? parseManualNumericInput(limitPrice)
+          : undefined;
+      const slParsed = parseManualNumericInput(stopLoss);
+      const tpParsed = parseManualNumericInput(takeProfit);
+      const levParsed = parseManualNumericInput(leverage);
 
       const resp = await placeManualBrokerOrder({
         broker_id: selectedBroker,
-        symbol: orderSymbol.trim(),
+        symbol: cleanOrderSym,
         side,
         order_type: orderType,
         quantity: qtyNum,
         price: priceNum,
-        stop_loss: slNum && !Number.isNaN(slNum) ? slNum : undefined,
-        take_profit: tpNum && !Number.isNaN(tpNum) ? tpNum : undefined,
-        leverage: levNum && !Number.isNaN(levNum) ? levNum : undefined
+        stop_loss: slParsed !== undefined && slParsed > 0 ? slParsed : undefined,
+        take_profit: tpParsed !== undefined && tpParsed > 0 ? tpParsed : undefined,
+        leverage: levParsed !== undefined && levParsed > 0 ? Math.trunc(levParsed) : undefined
       });
+
+      if (
+        selectedBroker === 'mt5' &&
+        orderType === 'MARKET' &&
+        resp.order_id &&
+        (newBepEnabled || newTrailEnabled || newPartialEnabled)
+      ) {
+        const initRisk =
+          slParsed && slParsed > 0 && effectiveEntryPrice > 0
+            ? Math.abs(effectiveEntryPrice - slParsed)
+            : 0;
+        try {
+          await setMt5PositionProtection({
+            ticket: resp.order_id,
+            symbol: cleanOrderSym,
+            bep_enabled: newBepEnabled,
+            bep_trigger_r: parseManualNumericInput(newBepTriggerR) ?? 1.0,
+            bep_trigger_price: 0,
+            bep_offset_pts: parseManualNumericInput(newBepOffsetPts) ?? 2,
+            initial_risk_price: initRisk,
+            trail_enabled: newTrailEnabled,
+            trail_dist_pts: parseManualNumericInput(newTrailDistPts) ?? 300,
+            trail_step_pts: parseManualNumericInput(newTrailStepPts) ?? 50,
+            trail_act_pts: parseManualNumericInput(newTrailActPts) ?? 0,
+            partial_enabled: newPartialEnabled,
+            partial_price: parseManualNumericInput(newPartialPrice) ?? 0,
+            partial_pct: parseManualNumericInput(newPartialPct) ?? 50,
+            bep_after_partial: newBepAfterPartial,
+          });
+        } catch (protErr) {
+          onLog?.(`Order masuk, tapi proteksi EA gagal dipasang: ${localizeBrokerBridgeError(protErr)}`, 'warn');
+        }
+      }
 
       showConfirmDialog = false;
       orderFeedback = { ok: true, text: resp.message };
       onLog?.(resp.message, 'success');
-      await refreshBrokersAndAccount(false);
+      await brokerSessionStore.refreshAccount(false);
     } catch (err: any) {
       showConfirmDialog = false;
       const msg = localizeBrokerBridgeError(err);
@@ -227,7 +385,7 @@
       const msg = await cancelManualBrokerOrder(selectedBroker, symbol, orderId);
       orderFeedback = { ok: true, text: msg };
       onLog?.(msg, 'info');
-      await refreshBrokersAndAccount(false);
+      await brokerSessionStore.refreshAccount(false);
     } catch (err: any) {
       orderFeedback = { ok: false, text: localizeBrokerBridgeError(err) };
     }
@@ -258,9 +416,9 @@
     isMutatingPosition = true;
     orderFeedback = null;
     try {
-      const parsedVol = parseFloat(closeVolumeInput);
+      const parsedVol = parseManualNumericInput(closeVolumeInput);
       const isFull =
-        Number.isNaN(parsedVol) || parsedVol <= 0 || parsedVol >= pos.size - 1e-8;
+        parsedVol === undefined || parsedVol <= 0 || parsedVol >= pos.size - 1e-8;
       const targetVol = isFull
         ? selectedBroker === 'mt5'
           ? undefined
@@ -277,7 +435,7 @@
       closingPosId = null;
       orderFeedback = { ok: true, text: resp.message };
       onLog?.(resp.message, 'success');
-      await refreshBrokersAndAccount(false);
+      await brokerSessionStore.refreshAccount(false);
     } catch (err: any) {
       const msg = localizeBrokerBridgeError(err);
       orderFeedback = { ok: false, text: msg };
@@ -303,19 +461,19 @@
     isMutatingPosition = true;
     orderFeedback = null;
     try {
-      const slNum = modifySlInput.trim() ? parseFloat(modifySlInput) : 0;
-      const tpNum = modifyTpInput.trim() ? parseFloat(modifyTpInput) : 0;
+      const slNum = parseManualNumericInput(modifySlInput) ?? 0;
+      const tpNum = parseManualNumericInput(modifyTpInput) ?? 0;
       const resp = await modifyManualBrokerPosition(
         selectedBroker,
         pos.symbol,
         pos.id,
-        Number.isNaN(slNum) ? 0 : slNum,
-        Number.isNaN(tpNum) ? 0 : tpNum
+        slNum,
+        tpNum
       );
       modifyingPosId = null;
       orderFeedback = { ok: true, text: resp.message };
       onLog?.(resp.message, 'success');
-      await refreshBrokersAndAccount(false);
+      await brokerSessionStore.refreshAccount(false);
     } catch (err: any) {
       const msg = localizeBrokerBridgeError(err);
       orderFeedback = { ok: false, text: msg };
@@ -336,6 +494,22 @@
       <button
         type="button"
         class="icon-btn"
+        title={$tr('Buka Panel Posisi & Riwayat Bawah', 'Buka Bottom Trading Drawer', 'Toggle Bottom Trading Drawer')}
+        onclick={() => workspaceShellService.toggleBottomTradingDrawer()}
+      >
+        <PanelBottom size={12} />
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        title={brokerShowChartLines ? 'Sembunyikan garis chart' : 'Tampilkan garis chart'}
+        onclick={() => onUpdateBrokerPrefs?.({ brokerShowChartLines: !brokerShowChartLines })}
+      >
+        {#if brokerShowChartLines}<Eye size={12} />{:else}<EyeOff size={12} />{/if}
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
         title={$tr('Panduan MT5', 'Tutorial Setup MT5', 'MT5 Setup Guide')}
         onclick={() => (showMt5Tutorial = true)}
       >
@@ -345,7 +519,7 @@
         type="button"
         class="icon-btn"
         title={$tr('Segarno Saldo & Posisi', 'Refresh Saldo & Posisi', 'Refresh Balance & Positions')}
-        onclick={() => refreshBrokersAndAccount(false)}
+        onclick={() => brokerSessionStore.refreshAccount(false)}
       >
         <RefreshCw size={12} class={isLoadingState ? 'spin' : ''} />
       </button>
@@ -360,7 +534,7 @@
     </div>
   </div>
 
-  <!-- Decoupled Notice -->
+  <!-- Pemberitahuan pemisahan dari Trade Plan -->
   <div class="decoupled-banner">
     <ShieldAlert size={12} />
     <span>{$t('broker.planSeparatedNotice')}</span>
@@ -381,16 +555,15 @@
       </div>
     </div>
   {:else}
-    <!-- Broker Selector -->
+    <!-- Pemilih Broker Aktif -->
     <div class="broker-selector-row">
       {#each verifiedBrokers as b (b.broker_id)}
         <button
           type="button"
           class="broker-chip {selectedBroker === b.broker_id ? 'active' : ''}"
           onclick={() => {
-            selectedBroker = b.broker_id;
+            brokerSessionStore.selectBroker(b.broker_id);
             onSelectBroker?.(b.broker_id);
-            void refreshBrokersAndAccount(false);
           }}
         >
           {b.broker_id.toUpperCase()}
@@ -398,7 +571,7 @@
       {/each}
     </div>
 
-    <!-- Account Balance Strip -->
+    <!-- Ringkasan Saldo Akun -->
     {#if summary}
       <div class="account-summary-grid mono-nums">
         <div class="metric-box">
@@ -431,7 +604,7 @@
       <div class="feedback err mono-nums">{stateError}</div>
     {/if}
 
-    <!-- MANUAL ORDER TICKET FORM -->
+    <!-- Form Tiket Order Manual -->
     <div class="ticket-card">
       <div class="side-toggle">
         <button
@@ -499,23 +672,68 @@
         </div>
       {/if}
 
-      <div class="two-cols">
-        <div class="field-group">
-          <label for="ord-qty">{selectedBroker === 'mt5' ? 'Volume (Lot)' : $tr('Quantity (Koin)', 'Quantity (Koin)', 'Quantity (Coin)')}</label>
-          <input
-            id="ord-qty"
-            type="number"
-            step="any"
-            class="inp mono-nums"
-            placeholder={selectedBroker === 'mt5' ? '0.01' : '0.001'}
-            bind:value={quantity}
-          />
+      <!-- Kalkulator Risiko & Mode Ukuran -->
+      <div class="risk-box">
+        <div class="lbl-row">
+          <span class="risk-title">{$tr('Kalkulator Ukuran', 'Kalkulator Risiko & Lot', 'Risk & Lot Sizing')}</span>
+          <div class="risk-mode-pills">
+            <button type="button" class="rm-btn {sizingMode === 'lot' ? 'active' : ''}" onclick={() => switchSizingMode('lot')}>Lot</button>
+            <button type="button" class="rm-btn {sizingMode === 'risk_pct' ? 'active' : ''}" onclick={() => switchSizingMode('risk_pct')}>Risk %</button>
+            <button type="button" class="rm-btn {sizingMode === 'risk_usd' ? 'active' : ''}" onclick={() => switchSizingMode('risk_usd')}>Risk $</button>
+          </div>
         </div>
 
-        {#if selectedBroker !== 'mt5'}
-          <div class="field-group">
-            <label for="ord-lev">Leverage (x)</label>
-            <input id="ord-lev" type="number" min="1" max="125" class="inp mono-nums" bind:value={leverage} />
+        <div class="two-cols">
+          {#if sizingMode === 'lot'}
+            <div class="field-group">
+              <label for="ord-qty">{selectedBroker === 'mt5' ? 'Volume (Lot)' : $tr('Quantity (Koin)', 'Quantity (Koin)', 'Quantity (Coin)')}</label>
+              <input
+                id="ord-qty"
+                type="number"
+                step="any"
+                class="inp mono-nums"
+                placeholder={selectedBroker === 'mt5' ? '0.01' : '0.001'}
+                bind:value={quantity}
+              />
+            </div>
+          {:else}
+            <div class="field-group">
+              <label for="ord-risk">{sizingMode === 'risk_pct' ? 'Risiko (% Balance)' : 'Risiko ($ USD)'}</label>
+              <input
+                id="ord-risk"
+                type="number"
+                step="any"
+                class="inp mono-nums"
+                bind:value={riskValueInput}
+              />
+            </div>
+            <div class="field-group">
+              <label>Lot Terhitung</label>
+              <input
+                type="text"
+                readonly
+                class="inp mono-nums calc-lot"
+                value={resolvedOrderQuantity > 0 ? resolvedOrderQuantity : '--'}
+              />
+            </div>
+          {/if}
+
+          {#if selectedBroker !== 'mt5'}
+            <div class="field-group">
+              <label for="ord-lev">Leverage (x)</label>
+              <input id="ord-lev" type="number" min="1" max="125" class="inp mono-nums" bind:value={leverage} />
+            </div>
+          {/if}
+        </div>
+
+        {#if riskCalc.riskUsd !== null || riskCalc.rrMultiple !== null}
+          <div class="risk-summary mono-nums">
+            {#if riskCalc.riskUsd !== null}
+              <span>Risiko: <strong class="text-bear">-${riskCalc.riskUsd.toFixed(2)}</strong>{riskCalc.riskPct !== null ? ` (${riskCalc.riskPct}%)` : ''}</span>
+            {/if}
+            {#if riskCalc.rewardUsd !== null}
+              <span>Target: <strong class="text-bull">+${riskCalc.rewardUsd.toFixed(2)}</strong>{riskCalc.rrMultiple !== null ? ` (${riskCalc.rrMultiple}R)` : ''}</span>
+            {/if}
           </div>
         {/if}
       </div>
@@ -529,6 +747,76 @@
           <label for="ord-tp">Take Profit ({$tr('Opsional', 'Opsional', 'Optional')})</label>
           <input id="ord-tp" type="number" step="any" class="inp mono-nums" placeholder="--" bind:value={takeProfit} />
         </div>
+      </div>
+
+      <!-- Proteksi EA MT5 opsional saat order MARKET -->
+      {#if selectedBroker === 'mt5' && orderType === 'MARKET'}
+        <div class="prot-accordion">
+          <button
+            type="button"
+            class="prot-trigger"
+            onclick={() => (showNewOrderProtection = !showNewOrderProtection)}
+          >
+            <span><Shield size={11} /> Proteksi Otomatis EA MT5 (BEP / Trail / Partial)</span>
+            <span>{showNewOrderProtection ? '−' : '+'}</span>
+          </button>
+          {#if showNewOrderProtection}
+            <div class="prot-fields mono-nums">
+              <label class="chk-row">
+                <input type="checkbox" bind:checked={newBepEnabled} />
+                <span>Auto-BEP di</span>
+                <input type="number" step="0.1" class="mini-num" bind:value={newBepTriggerR} />
+                <span>R (+<input type="number" step="1" class="mini-num" bind:value={newBepOffsetPts} />pt)</span>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" bind:checked={newTrailEnabled} />
+                <span>Trailing</span>
+                <input type="number" step="10" class="mini-num" bind:value={newTrailDistPts} />
+                <span>pt (step <input type="number" step="5" class="mini-num" bind:value={newTrailStepPts} /> · act <input type="number" step="10" class="mini-num" bind:value={newTrailActPts} />)</span>
+              </label>
+              <label class="chk-row">
+                <input type="checkbox" bind:checked={newPartialEnabled} />
+                <span>Partial</span>
+                <input type="number" step="5" class="mini-num" bind:value={newPartialPct} />
+                <span>% @ <input type="number" step="any" class="mini-num wide" placeholder="TP1" bind:value={newPartialPrice} /></span>
+              </label>
+              {#if newPartialEnabled}
+                <label class="chk-row">
+                  <input type="checkbox" bind:checked={newBepAfterPartial} />
+                  <span>Auto-BEP setelah TP1 kena</span>
+                </label>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      <!-- Toggle UX & Keamanan Cepat (keduanya default MATI) -->
+      <div class="quick-safety-row">
+        <label class="safety-chk" title="Default MATI: seret garis di chart memunculkan bar konfirmasi">
+          <input
+            type="checkbox"
+            checked={brokerInstantDrag}
+            onchange={(e) => onUpdateBrokerPrefs?.({ brokerInstantDrag: (e.target as HTMLInputElement).checked })}
+          />
+          <span>Drag Instan</span>
+        </label>
+        <label class="safety-chk" title="Default MATI: klik Buy/Sell/Close tetap minta konfirmasi">
+          <input
+            type="checkbox"
+            checked={brokerOneClickOrder}
+            onchange={(e) => onUpdateBrokerPrefs?.({ brokerOneClickOrder: (e.target as HTMLInputElement).checked })}
+          />
+          <span>One-Click</span>
+        </label>
+        <label class="safety-chk" title="Widget mini Buy/Sell mengambang di pojok kiri atas chart">
+          <input
+            type="checkbox"
+            checked={brokerFloatingQuickTrade}
+            onchange={(e) => onUpdateBrokerPrefs?.({ brokerFloatingQuickTrade: (e.target as HTMLInputElement).checked })}
+          />
+          <span>Quick Bar</span>
+        </label>
       </div>
 
       {#if orderFeedback}
@@ -546,7 +834,7 @@
       </button>
     </div>
 
-    <!-- OPEN POSITIONS & PENDING ORDERS -->
+    <!-- Daftar Posisi Terbuka & Pending Order -->
     <div class="positions-section">
       <span class="sec-hdr">{$tr('POSISI URIP', 'POSISI AKTIF', 'OPEN POSITIONS')} ({positions.length})</span>
       {#if positions.length === 0}
@@ -578,13 +866,22 @@
                     <button
                       type="button"
                       class="pos-act-btn"
-                      title={$tr('Oprek SL/TP', 'Modify SL/TP', 'Modify SL/TP')}
-                      onclick={() => openModifyPanel(pos)}
+                      title="Atur Auto-BEP, Trailing Stop, & Partial TP di EA MT5"
+                      onclick={() => (editingProtectionPos = pos)}
                     >
-                      <SlidersHorizontal size={10} />
-                      <span>SL/TP</span>
+                      <Shield size={10} />
+                      <span>Protect</span>
                     </button>
                   {/if}
+                  <button
+                    type="button"
+                    class="pos-act-btn"
+                    title={$tr('Oprek SL/TP', 'Modify SL/TP', 'Modify SL/TP')}
+                    onclick={() => openModifyPanel(pos)}
+                  >
+                    <SlidersHorizontal size={10} />
+                    <span>SL/TP</span>
+                  </button>
                   <button
                     type="button"
                     class="pos-act-btn close"
@@ -705,7 +1002,7 @@
         <div class="c-row"><span>{$tr('Koin / Simbol:', 'Simbol:', 'Symbol:')}</span><strong>{orderSymbol}</strong></div>
         <div class="c-row"><span>{$tr('Arah & Tipe:', 'Arah & Tipe:', 'Side & Type:')}</span><strong class={side === 'BUY' ? 'text-bull' : 'text-bear'}>{side} {orderType}</strong></div>
         <div class="c-row"><span>{$tr('Rega:', 'Harga:', 'Price:')}</span><strong>{orderType === 'MARKET' ? 'MARKET' : limitPrice}</strong></div>
-        <div class="c-row"><span>Quantity / Lot:</span><strong>{quantity}</strong></div>
+        <div class="c-row"><span>Quantity / Lot:</span><strong>{resolvedOrderQuantity}</strong></div>
         {#if stopLoss}<div class="c-row"><span>Stop Loss:</span><strong>{stopLoss}</strong></div>{/if}
         {#if takeProfit}<div class="c-row"><span>Take Profit:</span><strong>{takeProfit}</strong></div>{/if}
       </div>
@@ -731,6 +1028,13 @@
   isOpen={showMt5Tutorial}
   endpointUrl={mt5Config?.endpoint_url || 'http://127.0.0.1:15555'}
   onClose={() => (showMt5Tutorial = false)}
+/>
+
+<BrokerProtectionModal
+  position={editingProtectionPos}
+  existingRule={editingProtectionPos ? (session.protections.find((r) => r.ticket === editingProtectionPos?.id) ?? null) : null}
+  onClose={() => (editingProtectionPos = null)}
+  {onLog}
 />
 
 <style>
@@ -1303,4 +1607,83 @@
   .text-bull { color: var(--bull-color); }
   .text-bear { color: var(--bear-color); }
   .text-cyan { color: var(--brand-cyan); }
+
+  .risk-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px 8px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+  }
+  .risk-title { font-size: 10px; font-weight: 700; color: var(--text-muted); }
+  .risk-mode-pills { display: flex; gap: 3px; }
+  .rm-btn {
+    border: none;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 9.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .rm-btn.active { background: var(--brand-cyan); color: #080a0f; }
+  .calc-lot { color: var(--brand-cyan); font-weight: 800; }
+  .risk-summary {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+
+  .prot-accordion {
+    border-radius: 6px;
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+  .prot-trigger {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 8px;
+    border: none;
+    background: transparent;
+    color: var(--text-main);
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .prot-trigger span { display: inline-flex; align-items: center; gap: 5px; }
+  .prot-fields {
+    padding: 0 8px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+  .chk-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .mini-num {
+    width: 44px;
+    padding: 2px 4px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--bg-panel);
+    color: var(--text-main);
+    font-size: 10px;
+  }
+  .mini-num.wide { width: 64px; }
+
+  .quick-safety-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 2px;
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+  .safety-chk { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 </style>

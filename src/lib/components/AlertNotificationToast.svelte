@@ -1,19 +1,22 @@
 <script lang="ts">
-  import { Bell, X, ExternalLink, CheckCircle } from '@lucide/svelte';
+  import { Bell, BellOff, X, ExternalLink, CheckCircle } from '@lucide/svelte';
   import type { PriceAlert } from '../types/market';
   import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
   import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
   import { dedupeByKey } from '../utils/dedupeByKey';
+  import { tr } from '../i18n';
 
   interface Props {
     alerts: PriceAlert[];
     onSelectSymbol?: (symbol: string) => void;
+    onMuteIndicator?: (muteKey: string) => void;
     onDismiss: (id: string) => void;
   }
 
   let {
     alerts = [],
     onSelectSymbol,
+    onMuteIndicator,
     onDismiss,
   }: Props = $props();
 
@@ -76,19 +79,36 @@
         {/if}
 
         <!-- Footer Actions -->
-        {#if onSelectSymbol}
+        {#if onSelectSymbol || (a.planRole === 'pine_alert' && a.indicatorMuteKey && onMuteIndicator)}
           <div class="toast-actions">
-            <button
-              type="button"
-              class="jump-chart-btn"
-              onclick={() => {
-                onSelectSymbol(a.symbol);
-                onDismiss(a.id);
-              }}
-            >
-              <ExternalLink size={11} />
-              <span>Lihat di Grafik</span>
-            </button>
+            {#if a.planRole === 'pine_alert' && a.indicatorMuteKey && onMuteIndicator}
+              <button
+                type="button"
+                class="mute-indicator-btn"
+                title={$tr('Bisuno notifikasi indikator iki', 'Bisukan notifikasi indikator ini', 'Mute notifications from this indicator')}
+                aria-label={$tr('Bisuno notifikasi indikator iki', 'Bisukan notifikasi indikator ini', 'Mute notifications from this indicator')}
+                onclick={() => {
+                  onMuteIndicator?.(a.indicatorMuteKey!);
+                  onDismiss(a.id);
+                }}
+              >
+                <BellOff size={11} />
+                <span>{$tr('Bisukan Indikator', 'Bisukan Indikator', 'Mute Indicator')}</span>
+              </button>
+            {/if}
+            {#if onSelectSymbol}
+              <button
+                type="button"
+                class="jump-chart-btn"
+                onclick={() => {
+                  onSelectSymbol(a.symbol);
+                  onDismiss(a.id);
+                }}
+              >
+                <ExternalLink size={11} />
+                <span>Lihat di Grafik</span>
+              </button>
+            {/if}
           </div>
         {/if}
       </div>
@@ -112,11 +132,11 @@
 
   .alert-toast-card {
     pointer-events: auto;
-    background-color: rgba(18, 23, 33, 0.96);
+    background-color: var(--bg-surface, rgba(18, 23, 33, 0.96));
     backdrop-filter: blur(12px);
-    border: 1px solid rgba(0, 240, 144, 0.35);
+    border: 1px solid color-mix(in srgb, var(--brand-primary) 35%, transparent);
     border-radius: var(--radius-sm);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.75), 0 0 15px rgba(0, 240, 144, 0.2);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 15px color-mix(in srgb, var(--brand-primary) 16%, transparent);
     position: relative;
     overflow: hidden;
     animation: toastSlideIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -258,6 +278,27 @@
     margin-top: 4px;
     display: flex;
     justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .mute-indicator-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background-color: color-mix(in srgb, var(--status-warn) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status-warn) 30%, transparent);
+    color: var(--status-warn);
+    border-radius: var(--radius-xs);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+  }
+
+  .mute-indicator-btn:hover {
+    background-color: color-mix(in srgb, var(--status-warn) 22%, transparent);
+    color: var(--status-warn);
   }
 
   .jump-chart-btn {

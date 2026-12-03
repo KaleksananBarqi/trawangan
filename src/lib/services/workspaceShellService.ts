@@ -3,6 +3,7 @@ import { storage } from './persistence';
 import type { IPersistenceService } from './persistence/types';
 
 export type RightDockTab = 'watchlist' | 'alerts' | 'objects' | 'plan' | 'datawindow' | 'events' | 'order';
+export type BottomTradingTab = 'positions' | 'orders' | 'history';
 export type { WorkspaceMode };
 
 interface PersistedRightDockState {
@@ -10,6 +11,18 @@ interface PersistedRightDockState {
   activeTab: RightDockTab | null;
   lastOpenedTab: RightDockTab;
 }
+
+export interface BottomTradingDrawerState {
+  isOpen: boolean;
+  heightPx: number;
+  activeTab: BottomTradingTab;
+}
+
+const VALID_BOTTOM_TABS: ReadonlySet<BottomTradingTab> = new Set([
+  'positions',
+  'orders',
+  'history',
+]);
 
 const VALID_RIGHT_DOCK_TABS: ReadonlySet<RightDockTab> = new Set([
   'watchlist',
@@ -31,6 +44,7 @@ export interface WorkspaceShellState {
   activeRightDockTab: RightDockTab | null;
   lastOpenedRightDockTab: RightDockTab;
   workspaceMode: WorkspaceMode;
+  bottomTradingDrawer: BottomTradingDrawerState;
 }
 
 /**
@@ -47,6 +61,11 @@ export class WorkspaceShellService {
     activeRightDockTab: 'watchlist',
     lastOpenedRightDockTab: 'watchlist',
     workspaceMode: 'terminal',
+    bottomTradingDrawer: {
+      isOpen: false,
+      heightPx: 210,
+      activeTab: 'positions',
+    },
   };
 
   private listeners: Set<(state: WorkspaceShellState) => void> = new Set();
@@ -78,6 +97,28 @@ export class WorkspaceShellService {
         this.state.activeRightDockTab = savedRight.isOpen ? active : null;
       }
     } catch (_) {}
+
+    try {
+      const savedBottom = this.persistence.getUiPreferenceSync<Partial<BottomTradingDrawerState>>(
+        'bottom_trading_drawer_state'
+      );
+      if (savedBottom && typeof savedBottom === 'object') {
+        const nextOpen = typeof savedBottom.isOpen === 'boolean' ? savedBottom.isOpen : false;
+        const nextHeight =
+          typeof savedBottom.heightPx === 'number' && Number.isFinite(savedBottom.heightPx)
+            ? Math.max(130, Math.min(460, Math.round(savedBottom.heightPx)))
+            : 210;
+        const nextTab =
+          typeof savedBottom.activeTab === 'string' && VALID_BOTTOM_TABS.has(savedBottom.activeTab as BottomTradingTab)
+            ? (savedBottom.activeTab as BottomTradingTab)
+            : 'positions';
+        this.state.bottomTradingDrawer = {
+          isOpen: nextOpen,
+          heightPx: nextHeight,
+          activeTab: nextTab,
+        };
+      }
+    } catch (_) {}
   }
 
   /**
@@ -99,10 +140,19 @@ export class WorkspaceShellService {
         lastOpenedTab: this.state.lastOpenedRightDockTab,
       })
       .catch(() => {});
+    void this.persistence
+      .setUiPreference<BottomTradingDrawerState>(
+        'bottom_trading_drawer_state',
+        this.state.bottomTradingDrawer
+      )
+      .catch(() => {});
   }
 
   public getSnapshot(): WorkspaceShellState {
-    return { ...this.state };
+    return {
+      ...this.state,
+      bottomTradingDrawer: { ...this.state.bottomTradingDrawer },
+    };
   }
 
   public resetState() {
@@ -112,6 +162,11 @@ export class WorkspaceShellService {
       activeRightDockTab: 'watchlist',
       lastOpenedRightDockTab: 'watchlist',
       workspaceMode: 'terminal',
+      bottomTradingDrawer: {
+        isOpen: false,
+        heightPx: 210,
+        activeTab: 'positions',
+      },
     };
     this.notify();
   }
@@ -185,6 +240,40 @@ export class WorkspaceShellService {
 
   public toggleWorkspaceMode() {
     this.setWorkspaceMode(this.state.workspaceMode === 'pine' ? 'terminal' : 'pine');
+  }
+
+  // --- Kontrol Bottom Trading Drawer ---
+
+  public toggleBottomTradingDrawer(open?: boolean) {
+    const next = typeof open === 'boolean' ? open : !this.state.bottomTradingDrawer.isOpen;
+    this.state.bottomTradingDrawer = {
+      ...this.state.bottomTradingDrawer,
+      isOpen: next,
+    };
+    this.savePersistence();
+    this.notify();
+  }
+
+  public setBottomTradingTab(tab: BottomTradingTab) {
+    this.state.bottomTradingDrawer = {
+      ...this.state.bottomTradingDrawer,
+      isOpen: true,
+      activeTab: tab,
+    };
+    this.savePersistence();
+    this.notify();
+  }
+
+  public setBottomTradingHeight(heightPx: number) {
+    const clamped = Math.max(130, Math.min(460, Math.round(heightPx)));
+    if (this.state.bottomTradingDrawer.heightPx !== clamped) {
+      this.state.bottomTradingDrawer = {
+        ...this.state.bottomTradingDrawer,
+        heightPx: clamped,
+      };
+      this.savePersistence();
+      this.notify();
+    }
   }
 
   // --- Mekanisme Langganan State Reaktif ---

@@ -268,6 +268,7 @@ export interface PriceAlert {
   alertKind?: AlertKind;
   drawingId?: string;
   trendline?: TrendlineAlertGeometry;
+  indicatorMuteKey?: string;
 }
 
 export interface SavedTradingPlanRecord {
@@ -426,9 +427,15 @@ export interface AppSettings {
   executionBridgeEnabled?: boolean;
   executionRiskAccepted?: boolean;
   activeBrokerId?: BrokerId;
+  brokerInstantDrag?: boolean;
+  brokerOneClickOrder?: boolean;
+  brokerFloatingQuickTrade?: boolean;
+  brokerShowChartLines?: boolean;
+  brokerAudioFeedback?: boolean;
   timezone: string;
   soundEnabled: boolean;
   systemNotificationEnabled?: boolean;
+  indicatorNotificationsEnabled?: boolean;
   telegramNotificationEnabled?: boolean;
   telegramBotToken?: string;
   telegramChatId?: string;

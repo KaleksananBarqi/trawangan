@@ -88,6 +88,16 @@ export interface PineAlertRecord {
   timestamp: number;
   barIndex?: number;
   freq?: string;
+  silenced?: boolean;
+}
+
+/**
+ * Menentukan kunci unik untuk membisukan alert indikator (prioritas ID, fallback judul).
+ */
+export function resolveIndicatorMuteKey(
+  record: Pick<PineAlertRecord, 'indicatorId' | 'indicatorTitle'>
+): string {
+  return record.indicatorId || record.indicatorTitle;
 }
 
 export interface PineWarningRecord {
@@ -117,6 +127,7 @@ export class PineAlertBridge {
   private warningSubscribers = new Set<(warning: PineWarningRecord) => void>();
   private changeSubscribers = new Set<() => void>();
   private mutedIndicatorIds = new Set<string>();
+  private notificationsEnabled = true;
   private readonly options: PineAlertBridgeOptions;
 
   constructor(options: PineAlertBridgeOptions = {}) {
@@ -197,6 +208,44 @@ export class PineAlertBridge {
   }
 
   /**
+   * Mengaktifkan atau mematikan seluruh pengiriman notifikasi dari indikator secara global.
+   * Saat dimatikan, riwayat sinyal tetap dicatat secara senyap di bridge.
+   */
+  public setNotificationsEnabled(enabled: boolean): void {
+    const next = enabled !== false;
+    if (this.notificationsEnabled === next) return;
+    this.notificationsEnabled = next;
+    this.notifyChange();
+  }
+
+  /**
+   * Memeriksa apakah pengiriman notifikasi indikator secara global sedang aktif.
+   */
+  public isNotificationsEnabled(): boolean {
+    return this.notificationsEnabled;
+  }
+
+  /**
+   * Memuat daftar kunci indikator yang dibisukan dari penyimpanan persisten.
+   */
+  public hydrateMutedIndicators(keys: string[]): void {
+    this.mutedIndicatorIds.clear();
+    for (const key of keys || []) {
+      if (typeof key === 'string' && key.trim()) {
+        this.mutedIndicatorIds.add(key);
+      }
+    }
+    this.notifyChange();
+  }
+
+  /**
+   * Mengambil salinan daftar kunci indikator yang sedang dibisukan.
+   */
+  public getMutedIndicatorIds(): string[] {
+    return Array.from(this.mutedIndicatorIds);
+  }
+
+  /**
    * Mengatur status mute alert untuk indikator tertentu
    */
   public setIndicatorAlertMuted(indicatorId: string, muted: boolean): void {
@@ -248,6 +297,7 @@ export class PineAlertBridge {
       timestamp,
       barIndex: normalized.barIndex,
       freq: normalized.freq,
+      silenced: !this.notificationsEnabled,
     };
 
     // Simpan ke riwayat lokal (pertahankan maksimal 100 entri terbaru)
@@ -266,14 +316,21 @@ export class PineAlertBridge {
     }
     this.notifyChange();
 
+    // Silent Log Mode: jika notifikasi indikator dimatikan secara global, hentikan di sini
+    if (!this.notificationsEnabled) {
+      return record;
+    }
+
     // Teruskan ke alertService untuk in-app toast & audio cue
     const svc = this.options.alertService || alertService;
+    const muteKey = resolveIndicatorMuteKey(record);
     try {
       svc.dispatchPineAlert({
         id: record.id,
         symbol: record.symbol,
         message: record.message,
         indicatorTitle: record.indicatorTitle,
+        indicatorMuteKey: muteKey,
         timestamp: record.timestamp,
         freq: record.freq,
         barIndex: record.barIndex,

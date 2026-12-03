@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import {
   extractMt5PortFromEndpoint,
+  parseManualNumericInput,
   placeManualBrokerOrder,
   closeManualBrokerPosition,
   modifyManualBrokerPosition,
@@ -39,6 +40,11 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
 
     // Canonical JSON snapshot fields
     assert.ok(ea.includes('\\"ticket\\":%I64u') || ea.includes('\\"ticket\\"'), 'Positions/Orders harus mengirim field ticket');
+    assert.ok(ea.includes('string pattern = "\\"" + key + "\\":\\"";'), 'ExtractJsonString harus memakai escape quote MQL5 yang valid');
+    assert.ok(ea.includes('int end = StringFind(json, "\\"", start);'), 'ExtractJsonString StringFind harus memakai escape quote MQL5 yang valid');
+    assert.ok(ea.includes('ExtractJsonUlong'), 'EA harus mendukung parsing ticket string & integer via ExtractJsonUlong');
+    assert.ok(ea.includes('SetTypeFillingBySymbol'), 'EA harus menyesuaikan filling mode simbol broker');
+    assert.ok(ea.includes('WebRequest gagal'), 'EA harus mencatat kegagalan WebRequest ke tab Experts');
     assert.ok(ea.includes('\\"volume\\":'), 'Positions/Orders harus mengirim field volume');
     assert.ok(ea.includes('\\"priceOpen\\":'), 'Positions harus mengirim priceOpen');
     assert.ok(ea.includes('\\"priceCurrent\\":'), 'Positions harus mengirim priceCurrent');
@@ -55,6 +61,12 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
     assert.ok(ea.includes('SymbolsTotal(true)') && ea.includes('/mt5-symbols'), 'EA harus menyinkronkan simbol MarketWatch ke /mt5-symbols');
     assert.ok(ea.includes('CopyRates') && ea.includes('/mt5-rates'), 'EA harus menangani RATES dengan CopyRates ke /mt5-rates');
     assert.ok(ea.includes('watchSymbols') && ea.includes('SymbolInfoTick') && ea.includes('/mt5-ticks'), 'EA harus mengirim tick real-time watchSymbols ke /mt5-ticks');
+
+    // v2.10 Native Protection, Contract Specs, Modify Pending Order, & History
+    assert.ok(ea.includes('contractSize') && ea.includes('tickValue') && ea.includes('volumeStep'), 'EA harus mengirim spesifikasi kontrak untuk Risk Calculator');
+    assert.ok(ea.includes('MODIFY_ORDER') && ea.includes('OrderModify'), 'EA harus mendukung geser pending order');
+    assert.ok(ea.includes('SET_PROTECTION') && ea.includes('CLEAR_PROTECTION') && ea.includes('trawangan_protections.csv'), 'EA harus mendukung proteksi Auto-BEP/Trailing/Partial TP tahan restart');
+    assert.ok(ea.includes('HISTORY') && ea.includes('/mt5-history') && ea.includes('HistorySelect'), 'EA harus mendukung riwayat trade tertutup');
   });
 
   test('Slice 2: Validasi STOP order, Close Position (full & partial), dan Modify SL/TP di brokerBridgeService', async () => {
@@ -311,15 +323,53 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
     assert.ok(!brokerTabSrc.includes('downloadMt5ExpertAdvisorFile(15555'), 'Tidak boleh hardcode 15555 di downloadMt5ExpertAdvisorFile');
     assert.ok(brokerTabSrc.includes('extractMt5PortFromEndpoint'), 'Harus memakai extractMt5PortFromEndpoint');
     assert.ok(brokerTabSrc.includes('Mt5SetupTutorialModal'), 'BrokerExecutionTab harus menautkan Mt5SetupTutorialModal');
+    assert.ok(brokerTabSrc.includes('handleCopyMt5WebRequestUrl'), 'Tutorial inline MT5 harus punya tombol salin URL WebRequest');
+    assert.ok(tutorialSrc.includes('inline-copy-btn') && tutorialSrc.includes('handleCopyUrl'), 'Tutorial modal MT5 harus punya tombol salin URL WebRequest');
 
     // OrderExecutionTab: Market/Limit/Stop, Close 25%/50%/100%, Modify SL/TP, auto-refresh, tutorial link, decoupled ADR-0031
     assert.ok(orderTabSrc.includes("'STOP'") && orderTabSrc.includes('STOP'));
+    assert.ok(orderTabSrc.includes('parseManualNumericInput'), 'Input numerik Svelte 5 harus diurai aman tanpa .trim() pada number');
+    assert.strictEqual(parseManualNumericInput(3650.5), 3650.5);
+    assert.strictEqual(parseManualNumericInput(' 3680.25 '), 3680.25);
+    assert.strictEqual(parseManualNumericInput(''), undefined);
+    assert.strictEqual(parseManualNumericInput(null), undefined);
+    const sessionStoreSrc = fs.readFileSync(
+      path.join(root, 'src/lib/services/brokerSessionStore.ts'),
+      'utf8'
+    );
+    const chartOverlaySrc = fs.readFileSync(
+      path.join(root, 'src/lib/components/chart/ChartTradingOverlay.svelte'),
+      'utf8'
+    );
+    const quickBarSrc = fs.readFileSync(
+      path.join(root, 'src/lib/components/chart/FloatingQuickTradeBar.svelte'),
+      'utf8'
+    );
+    const bottomDrawerSrc = fs.readFileSync(
+      path.join(root, 'src/lib/components/broker/BottomTradingDrawer.svelte'),
+      'utf8'
+    );
+    const protModalSrc = fs.readFileSync(
+      path.join(root, 'src/lib/components/broker/BrokerProtectionModal.svelte'),
+      'utf8'
+    );
+
     assert.ok(orderTabSrc.includes('closeManualBrokerPosition'));
     assert.ok(orderTabSrc.includes('modifyManualBrokerPosition'));
     assert.ok(orderTabSrc.includes('25%') && orderTabSrc.includes('50%') && orderTabSrc.includes('100%'));
-    assert.ok(orderTabSrc.includes('setInterval') && orderTabSrc.includes('clearInterval'));
+    assert.ok(orderTabSrc.includes('acquirePolling') && sessionStoreSrc.includes('setInterval') && sessionStoreSrc.includes('clearInterval'));
+    assert.ok(orderTabSrc.includes('calculateManualOrderSize') && orderTabSrc.includes('risk_pct') && orderTabSrc.includes('risk_usd'));
     assert.ok(orderTabSrc.includes('Mt5SetupTutorialModal'));
     assert.ok(!orderTabSrc.includes('tradingPlans') && !orderTabSrc.includes('TradePlanTab'));
+
+    // Trading UX & 2 Sakelar Instan Terpisah (ADR-0031 v2)
+    assert.ok(brokerTabSrc.includes('brokerInstantDrag') && brokerTabSrc.includes('brokerOneClickOrder'));
+    assert.ok(brokerTabSrc.includes('brokerFloatingQuickTrade') && brokerTabSrc.includes('brokerShowChartLines'));
+    assert.ok(chartOverlaySrc.includes('floating-confirm-bar') && chartOverlaySrc.includes('instantDrag'));
+    assert.ok(chartOverlaySrc.includes('startDragOutLevel') && chartOverlaySrc.includes('calculateLevelMetrics'));
+    assert.ok(quickBarSrc.includes('quick-trade-pill') && quickBarSrc.includes('oneClickOrder'));
+    assert.ok(bottomDrawerSrc.includes('startVerticalResizeSession') && bottomDrawerSrc.includes('closeAllBrokerPositions'));
+    assert.ok(protModalSrc.includes('setMt5PositionProtection') && protModalSrc.includes('trawangan_protections.csv'));
 
     // HelpTab & SymbolSearchModal
     assert.ok(helpTabSrc.includes('Mt5SetupTutorialModal'));

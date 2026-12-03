@@ -475,4 +475,88 @@ describe('Pine Script Alert & Warning Telemetry Bridge Suite (#202)', () => {
       unsubChange();
     });
   });
+
+  describe('7. Toggle Global Notifikasi Indikator & Hidrasi Mute Persisten', () => {
+    test('setNotificationsEnabled(false) menahan seluruh kanal notifikasi sambil tetap mencatat riwayat alert', async () => {
+      const dispatchedExternal: any[] = [];
+      const mockSvc: any = {
+        isSoundEnabled: () => true,
+        isSystemNotificationEnabled: () => true,
+        getNotificationChannelsConfig: () => ({}),
+        dispatchPineAlert: (ev: any) => {
+          dispatchedPineAlerts.push(ev);
+          return {};
+        },
+      };
+
+      const customBridge = new PineAlertBridge({
+        alertService: mockSvc,
+        desktopNotificationSender: async (opts) => {
+          dispatchedDesktopNotifications.push(opts);
+          return true;
+        },
+        externalNotificationDispatcher: (ev) => {
+          dispatchedExternal.push(ev);
+        },
+      });
+
+      assert.strictEqual(customBridge.isNotificationsEnabled(), true);
+      customBridge.setNotificationsEnabled(false);
+      assert.strictEqual(customBridge.isNotificationsEnabled(), false);
+
+      const received: PineAlertRecord[] = [];
+      customBridge.onAlert((a) => received.push(a));
+
+      customBridge.handleAlert(
+        {
+          id: 'alt_silent_1',
+          indicatorId: 'ind_supertrend',
+          title: 'SuperTrend',
+          message: 'Buy Signal',
+        },
+        { symbol: 'BTCUSDT' }
+      );
+
+      await new Promise((r) => setTimeout(r, 10));
+
+      // Riwayat dan subscriber UI tetap mencatat sinyal secara senyap dengan penanda silenced
+      assert.strictEqual(received.length, 1);
+      assert.strictEqual(received[0].silenced, true);
+      assert.strictEqual(customBridge.getAlertHistory().length, 1);
+      assert.strictEqual(customBridge.getAlertHistory()[0].silenced, true);
+      // Seluruh kanal notifikasi aktif ditahan
+      assert.strictEqual(dispatchedPineAlerts.length, 0);
+      assert.strictEqual(dispatchedDesktopNotifications.length, 0);
+      assert.strictEqual(dispatchedExternal.length, 0);
+
+      // Aktifkan kembali notifikasi indikator dan pastikan semua kanal bekerja + indicatorMuteKey diteruskan
+      customBridge.setNotificationsEnabled(true);
+      customBridge.handleAlert(
+        {
+          id: 'alt_loud_1',
+          indicatorId: 'ind_supertrend',
+          title: 'SuperTrend',
+          message: 'Sell Signal',
+        },
+        { symbol: 'BTCUSDT' }
+      );
+
+      await new Promise((r) => setTimeout(r, 10));
+
+      assert.strictEqual(received[1].silenced, false);
+
+      assert.strictEqual(dispatchedPineAlerts.length, 1);
+      assert.strictEqual(dispatchedPineAlerts[0].indicatorMuteKey, 'ind_supertrend');
+      assert.strictEqual(dispatchedDesktopNotifications.length, 1);
+      assert.strictEqual(dispatchedExternal.length, 1);
+    });
+
+    test('hydrateMutedIndicators() dan getMutedIndicatorIds() memulihkan daftar mute secara konsisten', () => {
+      bridge.hydrateMutedIndicators(['ind_1', 'RSI Alert', '']);
+      assert.deepStrictEqual(bridge.getMutedIndicatorIds(), ['ind_1', 'RSI Alert']);
+      assert.strictEqual(bridge.isIndicatorAlertMuted('ind_1'), true);
+      assert.strictEqual(bridge.isIndicatorAlertMuted('RSI Alert'), true);
+      assert.strictEqual(bridge.isIndicatorAlertMuted('ind_other'), false);
+    });
+  });
 });
