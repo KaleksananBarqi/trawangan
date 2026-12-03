@@ -5,6 +5,40 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.63.0] - 2026-12-03
+
+### 🚀 Ditambahkan (Added)
+- **Trading Visual Langsung di Atas Chart & Panel Cepat Mengambang (Opt-In):**
+  - Saat Execution Bridge aktif, posisi terbuka (beserta profit/loss langsung), garis Stop Loss, Take Profit, Pending Order, dan pratinjau rencana order tampil langsung di kanvas grafik lengkap dengan estimasi nominal `$` dan rasio `R`.
+  - Seret garis SL, TP, Pending Order, maupun pratinjau entry langsung di grafik dengan bar konfirmasi instan (`Enter` untuk terapkan, `Esc` untuk batal), atau aktifkan mode geser instan dan transaksi satu klik secara terpisah di pengaturan (keduanya nonaktif secara bawaan).
+  - Tersedia pula bilah **Quick Buy/Sell** mengambang di area chart (opt-in) yang dapat digeser bebas posisinya dan mengingat lokasi terakhir (klik ganda untuk reset posisi).
+- **Kalkulator Risiko Pintar di Tiket Order Manual:**
+  - Tiket order kini mendukung 3 mode ukuran posisi: **Lot/Qty Manual**, **Risiko % Saldo**, dan **Risiko Nominal $** yang otomatis menghitung ukuran lot berdasarkan spesifikasi kontrak instrumen aktif.
+- **Proteksi Posisi Otomatis Native di EA MT5 (v2.10):**
+  - Mendukung **Quick BEP**, **Auto-BEP**, **Trailing Stop** (jarak, step, dan aktivasi), serta **Auto Partial TP** yang berjalan langsung di dalam Expert Advisor MT5 dan tersimpan otomatis, sehingga posisi tetap terlindungi meski aplikasi Trawangan ditutup atau MT5 dimulai ulang.
+- **Laci Trading Bawah (*Bottom Trading Drawer*) & Notifikasi Eksekusi:**
+  - Panel bawah yang bisa ditarik tinggi-rendahnya menampilkan tab **Posisi Aktif** (dengan aksi cepat BEP, tutup 50%, tutup posisi, atau atur proteksi), **Pending Orders** (dengan tombol ubah langsung), dan **Riwayat Trade** lengkap dengan filter waktu (`Hari Ini`, `7 Hari`, `30 Hari`), total *Realized PnL*, serta *Win Rate*.
+  - Dilengkapi notifikasi toast dan suara ketika posisi dibuka, ditutup, atau saat proteksi EA aktif.
+- **Kontrol Notifikasi Indikator (Pine Script):**
+  - Kini tersedia saklar global **Notifikasi Indikator (Pine Script)** di Pengaturan dan tab Alerts untuk mematikan seluruh toast, suara, notifikasi desktop, Telegram, dan Discord dari indikator secara senyap (riwayat sinyal tetap tercatat) tanpa mengganggu Price Alert.
+  - Dapat juga membisukan notifikasi per indikator secara spesifik lewat tombol **Bisukan Indikator** di kartu toast, tab Alerts, maupun tab Objek/Layer.
+- **Pintasan Keyboard Broker & Eksekusi:**
+  - Tambahan pintasan cepat baru: `Alt + Shift + O` (buka/tutup tab Order), `Alt + Shift + P` (buka/lipat laci trading bawah), `Alt + Shift + L` (tampilkan/sembunyikan garis trading di chart), `Alt + Shift + Q` (tampilkan/sembunyikan bilah Quick Trade), dan `Alt + Shift + B` (buka Pengaturan Broker).
+
+### 🔄 Diubah (Changed)
+- **Dukungan Ubah SL/TP & Pending Order di Binance Futures & Bitunix:**
+  - Fitur ubah Stop Loss, Take Profit, hapus SL/TP, dan ubah Pending Order (termasuk lewat seret garis di grafik) kini berfungsi merata di Binance Futures, Bitunix, dan MT5.
+  - Riwayat trade Binance Futures kini menampilkan volume, harga keluar, dan arah transaksi yang lebih akurat, serta aksi **Tutup Semua Posisi** melaporkan hasil rincian per posisi secara transparan.
+- **Tombol Salin URL WebRequest di Panduan Setup MT5:**
+  - Panduan setup MT5 kini dilengkapi tombol **Salin** di samping alamat `http://127.0.0.1:<port>` agar lebih praktis ditempel ke pengaturan *Allow WebRequest* MetaTrader 5.
+
+### 🐛 Diperbaiki (Fixed)
+- **Sinkronisasi Real-Time Garis Overlay Saat Geser & Zoom Chart:**
+  - Memperbaiki garis Trade Plan, Alert, dan Posisi Trading yang sebelumnya tertinggal sejenak saat chart digeser atau di-zoom secara vertikal maupun horizontal; kini seluruh garis mengikuti pergerakan harga secara mulus dan real-time.
+- **Perbaikan Input SL/TP Order Manual & Stabilitas Koneksi EA MT5:**
+  - Memperbaiki kesalahan yang muncul saat mengisi nilai Stop Loss, Take Profit, atau Leverage pada form Order Manual.
+  - Memperbaiki template skrip EA MT5 agar langsung bersih saat dikompilasi di MetaEditor, otomatis menyesuaikan mode pengisian order broker, dan memberi jeda tunggu singkat saat verifikasi koneksi agar detak pertama dari MT5 terbaca tanpa gagal palsu.
+
 ## [0.62.0] - 2026-12-01
 
 ### 🚀 Ditambahkan (Added)
