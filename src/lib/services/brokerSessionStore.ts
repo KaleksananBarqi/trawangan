@@ -30,6 +30,7 @@ import {
   resolveMt5MarketStatus,
   type ResolvedMt5MarketStatus,
 } from './mt5MarketStatus';
+import { diagnosticLogger } from './diagnosticLogService';
 
 export interface DraftOrderPreview {
   brokerId: BrokerId;
@@ -424,6 +425,7 @@ export class BrokerSessionStore {
   public selectBroker(brokerId: BrokerId) {
     if (this.state.selectedBroker === brokerId) return;
     this.state.selectedBroker = brokerId;
+    diagnosticLogger.recordBreadcrumb('broker.select', brokerId);
     this.hasInitializedDiff = false;
     this.state.tradeHistory = [];
     this.notify();
@@ -600,6 +602,7 @@ export class BrokerSessionStore {
       }
     } catch (err) {
       this.state.stateError = localizeBrokerBridgeError(err);
+      diagnosticLogger.recordBreadcrumb('broker.error', this.state.stateError);
     } finally {
       this.refreshInFlight = false;
       if (!silent) {
@@ -626,6 +629,7 @@ export class BrokerSessionStore {
       this.state.tradeHistory = items;
     } catch (err) {
       this.state.stateError = localizeBrokerBridgeError(err);
+      diagnosticLogger.recordBreadcrumb('broker.error', this.state.stateError);
     } finally {
       this.state.isLoadingHistory = false;
       this.notify();

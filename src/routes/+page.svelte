@@ -22,6 +22,8 @@
   import DrawByHoldingModal from '../lib/components/DrawByHoldingModal.svelte';
   import StartupTutorialModal from '../lib/components/StartupTutorialModal.svelte';
   import BottomTradingDrawer from '../lib/components/broker/BottomTradingDrawer.svelte';
+  import DiagnosticConsoleDrawer from '../lib/components/DiagnosticConsoleDrawer.svelte';
+  import { diagnosticLogger, type DiagnosticLogSource } from '../lib/services/diagnosticLogService';
   import { brokerSessionStore } from '../lib/services/brokerSessionStore';
   import { setAppLanguage, tr, trInstant } from '../lib/i18n';
   import type {
@@ -161,7 +163,7 @@
     supportsSubMinuteTimeframe,
   } from '../lib/utils/timeframeAdapter';
 
-  import { Terminal, X, TrendingUp, Sparkles, Layers } from '@lucide/svelte';
+  import { X, TrendingUp, Sparkles, Layers } from '@lucide/svelte';
   import { updateService } from '../lib/services/updateService';
 
   // ─── Core Market & Navigation State ───
@@ -289,7 +291,7 @@
     session: 'regular',
     sessionAvailable: false,
   });
-  let allAlerts = $state<PriceAlert[]>(alertService.getAlerts());
+  let allAlerts = $state.raw<PriceAlert[]>(alertService.getAlerts());
   let chartTabs = $state<ChartTabItem[]>(chartTabsService.getTabs());
   let activeChartTabId = $state<string>(chartTabsService.getActiveTab()?.id || '');
   let marketSessionsFooterHidden = $state<boolean>(false);
@@ -467,12 +469,12 @@
   let stayMode = $state(false);
   let isDrawingsLocked = $state(false);
   let isDrawingsHidden = $state(false);
-  let activeDrawings = $state<any[]>([]);
+  let activeDrawings = $state.raw<any[]>([]);
   let selectedDrawingId = $state<string | null>(null);
-  let currentActivePlans = $state<any[]>([]);
+  let currentActivePlans = $state.raw<any[]>([]);
   let hasActivePlans = $state(false);
   let showThesisCards = $state(true);
-  let currentThesisCardGeometries = $state<Record<string, any>>({});
+  let currentThesisCardGeometries = $state.raw<Record<string, any>>({});
 
   // Pine Editor Content State
   let editorInitialCode = $state('');
@@ -522,13 +524,19 @@
   let pinePanelWidth = $state(480);
   let activePineResizeSession: EdgeResizeSession | null = null;
 
-  // Terminal Diagnostics Logs
-  let systemLogs = $state<{ time: string; msg: string; level: 'info' | 'success' | 'warn' | 'error' }[]>([
-    { time: '16:00:01', msg: 'Trawangan Native Core initialized via Tauri v2.', level: 'info' },
-    { time: '16:00:02', msg: 'SQLite embedded database connected (rusqlite 0.32).', level: 'info' },
-    { time: '16:00:03', msg: 'Binance WebSocket stream active (wss://stream.binance.com).', level: 'success' },
-    { time: '16:00:05', msg: 'LuxAlgo Vela WebGL2 context ready. Target: 120 FPS.', level: 'success' },
-  ]);
+  // Inisialisasi konteks dan log startup ke DiagnosticLogService
+  diagnosticLogger.setContextProvider(() => ({
+    symbol: activeSymbol,
+    providerId: activeProviderId,
+    timeframe: activeTimeframe,
+    layout: currentLayout,
+    brokerId: appSettings.activeBrokerId,
+  }));
+  if (diagnosticLogger.getSnapshot().entries.length === 0) {
+    diagnosticLogger.log({ message: 'Trawangan Native Core initialized via Tauri v2.', level: 'info', source: 'app' });
+    diagnosticLogger.log({ message: 'SQLite embedded database connected (rusqlite 0.32).', level: 'info', source: 'persistence' });
+    diagnosticLogger.log({ message: 'LuxAlgo Vela WebGL2 context ready.', level: 'success', source: 'chart' });
+  }
 
   let unsubAlertTrigger: (() => void) | null = null;
   let unsubPineBridgePersist: (() => void) | null = null;
@@ -555,8 +563,9 @@
 
   onMount(() => {
     let isPageActive = true;
+    const teardownDiagnostics = diagnosticLogger.installGlobalListeners();
     const unsubPersistenceError = storage.onError((evt) => {
-      addSystemLog(evt.message, 'error');
+      addSystemLog(evt.message, 'error', 'persistence');
     });
 
     // Jalankan bootstrap persistence paling awal sebelum inisialisasi shell, feed pasar, atau workspace
@@ -1278,6 +1287,7 @@
 
     return () => {
       isPageActive = false;
+      teardownDiagnostics();
       unsubPersistenceError();
       clearPageManagedTimers();
       window.removeEventListener('beforeunload', handleBeforeUnload);
@@ -1452,7 +1462,8 @@
       await flushDrawingsWithLog('sebelum ganti simbol');
     }
     activeSymbol = nextSym;
-    addSystemLog(`Simbol berganti ke ${nextSym} (${targetProvider.toUpperCase()})`, 'info');
+    diagnosticLogger.recordBreadcrumb('chart.symbol', `${targetProvider}:${nextSym}`);
+    addSystemLog(`Simbol berganti ke ${nextSym} (${targetProvider.toUpperCase()})`, 'info', 'chart');
   }
 
   function handleTimeframeChange(newTf: Timeframe) {
@@ -1470,12 +1481,14 @@
       return;
     }
     activeTimeframe = newTf;
-    addSystemLog(`Timeframe aktif: ${newTf}`, 'info');
+    diagnosticLogger.recordBreadcrumb('chart.timeframe', String(newTf));
+    addSystemLog(`Timeframe aktif: ${newTf}`, 'info', 'chart');
   }
 
   function handleLayoutChange(newLayout: string) {
     currentLayout = newLayout;
-    addSystemLog(`Tata letak chart: ${newLayout}`, 'info');
+    diagnosticLogger.recordBreadcrumb('chart.layout', newLayout);
+    addSystemLog(`Tata letak chart: ${newLayout}`, 'info', 'chart');
   }
 
   function handleActiveCellChange(cellInfo: { symbol: string; timeframe: Timeframe; providerId?: string }) {
@@ -2063,9 +2076,12 @@
     isIndicatorSettingsOpen = true;
   }
 
-  function addSystemLog(msg: string, level: 'info' | 'success' | 'warn' | 'error') {
-    const time = new Date().toLocaleTimeString('id-ID', { hour12: false });
-    systemLogs = [...systemLogs.slice(-60), { time, msg, level }];
+  function addSystemLog(
+    msg: string,
+    level: 'info' | 'success' | 'warn' | 'error',
+    source: DiagnosticLogSource = 'app'
+  ) {
+    diagnosticLogger.log({ message: msg, level, source });
   }
 
   // ─── Layanan Tangkapan Layar Grafik (Offline Branded Snapshot) (#94) ───
@@ -2661,31 +2677,7 @@
 
   <!-- Interactive Terminal Console Drawer (Collapsible [Ctrl+`]) -->
   {#if isConsoleDrawerOpen}
-    <div class="console-drawer obsidian-panel">
-      <div class="drawer-header">
-        <div class="drawer-title mono-nums">
-          <Terminal size={13} class="text-bull" />
-          <span>TERMINAL DIAGNOSTICS & RUNTIME LOGS</span>
-          <span class="log-badge mono-nums">{systemLogs.length} Events</span>
-        </div>
-        <button
-          class="btn-close-drawer"
-          title="Tutup Console Drawer"
-          onclick={() => (isConsoleDrawerOpen = false)}
-        >
-          <X size={14} />
-        </button>
-      </div>
-
-      <div class="drawer-content mono-nums">
-        {#each systemLogs as item}
-          <div class="log-row {item.level}">
-            <span class="log-ts">[{item.time}]</span>
-            <span class="log-text">{item.msg}</span>
-          </div>
-        {/each}
-      </div>
-    </div>
+    <DiagnosticConsoleDrawer onClose={() => (isConsoleDrawerOpen = false)} />
   {/if}
 
   <!-- Bottom System Status Bar (Fixed 26px) -->
@@ -3055,100 +3047,7 @@
     z-index: 20;
   }
 
-  /* Console Drawer [Ctrl+`] */
-  .console-drawer {
-    position: absolute;
-    bottom: 26px;
-    left: 0;
-    right: 0;
-    height: 170px;
-    background-color: var(--bg-panel);
-    border-top: 1px solid var(--border-hairline);
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.65);
-    z-index: 45;
-    display: flex;
-    flex-direction: column;
-    animation: slideUp 0.15s ease-out;
-  }
-
-  .drawer-header {
-    height: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 10px;
-    background-color: var(--bg-container);
-    border-bottom: 1px solid var(--border-hairline);
-    flex-shrink: 0;
-  }
-
-  .drawer-title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 10px;
-    font-weight: 700;
-    color: var(--text-main);
-  }
-
-  .log-badge {
-    font-size: 9px;
-    color: var(--text-dim);
-    background-color: var(--bg-base);
-    padding: 1px 4px;
-    border-radius: var(--radius-xs);
-  }
-
-  .btn-close-drawer {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    cursor: pointer;
-    padding: 2px;
-    border-radius: var(--radius-xs);
-    display: flex;
-  }
-
-  .btn-close-drawer:hover {
-    color: var(--text-main);
-  }
-
-  .drawer-content {
-    flex: 1;
-    overflow-y: auto;
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    font-size: 10px;
-  }
-
-  .log-row {
-    display: flex;
-    gap: 8px;
-    line-height: 1.4;
-  }
-
-  .log-ts {
-    color: var(--text-dim);
-    flex-shrink: 0;
-  }
-
-  .log-row.info .log-text {
-    color: var(--text-muted);
-  }
-
-  .log-row.success .log-text {
-    color: var(--bull-color);
-  }
-
-  .log-row.warn .log-text {
-    color: #f59e0b;
-  }
-
-  .log-row.error .log-text {
-    color: #ef4444;
-  }
+  /* Side Panel Layout */
 
   .text-bull {
     color: var(--bull-color);

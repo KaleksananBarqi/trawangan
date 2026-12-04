@@ -649,4 +649,49 @@ describe('Multi-Chart Synchronization Engine Unit Tests (ChartSessionController 
       'Identitas provider dan simbol identik wajib eligible'
     );
   });
+
+  test('13. Inisialisasi crosshair sync menunda aktivasi hingga sel kanvas selesai dibuat', () => {
+    const mock0 = createMockChartCell('cell_0');
+    let bootCrosshairOption: boolean | undefined;
+    const syncCalls: Array<{ key: string; val: boolean }> = [];
+
+    const mockWs = {
+      cells: () => [mock0.cell],
+      active: mock0.cell,
+      setLayout: () => {},
+      sync: {
+        set: (key: string, val: boolean) => {
+          syncCalls.push({ key, val: Boolean(val) });
+        }
+      },
+      destroy: () => {}
+    };
+
+    const controllerEnabled = new ChartSessionController({
+      syncConfig: { crosshair: true, viewport: true, symbol: false, drawings: true, indicators: true },
+      workspaceFactory: (_container, cfg) => {
+        bootCrosshairOption = cfg?.sync?.crosshair;
+        return mockWs;
+      }
+    });
+
+    controllerEnabled.attach({ nodeType: 1 } as any);
+    assert.strictEqual(bootCrosshairOption, false, 'Opsi crosshair saat konstruksi workspace wajib false agar tidak memicu warning pra-sel');
+    assert.deepStrictEqual(syncCalls, [{ key: 'crosshair', val: true }]);
+    controllerEnabled.destroy();
+
+    syncCalls.length = 0;
+    const controllerDisabled = new ChartSessionController({
+      syncConfig: { crosshair: false, viewport: true, symbol: false, drawings: true, indicators: true },
+      workspaceFactory: (_container, cfg) => {
+        bootCrosshairOption = cfg?.sync?.crosshair;
+        return mockWs;
+      }
+    });
+
+    controllerDisabled.attach({ nodeType: 1 } as any);
+    assert.strictEqual(bootCrosshairOption, false);
+    assert.deepStrictEqual(syncCalls, []);
+    controllerDisabled.destroy();
+  });
 });

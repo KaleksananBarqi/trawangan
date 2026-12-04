@@ -1251,7 +1251,9 @@ export class ChartSessionController implements WorkspaceChartPort {
       },
       maxWebglCells: 8,
       sync: {
-        crosshair: this.syncConfig.crosshair,
+        // Aktifkan crosshair sync setelah konstruksi VelaWorkspace selesai membangun sel kanvas
+        // agar constructor Vela tidak memeriksa supportsExternalCrosshair saat cellsById masih kosong
+        crosshair: false,
         viewport: this.syncConfig.viewport ?? true,
         style: true,
         drawings: this.syncConfig.drawings,
@@ -1264,6 +1266,9 @@ export class ChartSessionController implements WorkspaceChartPort {
         this.workspace = this.workspaceFactory(container, workspaceConfig);
       } else {
         this.workspace = new VelaWorkspace(container, workspaceConfig as any);
+      }
+      if (this.syncConfig.crosshair && this.workspace?.sync && typeof this.workspace.sync.set === 'function') {
+        this.workspace.sync.set('crosshair', true);
       }
       this.attachDrawingSyncBoundaryGuard(this.workspace);
       this.isAttached = true;

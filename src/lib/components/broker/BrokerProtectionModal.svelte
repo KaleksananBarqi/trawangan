@@ -27,6 +27,7 @@
   } from '../../constants/defaults';
   import { tooltip } from '../../services/tooltipService';
   import Mt5SetupTutorialModal from '../Mt5SetupTutorialModal.svelte';
+  import { diagnosticLogger } from '../../services/diagnosticLogService';
   import { tr } from '../../i18n';
 
   interface Props {
@@ -174,6 +175,7 @@
     }
     if (tId !== lastInitTicket) {
       lastInitTicket = tId;
+      diagnosticLogger.recordBreadcrumb('broker.protectionModal', `open ${activeTarget.kind}#${tId}`);
       if (existingRule) {
         bepEnabled = existingRule.bep_enabled;
         bepMode = existingRule.bep_trigger_price > 0 ? 'price' : 'r';

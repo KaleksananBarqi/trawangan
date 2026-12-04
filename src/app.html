@@ -17,6 +17,51 @@
       }
     </style>
     <script>
+      // Buffer early-boot untuk menangkap error sebelum Svelte runtime selesai terpasang
+      window.__trawanganEarlyLogs = window.__trawanganEarlyLogs || [];
+      window.__trawanganDiagnosticReady = false;
+
+      function pushEarlyDiagnosticLog(level, source, message, stack) {
+        if (window.__trawanganDiagnosticReady) return;
+        try {
+          window.__trawanganEarlyLogs.push({
+            timestamp: new Date().toISOString(),
+            level: level,
+            source: source,
+            message: String(message || 'Unknown error'),
+            stack: stack ? String(stack) : undefined
+          });
+          if (window.__trawanganEarlyLogs.length > 100) {
+            window.__trawanganEarlyLogs.splice(0, window.__trawanganEarlyLogs.length - 100);
+          }
+        } catch (_) {}
+      }
+
+      // Tangkap console.error selama fase early-boot sebelum DiagnosticLogService aktif
+      (function() {
+        var origEarlyConsoleError = console.error;
+        console.error = function() {
+          origEarlyConsoleError.apply(console, arguments);
+          if (window.__trawanganDiagnosticReady) return;
+          var first = typeof arguments[0] === 'string' ? arguments[0] : '';
+          if (first.indexOf('[TRAWANGAN_STARTUP_ERROR]') === 0 || first.indexOf('[TRAWANGAN_UNHANDLED_REJECTION]') === 0) {
+            return;
+          }
+          var parts = [];
+          var stack;
+          for (var i = 0; i < arguments.length; i++) {
+            var a = arguments[i];
+            if (a && typeof a === 'object' && a.message) {
+              parts.push(String(a.message));
+              if (!stack && a.stack) stack = String(a.stack);
+            } else {
+              parts.push(String(a));
+            }
+          }
+          pushEarlyDiagnosticLog('error', 'console', parts.join(' '), stack);
+        };
+      })();
+
       // Penangkap error runtime darurat dengan antarmuka Obsidian Precision
       function showTrawanganErrorCard(title, errorMsg) {
         var existing = document.getElementById('startup-error-card');
@@ -56,7 +101,9 @@
         copyBtn.onmouseenter = function() { copyBtn.style.background = 'rgba(255,255,255,0.12)'; copyBtn.style.color = '#FFFFFF'; };
         copyBtn.onmouseleave = function() { copyBtn.style.background = 'rgba(255,255,255,0.06)'; copyBtn.style.color = '#D4D4D8'; };
         copyBtn.onclick = function() {
-          var fullText = title + '\n' + (msgContent ? msgContent.innerText : errorMsg);
+          var isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+          var ctxLine = 'trawangan | env=' + (isDesktop ? 'tauri' : 'web') + ' | time=' + new Date().toISOString() + ' | ua=' + (navigator.userAgent || '-');
+          var fullText = title + '\n' + ctxLine + '\n\n' + (msgContent ? msgContent.innerText : errorMsg);
           if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(fullText).then(function() {
               copyBtn.innerText = 'Tersalin!';
@@ -86,8 +133,12 @@
         msgContent.innerText = errorMsg;
 
         var footer = document.createElement('div');
-        footer.style.cssText = 'margin-top:6px;font-size:10px;color:#71717A;display:flex;justify-content:space-between;align-items:center;';
-        footer.innerHTML = '<span>Terminal Diagnostic</span><span>Tekan <kbd style="background:rgba(255,255,255,0.1);padding:1px 4px;border-radius:3px;">Esc</kbd> untuk menutup</span>';
+        footer.style.cssText = 'margin-top:6px;font-size:10px;color:#8A8A8A;display:flex;justify-content:space-between;align-items:center;';
+        var isDesktopEnv = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+        var logHint = isDesktopEnv
+          ? 'Tersimpan ke berkas log lokal & Terminal Logs (Ctrl+`)'
+          : 'Tercatat di Terminal Logs (Ctrl+`)';
+        footer.innerHTML = '<span>' + logHint + '</span><span>Tekan <kbd style="background:rgba(255,255,255,0.1);padding:1px 4px;border-radius:3px;">Esc</kbd> untuk menutup</span>';
 
         card.appendChild(header);
         card.appendChild(msgContent);
@@ -108,12 +159,16 @@
       window.addEventListener('error', function(event) {
         console.error('[TRAWANGAN_STARTUP_ERROR]', event.error || event.message);
         var msg = formatRuntimeErrorDetail(event.error, event.message || 'Unknown runtime error');
+        var stack = (event.error && event.error.stack) ? String(event.error.stack) : (event.filename ? event.filename + ':' + (event.lineno || 0) + ':' + (event.colno || 0) : undefined);
+        pushEarlyDiagnosticLog('error', 'runtime', (event.error && event.error.message) || event.message || 'Runtime error', stack);
         showTrawanganErrorCard('⚠️ Runtime Error', msg);
       });
 
       window.addEventListener('unhandledrejection', function(event) {
         console.error('[TRAWANGAN_UNHANDLED_REJECTION]', event.reason);
         var msg = formatRuntimeErrorDetail(event.reason, 'Unknown promise rejection');
+        var stack = (event.reason && typeof event.reason === 'object' && event.reason.stack) ? String(event.reason.stack) : undefined;
+        pushEarlyDiagnosticLog('error', 'promise', (event.reason && event.reason.message) || String(event.reason || 'Unhandled rejection'), stack);
         showTrawanganErrorCard('⚠️ Unhandled Promise Rejection', String(msg));
       });
 

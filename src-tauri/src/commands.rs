@@ -692,9 +692,8 @@ pub fn save_snapshot_file(
     Ok(target_file.to_string_lossy().to_string())
 }
 
-#[tauri::command]
-pub fn open_snapshot_folder(directory: Option<String>) -> Result<(), String> {
-    let target_dir = resolve_snapshot_dir(directory)?;
+/// Membuka direktori di file manager bawaan sistem operasi.
+pub(crate) fn open_directory_in_os(target_dir: &std::path::Path) -> Result<(), String> {
     let dir_str = target_dir.to_string_lossy().to_string();
 
     #[cfg(target_os = "windows")]
@@ -722,6 +721,12 @@ pub fn open_snapshot_folder(directory: Option<String>) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub fn open_snapshot_folder(directory: Option<String>) -> Result<(), String> {
+    let target_dir = resolve_snapshot_dir(directory)?;
+    open_directory_in_os(&target_dir)
 }
 
 /// Membaca candle sintetis/historis dari SQLite tanpa memicu permintaan jaringan.

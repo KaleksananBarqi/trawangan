@@ -2,6 +2,7 @@ pub mod bridge;
 pub mod broker_bridge;
 pub mod db;
 pub mod dukascopy;
+pub mod logger;
 pub mod market;
 pub mod commands;
 pub mod updater;
@@ -28,6 +29,11 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // Inisialisasi logger diagnostik & panic hook sedini mungkin
+            let log_dir = logger::resolve_log_dir(app.handle());
+            logger::install_panic_hook(log_dir.clone());
+            app.manage(logger::LoggerState::new(log_dir));
+
             // Inisialisasi basis data SQLite
             let conn = init_db(app.handle())
                 .expect("Gagal menginisialisasi basis data SQLite Trawangan");
@@ -113,7 +119,12 @@ pub fn run() {
             broker_bridge::close_all_broker_positions,
             broker_bridge::get_mt5_symbols,
             broker_bridge::fetch_mt5_candles,
-            broker_bridge::set_mt5_watch_symbols
+            broker_bridge::set_mt5_watch_symbols,
+            logger::append_diagnostic_logs,
+            logger::read_recent_diagnostic_logs,
+            logger::get_diagnostic_log_directory,
+            logger::open_diagnostic_log_folder,
+            logger::clear_diagnostic_logs
         ])
         .run(tauri::generate_context!())
         .expect("Terjadi error saat menjalankan aplikasi desktop trawangan");

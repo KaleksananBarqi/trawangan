@@ -181,7 +181,7 @@
   let isHandpullActive = $state(false);
   let isTradingOverlayDragging = $state(false);
   let isGestureActive = $state(false);
-  let gestureCreationState = $state<GestureCreationState | null>(null);
+  let gestureCreationState = $state.raw<GestureCreationState | null>(null);
   let gestureInkCanvas: HTMLCanvasElement | null = $state(null);
   let isDrawingGestureStroke = $state(false);
   let isContextMenuOpen = $state(false);
@@ -191,7 +191,7 @@
   let contextMenuDrawingsCount = $state(0);
   let contextMenuIndicatorsCount = $state(0);
 
-  let allAlerts = $state<PriceAlert[]>([]);
+  let allAlerts = $state.raw<PriceAlert[]>([]);
   let activeSymbolAlerts = $derived.by(() => {
     return dedupeByKey(
       allAlerts.filter((a) => isSameSymbol(a.symbol, symbol)),
@@ -210,7 +210,7 @@
   let drawingPriceBadges = $state<PriceScaleBadge[]>([]);
   let indicatorPriceBadges = $state<PriceScaleBadge[]>([]);
   let visibleMacroEvents = $state<MacroCalendarEvent[]>([]);
-  let activePlans = $state<Array<any>>([]);
+  let activePlans = $state.raw<Array<any>>([]);
   let showThesisCards = $state(true);
   let scopedActivePlans = $derived(
     dedupeByKey(
@@ -236,7 +236,7 @@
   let lastPointerClientY: number | null = null;
   let currentActiveDrawingTool = $state<DrawingToolType | null>(null);
   let selectedDrawingId = $state<string | null>(null);
-  let activeDrawingsSnapshot = $state<ChartDrawingItem[]>([]);
+  let activeDrawingsSnapshot = $state.raw<ChartDrawingItem[]>([]);
   let isSelectedTemplatesOpen = $state(false);
   let selectedDrawing = $derived.by(() => {
     if (!selectedDrawingId) return null;
@@ -257,7 +257,6 @@
     );
   });
   let cancelTemplatePersistenceReady: (() => void) | null = null;
-  let lastRawActivePlansRef: Array<any> | null = null;
   let lastRawThesisGeometriesRef: Record<string, any> | null = null;
 
   function scheduleBadgePositionUpdate() { priceScaleOverlayController.scheduleUpdate(); }
@@ -495,9 +494,9 @@
       if (gestureCreationState !== st.lastGestureCreation) {
         gestureCreationState = st.lastGestureCreation;
       }
-      if (lastRawActivePlansRef !== st.activePlans) {
-        lastRawActivePlansRef = st.activePlans;
-        activePlans = st.activePlans || [];
+      const nextPlans = st.activePlans || [];
+      if (activePlans !== nextPlans) {
+        activePlans = nextPlans;
       }
       const nextShowCards = st.showThesisCards ?? true;
       if (showThesisCards !== nextShowCards) {
@@ -914,7 +913,7 @@
   } | null>(null);
 
   // Pelacakan geometri posisi & dimensi kartu tesis aktif dari controller untuk sinkronisasi snapshot
-  let thesisCardGeometries = $state<Record<string, { x: number; y: number; width: number; height: number; isWideMode: boolean; isMinimized: boolean }>>({});
+  let thesisCardGeometries = $state.raw<Record<string, { x: number; y: number; width: number; height: number; isWideMode: boolean; isMinimized: boolean }>>({});
 
   function handleThesisCardGeometryChange(geo: { planId: string; x: number; y: number; width: number; height: number; isWideMode: boolean; isMinimized: boolean }) {
     chartDrawingController.setThesisCardGeometry(geo.planId, {

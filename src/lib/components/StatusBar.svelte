@@ -32,6 +32,7 @@
   import MarketSessionsPill from './statusbar/MarketSessionsPill.svelte';
   import { tr } from '../i18n';
   import { tooltip } from '../services/tooltipService';
+  import { diagnosticLogger } from '../services/diagnosticLogService';
 
   interface Props {
     isConsoleOpen: boolean;
@@ -73,6 +74,8 @@
   let unsubUpdate: (() => void) | null = null;
   let feedStatus = $state<FeedConnectionStatus>(marketFeed.getConnectionStatus());
   let unsubFeed: (() => void) | null = null;
+  let diagnosticErrorCount = $state(diagnosticLogger.getSnapshot().errorCount);
+  let unsubDiagnostics: (() => void) | null = null;
 
   const isUtcMode = $derived(settings?.timezone === 'UTC');
   const activeClock = $derived(formatLocalClockTime(nowDate, settings?.timezone));
@@ -107,6 +110,9 @@
     unsubFeed = marketFeed.onConnectionChange((st) => {
       feedStatus = st;
     });
+    unsubDiagnostics = diagnosticLogger.subscribe((snap) => {
+      diagnosticErrorCount = snap.errorCount;
+    });
   });
 
   onDestroy(() => {
@@ -114,6 +120,7 @@
     if (unsubTelemetry) unsubTelemetry();
     if (unsubUpdate) unsubUpdate();
     if (unsubFeed) unsubFeed();
+    if (unsubDiagnostics) unsubDiagnostics();
   });
 </script>
 
@@ -277,12 +284,15 @@
 
     <!-- Terminal Log Button -->
     <button
-      class="terminal-log-btn {isConsoleOpen ? 'active' : ''}"
+      class="terminal-log-btn {isConsoleOpen ? 'active' : ''} {diagnosticErrorCount > 0 ? 'has-errors' : ''}"
       use:tooltip={{ label: $tr('Buka / Tutup Terminal Logs', 'Buka / Tutup Terminal Logs', 'Toggle Terminal Logs'), commandId: 'toggle-console', placement: 'top' }}
       onclick={onToggleConsole}
     >
       <Terminal size={12} />
       <span>Terminal Logs [CTRL+`]</span>
+      {#if diagnosticErrorCount > 0}
+        <span class="err-count-pill">{diagnosticErrorCount}</span>
+      {/if}
       {#if isConsoleOpen}
         <ChevronDown size={12} />
       {:else}
@@ -428,6 +438,21 @@
     background-color: rgba(0, 240, 144, 0.12);
     border-color: var(--brand-primary);
     color: var(--brand-primary);
+  }
+
+  .terminal-log-btn.has-errors:not(.active) {
+    border-color: color-mix(in srgb, var(--bear-color, #ef4444) 55%, transparent);
+    color: var(--bear-color, #ef4444);
+  }
+
+  .err-count-pill {
+    padding: 0 4px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--bear-color, #ef4444) 22%, transparent);
+    color: var(--bear-color, #ef4444);
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 1.3;
   }
 
   .coffee-btn {
