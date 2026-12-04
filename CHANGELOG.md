@@ -5,6 +5,26 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.65.0] - 2026-12-04
+
+### 🚀 Ditambahkan (Added)
+- **Tooltip Pintasan Keyboard Global pada Seluruh Tombol Utama:**
+  - Mengarahkan kursor ke tombol aksi utama di Header, Bilah Alat Gambar, Bilah Dock Kanan, Bar Replay, Preset Rentang Waktu, Bar Status, hingga Laci Trading kini menampilkan tooltip melayang bergaya Neo-Quant lengkap dengan tombol pintasan keyboard (jika tersedia).
+  - Tooltip muncul halus setelah jeda singkat (180 ms) dan berpindah instan tanpa jeda saat kursor digeser ke tombol sebelah, otomatis menyesuaikan arah agar tidak terpotong tepi layar, serta otomatis dinonaktifkan pada perangkat layar sentuh.
+- **Pre-Setup Proteksi Auto-BEP & Trailing Stop Sebelum Order Terisi (`ARMED`) + Mode `R` (EA MT5 v2.12):**
+  - Saat menyusun order **Pending (Limit/Stop)** maupun **Market** di MetaTrader 5, trader kini bisa langsung mengatur aturan **Auto-BEP** dan **Trailing Stop** sebelum entry tersentuh. Aturan akan siaga dengan badge **`ARMED`** dan otomatis aktif menghitung `1R` dari harga eksekusi aktual begitu order terisi, bahkan ketika aplikasi Trawangan sedang ditutup.
+  - **Opsi Satuan `R` pada Trailing Stop:** Baik titik aktivasi maupun jarak Trailing Stop kini dapat dipilih dalam satuan **`R`** (kelipatan risiko) selain **Points**, lengkap dengan pratinjau estimasi harga pemicu secara langsung dan validasi wajib isi Stop Loss saat memakai mode `R`.
+  - **Preset Default Pre-Setup di Pengaturan & Tiket Order:** Tersedia pengaturan Default Pre-Setup Proteksi MT5 beserta sakelar **Auto-Terapkan** di Pengaturan Broker maupun langsung di Tiket Order Manual, termasuk tombol **Simpan sebagai Default** dalam satu klik.
+  - **Garis Referensi Trigger di Grafik & Deteksi Versi EA MT5:** Garis putus-putus pemicu BEP dan awal Trailing kini tampil langsung di grafik saat menyusun draft order, mengedit modal proteksi, atau mengarahkan kursor ke badge perisai proteksi pada posisi/pending order. Aplikasi juga otomatis memberi peringatan pembaruan jika EA MT5 yang terpasang masih di bawah versi **v2.12**.
+
+### 🔄 Diubah (Changed)
+- **Penyesuaian Pintasan Siklus Rentang Waktu Grafik (`Alt + G`):**
+  - Pintasan untuk berpindah preset rentang waktu grafik (`1D`, `5D`, `1M`, dst.) dipindahkan dari `Alt + R` ke **`Alt + G`** agar tidak lagi bentrok dengan pintasan **Bar Replay** (`Alt + R`).
+
+### 🐛 Diperbaiki (Fixed)
+- **Stabilitas Form Tiket Order Manual & Modal Proteksi:**
+  - Memperbaiki galat runtime yang sebelumnya dapat muncul saat membuka Tiket Order Manual atau mengubah kolom Stop Loss/Take Profit tertentu, serta memastikan pratinjau garis proteksi antar panel tidak saling menimpa.
+
 ## [0.64.0] - 2026-12-04
 
 ### 🚀 Ditambahkan (Added)
