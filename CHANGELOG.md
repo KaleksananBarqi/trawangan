@@ -5,6 +5,13 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.65.1] - 2026-12-04
+
+### 🐛 Diperbaiki (Fixed)
+- **Dialog Proteksi Posisi & Pending Order Kini Bisa Diklik Penuh dari Grafik:**
+  - Memperbaiki masalah pada dialog pengaturan **Proteksi Posisi Native EA MT5** yang sebelumnya tidak merespons klik tombol, centang opsi, maupun kolom angka ketika dibuka langsung melalui ikon perisai di garis chart (sering menyebabkan klik tembus ke grafik di belakangnya).
+  - Memastikan jendela panduan setup EA MT5 juga tampil di lapisan paling depan dan dapat diklik normal saat dibuka langsung dari dalam dialog proteksi.
+
 ## [0.65.0] - 2026-12-04
 
 ### 🚀 Ditambahkan (Added)
