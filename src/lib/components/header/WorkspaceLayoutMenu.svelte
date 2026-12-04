@@ -17,6 +17,7 @@
   import type { SavedWorkspace } from '../../types/market';
   import { loadWorkspaces, deleteWorkspace } from '../../services/persistence';
   import { tr } from '../../i18n';
+  import { tooltip } from '../../services/tooltipService';
   import {
     MULTI_CHART_LAYOUT_OPTIONS,
     type WorkspaceLayoutIconKey,
@@ -195,7 +196,7 @@
 <div class="workspace-layout-group">
   <button
     class="menu-trigger-btn {activeWorkspace ? 'has-active' : ''}"
-    title="Pilih Layout Grid & Kelola Workspace"
+    use:tooltip={{ label: 'Pilih Layout Grid & Kelola Workspace', placement: 'bottom' }}
     onclick={() => {
       showMenu = !showMenu;
       if (showMenu) loadWorkspacesList();
@@ -228,7 +229,7 @@
             {@const IconComponent = l.icon}
             <button
               class="grid-option-card {currentLayout === l.id ? 'active' : ''}"
-              title="Pilih tata letak {l.label} ({l.desc})"
+              use:tooltip={{ label: `Pilih tata letak ${l.label} (${l.desc})`, placement: 'bottom' }}
               onclick={() => handleLayoutSelect(l.id)}
             >
               <div class="grid-icon-wrap">
@@ -259,7 +260,7 @@
             <button
               type="button"
               class="new-workspace-btn"
-              title={$tr('Mulai lembar kerja anyar tanpa nyangkut workspace lawas', 'Mulai lembar kerja baru tanpa keterikatan workspace lama', 'Start a fresh unlinked workspace')}
+              use:tooltip={{ label: $tr('Mulai lembar kerja baru tanpa workspace lama', 'Mulai lembar kerja baru tanpa keterikatan workspace lama', 'Start a fresh unlinked workspace'), placement: 'bottom' }}
               onclick={handleNewWorkspaceClick}
             >
               <Plus size={10} />
@@ -268,7 +269,7 @@
             <button
               type="button"
               class="autosave-toggle-btn {isAutoSaveWorkspace ? 'active' : ''}"
-              title="Nyalakan/matikan penyimpanan otomatis ke workspace aktif saat mengubah indikator/tata letak"
+              use:tooltip={{ label: 'Toggle penyimpanan otomatis ke workspace aktif', placement: 'bottom' }}
               onclick={() => onToggleAutoSaveWorkspace?.()}
             >
               <span class="autosave-indicator {isAutoSaveWorkspace ? 'on' : 'off'}"></span>
@@ -289,7 +290,7 @@
                 type="button"
                 class="unlink-btn"
                 onclick={handleNewWorkspaceClick}
-                title={$tr('Copot sambungan teko workspace iki ben gak ketimpa', 'Lepas kaitan dari workspace ini agar perubahan tidak menimpanya', 'Unlink from this workspace')}
+                use:tooltip={{ label: $tr('Lepas kaitan dari workspace ini', 'Lepas kaitan dari workspace ini agar tidak menimpanya', 'Unlink from this workspace'), placement: 'left' }}
               >
                 <Plus size={10} />
                 <span>{$tr('Copot', 'Lepas Tautan', 'Unlink')}</span>
@@ -298,7 +299,7 @@
             <button
               class="quick-overwrite-btn {overwriteFeedback ? 'saved' : ''}"
               onclick={handleOverwriteActive}
-              title={$tr('Simpen & timpa oprekan saiki nang workspace aktif iki', 'Simpan & Timpa perubahan sekarang ke workspace aktif ini', 'Save & overwrite active workspace')}
+              use:tooltip={{ label: $tr('Simpan & timpa ke workspace aktif ini', 'Simpan & timpa perubahan sekarang ke workspace aktif ini', 'Save & overwrite active workspace'), placement: 'left' }}
             >
               {#if overwriteFeedback}
                 <Check size={11} />
@@ -330,7 +331,7 @@
           <button
             onclick={handleSaveWorkspace}
             class="workspace-save-submit"
-            title={$tr('Simpen dadi Workspace Anyar', 'Simpan sebagai Workspace Baru', 'Save as New Workspace')}
+            use:tooltip={{ label: $tr('Simpan sebagai Workspace Baru', 'Simpan sebagai Workspace Baru', 'Save as New Workspace'), placement: 'bottom' }}
           >
             <Save size={11} />
             <span>{$tr('Simpen', 'Simpan', 'Save')}</span>
@@ -369,7 +370,8 @@
               <div class="workspace-actions">
                 <button
                   class="workspace-action-btn overwrite {itemOverwriteFeedbackId === w.id ? 'saved' : ''}"
-                  title="Timpa {w.name} dengan tata letak saat ini"
+                  aria-label="Timpa {w.name}"
+                  use:tooltip={{ label: `Timpa ${w.name} dengan tata letak saat ini`, placement: 'left' }}
                   onclick={() => handleOverwriteItem(w)}
                 >
                   {#if itemOverwriteFeedbackId === w.id}
@@ -381,7 +383,8 @@
 
                 <button
                   class="workspace-action-btn delete"
-                  title="Hapus {w.name}"
+                  aria-label="Hapus {w.name}"
+                  use:tooltip={{ label: `Hapus ${w.name}`, placement: 'left' }}
                   onclick={() => handleDeleteWorkspace(w.id)}
                 >
                   <X size={10} />

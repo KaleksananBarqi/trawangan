@@ -14,6 +14,7 @@
   import type { RightDockTab } from '../services/workspaceShellService';
   import type { WorkspaceMode } from '../types/market';
   import { t } from '../i18n';
+  import { tooltip } from '../services/tooltipService';
 
   interface Props {
     isOpen: boolean;
@@ -49,7 +50,8 @@
     <button
       type="button"
       class="dock-btn {isOpen && activeTab === 'watchlist' && workspaceMode !== 'pine' ? 'active' : ''}"
-      title={$t('dock.watchlist')}
+      aria-label={$t('dock.watchlist')}
+      use:tooltip={{ label: $t('dock.watchlist'), commandId: 'toggle-watchlist', placement: 'left' }}
       onclick={() => onToggleTab('watchlist')}
     >
       <Flame size={16} class="dock-icon" />
@@ -59,7 +61,8 @@
     <button
       type="button"
       class="dock-btn {isOpen && activeTab === 'alerts' && workspaceMode !== 'pine' ? 'active' : ''}"
-      title="{$t('dock.alerts')} ({activeAlertsCount})"
+      aria-label="{$t('dock.alerts')} ({activeAlertsCount})"
+      use:tooltip={{ label: `${$t('dock.alerts')} (${activeAlertsCount})`, commandId: 'toggle-alerts-dock', placement: 'left' }}
       onclick={() => onToggleTab('alerts')}
     >
       <Bell size={16} class="dock-icon" />
@@ -72,7 +75,8 @@
     <button
       type="button"
       class="dock-btn {isOpen && activeTab === 'objects' && workspaceMode !== 'pine' ? 'active' : ''}"
-      title="{$t('dock.objects')} ({activeIndicatorsCount})"
+      aria-label="{$t('dock.objects')} ({activeIndicatorsCount})"
+      use:tooltip={{ label: `${$t('dock.objects')} (${activeIndicatorsCount})`, commandId: 'toggle-objects-tree', placement: 'left' }}
       onclick={() => onToggleTab('objects')}
     >
       <Layers size={16} class="dock-icon" />
@@ -85,7 +89,8 @@
     <button
       type="button"
       class="dock-btn {isOpen && activeTab === 'datawindow' && workspaceMode !== 'pine' ? 'active' : ''}"
-      title={$t('dock.datawindow')}
+      aria-label={$t('dock.datawindow')}
+      use:tooltip={{ label: $t('dock.datawindow'), commandId: 'toggle-datawindow-dock', placement: 'left' }}
       onclick={() => onToggleTab('datawindow')}
     >
       <TableProperties size={16} class="dock-icon" />
@@ -95,7 +100,8 @@
     <button
       type="button"
       class="dock-btn {isOpen && activeTab === 'plan' && workspaceMode !== 'pine' ? 'active' : ''}"
-      title="{$t('dock.plan')} ({activePlansCount})"
+      aria-label="{$t('dock.plan')} ({activePlansCount})"
+      use:tooltip={{ label: `${$t('dock.plan')} (${activePlansCount})`, commandId: 'open-import-plan', placement: 'left' }}
       onclick={() => onToggleTab('plan')}
     >
       <Sparkles size={16} class="dock-icon" />
@@ -108,7 +114,8 @@
     <button
       type="button"
       class="dock-btn {isOpen && activeTab === 'events' && workspaceMode !== 'pine' ? 'active' : ''}"
-      title={$t('dock.events')}
+      aria-label={$t('dock.events')}
+      use:tooltip={{ label: $t('dock.events'), commandId: 'toggle-events-dock', placement: 'left' }}
       onclick={() => onToggleTab('events')}
     >
       <Calendar size={16} class="dock-icon" />
@@ -119,7 +126,8 @@
       <button
         type="button"
         class="dock-btn order-dock-btn {isOpen && activeTab === 'order' && workspaceMode !== 'pine' ? 'active' : ''}"
-        title={$t('dock.order')}
+        aria-label={$t('dock.order')}
+        use:tooltip={{ label: $t('dock.order'), commandId: 'toggle-order-tab', placement: 'left' }}
         onclick={() => onToggleTab('order')}
       >
         <Zap size={16} class="dock-icon" />
@@ -132,7 +140,8 @@
     <button
       type="button"
       class="dock-btn {workspaceMode === 'pine' ? 'active pine-active' : ''}"
-      title={$t('dock.pine')}
+      aria-label={$t('dock.pine')}
+      use:tooltip={{ label: $t('dock.pine'), commandId: 'toggle-pine-editor', placement: 'left' }}
       onclick={() => onTogglePineMode?.()}
     >
       <Code size={16} class="dock-icon" />
@@ -144,7 +153,8 @@
     <button
       type="button"
       class="dock-btn hider-btn"
-      title={isOpen || workspaceMode === 'pine' ? $t('dock.hidePanel') : $t('dock.openPanel')}
+      aria-label={isOpen || workspaceMode === 'pine' ? $t('dock.hidePanel') : $t('dock.openPanel')}
+      use:tooltip={{ label: isOpen || workspaceMode === 'pine' ? $t('dock.hidePanel') : $t('dock.openPanel'), commandId: 'toggle-right-dock-hider', placement: 'left' }}
       onclick={onToggleHider}
     >
       {#if isOpen || workspaceMode === 'pine'}

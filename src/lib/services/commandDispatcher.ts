@@ -861,15 +861,15 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
     {
       id: 'cycle-range-preset',
       category: 'Skala & Tampilan Grafik',
-      keys: ['Alt', 'R'],
+      keys: ['Alt', 'G'],
       desc: 'Siklus rentang waktu terlihat grafik (1D -> 5D -> 1M -> 3M -> 6M -> YTD -> 1Y -> ALL)',
       allowInInput: false,
       match: {
         alt: true,
         shift: false,
         ctrlOrMeta: false,
-        key: ['r', 'R'],
-        code: ['KeyR'],
+        key: ['g', 'G'],
+        code: ['KeyG'],
       },
     },
     {
@@ -1031,6 +1031,15 @@ export function createDefaultCommandDispatcher(): CommandDispatcher {
  * Singleton default command dispatcher
  */
 export const commandDispatcher = createDefaultCommandDispatcher();
+
+/**
+ * Mengambil kombinasi tombol shortcut dari registry berdasarkan ID perintah.
+ * Mengembalikan undefined jika perintah tidak ditemukan atau tidak memiliki shortcut.
+ */
+export function getCommandKeys(commandId: string): string[] | undefined {
+  const keys = commandDispatcher.get(commandId)?.keys;
+  return keys && keys.length > 0 ? [...keys] : undefined;
+}
 
 export type ShortcutItem = CommandDefinition;
 

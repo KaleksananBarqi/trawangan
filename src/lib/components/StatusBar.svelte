@@ -31,6 +31,7 @@
   import NextEventPill from './statusbar/NextEventPill.svelte';
   import MarketSessionsPill from './statusbar/MarketSessionsPill.svelte';
   import { tr } from '../i18n';
+  import { tooltip } from '../services/tooltipService';
 
   interface Props {
     isConsoleOpen: boolean;
@@ -123,7 +124,7 @@
       <button
         type="button"
         class="telemetry-pill indicators-hidden-pill mono-nums"
-        title={$tr('Klik gawe nampilna maneh kabeh indikator (Alt+J)', 'Klik untuk menampilkan kembali semua indikator (Alt+J)', 'Click to restore all indicators (Alt+J)')}
+        use:tooltip={{ label: $tr('Tampilkan kembali semua indikator', 'Tampilkan kembali semua indikator', 'Restore all indicators'), commandId: 'toggle-hide-indicators', placement: 'top' }}
         onclick={() => onRestoreIndicators?.()}
       >
         <EyeOff size={11} />
@@ -207,8 +208,8 @@
       <button
         type="button"
         class="telemetry-pill calendar-icon-btn interactive"
-        title="Buka tab Events & Kalender Makroekonomi"
         aria-label="Buka tab Events"
+        use:tooltip={{ label: 'Events & Kalender Makroekonomi', commandId: 'toggle-events-dock', placement: 'top' }}
         onclick={() => onOpenEventsTab?.()}
       >
         <Calendar size={11} />
@@ -229,9 +230,12 @@
       <button
         type="button"
         class="telemetry-pill world-clock-pill interactive mono-nums {isUtcMode ? 'active-timezone' : ''}"
-        title={isUtcMode
-          ? `Waktu UTC: ${activeClock.time} • Klik untuk beralih ke waktu lokal`
-          : `Waktu Zona (${activeClock.tzLabel}): ${activeClock.time} • Klik untuk beralih ke UTC`}
+        use:tooltip={{
+          label: isUtcMode
+            ? `Waktu UTC: ${activeClock.time} · Klik untuk waktu lokal`
+            : `Waktu Zona (${activeClock.tzLabel}): ${activeClock.time} · Klik untuk UTC`,
+          placement: 'top',
+        }}
         onclick={handleToggleClockTimezone}
       >
         <span class="icon-dim"><Clock size={11} /></span>
@@ -245,9 +249,12 @@
       <button
         type="button"
         class="telemetry-pill session-toggle-pill interactive mono-nums {effectiveSession === 'extended' ? 'eth-active' : 'rth-active'}"
-        title={effectiveSession === 'extended'
-          ? 'Extended Trading Hours (ETH): Menampilkan Pre-Market & Post-Market dengan shading sesi. Klik untuk beralih ke RTH.'
-          : 'Regular Trading Hours (RTH): Hanya jam bursa reguler. Klik untuk mengaktifkan Extended Hours (ETH).'}
+        use:tooltip={{
+          label: effectiveSession === 'extended'
+            ? 'Extended Trading Hours (ETH) · Klik ke RTH'
+            : 'Regular Trading Hours (RTH) · Klik ke ETH',
+          placement: 'top',
+        }}
         onclick={handleSessionToggleClick}
       >
         <span class="session-mode-dot {effectiveSession === 'extended' ? 'dot-eth' : 'dot-rth'}"></span>
@@ -259,7 +266,7 @@
     <button
       type="button"
       class="coffee-btn"
-      title={$tr('Traktir kopi dev trawangan nang Saweria (https://saweria.co/arthex1204)', 'Dukung pengembang: Belikan saya kopi di Saweria (https://saweria.co/arthex1204)', 'Support development: Buy me a coffee on Saweria (https://saweria.co/arthex1204)')}
+      use:tooltip={{ label: $tr('Traktir kopi dev trawangan di Saweria', 'Dukung pengembang di Saweria', 'Support development on Saweria'), placement: 'top' }}
       onclick={() => openExternalUrl('https://saweria.co/arthex1204')}
     >
       <Coffee size={11} class="coffee-icon" />
@@ -271,7 +278,7 @@
     <!-- Terminal Log Button -->
     <button
       class="terminal-log-btn {isConsoleOpen ? 'active' : ''}"
-      title={$tr('Bukak / Tutup Terminal Logs [Ctrl+`]', 'Buka / Tutup Terminal Logs [Ctrl+`]', 'Toggle Terminal Logs [Ctrl+`]')}
+      use:tooltip={{ label: $tr('Buka / Tutup Terminal Logs', 'Buka / Tutup Terminal Logs', 'Toggle Terminal Logs'), commandId: 'toggle-console', placement: 'top' }}
       onclick={onToggleConsole}
     >
       <Terminal size={12} />

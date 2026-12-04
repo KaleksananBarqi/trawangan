@@ -27,6 +27,7 @@
   import SnapshotMenu from './header/SnapshotMenu.svelte';
   import SymbolLogo from './common/SymbolLogo.svelte';
   import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
+  import { tooltip } from '../services/tooltipService';
 
   interface Props {
     activeSymbol: string;
@@ -265,7 +266,12 @@
       <button
         type="button"
         class="symbol-badge-btn"
-        title={$tr('Klik utawa pencet Ctrl+K gawe golek koin, pair & bursa', 'Klik atau tekan Ctrl+K untuk mencari simbol, pair & bursa', 'Click or press Ctrl+K to search symbols, pairs & exchanges')}
+        aria-label={$tr('Cari simbol, pair & bursa', 'Cari simbol, pair & bursa', 'Find symbols, pairs & exchanges')}
+        use:tooltip={{
+          label: $tr('Cari simbol, pair & bursa', 'Cari simbol, pair & bursa', 'Find symbols, pairs & exchanges'),
+          commandId: 'search-symbol',
+          placement: 'bottom',
+        }}
         onclick={() => onOpenSymbolSearch?.()}
       >
         <SymbolLogo
@@ -288,9 +294,12 @@
         aria-label={isWatchlisted
           ? $tr(`Busek ${activeSymbol} teko Watchlist Aktif`, `Hapus ${activeSymbol} dari Watchlist Aktif`, `Remove ${activeSymbol} from Active Watchlist`)
           : $tr(`Lebokno ${activeSymbol} nang Watchlist Aktif`, `Tambahkan ${activeSymbol} ke Watchlist Aktif`, `Add ${activeSymbol} to Active Watchlist`)}
-        title={isWatchlisted
-          ? $tr('Busek teko Watchlist Aktif', 'Hapus dari Watchlist Aktif', 'Remove from Active Watchlist')
-          : $tr('Lebokno nang Watchlist Aktif', 'Tambahkan ke Watchlist Aktif', 'Add to Active Watchlist')}
+        use:tooltip={{
+          label: isWatchlisted
+            ? $tr('Hapus dari Watchlist Aktif', 'Hapus dari Watchlist Aktif', 'Remove from Active Watchlist')
+            : $tr('Tambahkan ke Watchlist Aktif', 'Tambahkan ke Watchlist Aktif', 'Add to Active Watchlist'),
+          placement: 'bottom',
+        }}
         onclick={() => onToggleActiveWatchlist?.()}
       >
         <Star size={13} fill={isWatchlisted ? 'currentColor' : 'none'} />
@@ -379,7 +388,12 @@
       <button
         type="button"
         class="action-btn indicator-header-btn {activeIndicators && activeIndicators.length > 0 ? 'has-active' : ''}"
-        title={$tr('Bukak Katalog Indikator Teknikal (Pine Script v6)', 'Buka Perpustakaan Indikator Teknikal (Pine Script v6)', 'Open Technical Indicator Library (Pine Script v6)')}
+        aria-label={$tr('Buka Katalog Indikator Teknikal', 'Buka Perpustakaan Indikator Teknikal', 'Open Technical Indicator Library')}
+        use:tooltip={{
+          label: $tr('Katalog Indikator Teknikal (Pine v6)', 'Indikator Teknikal (Pine Script v6)', 'Technical Indicators (Pine Script v6)'),
+          commandId: 'open-indicators',
+          placement: 'bottom',
+        }}
         onclick={onOpenIndicatorModal}
       >
         <Layers

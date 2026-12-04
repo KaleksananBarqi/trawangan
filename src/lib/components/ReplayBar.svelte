@@ -20,6 +20,7 @@
     type ReplaySnapshot,
   } from '../services/replay';
   import ReplayDatePickerModal from './ReplayDatePickerModal.svelte';
+  import { tooltip } from '../services/tooltipService';
 
   interface Props {
     onClose?: () => void;
@@ -268,7 +269,8 @@
     <button
       type="button"
       class="drag-grip-btn"
-      title="Geser posisi Replay HUD (Double-click untuk reset)"
+      aria-label="Geser posisi Replay HUD"
+      use:tooltip={{ label: 'Geser posisi Replay HUD (Double-click reset)', placement: 'top' }}
       onpointerdown={handleGripPointerDown}
       onpointermove={handleGripPointerMove}
       onpointerup={handleGripPointerUp}
@@ -304,7 +306,7 @@
         <button
           type="button"
           class="hud-icon-text-btn {isSelectingBar ? 'active-cutter' : ''}"
-          title={isSelectingBar ? 'Batalkan mode gunting' : 'Pilih ulang titik potong di grafik'}
+          use:tooltip={{ label: isSelectingBar ? 'Batalkan mode gunting' : 'Pilih ulang titik potong di grafik', placement: 'top' }}
           onclick={handleToggleSelectBar}
         >
           <Scissors size={12} />
@@ -315,7 +317,7 @@
           type="button"
           class="hud-icon-text-btn time-btn mono-nums {isDatePickerOpen ? 'active-btn' : ''}"
           data-replay-datepicker-trigger
-          title="Lompat ke tanggal & jam tertentu"
+          use:tooltip={{ label: 'Lompat ke tanggal & jam tertentu', placement: 'top' }}
           onclick={handleToggleDatePicker}
         >
           <Calendar size={12} />
@@ -329,7 +331,8 @@
         <button
           type="button"
           class="hud-step-btn"
-          title="Kembali ke awal cut-off (Rewind)"
+          aria-label="Kembali ke awal cut-off"
+          use:tooltip={{ label: 'Kembali ke awal cut-off (Rewind)', placement: 'top' }}
           onclick={handleRewind}
         >
           <RotateCcw size={12} />
@@ -338,7 +341,8 @@
         <button
           type="button"
           class="hud-step-btn"
-          title="Mundur 1 Bar (←)"
+          aria-label="Mundur 1 Bar"
+          use:tooltip={{ label: 'Mundur 1 Bar', commandId: 'replay-step-backward', placement: 'top' }}
           onclick={handleStepBackward}
         >
           <SkipBack size={12} />
@@ -347,7 +351,8 @@
         <button
           type="button"
           class="hud-play-btn {isPlaying ? 'playing' : ''}"
-          title={isPlaying ? 'Jeda Replay (Space)' : 'Putar Replay (Space)'}
+          aria-label={isPlaying ? 'Jeda Replay' : 'Putar Replay'}
+          use:tooltip={{ label: isPlaying ? 'Jeda Replay' : 'Putar Replay', commandId: 'replay-play-pause', placement: 'top' }}
           onclick={handleTogglePlay}
         >
           {#if isPlaying}
@@ -360,7 +365,8 @@
         <button
           type="button"
           class="hud-step-btn"
-          title="Maju 1 Bar (→)"
+          aria-label="Maju 1 Bar"
+          use:tooltip={{ label: 'Maju 1 Bar', commandId: 'replay-step-forward', placement: 'top' }}
           onclick={handleStepForward}
         >
           <SkipForward size={12} />
@@ -369,7 +375,8 @@
         <button
           type="button"
           class="hud-step-btn"
-          title="Lompat ke bar real-time terakhir (tanpa menutup Replay)"
+          aria-label="Lompat ke bar real-time terakhir"
+          use:tooltip={{ label: 'Lompat ke bar real-time terakhir', placement: 'top' }}
           onclick={handleSkipToEnd}
         >
           <FastForward size={12} />
@@ -430,7 +437,7 @@
         <button
           type="button"
           class="speed-trigger-btn mono-nums {isSpeedMenuOpen ? 'active-btn' : ''}"
-          title="Kecepatan Replay"
+          use:tooltip={{ label: 'Kecepatan Replay', placement: 'top' }}
           onclick={() => (isSpeedMenuOpen = !isSpeedMenuOpen)}
         >
           <span>{playbackSpeed}x</span>
@@ -444,7 +451,8 @@
     <button
       type="button"
       class="hud-close-btn"
-      title="Keluar dari Bar Replay (Kembali ke Live)"
+      aria-label="Keluar dari Bar Replay"
+      use:tooltip={{ label: 'Keluar dari Bar Replay', commandId: 'replay-toggle', placement: 'top' }}
       onclick={handleClose}
     >
       <X size={13} />

@@ -551,11 +551,11 @@ describe('Visible Range Presets Suite (#204)', () => {
   });
 
   describe('3. Pendaftaran Perintah Keyboard (Keyboard Shortcut Integration)', () => {
-    test('Perintah cycle-range-preset terdaftar di CommandDispatcher dengan shortcut Alt+R', () => {
+    test('Perintah cycle-range-preset terdaftar di CommandDispatcher dengan shortcut Alt+G', () => {
       const cmd = commandDispatcher.get('cycle-range-preset');
       assert.ok(cmd, 'Perintah cycle-range-preset harus terdaftar');
       assert.strictEqual(cmd.category, 'Skala & Tampilan Grafik');
-      assert.ok(cmd.keys.includes('Alt') && cmd.keys.includes('R'), 'Shortcut harus menyertakan Alt+R');
+      assert.ok(cmd.keys.includes('Alt') && cmd.keys.includes('G'), 'Shortcut harus menyertakan Alt+G');
     });
   });
 });

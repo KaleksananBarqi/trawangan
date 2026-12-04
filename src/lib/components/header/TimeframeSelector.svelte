@@ -7,6 +7,7 @@
     supportsSubMinuteTimeframe,
   } from '../../utils/timeframeAdapter';
   import { tr } from '../../i18n';
+  import { tooltip } from '../../services/tooltipService';
 
   interface Props {
     activeTimeframe: Timeframe;
@@ -152,9 +153,12 @@
       <button
         class="tf-btn mono-nums {activeTimeframe === tf ? 'active' : ''} {isBlockedSubMin ? 'subminute-disabled' : ''}"
         disabled={isBlockedSubMin}
-        title={isBlockedSubMin
-          ? $tr('Timeframe detik mung didhukung Binance & Hyperliquid', 'Timeframe detik hanya didukung Binance & Hyperliquid', 'Sub-minute timeframes are only supported on Binance & Hyperliquid')
-          : $tr(`Ganti timeframe nang ${tf}`, `Ganti timeframe ke ${tf}`, `Switch timeframe to ${tf}`)}
+        use:tooltip={{
+          label: isBlockedSubMin
+            ? $tr('Timeframe detik mung didhukung Binance & Hyperliquid', 'Timeframe detik hanya didukung Binance & Hyperliquid', 'Sub-minute timeframes are only supported on Binance & Hyperliquid')
+            : $tr(`Ganti timeframe ke ${tf}`, `Ganti timeframe ke ${tf}`, `Switch timeframe to ${tf}`),
+          placement: 'bottom',
+        }}
         onclick={() => onTimeframeChange(tf)}
       >
         {tf}
@@ -175,7 +179,8 @@
     <!-- Tombol Plus / Kelola Timeframe -->
     <button
       class="tf-add-btn {showTimeframeEditor ? 'active' : ''}"
-      title="Kelola Timeframe & Favorit Bilah Atas"
+      aria-label="Kelola Timeframe & Favorit"
+      use:tooltip={{ label: 'Kelola Timeframe & Favorit', keys: ['0-9'], placement: 'bottom' }}
       onclick={(e) => {
         e.stopPropagation();
         showTimeframeEditor = !showTimeframeEditor;

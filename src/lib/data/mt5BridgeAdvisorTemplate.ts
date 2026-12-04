@@ -21,8 +21,8 @@ export function generateMt5ExpertAdvisorSource(
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026 Kaleksanan Barqi Aji Massani (Apache-2.0)"
 #property link      "https://github.com/KaleksananBarqi/trawangan"
-#property version   "2.11"
-#property description "Localhost Execution + MarketWatch + Market Status + Live OHLCV/Tick + Multi-Partial Protection Bridge for trawangan."
+#property version   "2.12"
+#property description "Localhost Execution + MarketWatch + Market Status + Live OHLCV/Tick + Pre-Setup ARMED & Trailing R Bridge for trawangan."
 
 #include <Trade\\Trade.mqh>
 
@@ -51,6 +51,10 @@ struct ProtectionRule
    double partialPct;
    bool   bepAfterPartial;
    bool   partialDone;
+   double trailDistR;
+   double trailActR;
+   bool   isPendingArmed;
+   bool   riskSyncedOnFill;
 };
 
 struct PartialLevel
@@ -359,7 +363,7 @@ void SaveProtectionsToDisk()
    {
       ProtectionRule r = ExtProtections[i];
       string line = StringFormat(
-         "%I64u;%s;%d;%.4f;%.6f;%.2f;%.6f;%d;%d;%.2f;%.2f;%.2f;%d;%.6f;%.2f;%d;%d\\n",
+         "%I64u;%s;%d;%.4f;%.6f;%.2f;%.6f;%d;%d;%.2f;%.2f;%.2f;%d;%.6f;%.2f;%d;%d;%.4f;%.4f;%d;%d\\n",
          r.ticket,
          r.symbol,
          r.bepEnabled ? 1 : 0,
@@ -376,7 +380,11 @@ void SaveProtectionsToDisk()
          r.partialPrice,
          r.partialPct,
          r.bepAfterPartial ? 1 : 0,
-         r.partialDone ? 1 : 0
+         r.partialDone ? 1 : 0,
+         r.trailDistR,
+         r.trailActR,
+         r.isPendingArmed ? 1 : 0,
+         r.riskSyncedOnFill ? 1 : 0
       );
       FileWriteString(fh, line);
    }
@@ -418,6 +426,20 @@ void LoadProtectionsFromDisk()
       r.partialPct       = StringToDouble(cols[14]);
       r.bepAfterPartial  = (StringToInteger(cols[15]) != 0);
       r.partialDone      = (StringToInteger(cols[16]) != 0);
+      if(n >= 21)
+      {
+         r.trailDistR       = StringToDouble(cols[17]);
+         r.trailActR        = StringToDouble(cols[18]);
+         r.isPendingArmed   = (StringToInteger(cols[19]) != 0);
+         r.riskSyncedOnFill = (StringToInteger(cols[20]) != 0);
+      }
+      else
+      {
+         r.trailDistR       = 0.0;
+         r.trailActR        = 0.0;
+         r.isPendingArmed   = false;
+         r.riskSyncedOnFill = true;
+      }
       int sz = ArraySize(ExtProtections);
       ArrayResize(ExtProtections, sz + 1);
       ExtProtections[sz] = r;
@@ -438,6 +460,27 @@ void EvaluateProtections()
       ulong ticket = ExtProtections[i].ticket;
       if(!PositionSelectByTicket(ticket))
       {
+         if(OrderSelect(ticket))
+         {
+            // Pending order masih aktif: pertahankan aturan Pre-Setup (ARMED) & sinkronkan 1R jika Entry/SL digeser
+            double ordOpen = OrderGetDouble(ORDER_PRICE_OPEN);
+            double ordSl   = OrderGetDouble(ORDER_SL);
+            if(!ExtProtections[i].isPendingArmed)
+            {
+               ExtProtections[i].isPendingArmed = true;
+               dirty = true;
+            }
+            if(ordOpen > 0.0 && ordSl > 0.0)
+            {
+               double nextRisk = MathAbs(ordOpen - ordSl);
+               if(MathAbs(nextRisk - ExtProtections[i].initialRiskPrice) > 1e-8)
+               {
+                  ExtProtections[i].initialRiskPrice = nextRisk;
+                  dirty = true;
+               }
+            }
+            continue;
+         }
          if(connected && (GetTickCount64() - ExtInitTickMs) > 5000)
          {
             RemoveProtectionAt(i);
@@ -452,6 +495,17 @@ void EvaluateProtections()
       double curSl  = PositionGetDouble(POSITION_SL);
       double curTp  = PositionGetDouble(POSITION_TP);
       double vol    = PositionGetDouble(POSITION_VOLUME);
+
+      // Saat pending order kejemput menjadi posisi aktif, hitung ulang 1R aktual dari Entry & SL posisi
+      if(ExtProtections[i].isPendingArmed || !ExtProtections[i].riskSyncedOnFill)
+      {
+         ExtProtections[i].isPendingArmed = false;
+         ExtProtections[i].riskSyncedOnFill = true;
+         if(curSl > 0.0 && openPx > 0.0)
+            ExtProtections[i].initialRiskPrice = MathAbs(openPx - curSl);
+         dirty = true;
+         Print("[trawangan MT5 Bridge] Pre-Setup #", ticket, " terjemput -> aktif! 1R=", ExtProtections[i].initialRiskPrice);
+      }
 
       MqlTick tk;
       if(!SymbolInfoTick(sym, tk)) continue;
@@ -531,12 +585,16 @@ void EvaluateProtections()
          }
       }
 
-      // 3. Trailing Stop
-      if(ExtProtections[i].trailEnabled && ExtProtections[i].trailDistPts > 0.0)
+      // 3. Trailing Stop (mendukung satuan R-Multiple maupun Points)
+      double trailDist = (ExtProtections[i].trailDistR > 0.0 && ExtProtections[i].initialRiskPrice > 0.0)
+         ? (ExtProtections[i].initialRiskPrice * ExtProtections[i].trailDistR)
+         : (ExtProtections[i].trailDistPts * point);
+      if(ExtProtections[i].trailEnabled && trailDist > 0.0)
       {
-         double trailDist = ExtProtections[i].trailDistPts * point;
          double stepDist  = MathMax(1.0, ExtProtections[i].trailStepPts) * point;
-         double actDist   = ExtProtections[i].trailActPts * point;
+         double actDist   = (ExtProtections[i].trailActR > 0.0 && ExtProtections[i].initialRiskPrice > 0.0)
+            ? (ExtProtections[i].initialRiskPrice * ExtProtections[i].trailActR)
+            : (ExtProtections[i].trailActPts * point);
          double profitDist = (ptype == POSITION_TYPE_BUY) ? (curPx - openPx) : (openPx - curPx);
          bool activated = (actDist > 0.0) ? (profitDist >= actDist) : (profitDist >= trailDist);
          if(activated)
@@ -544,9 +602,10 @@ void EvaluateProtections()
             double desiredSl = (ptype == POSITION_TYPE_BUY)
                ? NormalizeDouble(curPx - trailDist, digits)
                : NormalizeDouble(curPx + trailDist, digits);
+            // Standar Pro: begitu aktivasi terpenuhi, SL menggeser memangkas risiko & tidak pernah mundur
             bool improves = (ptype == POSITION_TYPE_BUY)
-               ? (curSl == 0.0 ? desiredSl >= openPx : desiredSl >= curSl + stepDist)
-               : (curSl == 0.0 ? desiredSl <= openPx : desiredSl <= curSl - stepDist);
+               ? (curSl == 0.0 ? desiredSl > 0.0 : desiredSl >= curSl + stepDist)
+               : (curSl == 0.0 ? desiredSl > 0.0 : desiredSl <= curSl - stepDist);
             bool validStop = (ptype == POSITION_TYPE_BUY)
                ? ((curPx - desiredSl) >= minStopDist)
                : ((desiredSl - curPx) >= minStopDist);
@@ -665,7 +724,7 @@ int OnInit()
    LoadPartialLevelsFromDisk();
    EventSetMillisecondTimer(InpPollMs);
    SyncMarketWatchSymbols();
-   Print("[trawangan MT5 Bridge] v2.11 Active & ready. URL=", InpBridgeUrl, " Protections=", ArraySize(ExtProtections), " Partials=", ArraySize(ExtPartialLevels));
+   Print("[trawangan MT5 Bridge] v2.12 Active & ready. URL=", InpBridgeUrl, " Protections=", ArraySize(ExtProtections), " Partials=", ArraySize(ExtPartialLevels));
    return(INIT_SUCCEEDED);
 }
 
@@ -749,7 +808,7 @@ string BuildAccountSnapshotJson()
       if(i > 0) protJson += ",";
       ProtectionRule r = ExtProtections[i];
       protJson += StringFormat(
-         "{\\"ticket\\":\\"%I64u\\",\\"symbol\\":\\"%s\\",\\"bepEnabled\\":%s,\\"bepTriggerR\\":%.4f,\\"bepTriggerPrice\\":%.6f,\\"bepOffsetPts\\":%.2f,\\"initialRiskPrice\\":%.6f,\\"bepDone\\":%s,\\"trailEnabled\\":%s,\\"trailDistPts\\":%.2f,\\"trailStepPts\\":%.2f,\\"trailActPts\\":%.2f,\\"partialEnabled\\":%s,\\"partialPrice\\":%.6f,\\"partialPct\\":%.2f,\\"bepAfterPartial\\":%s,\\"partialDone\\":%s}",
+         "{\\"ticket\\":\\"%I64u\\",\\"symbol\\":\\"%s\\",\\"bepEnabled\\":%s,\\"bepTriggerR\\":%.4f,\\"bepTriggerPrice\\":%.6f,\\"bepOffsetPts\\":%.2f,\\"initialRiskPrice\\":%.6f,\\"bepDone\\":%s,\\"trailEnabled\\":%s,\\"trailDistPts\\":%.2f,\\"trailStepPts\\":%.2f,\\"trailActPts\\":%.2f,\\"trailDistR\\":%.4f,\\"trailActR\\":%.4f,\\"isPendingArmed\\":%s,\\"partialEnabled\\":%s,\\"partialPrice\\":%.6f,\\"partialPct\\":%.2f,\\"bepAfterPartial\\":%s,\\"partialDone\\":%s}",
          r.ticket,
          EscapeJsonString(r.symbol),
          r.bepEnabled ? "true" : "false",
@@ -762,6 +821,9 @@ string BuildAccountSnapshotJson()
          r.trailDistPts,
          r.trailStepPts,
          r.trailActPts,
+         r.trailDistR,
+         r.trailActR,
+         r.isPendingArmed ? "true" : "false",
          r.partialEnabled ? "true" : "false",
          r.partialPrice,
          r.partialPct,
@@ -796,7 +858,7 @@ string BuildAccountSnapshotJson()
    if(srvNow <= 0) srvNow = TimeCurrent();
 
    return StringFormat(
-      "{\\"currency\\":\\"%s\\",\\"server\\":\\"%s\\",\\"serverTimeSec\\":%I64d,\\"balance\\":%.2f,\\"equity\\":%.2f,\\"freeMargin\\":%.2f,\\"positions\\":%s,\\"orders\\":%s,\\"protections\\":%s,\\"partialLevels\\":%s}",
+      "{\\"eaVersion\\":\\"2.12\\",\\"currency\\":\\"%s\\",\\"server\\":\\"%s\\",\\"serverTimeSec\\":%I64d,\\"balance\\":%.2f,\\"equity\\":%.2f,\\"freeMargin\\":%.2f,\\"positions\\":%s,\\"orders\\":%s,\\"protections\\":%s,\\"partialLevels\\":%s}",
       EscapeJsonString(currency), EscapeJsonString(server), (long)srvNow, balance, equity, freeMgn, posJson, ordJson, protJson, partialJson
    );
 }
@@ -1149,24 +1211,26 @@ void ExecuteSetProtectionCommand(const string respText)
 {
    string cmdId = ExtractJsonString(respText, "cmdId");
    ulong ticket = ExtractJsonUlong(respText, "ticket");
-   if(ticket == 0 || !PositionSelectByTicket(ticket))
+   bool isPos = (ticket > 0 && PositionSelectByTicket(ticket));
+   bool isOrd = (ticket > 0 && !isPos && OrderSelect(ticket));
+   if(!isPos && !isOrd)
    {
-      SendAckToTrawangan(cmdId, false, ticket, 10013, "Posisi tidak ditemukan untuk proteksi #" + IntegerToString((long)ticket));
+      SendAckToTrawangan(cmdId, false, ticket, 10013, "Posisi atau Pending Order tidak ditemukan untuk proteksi #" + IntegerToString((long)ticket));
       return;
    }
 
    ProtectionRule r;
    r.ticket           = ticket;
-   r.symbol           = PositionGetString(POSITION_SYMBOL);
+   r.symbol           = isPos ? PositionGetString(POSITION_SYMBOL) : OrderGetString(ORDER_SYMBOL);
    r.bepEnabled       = ExtractJsonBool(respText, "bepEnabled");
    r.bepTriggerR      = ExtractJsonDouble(respText, "bepTriggerR");
    r.bepTriggerPrice  = ExtractJsonDouble(respText, "bepTriggerPrice");
    r.bepOffsetPts     = ExtractJsonDouble(respText, "bepOffsetPts");
    r.bepDone          = false;
-   double openPx      = PositionGetDouble(POSITION_PRICE_OPEN);
-   double curSl       = PositionGetDouble(POSITION_SL);
+   double openPx      = isPos ? PositionGetDouble(POSITION_PRICE_OPEN) : OrderGetDouble(ORDER_PRICE_OPEN);
+   double curSl       = isPos ? PositionGetDouble(POSITION_SL) : OrderGetDouble(ORDER_SL);
    double initRisk    = ExtractJsonDouble(respText, "initialRiskPrice");
-   if(initRisk <= 0.0 && curSl > 0.0)
+   if((initRisk <= 0.0 || isOrd) && curSl > 0.0 && openPx > 0.0)
       initRisk = MathAbs(openPx - curSl);
    r.initialRiskPrice = initRisk;
 
@@ -1174,6 +1238,10 @@ void ExecuteSetProtectionCommand(const string respText)
    r.trailDistPts     = ExtractJsonDouble(respText, "trailDistPts");
    r.trailStepPts     = ExtractJsonDouble(respText, "trailStepPts");
    r.trailActPts      = ExtractJsonDouble(respText, "trailActPts");
+   r.trailDistR       = ExtractJsonDouble(respText, "trailDistR");
+   r.trailActR        = ExtractJsonDouble(respText, "trailActR");
+   r.isPendingArmed   = isOrd;
+   r.riskSyncedOnFill = isPos;
 
    r.partialEnabled   = ExtractJsonBool(respText, "partialEnabled");
    r.partialPrice     = ExtractJsonDouble(respText, "partialPrice");
@@ -1191,7 +1259,7 @@ void ExecuteSetProtectionCommand(const string respText)
       ExtProtections[sz] = r;
    }
    SaveProtectionsToDisk();
-   SendAckToTrawangan(cmdId, true, ticket, 10009, "Proteksi EA MT5 aktif");
+   SendAckToTrawangan(cmdId, true, ticket, 10009, isOrd ? "Pre-Setup Proteksi EA MT5 siap (ARMED)" : "Proteksi EA MT5 aktif");
 }
 
 void ExecuteClearProtectionCommand(const string respText)

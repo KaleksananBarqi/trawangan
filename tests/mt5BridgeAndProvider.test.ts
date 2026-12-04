@@ -408,13 +408,18 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
     const regClosed = await providerClosed.getCalendar('mt5:XAUUSD', { session: 'regular' });
     assert.strictEqual(regClosed.some(([s, e]) => now >= s && now < e), false);
 
-    const ea = generateMt5ExpertAdvisorSource(15555, 'tok-v211');
-    assert.ok(ea.includes('#property version   "2.11"'));
+    const ea = generateMt5ExpertAdvisorSource(15555, 'tok-v212');
+    assert.ok(ea.includes('#property version   "2.12"'));
+    assert.ok(ea.includes('\\"eaVersion\\":\\"2.12\\"'));
     assert.ok(ea.includes('EvaluateSymbolMarketStatus'));
     assert.ok(ea.includes('SymbolInfoSessionTrade'));
     assert.ok(ea.includes('SET_PARTIAL_LEVEL'));
     assert.ok(ea.includes('MODIFY_PARTIAL_LEVEL'));
     assert.ok(ea.includes('DELETE_PARTIAL_LEVEL'));
     assert.ok(ea.includes('partialLevels'));
+    // v2.12 Pre-Setup Pending ARMED + Trailing R + backward-compatible CSV
+    assert.ok(ea.includes('trailDistR') && ea.includes('trailActR'));
+    assert.ok(ea.includes('isPendingArmed') && ea.includes('riskSyncedOnFill'));
+    assert.ok(ea.includes('OrderSelect(ticket)') && ea.includes('if(n >= 21)') && ea.includes('if(n < 17) continue;'));
   });
 });

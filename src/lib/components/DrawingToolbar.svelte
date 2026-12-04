@@ -57,6 +57,7 @@
   import {
     DRAWING_TOOL_GROUPS,
     getToolMeta,
+    getDrawingToolCommandId,
     getLastUsedTool,
     setLastUsedTool,
     getFavoriteTools,
@@ -77,6 +78,7 @@
   import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
   import { tr } from '../i18n';
   import { onPersistenceReady } from '../services/persistence';
+  import { tooltip } from '../services/tooltipService';
 
   interface Props {
     activeTool: DrawingToolType | null;
@@ -523,7 +525,18 @@
       <button
         type="button"
         class="tool-btn"
-        title="{currentPtrTool === 'handpull' ? 'Hand-Pull (Geser Kanvas - H)' : currentPtrTool === 'eraser' ? 'Penghapus Interaktif' : currentPtrTool === 'gesture' ? 'Gesture Draw (Shift+D, Tahan ~)' : 'Kursor (Seleksi Objek)'} (Klik untuk aktifkan, klik kanan atau panah untuk pilihan)"
+        aria-label={currentPtrTool === 'handpull' ? 'Hand-Pull (Geser Kanvas)' : currentPtrTool === 'eraser' ? 'Penghapus Interaktif' : currentPtrTool === 'gesture' ? 'Gesture Draw' : 'Kursor (Seleksi Objek)'}
+        use:tooltip={{
+          label: currentPtrTool === 'handpull'
+            ? 'Hand-Pull (Geser Kanvas)'
+            : currentPtrTool === 'eraser'
+              ? 'Penghapus Interaktif'
+              : currentPtrTool === 'gesture'
+                ? 'Gesture Draw (Tahan ~)'
+                : 'Kursor (Seleksi Objek)',
+          commandId: currentPtrTool === 'handpull' ? 'draw-handpull' : currentPtrTool === 'gesture' ? 'toggle-gesture-mode' : undefined,
+          placement: 'right',
+        }}
         onclick={handleDirectPointerClick}
       >
         <CurrentPtrIcon size={15} />
@@ -532,8 +545,8 @@
         <button
           type="button"
           class="toolbar-gesture-help-cue"
-          title="Buka Panduan Goresan Draw by Holding"
           aria-label="Buka Panduan Goresan Draw by Holding"
+          use:tooltip={{ label: 'Panduan Goresan Draw by Holding', placement: 'right' }}
           onclick={(e) => {
             e.stopPropagation();
             onOpenGestureGuide?.();
@@ -545,7 +558,8 @@
       <button
         type="button"
         class="sub-arrow-btn"
-        title="Buka pilihan Navigasi Pointer & Hand-Pull"
+        aria-label="Buka pilihan Navigasi Pointer & Hand-Pull"
+        use:tooltip={{ label: 'Pilihan Navigasi & Pointer', placement: 'right' }}
         onclick={(e) => {
           e.stopPropagation();
           togglePointerFlyout(e);
@@ -613,6 +627,7 @@
   <!-- 2. Tujuh Kategori Utama Tools Drawing Vela -->
   {#each DRAWING_TOOL_GROUPS as group (group.id)}
     {@const currentToolId = lastUsedPerGroup[group.id] || group.defaultTool}
+    {@const currentToolMeta = getToolMeta(currentToolId)}
     {@const CurrentIcon = getIconComponent(currentToolId)}
     {@const activeInThisGroup = isGroupActive(group)}
     {@const isThisFlyoutOpen = openFlyout === group.id}
@@ -628,7 +643,12 @@
         <button
           type="button"
           class="tool-btn"
-          title="{group.label} (Klik untuk aktifkan, klik kanan atau panah untuk pilihan)"
+          aria-label={currentToolMeta?.label || group.label}
+          use:tooltip={{
+            label: currentToolMeta ? `${currentToolMeta.label} (${group.label})` : group.label,
+            commandId: getDrawingToolCommandId(currentToolId),
+            placement: 'right',
+          }}
           onclick={(e) => handleDirectGroupClick(group, e)}
         >
           <CurrentIcon size={15} />
@@ -636,7 +656,8 @@
         <button
           type="button"
           class="sub-arrow-btn"
-          title="Buka pilihan {group.label}"
+          aria-label="Buka pilihan {group.label}"
+          use:tooltip={{ label: `Pilihan ${group.label}`, placement: 'right' }}
           onclick={(e) => {
             e.stopPropagation();
             toggleFlyout(group.id, e);
@@ -757,7 +778,11 @@
     <button
       type="button"
       class="tool-btn {isFavoritesBarVisible && favoriteToolIds.length > 0 ? 'active glow-amber' : ''}"
-      title="Bilah Alat Favorit ({favoriteToolIds.length} tool) - Klik untuk {isFavoritesBarVisible ? 'Sembunyikan' : 'Tampilkan'}"
+      aria-label="Bilah Alat Favorit"
+      use:tooltip={{
+        label: `Bilah Alat Favorit (${favoriteToolIds.length}) · ${isFavoritesBarVisible ? 'Sembunyikan' : 'Tampilkan'}`,
+        placement: 'right',
+      }}
       onclick={() => (isFavoritesBarVisible = !isFavoritesBarVisible)}
     >
       <Star size={15} fill={isFavoritesBarVisible && favoriteToolIds.length > 0 ? '#E5A93C' : 'transparent'} />
@@ -771,7 +796,8 @@
     <button
       type="button"
       class="tool-btn snap-btn {snapMode !== 'off' ? 'active snap-' + snapMode : ''}"
-      title="Magnet Snap (Mode: {snapMode.toUpperCase()})"
+      aria-label="Magnet Snap"
+      use:tooltip={{ label: `Magnet Snap (${snapMode.toUpperCase()})`, placement: 'right' }}
       onclick={onToggleSnap}
     >
       <Magnet size={15} />
@@ -786,7 +812,8 @@
     <button
       type="button"
       class="tool-btn {stayMode ? 'active glow-cyan' : ''}"
-      title="Tetap Dalam Mode Gambar ({stayMode ? 'AKTIF' : 'NONAKTIF'})"
+      aria-label="Tetap Dalam Mode Gambar"
+      use:tooltip={{ label: `Tetap Dalam Mode Gambar (${stayMode ? 'AKTIF' : 'NONAKTIF'})`, placement: 'right' }}
       onclick={onToggleStay}
     >
       <Pin size={15} />
@@ -798,7 +825,8 @@
     <button
       type="button"
       class="tool-btn {isLocked ? 'active glow-warn' : ''}"
-      title={isLocked ? 'Buka Kunci Seluruh Gambar' : 'Kunci Seluruh Gambar'}
+      aria-label={isLocked ? 'Buka Kunci Seluruh Gambar' : 'Kunci Seluruh Gambar'}
+      use:tooltip={{ label: isLocked ? 'Buka Kunci Gambar' : 'Kunci Seluruh Gambar', commandId: 'toggle-lock-drawings', placement: 'right' }}
       onclick={onToggleLock}
     >
       {#if isLocked}
@@ -814,7 +842,8 @@
     <button
       type="button"
       class="tool-btn {isHidden ? 'active text-dim' : ''}"
-      title={isHidden ? 'Tampilkan Seluruh Gambar' : 'Sembunyikan Seluruh Gambar'}
+      aria-label={isHidden ? 'Tampilkan Seluruh Gambar' : 'Sembunyikan Seluruh Gambar'}
+      use:tooltip={{ label: isHidden ? 'Tampilkan Gambar' : 'Sembunyikan Gambar', commandId: 'toggle-hide-drawings', placement: 'right' }}
       onclick={onToggleHide}
     >
       {#if isHidden}
@@ -831,7 +860,8 @@
       <button
         type="button"
         class="tool-btn active text-cyan"
-        title="Buka Preview Tesis Trade Plan di Panel Kanan"
+        aria-label="Buka Preview Tesis Trade Plan"
+        use:tooltip={{ label: 'Preview Tesis Trade Plan', commandId: 'open-import-plan', placement: 'right' }}
         onclick={onToggleThesisCards}
       >
         <FileText size={15} />
@@ -846,7 +876,8 @@
     <button
       type="button"
       class="tool-btn action-btn"
-      title="Undo Gambar Terakhir (Ctrl+Z)"
+      aria-label="Undo Gambar Terakhir"
+      use:tooltip={{ label: 'Undo Gambar Terakhir', commandId: 'draw-undo', placement: 'right' }}
       disabled={!canUndo}
       onclick={onUndo}
     >
@@ -858,7 +889,8 @@
     <button
       type="button"
       class="tool-btn action-btn"
-      title="Redo Gambar (Ctrl+Y)"
+      aria-label="Redo Gambar"
+      use:tooltip={{ label: 'Redo Gambar', commandId: 'draw-redo', placement: 'right' }}
       disabled={!canRedo}
       onclick={onRedo}
     >
@@ -877,7 +909,8 @@
       <button
         type="button"
         class="tool-btn delete-btn"
-        title="Pilihan Pembersihan Grafik (Klik kanan atau panah untuk pilihan)"
+        aria-label="Pilihan Pembersihan Grafik"
+        use:tooltip={{ label: 'Bersihkan Gambar / Indikator', commandId: 'clear-all-drawings', placement: 'right' }}
         onclick={(e) => toggleClearFlyout(e)}
       >
         <Trash2 size={15} />
@@ -885,7 +918,8 @@
       <button
         type="button"
         class="sub-arrow-btn"
-        title="Buka Pilihan Hapus (Gambar / Indikator / Keduanya)"
+        aria-label="Buka Pilihan Hapus"
+        use:tooltip={{ label: 'Pilihan Hapus Grafik', placement: 'right' }}
         onclick={(e) => {
           e.stopPropagation();
           toggleClearFlyout(e);
@@ -979,7 +1013,8 @@
     <button
       type="button"
       class="tool-btn collapse-toggle-btn"
-      title="Sembunyikan Bilah Gambar (Alt+T)"
+      aria-label="Sembunyikan Bilah Gambar"
+      use:tooltip={{ label: 'Sembunyikan Bilah Gambar', commandId: 'toggle-left-toolbar', placement: 'right' }}
       onclick={() => onToggleCollapse?.()}
     >
       <ChevronLeft size={14} />
@@ -997,7 +1032,7 @@
   >
     <div
       class="fav-drag-handle"
-      title="Tarik untuk memindahkan bilah favorit"
+      use:tooltip={{ label: 'Tarik untuk memindahkan bilah favorit', placement: 'top' }}
       onpointerdown={handleStartDragFavBar}
     >
       <GripVertical size={13} />
@@ -1013,7 +1048,12 @@
           <button
             type="button"
             class="fav-btn {activeTool === favId ? 'active' : ''}"
-            title="{meta.label}{meta.shortcut ? ` (${meta.shortcut})` : ''} · {$tr('Klik kanan: Template', 'Klik kanan: Template', 'Right-click: Templates')}"
+            aria-label={meta.label}
+            use:tooltip={{
+              label: `${meta.label} · ${$tr('Klik kanan: Template', 'Klik kanan: Template', 'Right-click: Templates')}`,
+              commandId: getDrawingToolCommandId(favId),
+              placement: 'top',
+            }}
             onclick={() => handleSelectToolItem(favId, meta.category)}
             oncontextmenu={(e) => openToolTemplatePopover(e, favId)}
           >
@@ -1026,7 +1066,8 @@
             <button
               type="button"
               class="fav-tpl-cue"
-              title={$tr('Pilih Template', 'Pilih Template', 'Choose Template')}
+              aria-label={$tr('Pilih Template', 'Pilih Template', 'Choose Template')}
+              use:tooltip={{ label: $tr('Pilih Template', 'Pilih Template', 'Choose Template'), placement: 'top' }}
               onclick={(e) => openToolTemplatePopover(e, favId)}
             >
               ▾
@@ -1041,7 +1082,8 @@
     <button
       type="button"
       class="fav-close-btn"
-      title="Tutup Bilah Favorit"
+      aria-label="Tutup Bilah Favorit"
+      use:tooltip={{ label: 'Tutup Bilah Favorit', placement: 'top' }}
       onclick={() => (isFavoritesBarVisible = false)}
     >
       <X size={12} />

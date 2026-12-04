@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, test } from 'node:test';
 import {
   BrokerSessionStore,
@@ -63,6 +65,9 @@ describe('BrokerSessionStore, Diff Feedback, & Bottom Trading Drawer', () => {
           trail_dist_pts: 0,
           trail_step_pts: 0,
           trail_act_pts: 0,
+          trail_dist_r: 0,
+          trail_act_r: 0,
+          is_pending_armed: true,
           partial_enabled: true,
           partial_price: 1.09,
           partial_pct: 50,
@@ -84,6 +89,9 @@ describe('BrokerSessionStore, Diff Feedback, & Bottom Trading Drawer', () => {
           trail_dist_pts: 0,
           trail_step_pts: 0,
           trail_act_pts: 0,
+          trail_dist_r: 0,
+          trail_act_r: 0,
+          is_pending_armed: false,
           partial_enabled: true,
           partial_price: 1.09,
           partial_pct: 50,
@@ -93,7 +101,8 @@ describe('BrokerSessionStore, Diff Feedback, & Bottom Trading Drawer', () => {
       ],
     });
     assert.ok(events2.some((e) => e.kind === 'profit'));
-    assert.ok(events2.filter((e) => e.kind === 'protection').length === 2);
+    assert.ok(events2.filter((e) => e.kind === 'protection').length === 3);
+    assert.ok(events2.some((e) => e.message.includes('kejemput')));
   });
 
   test('BrokerSessionStore mematikan state saat bridgeActive=false dan memicu audio saat diff terdeteksi', async () => {
@@ -287,6 +296,161 @@ describe('BrokerSessionStore, Diff Feedback, & Bottom Trading Drawer', () => {
     assert.deepStrictEqual(
       fired,
       expected.map((e) => e.id)
+    );
+  });
+
+  test('BrokerSessionStore.setDraftPreview idempoten dan menormalisasi nilai non-positif / NaN agar bebas loop $effect', () => {
+    const store = new BrokerSessionStore();
+    let notifications = 0;
+    const unsub = store.subscribe(() => {
+      notifications += 1;
+    });
+    // Abaikan panggilan sinkron awal dari subscribe()
+    notifications = 0;
+
+    store.setDraftPreview({
+      brokerId: 'mt5',
+      symbol: 'BTCUSDT',
+      side: 'BUY',
+      orderType: 'LIMIT',
+      entryPrice: 52000,
+      stopLoss: 51000,
+      takeProfit: 54000,
+      quantity: 0.1,
+      riskUsd: 100,
+      rrMultiple: 2,
+      protectionPreview: {
+        bepTriggerPrice: 53000,
+        trailActPrice: 53500,
+        summaryLabel: 'BEP 1R · TR 1.5R/0.5R',
+      },
+    });
+    assert.strictEqual(notifications, 1);
+
+    // Panggilan kedua dengan nilai ekuivalen tidak boleh memicu notify()
+    store.setDraftPreview({
+      brokerId: 'mt5',
+      symbol: 'BTCUSDT',
+      side: 'BUY',
+      orderType: 'LIMIT',
+      entryPrice: 52000,
+      stopLoss: 51000,
+      takeProfit: 54000,
+      quantity: 0.1,
+      riskUsd: 100,
+      rrMultiple: 2,
+      protectionPreview: {
+        bepTriggerPrice: 53000,
+        trailActPrice: 53500,
+        summaryLabel: 'BEP 1R · TR 1.5R/0.5R',
+      },
+    });
+    assert.strictEqual(notifications, 1, 'Payload draftPreview identik harus idempoten');
+
+    // Nilai non-positif (SL=-5, TP=0) dan NaN dinormalisasi lalu idempoten pada pemanggilan ulang
+    store.setDraftPreview({
+      brokerId: 'mt5',
+      symbol: 'BTCUSDT',
+      side: 'BUY',
+      orderType: 'LIMIT',
+      entryPrice: 52000,
+      stopLoss: -5,
+      takeProfit: 0,
+      quantity: Number.NaN,
+      riskUsd: Number.NaN,
+      rrMultiple: Number.NaN,
+      protectionPreview: {
+        bepTriggerPrice: Number.NaN,
+        trailActPrice: undefined,
+        summaryLabel: 'BEP 1R',
+      },
+    });
+    assert.strictEqual(notifications, 2);
+    const snap = store.getSnapshot().draftPreview;
+    assert.ok(snap);
+    assert.strictEqual(snap?.stopLoss, undefined);
+    assert.strictEqual(snap?.takeProfit, undefined);
+    assert.strictEqual(snap?.quantity, 0);
+    assert.strictEqual(snap?.riskUsd, null);
+    assert.strictEqual(snap?.rrMultiple, null);
+    assert.strictEqual(snap?.protectionPreview?.bepTriggerPrice, null);
+
+    store.setDraftPreview({
+      brokerId: 'mt5',
+      symbol: 'BTCUSDT',
+      side: 'BUY',
+      orderType: 'LIMIT',
+      entryPrice: 52000,
+      stopLoss: -5,
+      takeProfit: 0,
+      quantity: Number.NaN,
+      riskUsd: Number.NaN,
+      rrMultiple: Number.NaN,
+      protectionPreview: {
+        bepTriggerPrice: Number.NaN,
+        trailActPrice: undefined,
+        summaryLabel: 'BEP 1R',
+      },
+    });
+    assert.strictEqual(notifications, 2, 'Payload NaN/non-positif berulang tidak boleh memicu notify lagi');
+
+    unsub();
+  });
+
+  test('BrokerSessionStore.setActiveProtectionPreview menormalisasi NaN dan idempoten', () => {
+    const store = new BrokerSessionStore();
+    let notifications = 0;
+    const unsub = store.subscribe(() => {
+      notifications += 1;
+    });
+    notifications = 0;
+
+    store.setActiveProtectionPreview({
+      ticket: 'ORD2002',
+      symbol: 'BTCUSDT',
+      bepTriggerPrice: Number.NaN,
+      trailActPrice: 53500,
+    });
+    assert.strictEqual(notifications, 1);
+    assert.strictEqual(store.getSnapshot().activeProtectionPreview?.bepTriggerPrice, null);
+
+    store.setActiveProtectionPreview({
+      ticket: 'ORD2002',
+      symbol: 'BTCUSDT',
+      bepTriggerPrice: Number.NaN,
+      trailActPrice: 53500,
+    });
+    assert.strictEqual(notifications, 1, 'activeProtectionPreview NaN berulang harus idempoten');
+
+    unsub();
+  });
+
+  test('Regresi struktural: OrderExecutionTab & BrokerProtectionModal membungkus mutasi store di $effect dengan untrack', () => {
+    const orderTabSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/components/right-dock/OrderExecutionTab.svelte'),
+      'utf8'
+    );
+    assert.strictEqual(
+      orderTabSrc.includes('lastSyncedPresetSig = $state('),
+      false,
+      'lastSyncedPresetSig harus variabel biasa (bukan $state) agar tidak memicu loop $effect'
+    );
+    assert.ok(
+      /untrack\(\(\)\s*=>\s*\{?[\s\S]*?brokerSessionStore\.setDraftPreview\(/.test(orderTabSrc),
+      'brokerSessionStore.setDraftPreview di OrderExecutionTab harus berada di dalam untrack()'
+    );
+
+    const modalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/components/broker/BrokerProtectionModal.svelte'),
+      'utf8'
+    );
+    assert.ok(
+      modalSrc.includes('publishedPreviewTicket'),
+      'BrokerProtectionModal harus melacak kepemilikan preview via publishedPreviewTicket'
+    );
+    assert.ok(
+      /untrack\(\(\)\s*=>\s*\{[\s\S]*?brokerSessionStore\.setActiveProtectionPreview\(/.test(modalSrc),
+      'brokerSessionStore.setActiveProtectionPreview di BrokerProtectionModal harus berada di dalam untrack()'
     );
   });
 });

@@ -14,6 +14,7 @@
   } from '@lucide/svelte';
   import type { MultiChartSyncConfig } from '../../types/market';
   import { tr } from '../../i18n';
+  import { tooltip } from '../../services/tooltipService';
 
   interface Props {
     isReplayActive?: boolean;
@@ -60,7 +61,7 @@
 <div class="actions-menu-group">
   <button
     class="actions-trigger-btn {isReplayActive ? 'has-active' : ''}"
-    title={$tr('Aksi & Setelan Fitur (Replay, Gambar, Sinkronisasi)', 'Aksi & Pengaturan Fitur (Replay, Draw, Sinkronisasi)', 'Actions & Feature Controls (Replay, Draw, Sync)')}
+    use:tooltip={{ label: $tr('Aksi & Setelan Fitur (Replay, Gambar, Sinkronisasi)', 'Aksi & Pengaturan Fitur (Replay, Draw, Sinkronisasi)', 'Actions & Feature Controls (Replay, Draw, Sync)'), placement: 'bottom' }}
     onclick={() => (showMenu = !showMenu)}
   >
     <SlidersHorizontal size={13} class="trigger-icon" />
@@ -83,6 +84,7 @@
         <!-- 1. Bar Replay -->
         <button
           class="action-item-btn {isReplayActive ? 'active-replay' : ''}"
+          use:tooltip={{ label: 'Toggle Bar Replay', commandId: 'replay-toggle', placement: 'left' }}
           onclick={() => {
             onToggleReplay?.();
           }}
@@ -105,6 +107,7 @@
         <!-- 2. Alat Gambar (Drawing Toolbar) -->
         <button
           class="action-item-btn {isDrawingToolbarVisible ? 'active-draw' : ''}"
+          use:tooltip={{ label: $tr('Toolbar Gambar', 'Toolbar Gambar', 'Drawing Toolbar'), commandId: 'toggle-left-toolbar', placement: 'left' }}
           onclick={() => {
             onToggleDrawingToolbar?.();
           }}

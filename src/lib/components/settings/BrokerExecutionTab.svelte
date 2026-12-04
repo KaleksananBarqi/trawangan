@@ -13,9 +13,18 @@
     EyeOff,
     Zap,
     Copy,
-    ChevronDown
+    ChevronDown,
+    Shield,
   } from '@lucide/svelte';
-  import type { AppSettings, BrokerId } from '../../types/market';
+  import type {
+    AppSettings,
+    BrokerDefaultProtectionPreset,
+    BrokerId,
+  } from '../../types/market';
+  import {
+    DEFAULT_BROKER_PROTECTION_PRESET,
+    resolveBrokerDefaultProtection,
+  } from '../../constants/defaults';
   import {
     listBrokerConfigs,
     saveBrokerCredentials,
@@ -487,7 +496,7 @@
             onclick={() => downloadMt5ExpertAdvisorFile(mt5Port, mt5Token || 'trawangan-mt5-local')}
           >
             <Download size={13} />
-            <span>{$tr('Undhuh File EA', 'Unduh File EA', 'Download EA File')} <code>TrawanganMT5Bridge.mq5</code> (v2.11)</span>
+            <span>{$tr('Undhuh File EA', 'Unduh File EA', 'Download EA File')} <code>TrawanganMT5Bridge.mq5</code> (v2.12)</span>
           </button>
 
           <button type="button" class="btn-secondary" onclick={handleCopyMt5Source}>
@@ -515,9 +524,9 @@
         {/if}
         <p class="mt5-v211-note">
           {$tr(
-            'EA v2.11 nggawa dukungan Per-Symbol Market Status (Open / Close-Only / Closed) lan Multi-Level Partial TP/SL nganti 5 level.',
-            'EA v2.11 mendukung Per-Symbol Market Status (Open / Close-Only / Closed) dan Multi-Level Partial TP/SL hingga 5 level.',
-            'EA v2.11 adds Per-Symbol Market Status (Open / Close-Only / Closed) and Multi-Level Partial TP/SL up to 5 levels.'
+            'EA v2.12 nggawa dukungan Pre-Setup BEP & Trailing kanggo Pending Order (ARMED), Trailing mode R-Multiple, Per-Symbol Market Status, lan Multi-Level Partial TP/SL.',
+            'EA v2.12 mendukung Pre-Setup BEP & Trailing untuk Pending Order (ARMED), Trailing mode R-Multiple, Per-Symbol Market Status, serta Multi-Level Partial TP/SL.',
+            'EA v2.12 adds Pre-Setup BEP & Trailing for Pending Orders (ARMED), R-Multiple Trailing mode, Per-Symbol Market Status, and Multi-Level Partial TP/SL.'
           )}
         </p>
       {/if}
@@ -608,6 +617,174 @@
             checked={settings.brokerAudioFeedback !== false}
             onchange={(val) => onUpdateSettings({ brokerAudioFeedback: val })}
           />
+        </div>
+      </div>
+    </div>
+
+    <!-- DEFAULT PRE-SETUP PROTEKSI MT5 (BEP & TRAILING SEBELUM KEJEMPUT) -->
+    {@const defProt = resolveBrokerDefaultProtection(settings.brokerDefaultProtection ?? DEFAULT_BROKER_PROTECTION_PRESET)}
+    <div class="config-card">
+      <div class="tutorial-header">
+        <Shield size={14} class="text-cyan" />
+        <h4 style="margin:0; font-size:12px;">
+          {$tr('Default Pre-Setup Proteksi MT5 (BEP & Trailing)', 'Default Pre-Setup Proteksi MT5 (BEP & Trailing)', 'Default MT5 Pre-Setup Protection (BEP & Trailing)')}
+        </h4>
+      </div>
+
+      <div class="ux-pref-list">
+        <div class="ux-pref-row">
+          <div>
+            <strong>{$tr('Auto-terapkan Pre-Setup nang Tiket Order Anyar', 'Auto-terapkan Pre-Setup di Tiket Order Baru', 'Auto-apply Pre-Setup on New Order Ticket')}</strong>
+            <span>{$tr('Default MATI: ngisi otomatis aturan BEP & Trailing kanggo Pending Limit/Stop & Market MT5.', 'Default MATI: mengisi otomatis aturan BEP & Trailing untuk Pending Limit/Stop & Market MT5.', 'Default OFF: pre-arms BEP & Trailing rules for new MT5 Limit/Stop/Market tickets.')}</span>
+          </div>
+          <ToggleSwitch
+            checked={Boolean(settings.brokerAutoApplyProtection)}
+            onchange={(val) => onUpdateSettings({ brokerAutoApplyProtection: val })}
+          />
+        </div>
+
+        <div class="preset-grid-card mono-nums">
+          <div class="preset-row">
+            <div class="preset-chk">
+              <ToggleSwitch
+                checked={defProt.bepEnabled}
+                ariaLabel="Aktifkan Auto-BEP bawaan"
+                onchange={(val) =>
+                  onUpdateSettings({
+                    brokerDefaultProtection: { ...defProt, bepEnabled: val },
+                  })}
+              />
+              <strong>Auto-BEP</strong>
+            </div>
+            <div class="preset-inputs">
+              <span>Pemicu</span>
+              <input
+                type="number"
+                step="0.1"
+                min="0.1"
+                class="preset-num"
+                value={defProt.bepTriggerR}
+                onchange={(e) => {
+                  const v = parseFloat((e.target as HTMLInputElement).value);
+                  if (Number.isFinite(v) && v >= 0.1) {
+                    onUpdateSettings({ brokerDefaultProtection: { ...defProt, bepTriggerR: v } });
+                  }
+                }}
+              />
+              <span>R · Offset</span>
+              <input
+                type="number"
+                step="1"
+                min="0"
+                class="preset-num"
+                value={defProt.bepOffsetPts}
+                onchange={(e) => {
+                  const v = parseFloat((e.target as HTMLInputElement).value);
+                  if (Number.isFinite(v) && v >= 0) {
+                    onUpdateSettings({ brokerDefaultProtection: { ...defProt, bepOffsetPts: v } });
+                  }
+                }}
+              />
+              <span>pt</span>
+            </div>
+          </div>
+
+          <div class="preset-row">
+            <div class="preset-chk">
+              <ToggleSwitch
+                checked={defProt.trailEnabled}
+                ariaLabel="Aktifkan Trailing Stop bawaan"
+                onchange={(val) =>
+                  onUpdateSettings({
+                    brokerDefaultProtection: { ...defProt, trailEnabled: val },
+                  })}
+              />
+              <strong>Trailing Stop</strong>
+            </div>
+            <div class="preset-inputs">
+              <span>Aktif</span>
+              <input
+                type="number"
+                step={defProt.trailActMode === 'r' ? '0.1' : '10'}
+                min="0"
+                class="preset-num"
+                value={defProt.trailActMode === 'r' ? defProt.trailActR : defProt.trailActPts}
+                onchange={(e) => {
+                  const v = parseFloat((e.target as HTMLInputElement).value);
+                  if (!Number.isFinite(v) || v < 0) return;
+                  onUpdateSettings({
+                    brokerDefaultProtection:
+                      defProt.trailActMode === 'r'
+                        ? { ...defProt, trailActR: v }
+                        : { ...defProt, trailActPts: v },
+                  });
+                }}
+              />
+              <select
+                class="preset-sel"
+                value={defProt.trailActMode}
+                onchange={(e) =>
+                  onUpdateSettings({
+                    brokerDefaultProtection: {
+                      ...defProt,
+                      trailActMode: (e.target as HTMLSelectElement).value as 'r' | 'pts',
+                    },
+                  })}
+              >
+                <option value="r">R</option>
+                <option value="pts">pt</option>
+              </select>
+
+              <span>Jarak</span>
+              <input
+                type="number"
+                step={defProt.trailDistMode === 'r' ? '0.1' : '10'}
+                min={defProt.trailDistMode === 'r' ? '0.1' : '1'}
+                class="preset-num"
+                value={defProt.trailDistMode === 'r' ? defProt.trailDistR : defProt.trailDistPts}
+                onchange={(e) => {
+                  const v = parseFloat((e.target as HTMLInputElement).value);
+                  if (!Number.isFinite(v) || v <= 0) return;
+                  onUpdateSettings({
+                    brokerDefaultProtection:
+                      defProt.trailDistMode === 'r'
+                        ? { ...defProt, trailDistR: v }
+                        : { ...defProt, trailDistPts: v },
+                  });
+                }}
+              />
+              <select
+                class="preset-sel"
+                value={defProt.trailDistMode}
+                onchange={(e) =>
+                  onUpdateSettings({
+                    brokerDefaultProtection: {
+                      ...defProt,
+                      trailDistMode: (e.target as HTMLSelectElement).value as 'r' | 'pts',
+                    },
+                  })}
+              >
+                <option value="r">R</option>
+                <option value="pts">pt</option>
+              </select>
+
+              <span>Step</span>
+              <input
+                type="number"
+                step="5"
+                min="1"
+                class="preset-num"
+                value={defProt.trailStepPts}
+                onchange={(e) => {
+                  const v = parseFloat((e.target as HTMLInputElement).value);
+                  if (Number.isFinite(v) && v >= 1) {
+                    onUpdateSettings({ brokerDefaultProtection: { ...defProt, trailStepPts: v } });
+                  }
+                }}
+              />
+              <span>pt</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -1215,5 +1392,52 @@
     margin: 4px 0 0;
     font-size: var(--font-size-sm, 10px);
     color: var(--text-muted);
+  }
+  .preset-grid-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 6px;
+    background: var(--bg-surface);
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+  .preset-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .preset-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-main);
+    cursor: pointer;
+  }
+  .preset-inputs {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .preset-num {
+    width: 54px;
+    padding: 3px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.1));
+    background: var(--bg-panel);
+    color: var(--text-main);
+    font-size: 10.5px;
+  }
+  .preset-sel {
+    padding: 3px 4px;
+    border-radius: 4px;
+    border: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.1));
+    background: var(--bg-panel);
+    color: var(--text-main);
+    font-size: 10.5px;
   }
 </style>

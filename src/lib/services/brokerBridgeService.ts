@@ -39,6 +39,32 @@ export interface BrokerAccountSummary {
   equity: number;
   available_margin: number;
   server_info: string;
+  ea_version?: string | null;
+}
+
+export const REQUIRED_MT5_EA_VERSION = '2.12';
+
+/**
+ * Memeriksa apakah EA MT5 aktif masih di bawah versi minimum yang mendukung Pre-Setup Pending & Trailing R.
+ */
+export function isMt5EaOutdated(eaVersion?: string | null): boolean {
+  if (!eaVersion || !eaVersion.trim()) return true;
+  const parse = (v: string) =>
+    v
+      .trim()
+      .replace(/^v/i, '')
+      .split('.')
+      .map((n) => parseInt(n, 10) || 0);
+  const cur = parse(eaVersion);
+  const req = parse(REQUIRED_MT5_EA_VERSION);
+  const len = Math.max(cur.length, req.length);
+  for (let i = 0; i < len; i++) {
+    const a = cur[i] ?? 0;
+    const b = req[i] ?? 0;
+    if (a < b) return true;
+    if (a > b) return false;
+  }
+  return false;
 }
 
 export interface BrokerPositionItem {
@@ -135,6 +161,9 @@ export interface BrokerProtectionRule {
   trail_dist_pts: number;
   trail_step_pts: number;
   trail_act_pts: number;
+  trail_dist_r: number;
+  trail_act_r: number;
+  is_pending_armed?: boolean;
   partial_enabled: boolean;
   partial_price: number;
   partial_pct: number;
@@ -142,7 +171,10 @@ export interface BrokerProtectionRule {
   partial_done: boolean;
 }
 
-export type SetMt5ProtectionInput = Omit<BrokerProtectionRule, 'bep_done' | 'partial_done'>;
+export type SetMt5ProtectionInput = Omit<
+  BrokerProtectionRule,
+  'bep_done' | 'partial_done' | 'is_pending_armed'
+>;
 
 export interface BrokerTradeHistoryItem {
   id: string;

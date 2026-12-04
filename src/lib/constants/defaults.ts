@@ -1,4 +1,11 @@
-import type { AppSettings, MultiChartSyncConfig, UserProfileConfig, CustomChartBackgroundConfig, SecurityWatermarkConfig } from '../types/market';
+import type {
+  AppSettings,
+  BrokerDefaultProtectionPreset,
+  MultiChartSyncConfig,
+  UserProfileConfig,
+  CustomChartBackgroundConfig,
+  SecurityWatermarkConfig,
+} from '../types/market';
 import { DEFAULT_WORLD_CLOCK_CITIES } from '../services/worldClockService';
 import { clampMainPaneOpacity } from '../services/mainPaneOpacityAdapter';
 
@@ -15,6 +22,55 @@ export const DEFAULT_SYNC_CONFIG: MultiChartSyncConfig = {
 };
 
 /**
+ * Nilai bawaan Pre-Setup Proteksi Native EA MT5 (Auto-BEP + Trailing Mode R)
+ */
+export const DEFAULT_BROKER_PROTECTION_PRESET: BrokerDefaultProtectionPreset = {
+  bepEnabled: true,
+  bepMode: 'r',
+  bepTriggerR: 1.0,
+  bepOffsetPts: 2,
+  trailEnabled: false,
+  trailDistMode: 'r',
+  trailDistR: 0.5,
+  trailDistPts: 300,
+  trailStepPts: 50,
+  trailActMode: 'r',
+  trailActR: 1.5,
+  trailActPts: 0,
+  partialEnabled: false,
+  partialPct: 50,
+  bepAfterPartial: true,
+};
+
+export function resolveBrokerDefaultProtection(
+  raw?: Partial<BrokerDefaultProtectionPreset> | null
+): BrokerDefaultProtectionPreset {
+  if (!raw) return { ...DEFAULT_BROKER_PROTECTION_PRESET };
+  const numOr = (val: unknown, fallback: number, min = 0) =>
+    typeof val === 'number' && Number.isFinite(val) && val >= min ? val : fallback;
+  return {
+    bepEnabled: typeof raw.bepEnabled === 'boolean' ? raw.bepEnabled : DEFAULT_BROKER_PROTECTION_PRESET.bepEnabled,
+    bepMode: raw.bepMode === 'price' ? 'price' : 'r',
+    bepTriggerR: numOr(raw.bepTriggerR, DEFAULT_BROKER_PROTECTION_PRESET.bepTriggerR, 0.1),
+    bepOffsetPts: numOr(raw.bepOffsetPts, DEFAULT_BROKER_PROTECTION_PRESET.bepOffsetPts, 0),
+    trailEnabled: typeof raw.trailEnabled === 'boolean' ? raw.trailEnabled : DEFAULT_BROKER_PROTECTION_PRESET.trailEnabled,
+    trailDistMode: raw.trailDistMode === 'pts' ? 'pts' : 'r',
+    trailDistR: numOr(raw.trailDistR, DEFAULT_BROKER_PROTECTION_PRESET.trailDistR, 0.1),
+    trailDistPts: numOr(raw.trailDistPts, DEFAULT_BROKER_PROTECTION_PRESET.trailDistPts, 1),
+    trailStepPts: numOr(raw.trailStepPts, DEFAULT_BROKER_PROTECTION_PRESET.trailStepPts, 1),
+    trailActMode: raw.trailActMode === 'pts' ? 'pts' : 'r',
+    trailActR: numOr(raw.trailActR, DEFAULT_BROKER_PROTECTION_PRESET.trailActR, 0),
+    trailActPts: numOr(raw.trailActPts, DEFAULT_BROKER_PROTECTION_PRESET.trailActPts, 0),
+    partialEnabled: typeof raw.partialEnabled === 'boolean' ? raw.partialEnabled : DEFAULT_BROKER_PROTECTION_PRESET.partialEnabled,
+    partialPct: numOr(raw.partialPct, DEFAULT_BROKER_PROTECTION_PRESET.partialPct, 5),
+    bepAfterPartial:
+      typeof raw.bepAfterPartial === 'boolean'
+        ? raw.bepAfterPartial
+        : DEFAULT_BROKER_PROTECTION_PRESET.bepAfterPartial,
+  };
+}
+
+/**
  * Pengaturan bawaan aplikasi Trawangan
  */
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -28,6 +84,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   brokerFloatingQuickTrade: false,
   brokerShowChartLines: true,
   brokerAudioFeedback: true,
+  brokerAutoApplyProtection: false,
+  brokerDefaultProtection: { ...DEFAULT_BROKER_PROTECTION_PRESET },
   timezone: 'Asia/Jakarta',
   soundEnabled: true,
   systemNotificationEnabled: true,
@@ -110,6 +168,7 @@ export function resolveAppSettings(saved?: Partial<AppSettings> | null): AppSett
   if (!saved) {
     return {
       ...DEFAULT_APP_SETTINGS,
+      brokerDefaultProtection: { ...DEFAULT_BROKER_PROTECTION_PRESET },
       syncConfig: { ...DEFAULT_SYNC_CONFIG },
     };
   }
@@ -189,6 +248,9 @@ export function resolveAppSettings(saved?: Partial<AppSettings> | null): AppSett
       typeof saved.brokerShowChartLines === 'boolean' ? saved.brokerShowChartLines : true,
     brokerAudioFeedback:
       typeof saved.brokerAudioFeedback === 'boolean' ? saved.brokerAudioFeedback : true,
+    brokerAutoApplyProtection:
+      typeof saved.brokerAutoApplyProtection === 'boolean' ? saved.brokerAutoApplyProtection : false,
+    brokerDefaultProtection: resolveBrokerDefaultProtection(saved.brokerDefaultProtection),
     gridMode:
       saved.gridMode === 'normal' || saved.gridMode === 'dimmed' || saved.gridMode === 'hidden'
         ? saved.gridMode

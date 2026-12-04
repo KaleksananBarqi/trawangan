@@ -25,7 +25,12 @@
     UpdatePlanFromTabOptions,
   } from "../services/tradePlanFormService";
   import type { ActiveTradingPlan } from "../services/tradingPlanLifecycle";
-  import type { BrokerId, PriceAlert, WatchlistRecord } from "../types/market";
+  import type {
+    BrokerDefaultProtectionPreset,
+    BrokerId,
+    PriceAlert,
+    WatchlistRecord,
+  } from "../types/market";
 
   interface Props {
     isOpen: boolean;
@@ -90,11 +95,15 @@
     brokerOneClickOrder?: boolean;
     brokerShowChartLines?: boolean;
     brokerFloatingQuickTrade?: boolean;
+    brokerAutoApplyProtection?: boolean;
+    brokerDefaultProtection?: BrokerDefaultProtectionPreset;
     onUpdateBrokerPrefs?: (patch: {
       brokerInstantDrag?: boolean;
       brokerOneClickOrder?: boolean;
       brokerShowChartLines?: boolean;
       brokerFloatingQuickTrade?: boolean;
+      brokerAutoApplyProtection?: boolean;
+      brokerDefaultProtection?: BrokerDefaultProtectionPreset;
     }) => void;
     onSelectBroker?: (brokerId: BrokerId) => void;
     onOpenBrokerSettings?: () => void;
@@ -150,6 +159,8 @@
     brokerOneClickOrder = false,
     brokerShowChartLines = true,
     brokerFloatingQuickTrade = false,
+    brokerAutoApplyProtection = false,
+    brokerDefaultProtection,
     onUpdateBrokerPrefs,
     onSelectBroker,
     onOpenBrokerSettings,
@@ -476,6 +487,8 @@
         {brokerOneClickOrder}
         {brokerShowChartLines}
         {brokerFloatingQuickTrade}
+        {brokerAutoApplyProtection}
+        {brokerDefaultProtection}
         {onUpdateBrokerPrefs}
         {onSelectBroker}
         {onOpenBrokerSettings}

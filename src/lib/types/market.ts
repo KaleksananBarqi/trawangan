@@ -421,6 +421,24 @@ export type AppLanguage = 'jv' | 'id' | 'en';
 
 export type BrokerId = 'binance' | 'bitunix' | 'mt5';
 
+export interface BrokerDefaultProtectionPreset {
+  bepEnabled: boolean;
+  bepMode: 'r' | 'price';
+  bepTriggerR: number;
+  bepOffsetPts: number;
+  trailEnabled: boolean;
+  trailDistMode: 'r' | 'pts';
+  trailDistR: number;
+  trailDistPts: number;
+  trailStepPts: number;
+  trailActMode: 'r' | 'pts';
+  trailActR: number;
+  trailActPts: number;
+  partialEnabled: boolean;
+  partialPct: number;
+  bepAfterPartial: boolean;
+}
+
 export interface AppSettings {
   language?: AppLanguage;
   hasCompletedOnboarding?: boolean;
@@ -432,6 +450,8 @@ export interface AppSettings {
   brokerFloatingQuickTrade?: boolean;
   brokerShowChartLines?: boolean;
   brokerAudioFeedback?: boolean;
+  brokerAutoApplyProtection?: boolean;
+  brokerDefaultProtection?: BrokerDefaultProtectionPreset;
   timezone: string;
   soundEnabled: boolean;
   systemNotificationEnabled?: boolean;

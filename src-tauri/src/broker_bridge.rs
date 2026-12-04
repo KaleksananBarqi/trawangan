@@ -98,6 +98,12 @@ pub struct BrokerProtectionRule {
     #[serde(default)]
     pub trail_act_pts: f64,
     #[serde(default)]
+    pub trail_dist_r: f64,
+    #[serde(default)]
+    pub trail_act_r: f64,
+    #[serde(default)]
+    pub is_pending_armed: bool,
+    #[serde(default)]
     pub partial_enabled: bool,
     #[serde(default)]
     pub partial_price: f64,
@@ -165,6 +171,10 @@ pub struct SetMt5ProtectionInput {
     pub trail_dist_pts: f64,
     pub trail_step_pts: f64,
     pub trail_act_pts: f64,
+    #[serde(default)]
+    pub trail_dist_r: f64,
+    #[serde(default)]
+    pub trail_act_r: f64,
     pub partial_enabled: bool,
     pub partial_price: f64,
     pub partial_pct: f64,
@@ -543,6 +553,14 @@ fn authorize_mt5_request(expected_token: &str, token_header: &str, origin: &str)
     Ok(())
 }
 
+fn extract_mt5_ea_version(val: &serde_json::Value) -> Option<String> {
+    val.get("eaVersion")
+        .or_else(|| val.get("ea_version"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 /// Memproses satu request HTTP dari EA MT5 secara terpusat (dipakai oleh listener TCP dan unit test).
 fn process_mt5_http_request(
     cache_ref: &Arc<Mutex<Mt5Cache>>,
@@ -579,6 +597,7 @@ fn process_mt5_http_request(
             };
             let mut guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
             guard.last_seen_ms = chrono::Utc::now().timestamp_millis();
+            let ea_ver = extract_mt5_ea_version(&val);
             guard.summary = Some(BrokerAccountSummary {
                 broker_id: "mt5".to_string(),
                 connected: true,
@@ -598,6 +617,7 @@ fn process_mt5_http_request(
                     .and_then(|v| v.as_str())
                     .unwrap_or("MT5 Local EA Bridge")
                     .to_string(),
+                ea_version: ea_ver,
             });
             if let Some(arr) = val.get("positions").and_then(|v| v.as_array()) {
                 guard.positions = parse_mt5_positions(arr);
@@ -1100,6 +1120,8 @@ pub struct BrokerAccountSummary {
     pub equity: f64,
     pub available_margin: f64,
     pub server_info: String,
+    #[serde(default)]
+    pub ea_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1282,6 +1304,9 @@ pub fn parse_mt5_protections(arr: &[serde_json::Value]) -> Vec<BrokerProtectionR
                 trail_dist_pts: pick_json_f64(p, &["trailDistPts", "trail_dist_pts"]).unwrap_or(0.0),
                 trail_step_pts: pick_json_f64(p, &["trailStepPts", "trail_step_pts"]).unwrap_or(0.0),
                 trail_act_pts: pick_json_f64(p, &["trailActPts", "trail_act_pts"]).unwrap_or(0.0),
+                trail_dist_r: pick_json_f64(p, &["trailDistR", "trail_dist_r"]).unwrap_or(0.0),
+                trail_act_r: pick_json_f64(p, &["trailActR", "trail_act_r"]).unwrap_or(0.0),
+                is_pending_armed: pick_json_bool(p, &["isPendingArmed", "is_pending_armed"]),
                 partial_enabled: pick_json_bool(p, &["partialEnabled", "partial_enabled"]),
                 partial_price: pick_json_f64(p, &["partialPrice", "partial_price"]).unwrap_or(0.0),
                 partial_pct: pick_json_f64(p, &["partialPct", "partial_pct"]).unwrap_or(0.0),
@@ -1891,6 +1916,7 @@ async fn fetch_account_summary_internal(
                     equity: usdt_free + usdt_locked,
                     available_margin: usdt_free,
                     server_info: "Binance Spot REST".to_string(),
+                    ea_version: None,
                 })
             } else {
                 let wallet: f64 = json
@@ -1916,6 +1942,7 @@ async fn fetch_account_summary_internal(
                     equity: margin_bal,
                     available_margin: avail,
                     server_info: "Binance USDⓈ-M Futures".to_string(),
+                    ea_version: None,
                 })
             }
         }
@@ -1976,6 +2003,7 @@ async fn fetch_account_summary_internal(
                 equity: avail + margin + pnl,
                 available_margin: avail,
                 server_info: "Bitunix Perpetual OpenAPI".to_string(),
+                ea_version: None,
             })
         }
         "mt5" => {
@@ -2002,6 +2030,7 @@ async fn fetch_account_summary_internal(
                     .unwrap_or("Token MT5 lokal tidak cocok");
                 return Err(format!("MT5 Bridge Error: {}", msg));
             }
+            let ea_ver = extract_mt5_ea_version(&json);
             Ok(BrokerAccountSummary {
                 broker_id: "mt5".to_string(),
                 connected: true,
@@ -2021,6 +2050,7 @@ async fn fetch_account_summary_internal(
                     .and_then(|v| v.as_str())
                     .unwrap_or("MT5 Local EA Bridge")
                     .to_string(),
+                ea_version: ea_ver,
             })
         }
         _ => Err(format!("Broker '{}' tidak dikenal.", broker_id)),
@@ -3368,6 +3398,8 @@ pub async fn set_mt5_position_protection(
         "trailDistPts": input.trail_dist_pts,
         "trailStepPts": input.trail_step_pts,
         "trailActPts": input.trail_act_pts,
+        "trailDistR": input.trail_dist_r,
+        "trailActR": input.trail_act_r,
         "partialEnabled": input.partial_enabled,
         "partialPrice": input.partial_price,
         "partialPct": input.partial_pct,
@@ -4415,6 +4447,7 @@ mod tests {
             equity: 5120.0,
             available_margin: 4800.0,
             server_info: "Exness-MT5Real".to_string(),
+            ea_version: Some("2.12".to_string()),
         });
 
         let (fresh, _, _) = resolve_mt5_account_snapshot(&cache, 108_000, 16555).unwrap();
@@ -4898,5 +4931,59 @@ mod tests {
         assert_eq!(strip_bitunix_kind_suffix("bx-both:TP"), "bx-both");
         assert!((align_qty_to_step(0.129, 0.01, 0.01) - 0.12).abs() < 1e-9);
         assert!((bx_partials[0].percentage - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_mt5_v212_ea_version_and_trailing_r_armed_sync() {
+        let cache = Arc::new(Mutex::new(Mt5Cache {
+            expected_token: "tok-v212".to_string(),
+            ..Default::default()
+        }));
+        let sync_body = serde_json::json!({
+            "eaVersion": "2.12",
+            "currency": "USD",
+            "server": "Exness-MT5Trial",
+            "balance": 2000.0,
+            "equity": 2000.0,
+            "freeMargin": 1900.0,
+            "positions": [],
+            "orders": [
+                { "ticket": 7711, "symbol": "XAUUSD", "side": "BUY", "type": "LIMIT", "price": 2650.0, "volume": 0.1, "sl": 2640.0, "tp": 2680.0 }
+            ],
+            "protections": [
+                {
+                    "ticket": "7711",
+                    "symbol": "XAUUSD",
+                    "bepEnabled": true,
+                    "bepTriggerR": 1.0,
+                    "bepTriggerPrice": 0.0,
+                    "bepOffsetPts": 2.0,
+                    "initialRiskPrice": 10.0,
+                    "bepDone": false,
+                    "trailEnabled": true,
+                    "trailDistPts": 0.0,
+                    "trailStepPts": 50.0,
+                    "trailActPts": 0.0,
+                    "trailDistR": 0.5,
+                    "trailActR": 1.5,
+                    "isPendingArmed": true,
+                    "partialEnabled": false,
+                    "partialPrice": 0.0,
+                    "partialPct": 50.0,
+                    "bepAfterPartial": true,
+                    "partialDone": false
+                }
+            ]
+        })
+        .to_string();
+
+        let (status, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-v212", &sync_body);
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let g = cache.lock().unwrap();
+        assert_eq!(g.summary.as_ref().and_then(|s| s.ea_version.as_deref()), Some("2.12"));
+        assert_eq!(g.protections.len(), 1);
+        assert!((g.protections[0].trail_dist_r - 0.5).abs() < 1e-6);
+        assert!((g.protections[0].trail_act_r - 1.5).abs() < 1e-6);
+        assert!(g.protections[0].is_pending_armed);
     }
 }

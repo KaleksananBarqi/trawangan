@@ -29,6 +29,27 @@ export interface DrawingToolGroup {
   tools: DrawingToolItem[];
 }
 
+/**
+ * Pemetaan Single Source of Truth antara tool gambar di DrawingToolbar dengan commandId di commandDispatcher.ts.
+ */
+export const DRAWING_TOOL_COMMAND_MAP: Partial<Record<DrawingToolId | DrawingToolType, string>> = {
+  handpull: 'draw-handpull',
+  gesture: 'toggle-gesture-mode',
+  hline: 'draw-hline',
+  vline: 'draw-vline',
+  position: 'draw-position',
+  fibretracement: 'draw-fibonacci',
+  measure: 'draw-measure',
+  box: 'draw-box',
+};
+
+export function getDrawingToolCommandId(
+  toolId: DrawingToolId | DrawingToolType | null | undefined
+): string | undefined {
+  if (!toolId) return undefined;
+  return DRAWING_TOOL_COMMAND_MAP[toolId];
+}
+
 export const DRAWING_TOOL_GROUPS: DrawingToolGroup[] = [
   {
     id: 'lines',

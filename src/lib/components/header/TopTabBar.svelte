@@ -23,6 +23,7 @@
     getUpdatePillContent,
     type UpdateState,
   } from '../../services/updateService';
+  import { tooltip } from '../../services/tooltipService';
 
   interface Props {
     tabs: ChartTabItem[];
@@ -145,8 +146,8 @@
             <button
               type="button"
               class="tab-close-btn"
-              title="Tutup tab"
               aria-label="Tutup tab {tab.symbol}"
+              use:tooltip={{ label: 'Tutup tab', commandId: 'close-chart-tab', placement: 'bottom' }}
               onclick={(e) => {
                 e.stopPropagation();
                 onCloseTab?.(tab.id);
@@ -161,8 +162,8 @@
       <button
         type="button"
         class="add-tab-btn"
-        title="Buka tab chart baru"
         aria-label="Buka tab chart baru"
+        use:tooltip={{ label: 'Buka tab chart baru', commandId: 'new-chart-tab', placement: 'bottom' }}
         onclick={() => onAddTab?.()}
       >
         <Plus size={13} />
@@ -174,7 +175,7 @@
     <button
       type="button"
       class="omni-search-box"
-      title="Cari simbol atau pair (Ctrl+K)"
+      use:tooltip={{ label: 'Cari simbol atau pair', commandId: 'search-symbol', placement: 'bottom' }}
       onclick={() => onOpenSymbolSearch?.()}
     >
       <Search size={12} class="omni-search-icon" />
@@ -187,7 +188,7 @@
       <button
         type="button"
         class="top-action-btn update-pill mono-nums"
-        title="Versi baru {updateState.updateInfo.latestTag} — klik untuk mengelola pembaruan."
+        use:tooltip={{ label: `Versi baru ${updateState.updateInfo.latestTag} (kelola pembaruan)`, placement: 'bottom' }}
         onclick={() => onOpenSettingsModal?.('about')}
       >
         {#if pill.icon === 'download'}
@@ -204,7 +205,7 @@
     <button
       type="button"
       class="top-action-btn lang-pill mono-nums"
-      title={$t('header.langTooltip')}
+      use:tooltip={{ label: $t('header.langTooltip'), placement: 'bottom' }}
       onclick={() => onLanguageChange?.(getNextLanguage(language))}
     >
       <Globe size={12} />
@@ -215,7 +216,7 @@
       <button
         type="button"
         class="top-action-btn"
-        title={$t('settings.replayTutorialDesc')}
+        use:tooltip={{ label: $t('settings.replayTutorialDesc'), placement: 'bottom' }}
         onclick={() => onOpenStartupTutorial?.()}
       >
         <HelpCircle size={12} />
@@ -226,8 +227,8 @@
     <button
       type="button"
       class="top-action-btn icon-only color-mode-btn"
-      title={colorModeTooltip}
       aria-label="Ganti mode warna tema"
+      use:tooltip={{ label: colorModeTooltip, placement: 'bottom' }}
       onclick={() => onCycleColorMode?.()}
     >
       {#if colorModePreference === 'dark'}
@@ -242,7 +243,7 @@
     <button
       type="button"
       class="top-action-btn"
-      title={$t('settings.title')}
+      use:tooltip={{ label: $t('settings.title'), commandId: 'open-settings', placement: 'bottom' }}
       onclick={() => onOpenSettingsModal?.('general')}
     >
       <Settings size={13} />

@@ -3,6 +3,7 @@
   import type { SnapshotScaleMultiplier } from '../../types/market';
   import { calculateCompositeDimensions } from '../../services/chartSnapshotService';
   import { tr } from '../../i18n';
+  import { tooltip } from '../../services/tooltipService';
 
   interface Props {
     onRequestQuickCopySnapshot?: () => void;
@@ -96,8 +97,8 @@
   <button
     type="button"
     class="snapshot-trigger-btn {showMenu ? 'active' : ''}"
-    title={$tr('Jepret Layar Chart (Ctrl+Shift+S)', 'Ambil Tangkapan Layar (Shortcut Ctrl+Shift+S)', 'Capture Chart Snapshot (Ctrl+Shift+S)')}
     aria-label="Ambil Tangkapan Layar"
+    use:tooltip={{ label: $tr('Jepret Layar Chart', 'Ambil Tangkapan Layar', 'Capture Chart Snapshot'), commandId: 'quick-snapshot-copy', placement: 'bottom' }}
     onclick={() => (showMenu = !showMenu)}
   >
     {#if isProcessing}
@@ -124,7 +125,7 @@
           class="menu-item-btn"
           onclick={handleQuickCopy}
           disabled={isProcessing}
-          title={$tr(`Salin gambar PNG ${selectedScale}x langsung nang clipboard`, `Salin gambar PNG ${selectedScale}x langsung ke clipboard sistem`, `Copy ${selectedScale}x PNG directly to clipboard`)}
+          use:tooltip={{ label: $tr(`Salin PNG ${selectedScale}x ke clipboard`, `Salin gambar PNG ${selectedScale}x ke clipboard`, `Copy ${selectedScale}x PNG to clipboard`), commandId: 'quick-snapshot-copy', placement: 'left' }}
         >
           <div class="item-left">
             <Copy size={13} class="item-icon text-cyan" />

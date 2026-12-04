@@ -10,6 +10,7 @@
     type VisibleRangePreset
   } from '../services/rangePresetService';
   import type { ChartSessionController } from '../services/chartSessionController';
+  import { tooltip } from '../services/tooltipService';
 
   interface Props {
     controller?: ChartSessionController | null;
@@ -79,7 +80,7 @@
       type="button"
       class="range-chip-btn {isActive ? 'active' : ''} mono-nums"
       aria-pressed={isActive}
-      title="{config.description} (Klik untuk membingkai grafik)"
+      use:tooltip={{ label: `${config.description}`, commandId: 'cycle-range-preset', placement: 'top' }}
       onclick={() => handlePresetClick(preset)}
     >
       {config.label}

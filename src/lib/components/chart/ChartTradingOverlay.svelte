@@ -32,6 +32,12 @@
     resolvePartialVolumeFromPct,
   } from '../../services/brokerRiskCalculator';
   import PartialLevelPopover, { type PartialPopoverDraft } from './PartialLevelPopover.svelte';
+  import BrokerProtectionModal from '../broker/BrokerProtectionModal.svelte';
+  import {
+    formatProtectionSummaryBadge,
+    getProtectionReferenceLinesFromRule,
+  } from '../../services/brokerProtectionHelper';
+  import { tooltip } from '../../services/tooltipService';
   import { tr } from '../../i18n';
 
   interface Props {
@@ -87,8 +93,42 @@
   let drag = $state<DragState | null>(null);
   let pendingConfirm = $state<PendingConfirm | null>(null);
   let partialPopover = $state<PartialPopoverDraft | null>(null);
+  let editingProtectionPos = $state<BrokerPositionItem | null>(null);
+  let editingProtectionOrder = $state<BrokerOpenOrderItem | null>(null);
+  let hoveredProtectionTicket = $state<string | null>(null);
   let isApplying = $state(false);
   let overlayError = $state<string | null>(null);
+
+  const hoveredProtectionLines = $derived.by(() => {
+    if (!hoveredProtectionTicket) return [];
+    const rule = getProtection(hoveredProtectionTicket);
+    if (!rule) return [];
+    const pos = chartPositions.find((p) => p.id === hoveredProtectionTicket);
+    if (pos) {
+      const spec = getMt5Spec(pos.symbol);
+      return getProtectionReferenceLinesFromRule({
+        rule,
+        side: pos.side,
+        entryPrice: pos.entry_price,
+        stopLoss: pos.stop_loss,
+        point: spec?.point ?? null,
+        digits: spec?.digits ?? 5,
+      });
+    }
+    const ord = chartOrders.find((o) => o.order_id === hoveredProtectionTicket);
+    if (ord) {
+      const spec = getMt5Spec(ord.symbol);
+      return getProtectionReferenceLinesFromRule({
+        rule,
+        side: ord.side,
+        entryPrice: ord.price,
+        stopLoss: ord.stop_loss,
+        point: spec?.point ?? null,
+        digits: spec?.digits ?? 5,
+      });
+    }
+    return [];
+  });
 
   // Optimistic override harga agar garis langsung menetap di titik baru saat dilepas
   // tanpa melompat balik ke harga lama selama menunggu ACK & polling snapshot broker.
@@ -928,14 +968,14 @@
               class="pill-drag-chip bull"
               onpointerdown={(e) => startDraftDrag(e, 'draft-tp', chartDraft.takeProfit || chartDraft.entryPrice)}
               onmousedown={stopPointerLeak}
-              title="Tarik untuk pasang atau ubah Preview TP"
+              use:tooltip={{ label: 'Tarik untuk pasang atau ubah Preview TP', placement: 'top' }}
             >TP↕</button>
             <button
               type="button"
               class="pill-drag-chip bear"
               onpointerdown={(e) => startDraftDrag(e, 'draft-sl', chartDraft.stopLoss || chartDraft.entryPrice)}
               onmousedown={stopPointerLeak}
-              title="Tarik untuk pasang atau ubah Preview SL"
+              use:tooltip={{ label: 'Tarik untuk pasang atau ubah Preview SL', placement: 'top' }}
             >SL↕</button>
             <span class="drag-grip">↕</span>
           </div>
@@ -1004,6 +1044,55 @@
           </div>
         {/if}
       {/if}
+
+      <!-- Garis Referensi Tipis Trigger BEP / Trail Saat Menyusun Draft Order -->
+      {#if chartDraft.protectionPreview?.bepTriggerPrice}
+        {@const yDraftBep = priceY(chartDraft.protectionPreview.bepTriggerPrice)}
+        {#if yDraftBep !== null}
+          <div class="t-line prot-ref-line" style="top: {yDraftBep}px;">
+            <span class="prot-ref-chip mono-nums">BEP Trigger @ {formatPx(chartDraft.protectionPreview.bepTriggerPrice)}</span>
+          </div>
+        {/if}
+      {/if}
+      {#if chartDraft.protectionPreview?.trailActPrice}
+        {@const yDraftTrail = priceY(chartDraft.protectionPreview.trailActPrice)}
+        {#if yDraftTrail !== null}
+          <div class="t-line prot-ref-line trail" style="top: {yDraftTrail}px;">
+            <span class="prot-ref-chip mono-nums">Trail Start @ {formatPx(chartDraft.protectionPreview.trailActPrice)}</span>
+          </div>
+        {/if}
+      {/if}
+    {/if}
+
+    <!-- Garis Referensi Tipis Trigger BEP / Trail Saat Hover Badge 🛡️ -->
+    {#each hoveredProtectionLines as refLine (`${hoveredProtectionTicket}-${refLine.kind}`)}
+      {@const yRef = priceY(refLine.price)}
+      {#if yRef !== null}
+        <div class="t-line prot-ref-line {refLine.kind === 'trail' ? 'trail' : ''}" style="top: {yRef}px;">
+          <span class="prot-ref-chip mono-nums">{refLine.label} @ {formatPx(refLine.price)}</span>
+        </div>
+      {/if}
+    {/each}
+
+    <!-- Garis Referensi Tipis Trigger BEP / Trail Saat Edit Proteksi di Modal -->
+    {#if session.activeProtectionPreview && matchesChartSymbol(session.activeProtectionPreview.symbol) && hoveredProtectionTicket !== session.activeProtectionPreview.ticket}
+      {@const actPrev = session.activeProtectionPreview}
+      {#if actPrev.bepTriggerPrice}
+        {@const yModBep = priceY(actPrev.bepTriggerPrice)}
+        {#if yModBep !== null}
+          <div class="t-line prot-ref-line" style="top: {yModBep}px;">
+            <span class="prot-ref-chip mono-nums">BEP Trigger @ {formatPx(actPrev.bepTriggerPrice)}</span>
+          </div>
+        {/if}
+      {/if}
+      {#if actPrev.trailActPrice}
+        {@const yModTrail = priceY(actPrev.trailActPrice)}
+        {#if yModTrail !== null}
+          <div class="t-line prot-ref-line trail" style="top: {yModTrail}px;">
+            <span class="prot-ref-chip mono-nums">Trail Start @ {formatPx(actPrev.trailActPrice)}</span>
+          </div>
+        {/if}
+      {/if}
     {/if}
 
     <!-- Posisi Terbuka & Garis Entire SL/TP + Multi-Level Partial TP/SL -->
@@ -1062,7 +1151,7 @@
                     e.stopPropagation();
                     setPositionMode(pos.id, 'E');
                   }}
-                  title="Mode E - Entire Position (TP/SL 100% posisi)"
+                  use:tooltip={{ label: 'Mode E: Entire Position (TP/SL 100% posisi)', placement: 'top' }}
                 >E</button>
                 <button
                   type="button"
@@ -1074,7 +1163,7 @@
                     e.stopPropagation();
                     setPositionMode(pos.id, 'P');
                   }}
-                  title="Mode P - Partial Position (multi-level hingga 5 TP & 5 SL)"
+                  use:tooltip={{ label: 'Mode P: Partial Position (multi-level hingga 5 TP & 5 SL)', placement: 'top' }}
                 >P</button>
               </div>
 
@@ -1084,25 +1173,37 @@
                 class="pill-drag-chip bull"
                 onpointerdown={(e) => startEntryTpSlHandle(e, pos, 'TP')}
                 onmousedown={stopPointerLeak}
-                title={mode === 'P' ? 'Tarik keluar untuk tambah level Partial TP baru' : 'Tarik keluar untuk pasang atau geser TP seluruh posisi'}
+                use:tooltip={{ label: mode === 'P' ? 'Tarik keluar untuk tambah level Partial TP baru' : 'Tarik keluar untuk pasang atau geser TP seluruh posisi', placement: 'top' }}
               >TP↕</button>
               <button
                 type="button"
                 class="pill-drag-chip bear"
                 onpointerdown={(e) => startEntryTpSlHandle(e, pos, 'SL')}
                 onmousedown={stopPointerLeak}
-                title={mode === 'P' ? 'Tarik keluar untuk tambah level Partial SL baru' : 'Tarik keluar untuk pasang atau geser SL seluruh posisi'}
+                use:tooltip={{ label: mode === 'P' ? 'Tarik keluar untuk tambah level Partial SL baru' : 'Tarik keluar untuk pasang atau geser SL seluruh posisi', placement: 'top' }}
               >SL↕</button>
             {/if}
 
-            {#if prot && (prot.bep_enabled || prot.trail_enabled)}
-              <span class="prot-badge" title="Proteksi EA MT5 aktif">
+            {#if prot && (prot.bep_enabled || prot.trail_enabled || prot.partial_enabled)}
+              <button
+                type="button"
+                class="prot-badge-btn"
+                onpointerdown={stopPointerLeak}
+                onmousedown={stopPointerLeak}
+                onmouseenter={() => (hoveredProtectionTicket = pos.id)}
+                onmouseleave={() => {
+                  if (hoveredProtectionTicket === pos.id) hoveredProtectionTicket = null;
+                }}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  editingProtectionOrder = null;
+                  editingProtectionPos = pos;
+                }}
+                use:tooltip={{ label: `Proteksi EA: ${formatProtectionSummaryBadge(prot)} (Klik edit)`, placement: 'top' }}
+              >
                 <Shield size={9} />
-                <span>
-                  {prot.bep_enabled ? (prot.bep_done ? 'BEP✓' : `BEP ${prot.bep_trigger_r || ''}R`) : ''}
-                  {prot.trail_enabled ? ' TRAIL' : ''}
-                </span>
-              </span>
+                <span>{prot.bep_enabled && prot.bep_done ? 'BEP✓ ' : ''}{formatProtectionSummaryBadge(prot)}</span>
+              </button>
             {/if}
 
             <button
@@ -1112,7 +1213,7 @@
               onpointerdown={stopPointerLeak}
               onmousedown={stopPointerLeak}
               onclick={() => requestClickAction({ kind: 'pos-bep', pos, yPos: yEntry })}
-              title={isMarketClosed ? mt5State?.reason : 'Quick BEP: pindahkan SL ke harga Entry'}
+              use:tooltip={{ label: isMarketClosed ? (mt5State?.reason || 'Market Closed') : 'Quick BEP: pindahkan SL ke harga Entry', placement: 'top' }}
             >BEP</button>
             <button
               type="button"
@@ -1122,7 +1223,7 @@
               onpointerdown={stopPointerLeak}
               onmousedown={stopPointerLeak}
               onclick={() => requestClickAction({ kind: 'pos-close', pos, yPos: yEntry })}
-              title={isMarketClosed ? mt5State?.reason : 'Tutup posisi'}
+              use:tooltip={{ label: isMarketClosed ? (mt5State?.reason || 'Market Closed') : 'Tutup posisi', placement: 'top' }}
             ><X size={10} /></button>
           </div>
           <span class="axis-tag primary mono-nums">{formatPx(pos.entry_price)}</span>
@@ -1160,7 +1261,7 @@
                   onpointerdown={stopPointerLeak}
                   onmousedown={stopPointerLeak}
                   onclick={() => requestClickAction({ kind: 'clear-tp', pos, yPos: yTp })}
-                  title="Hapus TP"
+                  use:tooltip={{ label: 'Hapus TP', placement: 'top' }}
                 ><X size={9} /></button>
               {/if}
             </div>
@@ -1200,7 +1301,7 @@
                   onpointerdown={stopPointerLeak}
                   onmousedown={stopPointerLeak}
                   onclick={() => requestClickAction({ kind: 'clear-sl', pos, yPos: ySl })}
-                  title="Hapus SL"
+                  use:tooltip={{ label: 'Hapus SL', placement: 'top' }}
                 ><X size={9} /></button>
               {/if}
             </div>
@@ -1275,7 +1376,7 @@
                   onpointerdown={stopPointerLeak}
                   onmousedown={stopPointerLeak}
                   onclick={() => requestClickAction({ kind: 'partial-cancel', pos, level: lv, yPos: yLv })}
-                  title="Hapus level Partial ini"
+                  use:tooltip={{ label: 'Hapus level Partial ini', placement: 'top' }}
                 ><X size={9} /></button>
               {/if}
             </div>
@@ -1303,6 +1404,8 @@
     {#each chartOrders as ord (ord.order_id)}
       {@const ordState = getMt5SymbolState(ord.symbol)}
       {@const ordClosed = ordState?.state === 'CLOSED'}
+      {@const ordProt = getProtection(ord.order_id)}
+      {@const hasOrdProt = Boolean(ordProt && (ordProt.bep_enabled || ordProt.trail_enabled || ordProt.partial_enabled))}
       {@const activeOrdDrag = drag && drag.kind === 'order' && drag.order.order_id === ord.order_id ? drag.price : null}
       {@const confirmOrdPreview = pendingConfirm && pendingConfirm.kind === 'order-move' && pendingConfirm.order.order_id === ord.order_id ? pendingConfirm.nextPrice : null}
       {@const optOrdPrice = ord.order_id in optimisticOrderPrice ? optimisticOrderPrice[ord.order_id] : null}
@@ -1319,6 +1422,45 @@
           >
             <span class="tag-warn">{ord.side} {ord.order_type} {ord.quantity}</span>
             <span class="dim">@ {formatPx(displayPrice)}</span>
+            {#if session.selectedBroker === 'mt5'}
+              {#if hasOrdProt && ordProt}
+                <button
+                  type="button"
+                  class="prot-badge-btn armed"
+                  onpointerdown={stopPointerLeak}
+                  onmousedown={stopPointerLeak}
+                  onmouseenter={() => (hoveredProtectionTicket = ord.order_id)}
+                  onmouseleave={() => {
+                    if (hoveredProtectionTicket === ord.order_id) hoveredProtectionTicket = null;
+                  }}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    editingProtectionPos = null;
+                    editingProtectionOrder = ord;
+                  }}
+                  use:tooltip={{ label: `Pre-Setup ARMED: ${formatProtectionSummaryBadge(ordProt)} (Klik edit)`, placement: 'top' }}
+                >
+                  <Shield size={9} />
+                  <span>ARMED · {formatProtectionSummaryBadge(ordProt)}</span>
+                </button>
+              {:else if !ordClosed}
+                <button
+                  type="button"
+                  class="prot-badge-btn ghost"
+                  aria-label="Pasang Pre-Setup Proteksi {ord.symbol}"
+                  onpointerdown={stopPointerLeak}
+                  onmousedown={stopPointerLeak}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    editingProtectionPos = null;
+                    editingProtectionOrder = ord;
+                  }}
+                  use:tooltip={{ label: 'Pasang Pre-Setup BEP / Trailing sebelum kejemput', placement: 'top' }}
+                >
+                  <Shield size={9} />
+                </button>
+              {/if}
+            {/if}
             {#if !ordClosed}
               <span class="drag-grip">↕</span>
               <button
@@ -1328,7 +1470,7 @@
                 onpointerdown={stopPointerLeak}
                 onmousedown={stopPointerLeak}
                 onclick={() => requestClickAction({ kind: 'order-cancel', order: ord, yPos: yOrd })}
-                title="Batalkan order"
+                use:tooltip={{ label: 'Batalkan pending order', placement: 'top' }}
               ><X size={9} /></button>
             {/if}
           </div>
@@ -1336,6 +1478,22 @@
         </div>
       {/if}
     {/each}
+
+    <BrokerProtectionModal
+      position={editingProtectionPos}
+      pendingOrder={editingProtectionOrder}
+      existingRule={editingProtectionPos
+        ? getProtection(editingProtectionPos.id)
+        : editingProtectionOrder
+          ? getProtection(editingProtectionOrder.order_id)
+          : null}
+      eaVersion={session.summary?.ea_version}
+      onClose={() => {
+        editingProtectionPos = null;
+        editingProtectionOrder = null;
+      }}
+      {onLog}
+    />
 
     <!-- Mini-Popover Inline untuk Membuat / Mengedit Level Partial TP/SL -->
     {#if partialPopover}
@@ -1660,5 +1818,55 @@
     color: var(--text-muted);
     cursor: pointer;
     display: inline-flex;
+  }
+
+  .prot-badge-btn {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 5px;
+    border: none;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--brand-cyan) 18%, transparent);
+    color: var(--brand-cyan);
+    font-size: 9px;
+    font-weight: 800;
+    cursor: pointer;
+    line-height: 1.25;
+  }
+  .prot-badge-btn.ghost {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-muted);
+  }
+  .prot-badge-btn:hover {
+    background: color-mix(in srgb, var(--brand-cyan) 30%, transparent);
+    color: var(--brand-cyan);
+  }
+
+  .t-line.prot-ref-line {
+    pointer-events: none;
+    border-top: 1px dashed color-mix(in srgb, var(--brand-cyan) 68%, transparent);
+    opacity: 0.78;
+    display: flex;
+    justify-content: flex-end;
+    padding-right: 78px;
+  }
+  .t-line.prot-ref-line.trail {
+    border-top-color: color-mix(in srgb, var(--status-warn, #f59e0b) 68%, transparent);
+  }
+  .prot-ref-chip {
+    transform: translateY(-50%);
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--bg-elevated, #1e1e1e);
+    color: var(--brand-cyan);
+    font-size: 9px;
+    font-weight: 700;
+    border: 1px solid color-mix(in srgb, var(--brand-cyan) 35%, transparent);
+  }
+  .t-line.prot-ref-line.trail .prot-ref-chip {
+    color: var(--status-warn, #f59e0b);
+    border-color: color-mix(in srgb, var(--status-warn, #f59e0b) 35%, transparent);
   }
 </style>

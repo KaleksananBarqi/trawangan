@@ -12,6 +12,7 @@
     ShieldCheck,
   } from '@lucide/svelte';
   import { tr } from '../i18n';
+  import { tooltip } from '../services/tooltipService';
   import {
     buildMt5WebRequestUrl,
     downloadMt5ExpertAdvisorFile,
@@ -98,7 +99,13 @@
             </p>
           </div>
         </div>
-        <button type="button" class="close-btn" onclick={onClose} title="Esc">
+        <button
+          type="button"
+          class="close-btn"
+          aria-label="Tutup panduan"
+          use:tooltip={{ label: 'Tutup', keys: ['Esc'], placement: 'left' }}
+          onclick={onClose}
+        >
           <X size={16} />
         </button>
       </div>
@@ -121,14 +128,14 @@
           onclick={() => downloadMt5ExpertAdvisorFile(activePort, effectiveToken)}
         >
           <Download size={14} />
-          <span>{$tr('Undhuh', 'Unduh', 'Download')} <code>TrawanganMT5Bridge.mq5</code> (v2.11)</span>
+          <span>{$tr('Undhuh', 'Unduh', 'Download')} <code>TrawanganMT5Bridge.mq5</code> (v2.12)</span>
         </button>
       </div>
       <div class="ea-v211-summary mono-nums">
         {$tr(
-          'Anyar nang EA v2.11: Per-Symbol Market Status (Open/Close-Only/Closed) & Multi-Level Partial TP/SL nganti 5 level.',
-          'Baru di EA v2.11: Dukungan Per-Symbol Market Status (Open/Close-Only/Closed) & Multi-Level Partial TP/SL hingga 5 level.',
-          'New in EA v2.11: Per-Symbol Market Status (Open/Close-Only/Closed) & Multi-Level Partial TP/SL up to 5 levels.'
+          'Anyar nang EA v2.12: Pre-Setup BEP & Trailing kanggo Pending Order (ARMED), Trailing mode R-Multiple, lan Multi-Level Partial TP/SL.',
+          'Baru di EA v2.12: Pre-Setup BEP & Trailing untuk Pending Order (ARMED), Trailing mode R-Multiple, serta Multi-Level Partial TP/SL.',
+          'New in EA v2.12: Pre-Setup BEP & Trailing for Pending Orders (ARMED), R-Multiple Trailing mode, and Multi-Level Partial TP/SL.'
         )}
       </div>
 

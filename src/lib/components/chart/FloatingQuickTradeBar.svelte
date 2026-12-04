@@ -10,6 +10,7 @@
     localizeBrokerBridgeError,
     parseManualNumericInput,
   } from '../../services/brokerBridgeService';
+  import { tooltip } from '../../services/tooltipService';
 
   interface Props {
     symbol: string;
@@ -211,7 +212,7 @@
         role="button"
         tabindex="0"
         aria-label="Geser Quick Trade Bar"
-        title="Seret untuk geser posisi · Klik 2x untuk reset"
+        use:tooltip={{ label: 'Geser Quick Trade Bar (Klik 2x reset)', commandId: 'toggle-floating-quick-trade', placement: 'top' }}
         onpointerdown={handleDragStart}
         onpointermove={handleDragMove}
         onpointerup={handleDragEnd}
@@ -226,7 +227,7 @@
         class="qt-btn sell"
         disabled={isSending || isMarketBlocked}
         onclick={() => handleSideClick('SELL')}
-        title={isMarketBlocked ? mt5MarketStatus?.reason : 'Market SELL / SHORT'}
+        use:tooltip={{ label: isMarketBlocked ? (mt5MarketStatus?.reason || 'Market Tutup') : 'Market SELL / SHORT', placement: 'top' }}
       >
         <span class="qt-side">SELL</span>
         <span class="qt-px">{bidPrice ? bidPrice.toFixed(digits) : '--'}</span>
@@ -242,7 +243,7 @@
           aria-label="Quick Lot Size"
         />
         {#if isMarketBlocked && mt5MarketStatus}
-          <span class="qt-closed-badge" title={mt5MarketStatus.reason}>
+          <span class="qt-closed-badge" use:tooltip={{ label: mt5MarketStatus.reason || 'Market Tutup', placement: 'top' }}>
             {mt5MarketStatus.state === 'CLOSE_ONLY' ? 'CLOSE-ONLY' : 'CLOSED'}
           </span>
         {:else if spreadLabel}
@@ -255,7 +256,7 @@
         class="qt-btn buy"
         disabled={isSending || isMarketBlocked}
         onclick={() => handleSideClick('BUY')}
-        title={isMarketBlocked ? mt5MarketStatus?.reason : 'Market BUY / LONG'}
+        use:tooltip={{ label: isMarketBlocked ? (mt5MarketStatus?.reason || 'Market Tutup') : 'Market BUY / LONG', placement: 'top' }}
       >
         <span class="qt-side">BUY</span>
         <span class="qt-px">{askPrice ? askPrice.toFixed(digits) : '--'}</span>

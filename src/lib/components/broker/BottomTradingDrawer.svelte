@@ -34,6 +34,8 @@
     type BrokerProtectionRule,
   } from '../../services/brokerBridgeService';
   import BrokerProtectionModal from './BrokerProtectionModal.svelte';
+  import { formatProtectionSummaryBadge } from '../../services/brokerProtectionHelper';
+  import { tooltip } from '../../services/tooltipService';
   import { tr as i18nTr } from '../../i18n';
 
   interface Props {
@@ -60,6 +62,7 @@
   let confirmCloseAll = $state(false);
   let pendingRowAction = $state<{ label: string; run: () => Promise<void> } | null>(null);
   let editingProtectionPos = $state<BrokerPositionItem | null>(null);
+  let editingProtectionOrder = $state<BrokerOpenOrderItem | null>(null);
   let slTpEditPosId = $state<string | null>(null);
   let slInput = $state('');
   let tpInput = $state('');
@@ -344,7 +347,7 @@
       role="separator"
       aria-orientation="horizontal"
       onpointerdown={handleSplitterPointerDown}
-      title="Seret untuk mengatur tinggi panel posisi & riwayat"
+      use:tooltip={{ label: 'Seret untuk mengatur tinggi panel posisi & riwayat', placement: 'top' }}
     >
       <div class="resizer-pill"></div>
     </div>
@@ -388,7 +391,8 @@
       <button
         type="button"
         class="mini-tool-btn"
-        title={showChartLines ? 'Sembunyikan garis trading di chart' : 'Tampilkan garis trading di chart'}
+        aria-label={showChartLines ? 'Sembunyikan garis trading' : 'Tampilkan garis trading'}
+        use:tooltip={{ label: showChartLines ? 'Sembunyikan garis trading di chart' : 'Tampilkan garis trading di chart', commandId: 'toggle-broker-chart-lines', placement: 'top' }}
         onclick={onToggleChartLines}
       >
         {#if showChartLines}<Eye size={11} />{:else}<EyeOff size={11} />{/if}
@@ -414,8 +418,9 @@
       <button
         type="button"
         class="mini-tool-btn"
+        aria-label={drawerState.isOpen ? 'Lipat Trading Drawer' : 'Buka Trading Drawer'}
         onclick={() => workspaceShellService.toggleBottomTradingDrawer()}
-        title={drawerState.isOpen ? 'Lipat Trading Drawer' : 'Buka Trading Drawer'}
+        use:tooltip={{ label: drawerState.isOpen ? 'Lipat Trading Drawer' : 'Buka Trading Drawer', commandId: 'toggle-bottom-trading-drawer', placement: 'top' }}
       >
         {#if drawerState.isOpen}<ChevronDown size={13} />{:else}<ChevronUp size={13} />{/if}
       </button>
@@ -489,10 +494,8 @@
                   </td>
                   <td>
                     {#if prot && (prot.bep_enabled || prot.trail_enabled || prot.partial_enabled)}
-                      <span class="prot-pill">
-                        {prot.bep_enabled ? (prot.bep_done ? 'BEP✓' : `BEP ${prot.bep_trigger_r || ''}R`) : ''}
-                        {prot.trail_enabled ? ` Trail ${prot.trail_dist_pts}pt` : ''}
-                        {prot.partial_enabled && !prot.partial_done ? ` TP1 ${prot.partial_pct}%` : ''}
+                      <span class="prot-pill" use:tooltip={{ label: formatProtectionSummaryBadge(prot), placement: 'top' }}>
+                        {prot.bep_enabled && prot.bep_done ? 'BEP✓ ' : ''}{formatProtectionSummaryBadge(prot)}
                       </span>
                     {:else}
                       <span class="dim">--</span>
@@ -511,20 +514,34 @@
                           `Quick BEP: geser SL ${pos.symbol} ke ${resolveQuickBepPrice(pos)}?`,
                           () => handleQuickBep(pos)
                         )}
-                      title={posClosed ? posMarket?.reason : 'Geser SL ke harga Entry'}
+                      use:tooltip={{ label: posClosed ? (posMarket?.reason || 'Market Closed') : 'Geser SL ke harga Entry', placement: 'top' }}
                     >BEP</button>
                     {#if session.selectedBroker === 'mt5'}
-                      <button type="button" class="act-btn cyan" onclick={() => (editingProtectionPos = pos)} title="Atur Auto-BEP, Trailing Stop, & Partial TP">
+                      <button
+                        type="button"
+                        class="act-btn cyan"
+                        onclick={() => {
+                          editingProtectionOrder = null;
+                          editingProtectionPos = pos;
+                        }}
+                        use:tooltip={{ label: 'Atur Auto-BEP, Trailing Mode R, & Partial TP', placement: 'top' }}
+                      >
                         <Shield size={10} />
                         <span>Protect</span>
                       </button>
                     {/if}
-                    <button type="button" class="act-btn" disabled={posClosed} title={posClosed ? posMarket?.reason : undefined} onclick={() => startInlineSlTp(pos)}>SL/TP</button>
+                    <button
+                      type="button"
+                      class="act-btn"
+                      disabled={posClosed}
+                      use:tooltip={{ label: posClosed ? (posMarket?.reason || 'Market Closed') : 'Ubah SL / TP posisi', placement: 'top' }}
+                      onclick={() => startInlineSlTp(pos)}
+                    >SL/TP</button>
                     <button
                       type="button"
                       class="act-btn"
                       disabled={isMutating || posClosed}
-                      title={posClosed ? posMarket?.reason : undefined}
+                      use:tooltip={{ label: posClosed ? (posMarket?.reason || 'Market Closed') : 'Tutup 50% posisi', placement: 'top' }}
                       onclick={() =>
                         requestRowAction(
                           `Tutup 50% posisi ${pos.side} ${pos.symbol} (${pos.size})?`,
@@ -535,7 +552,7 @@
                       type="button"
                       class="act-btn danger"
                       disabled={isMutating || posClosed}
-                      title={posClosed ? posMarket?.reason : undefined}
+                      use:tooltip={{ label: posClosed ? (posMarket?.reason || 'Market Closed') : 'Tutup penuh posisi', placement: 'top' }}
                       onclick={() =>
                         requestRowAction(
                           `Tutup penuh posisi ${pos.side} ${pos.symbol} (${pos.size})?`,
@@ -560,6 +577,7 @@
                 <th>Lot</th>
                 <th>Harga</th>
                 <th>SL / TP</th>
+                <th>Pre-Setup EA</th>
                 <th class="right">Aksi</th>
               </tr>
             </thead>
@@ -567,6 +585,8 @@
               {#each session.openOrders as ord (ord.order_id)}
                 {@const ordMarket = session.selectedBroker === 'mt5' ? ((void session.symbolSpecs), brokerSessionStore.getMt5SymbolMarketStatus(ord.symbol)) : null}
                 {@const ordClosed = ordMarket?.state === 'CLOSED'}
+                {@const ordProt = getProtection(ord.order_id)}
+                {@const hasOrdProt = Boolean(ordProt && (ordProt.bep_enabled || ordProt.trail_enabled || ordProt.partial_enabled))}
                 <tr>
                   <td>
                     <strong>{ord.symbol}</strong>
@@ -597,13 +617,36 @@
                       {ord.stop_loss ?? '--'} / {ord.take_profit ?? '--'}
                     {/if}
                   </td>
+                  <td>
+                    {#if hasOrdProt && ordProt}
+                      <span class="prot-pill armed" use:tooltip={{ label: `ARMED · ${formatProtectionSummaryBadge(ordProt)}`, placement: 'top' }}>
+                        ARMED · {formatProtectionSummaryBadge(ordProt)}
+                      </span>
+                    {:else}
+                      <span class="dim">--</span>
+                    {/if}
+                  </td>
                   <td class="right actions-cell">
+                    {#if session.selectedBroker === 'mt5'}
+                      <button
+                        type="button"
+                        class="act-btn cyan"
+                        onclick={() => {
+                          editingProtectionPos = null;
+                          editingProtectionOrder = ord;
+                        }}
+                        use:tooltip={{ label: hasOrdProt ? 'Ubah Pre-Setup BEP / Trailing' : 'Pasang Pre-Setup BEP / Trailing sebelum kejemput', placement: 'top' }}
+                      >
+                        <Shield size={10} />
+                        <span>{hasOrdProt ? 'Armed' : 'Pre-Setup'}</span>
+                      </button>
+                    {/if}
                     <button
                       type="button"
                       class="act-btn"
                       disabled={isMutating || ordClosed}
                       onclick={() => startInlineOrderModify(ord)}
-                      title={ordClosed ? ordMarket?.reason : 'Ubah harga, SL, atau TP pending order'}
+                      use:tooltip={{ label: ordClosed ? (ordMarket?.reason || 'Market Closed') : 'Ubah harga, SL, atau TP pending order', placement: 'top' }}
                     >
                       <SlidersHorizontal size={10} />
                       <span>Modify</span>
@@ -612,7 +655,7 @@
                       type="button"
                       class="act-btn danger"
                       disabled={isMutating || ordClosed}
-                      title={ordClosed ? ordMarket?.reason : undefined}
+                      use:tooltip={{ label: ordClosed ? (ordMarket?.reason || 'Market Closed') : 'Batalkan pending order', placement: 'top' }}
                       onclick={() =>
                         requestRowAction(
                           `Batalkan pending order ${ord.side} ${ord.order_type} ${ord.symbol} #${ord.order_id}?`,
@@ -687,8 +730,17 @@
 
 <BrokerProtectionModal
   position={editingProtectionPos}
-  existingRule={editingProtectionPos ? getProtection(editingProtectionPos.id) : null}
-  onClose={() => (editingProtectionPos = null)}
+  pendingOrder={editingProtectionOrder}
+  existingRule={editingProtectionPos
+    ? getProtection(editingProtectionPos.id)
+    : editingProtectionOrder
+      ? getProtection(editingProtectionOrder.order_id)
+      : null}
+  eaVersion={session.summary?.ea_version}
+  onClose={() => {
+    editingProtectionPos = null;
+    editingProtectionOrder = null;
+  }}
   {onLog}
 />
 
@@ -958,5 +1010,9 @@
   .act-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+  .prot-pill.armed {
+    color: var(--brand-cyan);
+    font-weight: 700;
   }
 </style>

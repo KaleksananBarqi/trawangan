@@ -10,6 +10,7 @@
   } from '@lucide/svelte';
   import type { PriceStyle, PriceStyleOption } from '../../types/market';
   import { PRICE_STYLE_OPTIONS } from '../../types/market';
+  import { tooltip } from '../../services/tooltipService';
 
   interface Props {
     activePriceStyle?: PriceStyle | string;
@@ -71,7 +72,7 @@
   <button
     type="button"
     class="style-trigger-btn {showMenu ? 'open' : ''}"
-    title="Gaya Tampilan Grafik: {currentOption.label} ({currentOption.description})"
+    use:tooltip={{ label: `Gaya Grafik: ${currentOption.label}`, commandId: 'cycle-price-style', placement: 'bottom' }}
     onclick={() => (showMenu = !showMenu)}
   >
     <ActiveIcon size={13} class="trigger-icon {activePriceStyle === 'heikinashi' ? 'text-brand' : 'text-cyan-accent'}" />

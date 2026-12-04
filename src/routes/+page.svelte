@@ -234,10 +234,19 @@
 
   // Sinkronisasi preferensi eksekusi opt-in ke BrokerSessionStore
   $effect(() => {
-    brokerSessionStore.setPreferences({
-      bridgeActive: Boolean(appSettings.executionBridgeEnabled),
-      selectedBroker: appSettings.activeBrokerId ?? 'binance',
-      audioEnabled: appSettings.brokerAudioFeedback !== false,
+    const bridgeActive = Boolean(appSettings.executionBridgeEnabled);
+    const selectedBroker = appSettings.activeBrokerId ?? 'binance';
+    const audioEnabled = appSettings.brokerAudioFeedback !== false;
+    const autoApplyProtection = Boolean(appSettings.brokerAutoApplyProtection);
+    const defaultProtection = appSettings.brokerDefaultProtection;
+    untrack(() => {
+      brokerSessionStore.setPreferences({
+        bridgeActive,
+        selectedBroker,
+        audioEnabled,
+        autoApplyProtection,
+        defaultProtection,
+      });
     });
   });
 
@@ -1121,7 +1130,7 @@
         if (sessionController) {
           void sessionController.cycleRangePreset('next').then((nextPreset: string | null) => {
             if (nextPreset) {
-              addSystemLog(`Siklus rentang waktu grafik: ${nextPreset} (Alt+R)`, 'info');
+              addSystemLog(`Siklus rentang waktu grafik: ${nextPreset} (Alt+G)`, 'info');
             }
           });
         }
@@ -2603,6 +2612,8 @@
           brokerOneClickOrder={Boolean(appSettings.brokerOneClickOrder)}
           brokerShowChartLines={appSettings.brokerShowChartLines !== false}
           brokerFloatingQuickTrade={Boolean(appSettings.brokerFloatingQuickTrade)}
+          brokerAutoApplyProtection={Boolean(appSettings.brokerAutoApplyProtection)}
+          brokerDefaultProtection={appSettings.brokerDefaultProtection}
           onUpdateBrokerPrefs={(patch) => handleUpdateSettings(patch)}
           onSelectBroker={(bId) => handleUpdateSettings({ activeBrokerId: bId })}
           onOpenBrokerSettings={() => {

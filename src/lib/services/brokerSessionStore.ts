@@ -6,7 +6,8 @@
  * selalu sinkron tanpa request ganda, serta mendeteksi event eksekusi untuk toast & audio.
  */
 
-import type { BrokerId } from '../types/market';
+import type { BrokerDefaultProtectionPreset, BrokerId } from '../types/market';
+import { DEFAULT_BROKER_PROTECTION_PRESET, resolveBrokerDefaultProtection } from '../constants/defaults';
 import {
   listBrokerConfigs,
   getBrokerAccountState,
@@ -41,6 +42,11 @@ export interface DraftOrderPreview {
   quantity: number;
   riskUsd?: number | null;
   rrMultiple?: number | null;
+  protectionPreview?: {
+    bepTriggerPrice?: number | null;
+    trailActPrice?: number | null;
+    summaryLabel?: string;
+  } | null;
 }
 
 export interface DraftOrderPatch {
@@ -54,6 +60,81 @@ export interface BrokerExecutionFeedbackEvent {
   kind: ExecutionSoundKind;
   message: string;
   timestamp: number;
+}
+
+export interface ActiveProtectionPreview {
+  ticket: string;
+  symbol: string;
+  bepTriggerPrice?: number | null;
+  trailActPrice?: number | null;
+}
+
+/** Menormalkan angka opsional positif (> 0 & finite), selain itu mengembalikan `undefined`. */
+function normalizeOptionalPositiveNumber(val?: number | null): number | undefined {
+  return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : undefined;
+}
+
+/** Menormalkan angka nullable agar `NaN`/`Infinity`/`undefined` menjadi `null`. */
+function normalizeNullableFiniteNumber(val?: number | null): number | null {
+  return typeof val === 'number' && Number.isFinite(val) ? val : null;
+}
+
+/** Membandingkan dua angka nullable dengan toleransi floating-point. */
+function isSameApproxNumber(
+  a: number | null | undefined,
+  b: number | null | undefined,
+  eps = 1e-8
+): boolean {
+  const normA = typeof a === 'number' && Number.isFinite(a) ? a : null;
+  const normB = typeof b === 'number' && Number.isFinite(b) ? b : null;
+  if (normA === null || normB === null) return normA === normB;
+  return Math.abs(normA - normB) < eps;
+}
+
+/** Memastikan pratinjau proteksi aktif identik sehingga tidak memicu notify() berulang. */
+function isSameActiveProtectionPreview(
+  a: ActiveProtectionPreview | null,
+  b: ActiveProtectionPreview | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.ticket === b.ticket &&
+    a.symbol === b.symbol &&
+    isSameApproxNumber(a.bepTriggerPrice, b.bepTriggerPrice) &&
+    isSameApproxNumber(a.trailActPrice, b.trailActPrice)
+  );
+}
+
+/** Memastikan draft preview order identik pada seluruh field sebelum memicu subscriber. */
+function isSameDraftOrderPreview(
+  a: DraftOrderPreview | null,
+  b: DraftOrderPreview | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const protA = a.protectionPreview ?? null;
+  const protB = b.protectionPreview ?? null;
+  const sameProt =
+    protA === protB ||
+    (protA !== null &&
+      protB !== null &&
+      isSameApproxNumber(protA.bepTriggerPrice, protB.bepTriggerPrice) &&
+      isSameApproxNumber(protA.trailActPrice, protB.trailActPrice) &&
+      (protA.summaryLabel ?? '') === (protB.summaryLabel ?? ''));
+  return (
+    a.brokerId === b.brokerId &&
+    a.symbol === b.symbol &&
+    a.side === b.side &&
+    a.orderType === b.orderType &&
+    isSameApproxNumber(a.entryPrice, b.entryPrice) &&
+    isSameApproxNumber(a.stopLoss, b.stopLoss) &&
+    isSameApproxNumber(a.takeProfit, b.takeProfit) &&
+    isSameApproxNumber(a.quantity, b.quantity) &&
+    isSameApproxNumber(a.riskUsd, b.riskUsd) &&
+    isSameApproxNumber(a.rrMultiple, b.rrMultiple) &&
+    sameProt
+  );
 }
 
 export interface BrokerSessionState {
@@ -71,6 +152,9 @@ export interface BrokerSessionState {
   isLoadingHistory: boolean;
   stateError: string | null;
   draftPreview: DraftOrderPreview | null;
+  activeProtectionPreview: ActiveProtectionPreview | null;
+  autoApplyProtection: boolean;
+  defaultProtection: BrokerDefaultProtectionPreset;
   lastExecutionEvent: BrokerExecutionFeedbackEvent | null;
 }
 
@@ -139,6 +223,12 @@ export function diffBrokerExecutionEvents(params: {
   for (const nextR of params.nextProtections) {
     const prevR = prevProtMap.get(nextR.ticket);
     if (prevR) {
+      if (prevR.is_pending_armed && !nextR.is_pending_armed) {
+        events.push({
+          kind: 'protection',
+          message: `Pending #${nextR.ticket} (${nextR.symbol}) kejemput: Pre-Setup BEP/Trailing aktif!`,
+        });
+      }
       if (!prevR.bep_done && nextR.bep_done) {
         events.push({
           kind: 'protection',
@@ -173,6 +263,9 @@ export class BrokerSessionStore {
     isLoadingHistory: false,
     stateError: null,
     draftPreview: null,
+    activeProtectionPreview: null,
+    autoApplyProtection: false,
+    defaultProtection: { ...DEFAULT_BROKER_PROTECTION_PRESET },
     lastExecutionEvent: null,
   };
 
@@ -258,10 +351,27 @@ export class BrokerSessionStore {
     bridgeActive?: boolean;
     selectedBroker?: BrokerId;
     audioEnabled?: boolean;
+    autoApplyProtection?: boolean;
+    defaultProtection?: BrokerDefaultProtectionPreset;
   }) {
     let shouldRefresh = false;
+    let changed = false;
     if (typeof params.audioEnabled === 'boolean') {
       this.audioEnabled = params.audioEnabled;
+    }
+    if (
+      typeof params.autoApplyProtection === 'boolean' &&
+      params.autoApplyProtection !== this.state.autoApplyProtection
+    ) {
+      this.state.autoApplyProtection = params.autoApplyProtection;
+      changed = true;
+    }
+    if (params.defaultProtection) {
+      const normalized = resolveBrokerDefaultProtection(params.defaultProtection);
+      if (JSON.stringify(normalized) !== JSON.stringify(this.state.defaultProtection)) {
+        this.state.defaultProtection = normalized;
+        changed = true;
+      }
     }
     if (typeof params.bridgeActive === 'boolean' && params.bridgeActive !== this.bridgeActive) {
       this.bridgeActive = params.bridgeActive;
@@ -274,7 +384,8 @@ export class BrokerSessionStore {
         this.state.protections = [];
         this.state.partialTpSl = [];
         this.state.draftPreview = null;
-        this.notify();
+        this.state.activeProtectionPreview = null;
+        changed = true;
       } else {
         shouldRefresh = true;
         if (this.refCount > 0) this.startPollingTimer();
@@ -284,11 +395,30 @@ export class BrokerSessionStore {
       this.state.selectedBroker = params.selectedBroker;
       this.hasInitializedDiff = false;
       shouldRefresh = true;
+      changed = true;
+    }
+    if (changed) {
       this.notify();
     }
     if (shouldRefresh && this.bridgeActive) {
       void this.refreshAccount(false);
     }
+  }
+
+  public setActiveProtectionPreview(preview: ActiveProtectionPreview | null) {
+    const normalized: ActiveProtectionPreview | null = preview
+      ? {
+          ticket: preview.ticket,
+          symbol: preview.symbol,
+          bepTriggerPrice: normalizeNullableFiniteNumber(preview.bepTriggerPrice),
+          trailActPrice: normalizeNullableFiniteNumber(preview.trailActPrice),
+        }
+      : null;
+    if (isSameActiveProtectionPreview(this.state.activeProtectionPreview, normalized)) {
+      return;
+    }
+    this.state.activeProtectionPreview = normalized;
+    this.notify();
   }
 
   public selectBroker(brokerId: BrokerId) {
@@ -303,7 +433,36 @@ export class BrokerSessionStore {
   }
 
   public setDraftPreview(preview: DraftOrderPreview | null) {
-    this.state.draftPreview = preview;
+    const normalized: DraftOrderPreview | null =
+      preview && Number.isFinite(preview.entryPrice) && preview.entryPrice > 0
+        ? {
+            brokerId: preview.brokerId,
+            symbol: preview.symbol,
+            side: preview.side,
+            orderType: preview.orderType,
+            entryPrice: preview.entryPrice,
+            stopLoss: normalizeOptionalPositiveNumber(preview.stopLoss),
+            takeProfit: normalizeOptionalPositiveNumber(preview.takeProfit),
+            quantity: Number.isFinite(preview.quantity) ? preview.quantity : 0,
+            riskUsd: normalizeNullableFiniteNumber(preview.riskUsd),
+            rrMultiple: normalizeNullableFiniteNumber(preview.rrMultiple),
+            protectionPreview: preview.protectionPreview
+              ? {
+                  bepTriggerPrice: normalizeNullableFiniteNumber(
+                    preview.protectionPreview.bepTriggerPrice
+                  ),
+                  trailActPrice: normalizeNullableFiniteNumber(
+                    preview.protectionPreview.trailActPrice
+                  ),
+                  summaryLabel: preview.protectionPreview.summaryLabel,
+                }
+              : null,
+          }
+        : null;
+    if (isSameDraftOrderPreview(this.state.draftPreview, normalized)) {
+      return;
+    }
+    this.state.draftPreview = normalized;
     this.notify();
   }
 

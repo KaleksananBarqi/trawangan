@@ -18,6 +18,7 @@
   import type { MarketSession } from '../services/marketSessionService';
   import { updateService, shouldShowUpdateBadge, type UpdateState } from '../services/updateService';
   import { t, tr } from '../i18n';
+  import { tooltip } from '../services/tooltipService';
 
   // Submodul Pengaturan Terfokus (Architecture Deepening - Issue #9)
   import GeneralTab from './settings/GeneralTab.svelte';
@@ -108,7 +109,12 @@
           <span class="accent-icon"><SlidersHorizontal size={16} /></span>
           <span>{$t('settings.title')}</span>
         </div>
-        <button class="close-btn" onclick={onClose} title={$t('common.close')}>
+        <button
+          class="close-btn"
+          aria-label={$t('common.close')}
+          use:tooltip={{ label: $t('common.close'), keys: ['Esc'], placement: 'left' }}
+          onclick={onClose}
+        >
           <X size={16} />
         </button>
       </div>

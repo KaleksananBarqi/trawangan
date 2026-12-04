@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import {
     Zap,
     RefreshCw,
@@ -15,8 +15,14 @@
     PanelBottom,
     Eye,
     EyeOff,
+    AlertTriangle,
+    BookmarkCheck,
   } from '@lucide/svelte';
-  import type { BrokerId } from '../../types/market';
+  import type { BrokerDefaultProtectionPreset, BrokerId } from '../../types/market';
+  import {
+    DEFAULT_BROKER_PROTECTION_PRESET,
+    resolveBrokerDefaultProtection,
+  } from '../../constants/defaults';
   import {
     placeManualBrokerOrder,
     cancelManualBrokerOrder,
@@ -25,6 +31,9 @@
     setMt5PositionProtection,
     localizeBrokerBridgeError,
     parseManualNumericInput,
+    isMt5EaOutdated,
+    REQUIRED_MT5_EA_VERSION,
+    type BrokerOpenOrderItem,
     type BrokerPositionItem,
   } from '../../services/brokerBridgeService';
   import {
@@ -36,7 +45,13 @@
     calculateManualOrderSize,
     type OrderSizingMode,
   } from '../../services/brokerRiskCalculator';
+  import {
+    computeProtectionPreview,
+    formatProtectionSummaryBadge,
+    validateProtectionRuleRMode,
+  } from '../../services/brokerProtectionHelper';
   import { workspaceShellService } from '../../services/workspaceShellService';
+  import { tooltip } from '../../services/tooltipService';
   import Mt5SetupTutorialModal from '../Mt5SetupTutorialModal.svelte';
   import BrokerProtectionModal from '../broker/BrokerProtectionModal.svelte';
   import { t, tr, trInstant } from '../../i18n';
@@ -49,11 +64,15 @@
     brokerOneClickOrder?: boolean;
     brokerShowChartLines?: boolean;
     brokerFloatingQuickTrade?: boolean;
+    brokerAutoApplyProtection?: boolean;
+    brokerDefaultProtection?: BrokerDefaultProtectionPreset;
     onUpdateBrokerPrefs?: (patch: {
       brokerInstantDrag?: boolean;
       brokerOneClickOrder?: boolean;
       brokerShowChartLines?: boolean;
       brokerFloatingQuickTrade?: boolean;
+      brokerAutoApplyProtection?: boolean;
+      brokerDefaultProtection?: BrokerDefaultProtectionPreset;
     }) => void;
     onSelectBroker?: (brokerId: BrokerId) => void;
     onOpenBrokerSettings?: () => void;
@@ -68,6 +87,8 @@
     brokerOneClickOrder = false,
     brokerShowChartLines = true,
     brokerFloatingQuickTrade = false,
+    brokerAutoApplyProtection = false,
+    brokerDefaultProtection,
     onUpdateBrokerPrefs,
     onSelectBroker,
     onOpenBrokerSettings,
@@ -84,9 +105,13 @@
   const stateError = $derived(session.stateError);
 
   $effect(() => {
-    if (activeBrokerId && activeBrokerId !== session.selectedBroker) {
-      brokerSessionStore.selectBroker(activeBrokerId);
-    }
+    const targetBroker = activeBrokerId;
+    if (!targetBroker) return;
+    untrack(() => {
+      if (brokerSessionStore.getSnapshot().selectedBroker !== targetBroker) {
+        brokerSessionStore.selectBroker(targetBroker);
+      }
+    });
   });
 
   // State form order manual (100% input manual, terpisah dari Trade Plan - ADR-0031)
@@ -102,28 +127,121 @@
   let takeProfit = $state('');
   let showDraftOnChart = $state(true);
 
-  // Konfigurasi proteksi EA native untuk order MARKET MT5 baru
+  // Konfigurasi Pre-Setup proteksi EA native untuk order MT5 (LIMIT / STOP / MARKET)
+  const resolvedDefaultPreset = untrack(() =>
+    resolveBrokerDefaultProtection(brokerDefaultProtection ?? DEFAULT_BROKER_PROTECTION_PRESET)
+  );
+  const initialAutoApply = untrack(() => Boolean(brokerAutoApplyProtection));
   let showNewOrderProtection = $state(false);
-  let newBepEnabled = $state(false);
-  let newBepTriggerR = $state('1.0');
-  let newBepOffsetPts = $state('2');
-  let newTrailEnabled = $state(false);
-  let newTrailDistPts = $state('300');
-  let newTrailStepPts = $state('50');
-  let newTrailActPts = $state('0');
-  let newPartialEnabled = $state(false);
+  let newBepEnabled = $state(initialAutoApply ? resolvedDefaultPreset.bepEnabled : false);
+  let newBepTriggerR = $state(String(resolvedDefaultPreset.bepTriggerR));
+  let newBepOffsetPts = $state(String(resolvedDefaultPreset.bepOffsetPts));
+  let newTrailEnabled = $state(initialAutoApply ? resolvedDefaultPreset.trailEnabled : false);
+  let newTrailDistMode = $state<'r' | 'pts'>(resolvedDefaultPreset.trailDistMode);
+  let newTrailDistR = $state(String(resolvedDefaultPreset.trailDistR));
+  let newTrailDistPts = $state(String(resolvedDefaultPreset.trailDistPts));
+  let newTrailStepPts = $state(String(resolvedDefaultPreset.trailStepPts));
+  let newTrailActMode = $state<'r' | 'pts'>(resolvedDefaultPreset.trailActMode);
+  let newTrailActR = $state(String(resolvedDefaultPreset.trailActR));
+  let newTrailActPts = $state(String(resolvedDefaultPreset.trailActPts));
+  let newPartialEnabled = $state(initialAutoApply ? resolvedDefaultPreset.partialEnabled : false);
   let newPartialPrice = $state('');
-  let newPartialPct = $state('50');
-  let newBepAfterPartial = $state(true);
+  let newPartialPct = $state(String(resolvedDefaultPreset.partialPct));
+  let newBepAfterPartial = $state(resolvedDefaultPreset.bepAfterPartial);
+  let savedDefaultFlash = $state(false);
 
-  // State tutup posisi, ubah SL/TP, dan proteksi per-posisi
+  // State tutup posisi, ubah SL/TP, dan proteksi per-posisi / per-pending order
   let closingPosId = $state<string | null>(null);
   let closeVolumeInput = $state('');
   let modifyingPosId = $state<string | null>(null);
   let modifySlInput = $state('');
   let modifyTpInput = $state('');
   let editingProtectionPos = $state<BrokerPositionItem | null>(null);
+  let editingProtectionOrder = $state<BrokerOpenOrderItem | null>(null);
   let isMutatingPosition = $state(false);
+
+  function buildPresetFromTicketForm(): BrokerDefaultProtectionPreset {
+    return resolveBrokerDefaultProtection({
+      bepEnabled: newBepEnabled,
+      bepMode: 'r',
+      bepTriggerR: parseManualNumericInput(newBepTriggerR) ?? 1.0,
+      bepOffsetPts: parseManualNumericInput(newBepOffsetPts) ?? 2,
+      trailEnabled: newTrailEnabled,
+      trailDistMode: newTrailDistMode,
+      trailDistR: parseManualNumericInput(newTrailDistR) ?? 0.5,
+      trailDistPts: parseManualNumericInput(newTrailDistPts) ?? 300,
+      trailStepPts: parseManualNumericInput(newTrailStepPts) ?? 50,
+      trailActMode: newTrailActMode,
+      trailActR: parseManualNumericInput(newTrailActR) ?? 1.5,
+      trailActPts: parseManualNumericInput(newTrailActPts) ?? 0,
+      partialEnabled: newPartialEnabled,
+      partialPct: parseManualNumericInput(newPartialPct) ?? 50,
+      bepAfterPartial: newBepAfterPartial,
+    });
+  }
+
+  // Sinkronisasi reaktif ketika default pre-setup atau sakelar auto-apply diubah dari Settings
+  let lastSyncedPresetSig = '';
+
+  function applyProtectionPresetToTicket(preset: BrokerDefaultProtectionPreset, autoApply: boolean) {
+    newBepEnabled = autoApply ? preset.bepEnabled : false;
+    newBepTriggerR = String(preset.bepTriggerR);
+    newBepOffsetPts = String(preset.bepOffsetPts);
+    newTrailEnabled = autoApply ? preset.trailEnabled : false;
+    newTrailDistMode = preset.trailDistMode;
+    newTrailDistR = String(preset.trailDistR);
+    newTrailDistPts = String(preset.trailDistPts);
+    newTrailStepPts = String(preset.trailStepPts);
+    newTrailActMode = preset.trailActMode;
+    newTrailActR = String(preset.trailActR);
+    newTrailActPts = String(preset.trailActPts);
+    newPartialEnabled = autoApply ? preset.partialEnabled : false;
+    newPartialPct = String(preset.partialPct);
+    newBepAfterPartial = preset.bepAfterPartial;
+  }
+
+  $effect(() => {
+    const preset = resolveBrokerDefaultProtection(
+      brokerDefaultProtection ?? DEFAULT_BROKER_PROTECTION_PRESET
+    );
+    const autoApply = Boolean(brokerAutoApplyProtection);
+    const sig = JSON.stringify({ autoApply, preset });
+    if (!lastSyncedPresetSig) {
+      lastSyncedPresetSig = sig;
+      return;
+    }
+    if (sig !== lastSyncedPresetSig) {
+      lastSyncedPresetSig = sig;
+      untrack(() => {
+        applyProtectionPresetToTicket(preset, autoApply);
+      });
+    }
+  });
+
+  function handleSaveCurrentAsDefault() {
+    const preset = buildPresetFromTicketForm();
+    lastSyncedPresetSig = JSON.stringify({
+      autoApply: Boolean(brokerAutoApplyProtection),
+      preset,
+    });
+    onUpdateBrokerPrefs?.({ brokerDefaultProtection: preset });
+    savedDefaultFlash = true;
+    onLog?.('Default Pre-Setup Proteksi MT5 tersimpan.', 'success');
+    setTimeout(() => {
+      savedDefaultFlash = false;
+    }, 1500);
+  }
+
+  function handleToggleAutoApply(checked: boolean) {
+    const preset = resolveBrokerDefaultProtection(
+      brokerDefaultProtection ?? DEFAULT_BROKER_PROTECTION_PRESET
+    );
+    lastSyncedPresetSig = JSON.stringify({ autoApply: checked, preset });
+    onUpdateBrokerPrefs?.({ brokerAutoApplyProtection: checked });
+    if (checked) {
+      applyProtectionPresetToTicket(preset, true);
+    }
+  }
 
   let showConfirmDialog = $state(false);
   let showMt5Tutorial = $state(false);
@@ -192,44 +310,114 @@
     sizingMode === 'lot' ? (parseManualNumericInput(quantity) ?? 0) : riskCalc.quantity
   );
 
+  const ticketRValidation = $derived.by(() => {
+    if (selectedBroker !== 'mt5') return { valid: true, usesRMode: false };
+    return validateProtectionRuleRMode({
+      bepEnabled: newBepEnabled,
+      bepMode: 'r',
+      bepTriggerR: parseManualNumericInput(newBepTriggerR),
+      trailEnabled: newTrailEnabled,
+      trailDistMode: newTrailDistMode,
+      trailDistR: parseManualNumericInput(newTrailDistR),
+      trailDistPts: parseManualNumericInput(newTrailDistPts),
+      trailActMode: newTrailActMode,
+      trailActR: parseManualNumericInput(newTrailActR),
+      trailActPts: parseManualNumericInput(newTrailActPts),
+      entryPrice: effectiveEntryPrice,
+      stopLoss: parseManualNumericInput(stopLoss),
+    });
+  });
+
+  const ticketProtectionPreview = $derived.by(() => {
+    if (selectedBroker !== 'mt5' || (!newBepEnabled && !newTrailEnabled)) return null;
+    const spec = session.symbolSpecs[cleanOrderSym];
+    return computeProtectionPreview({
+      side,
+      entryPrice: effectiveEntryPrice,
+      stopLoss: parseManualNumericInput(stopLoss),
+      point: spec?.point ?? null,
+      digits: spec?.digits ?? 5,
+      bepEnabled: newBepEnabled,
+      bepMode: 'r',
+      bepTriggerR: parseManualNumericInput(newBepTriggerR),
+      bepOffsetPts: parseManualNumericInput(newBepOffsetPts),
+      trailEnabled: newTrailEnabled,
+      trailDistMode: newTrailDistMode,
+      trailDistR: parseManualNumericInput(newTrailDistR),
+      trailDistPts: parseManualNumericInput(newTrailDistPts),
+      trailActMode: newTrailActMode,
+      trailActR: parseManualNumericInput(newTrailActR),
+      trailActPts: parseManualNumericInput(newTrailActPts),
+    });
+  });
+
+  const ticketProtectionSummary = $derived(
+    formatProtectionSummaryBadge({
+      bepEnabled: newBepEnabled,
+      bepMode: 'r',
+      bepTriggerR: parseManualNumericInput(newBepTriggerR) ?? 1,
+      trailEnabled: newTrailEnabled,
+      trailDistMode: newTrailDistMode,
+      trailDistR: parseManualNumericInput(newTrailDistR) ?? 0.5,
+      trailDistPts: parseManualNumericInput(newTrailDistPts) ?? 300,
+      trailActMode: newTrailActMode,
+      trailActR: parseManualNumericInput(newTrailActR) ?? 0,
+      trailActPts: parseManualNumericInput(newTrailActPts) ?? 0,
+      partialEnabled: newPartialEnabled,
+      partialPct: parseManualNumericInput(newPartialPct) ?? 50,
+    })
+  );
+
+  const isMt5EaOld = $derived(
+    selectedBroker === 'mt5' && Boolean(summary?.connected) && isMt5EaOutdated(summary?.ea_version)
+  );
+
   // Sinkronisasi form ke garis preview putus-putus di chart
   $effect(() => {
-    if (!showDraftOnChart || verifiedBrokers.length === 0 || !cleanOrderSym || effectiveEntryPrice <= 0) {
-      if (session.draftPreview) brokerSessionStore.setDraftPreview(null);
+    if (
+      !showDraftOnChart ||
+      verifiedBrokers.length === 0 ||
+      !cleanOrderSym ||
+      !Number.isFinite(effectiveEntryPrice) ||
+      effectiveEntryPrice <= 0
+    ) {
+      untrack(() => brokerSessionStore.setDraftPreview(null));
       return;
     }
     const slNum = parseManualNumericInput(stopLoss);
     const tpNum = parseManualNumericInput(takeProfit);
+    const normalizedSl =
+      slNum !== undefined && Number.isFinite(slNum) && slNum > 0 ? slNum : undefined;
+    const normalizedTp =
+      tpNum !== undefined && Number.isFinite(tpNum) && tpNum > 0 ? tpNum : undefined;
     const isPendingType = orderType === 'LIMIT' || orderType === 'STOP';
-    if (!isPendingType && !(slNum && slNum > 0) && !(tpNum && tpNum > 0)) {
-      if (session.draftPreview) brokerSessionStore.setDraftPreview(null);
+    if (!isPendingType && !normalizedSl && !normalizedTp) {
+      untrack(() => brokerSessionStore.setDraftPreview(null));
       return;
     }
-    const prev = session.draftPreview;
-    const same =
-      prev &&
-      prev.brokerId === selectedBroker &&
-      prev.symbol === cleanOrderSym &&
-      prev.side === side &&
-      prev.orderType === orderType &&
-      Math.abs(prev.entryPrice - effectiveEntryPrice) < 1e-8 &&
-      (prev.stopLoss ?? 0) === (slNum ?? 0) &&
-      (prev.takeProfit ?? 0) === (tpNum ?? 0) &&
-      Math.abs(prev.quantity - resolvedOrderQuantity) < 1e-8;
-    if (!same) {
-      brokerSessionStore.setDraftPreview({
-        brokerId: selectedBroker,
-        symbol: cleanOrderSym,
-        side,
-        orderType,
-        entryPrice: effectiveEntryPrice,
-        stopLoss: slNum && slNum > 0 ? slNum : undefined,
-        takeProfit: tpNum && tpNum > 0 ? tpNum : undefined,
-        quantity: resolvedOrderQuantity,
-        riskUsd: riskCalc.riskUsd,
-        rrMultiple: riskCalc.rrMultiple,
-      });
-    }
+    const safeQty = Number.isFinite(resolvedOrderQuantity) ? resolvedOrderQuantity : 0;
+    const nextProtPrev =
+      selectedBroker === 'mt5' && ticketProtectionPreview
+        ? {
+            bepTriggerPrice: ticketProtectionPreview.bepTriggerPrice,
+            trailActPrice: ticketProtectionPreview.trailActPrice,
+            summaryLabel: ticketProtectionSummary,
+          }
+        : null;
+    const nextDraft = {
+      brokerId: selectedBroker,
+      symbol: cleanOrderSym,
+      side,
+      orderType,
+      entryPrice: effectiveEntryPrice,
+      stopLoss: normalizedSl,
+      takeProfit: normalizedTp,
+      quantity: safeQty,
+      riskUsd: riskCalc.riskUsd,
+      rrMultiple: riskCalc.rrMultiple,
+      protectionPreview: nextProtPrev,
+    };
+    untrack(() => brokerSessionStore.setDraftPreview(nextDraft));
   });
 
   onMount(() => {
@@ -314,6 +502,14 @@
         return;
       }
     }
+    if (selectedBroker === 'mt5' && !ticketRValidation.valid) {
+      orderFeedback = {
+        ok: false,
+        text: ticketRValidation.reason || 'Stop Loss wajib diisi untuk mode R-Multiple pada Pre-Setup Proteksi.',
+      };
+      showNewOrderProtection = true;
+      return;
+    }
     if (brokerOneClickOrder) {
       void handleConfirmSendOrder();
     } else {
@@ -349,7 +545,6 @@
 
       if (
         selectedBroker === 'mt5' &&
-        orderType === 'MARKET' &&
         resp.order_id &&
         (newBepEnabled || newTrailEnabled || newPartialEnabled)
       ) {
@@ -367,16 +562,22 @@
             bep_offset_pts: parseManualNumericInput(newBepOffsetPts) ?? 2,
             initial_risk_price: initRisk,
             trail_enabled: newTrailEnabled,
-            trail_dist_pts: parseManualNumericInput(newTrailDistPts) ?? 300,
+            trail_dist_pts:
+              newTrailDistMode === 'pts' ? (parseManualNumericInput(newTrailDistPts) ?? 300) : 0,
             trail_step_pts: parseManualNumericInput(newTrailStepPts) ?? 50,
-            trail_act_pts: parseManualNumericInput(newTrailActPts) ?? 0,
+            trail_act_pts:
+              newTrailActMode === 'pts' ? (parseManualNumericInput(newTrailActPts) ?? 0) : 0,
+            trail_dist_r:
+              newTrailDistMode === 'r' ? (parseManualNumericInput(newTrailDistR) ?? 0.5) : 0,
+            trail_act_r:
+              newTrailActMode === 'r' ? (parseManualNumericInput(newTrailActR) ?? 0) : 0,
             partial_enabled: newPartialEnabled,
             partial_price: parseManualNumericInput(newPartialPrice) ?? 0,
             partial_pct: parseManualNumericInput(newPartialPct) ?? 50,
             bep_after_partial: newBepAfterPartial,
           });
         } catch (protErr) {
-          onLog?.(`Order masuk, tapi proteksi EA gagal dipasang: ${localizeBrokerBridgeError(protErr)}`, 'warn');
+          onLog?.(`Order masuk, tapi Pre-Setup proteksi EA gagal dipasang: ${localizeBrokerBridgeError(protErr)}`, 'warn');
         }
       }
 
@@ -508,7 +709,8 @@
       <button
         type="button"
         class="icon-btn"
-        title={$tr('Buka Panel Posisi & Riwayat Bawah', 'Buka Bottom Trading Drawer', 'Toggle Bottom Trading Drawer')}
+        aria-label="Bottom Trading Drawer"
+        use:tooltip={{ label: $tr('Buka Bottom Trading Drawer', 'Buka Bottom Trading Drawer', 'Toggle Bottom Trading Drawer'), commandId: 'toggle-bottom-trading-drawer', placement: 'bottom' }}
         onclick={() => workspaceShellService.toggleBottomTradingDrawer()}
       >
         <PanelBottom size={12} />
@@ -516,7 +718,8 @@
       <button
         type="button"
         class="icon-btn"
-        title={brokerShowChartLines ? 'Sembunyikan garis chart' : 'Tampilkan garis chart'}
+        aria-label={brokerShowChartLines ? 'Sembunyikan garis chart' : 'Tampilkan garis chart'}
+        use:tooltip={{ label: brokerShowChartLines ? 'Sembunyikan garis trading chart' : 'Tampilkan garis trading chart', commandId: 'toggle-broker-chart-lines', placement: 'bottom' }}
         onclick={() => onUpdateBrokerPrefs?.({ brokerShowChartLines: !brokerShowChartLines })}
       >
         {#if brokerShowChartLines}<Eye size={12} />{:else}<EyeOff size={12} />{/if}
@@ -524,7 +727,8 @@
       <button
         type="button"
         class="icon-btn"
-        title={$tr('Panduan MT5', 'Tutorial Setup MT5', 'MT5 Setup Guide')}
+        aria-label="Tutorial Setup MT5"
+        use:tooltip={{ label: $tr('Panduan MT5', 'Tutorial Setup MT5', 'MT5 Setup Guide'), placement: 'bottom' }}
         onclick={() => (showMt5Tutorial = true)}
       >
         <BookOpen size={12} />
@@ -532,7 +736,8 @@
       <button
         type="button"
         class="icon-btn"
-        title={$tr('Segarno Saldo & Posisi', 'Refresh Saldo & Posisi', 'Refresh Balance & Positions')}
+        aria-label="Refresh Saldo & Posisi"
+        use:tooltip={{ label: $tr('Segarno Saldo & Posisi', 'Refresh Saldo & Posisi', 'Refresh Balance & Positions'), placement: 'bottom' }}
         onclick={() => brokerSessionStore.refreshAccount(false)}
       >
         <RefreshCw size={12} class={isLoadingState ? 'spin' : ''} />
@@ -540,7 +745,8 @@
       <button
         type="button"
         class="icon-btn"
-        title={$tr('Bukak Setelan Broker', 'Buka Pengaturan Broker', 'Open Broker Settings')}
+        aria-label="Pengaturan Broker"
+        use:tooltip={{ label: $tr('Bukak Setelan Broker', 'Buka Pengaturan Broker', 'Open Broker Settings'), commandId: 'open-broker-settings', placement: 'bottom' }}
         onclick={() => onOpenBrokerSettings?.()}
       >
         <Settings size={12} />
@@ -611,6 +817,18 @@
           <span>{$tr('Heartbeat EA MT5 mandek > 10 detik. Cek terminal MT5 & Algo Trading!', 'Heartbeat EA MT5 terputus > 10 detik. Periksa terminal MT5 & tombol Algo Trading!', 'MT5 EA heartbeat stale > 10s. Check MT5 terminal & Algo Trading!')}</span>
           <button type="button" class="inline-help-btn" onclick={() => (showMt5Tutorial = true)}>
             {$tr('Solusi', 'Lihat Panduan', 'Troubleshoot')}
+          </button>
+        </div>
+      {:else if isMt5EaOld}
+        <div class="ea-outdated-bar mono-nums">
+          <div class="ea-outdated-text">
+            <AlertTriangle size={12} />
+            <span>
+              EA MT5 terdeteksi versi {summary?.ea_version || '< 2.12'}. Update ke <strong>v{REQUIRED_MT5_EA_VERSION}</strong> untuk Pre-Setup Pending &amp; Trailing R.
+            </span>
+          </div>
+          <button type="button" class="inline-help-btn warn" onclick={() => (showMt5Tutorial = true)}>
+            Update EA
           </button>
         </div>
       {/if}
@@ -763,31 +981,136 @@
         </div>
       </div>
 
-      <!-- Proteksi EA MT5 opsional saat order MARKET -->
-      {#if selectedBroker === 'mt5' && orderType === 'MARKET'}
-        <div class="prot-accordion">
+      <!-- Pre-Setup Proteksi EA MT5 untuk semua tipe order (LIMIT, STOP, MARKET) -->
+      {#if selectedBroker === 'mt5'}
+        <div class="prot-accordion {newBepEnabled || newTrailEnabled || newPartialEnabled ? 'has-armed' : ''}">
           <button
             type="button"
             class="prot-trigger"
+            use:tooltip={{ label: 'Atur Auto-BEP, Trailing Mode R, & Partial TP sebelum order kejemput', placement: 'left' }}
             onclick={() => (showNewOrderProtection = !showNewOrderProtection)}
           >
-            <span><Shield size={11} /> Proteksi Otomatis EA MT5 (BEP / Trail / Partial)</span>
+            <span class="prot-hdr-left">
+              <Shield size={11} class={newBepEnabled || newTrailEnabled || newPartialEnabled ? 'text-cyan' : ''} />
+              <span>Pre-Setup Proteksi</span>
+              <span class="prot-summary-pill mono-nums {newBepEnabled || newTrailEnabled || newPartialEnabled ? 'active' : ''}">
+                {ticketProtectionSummary}
+              </span>
+            </span>
             <span>{showNewOrderProtection ? '−' : '+'}</span>
           </button>
+
           {#if showNewOrderProtection}
             <div class="prot-fields mono-nums">
+              <div class="prot-preset-bar">
+                <label class="chk-row auto-apply-chk" use:tooltip={{ label: 'Otomatis aktifkan aturan default ini di setiap tiket order baru', placement: 'left' }}>
+                  <input
+                    type="checkbox"
+                    checked={brokerAutoApplyProtection}
+                    onchange={(e) => handleToggleAutoApply((e.target as HTMLInputElement).checked)}
+                  />
+                  <span>Auto-terapkan</span>
+                </label>
+                <button
+                  type="button"
+                  class="save-default-btn"
+                  use:tooltip={{ label: 'Simpan konfigurasi ini sebagai Default Pre-Setup permanen', placement: 'left' }}
+                  onclick={handleSaveCurrentAsDefault}
+                >
+                  <BookmarkCheck size={10} />
+                  <span>{savedDefaultFlash ? 'Tersimpan!' : 'Simpan sbg Default'}</span>
+                </button>
+              </div>
+
               <label class="chk-row">
                 <input type="checkbox" bind:checked={newBepEnabled} />
                 <span>Auto-BEP di</span>
-                <input type="number" step="0.1" class="mini-num" bind:value={newBepTriggerR} />
+                <input type="number" step="0.1" min="0.1" class="mini-num" bind:value={newBepTriggerR} />
                 <span>R (+<input type="number" step="1" class="mini-num" bind:value={newBepOffsetPts} />pt)</span>
               </label>
-              <label class="chk-row">
-                <input type="checkbox" bind:checked={newTrailEnabled} />
-                <span>Trailing</span>
-                <input type="number" step="10" class="mini-num" bind:value={newTrailDistPts} />
-                <span>pt (step <input type="number" step="5" class="mini-num" bind:value={newTrailStepPts} /> · act <input type="number" step="10" class="mini-num" bind:value={newTrailActPts} />)</span>
-              </label>
+
+              <div class="trail-preset-block">
+                <label class="chk-row">
+                  <input type="checkbox" bind:checked={newTrailEnabled} />
+                  <span>Trailing Stop</span>
+                </label>
+                {#if newTrailEnabled}
+                  <div class="trail-subgrid">
+                    <div class="trail-subrow">
+                      <span>Aktif di</span>
+                      <div class="mini-unit-group">
+                        <input
+                          type="number"
+                          step={newTrailActMode === 'r' ? '0.1' : '10'}
+                          min="0"
+                          class="mini-num"
+                          bind:value={newTrailActR}
+                          hidden={newTrailActMode !== 'r'}
+                        />
+                        <input
+                          type="number"
+                          step="10"
+                          min="0"
+                          class="mini-num"
+                          bind:value={newTrailActPts}
+                          hidden={newTrailActMode !== 'pts'}
+                        />
+                        <button
+                          type="button"
+                          class="unit-toggle-mini {newTrailActMode === 'r' ? 'active' : ''}"
+                          onclick={() => (newTrailActMode = 'r')}
+                        >R</button>
+                        <button
+                          type="button"
+                          class="unit-toggle-mini {newTrailActMode === 'pts' ? 'active' : ''}"
+                          onclick={() => (newTrailActMode = 'pts')}
+                        >pt</button>
+                      </div>
+                    </div>
+
+                    <div class="trail-subrow">
+                      <span>Jarak</span>
+                      <div class="mini-unit-group">
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0.1"
+                          class="mini-num"
+                          bind:value={newTrailDistR}
+                          hidden={newTrailDistMode !== 'r'}
+                        />
+                        <input
+                          type="number"
+                          step="10"
+                          min="1"
+                          class="mini-num"
+                          bind:value={newTrailDistPts}
+                          hidden={newTrailDistMode !== 'pts'}
+                        />
+                        <button
+                          type="button"
+                          class="unit-toggle-mini {newTrailDistMode === 'r' ? 'active' : ''}"
+                          onclick={() => (newTrailDistMode = 'r')}
+                        >R</button>
+                        <button
+                          type="button"
+                          class="unit-toggle-mini {newTrailDistMode === 'pts' ? 'active' : ''}"
+                          onclick={() => (newTrailDistMode = 'pts')}
+                        >pt</button>
+                      </div>
+                    </div>
+
+                    <div class="trail-subrow">
+                      <span>Step</span>
+                      <div class="mini-unit-group">
+                        <input type="number" step="5" min="1" class="mini-num" bind:value={newTrailStepPts} />
+                        <span class="unit-lbl">pt</span>
+                      </div>
+                    </div>
+                  </div>
+                {/if}
+              </div>
+
               <label class="chk-row">
                 <input type="checkbox" bind:checked={newPartialEnabled} />
                 <span>Partial</span>
@@ -800,14 +1123,36 @@
                   <span>Auto-BEP setelah TP1 kena</span>
                 </label>
               {/if}
+
+              {#if ticketProtectionPreview && (ticketProtectionPreview.bepTriggerPrice || ticketProtectionPreview.trailActPrice)}
+                <div class="prot-live-preview">
+                  {#if ticketProtectionPreview.bepTriggerPrice}
+                    <span>BEP @ <strong>{ticketProtectionPreview.bepTriggerPrice}</strong></span>
+                  {/if}
+                  {#if ticketProtectionPreview.trailActPrice}
+                    <span>
+                      Trail @ <strong>{ticketProtectionPreview.trailActPrice}</strong>
+                      {ticketProtectionPreview.trailDistPtsApprox ? ` (≈${ticketProtectionPreview.trailDistPtsApprox}pt)` : ''}
+                    </span>
+                  {/if}
+                </div>
+              {/if}
+
+              {#if !ticketRValidation.valid}
+                <div class="prot-r-warn">{ticketRValidation.reason}</div>
+              {/if}
             </div>
           {/if}
+        </div>
+      {:else}
+        <div class="prot-note-nonmt5">
+          Pre-Setup BEP &amp; Trailing otomatis aktif di sisi EA MT5 (berjalan meski chart tidak dipantau).
         </div>
       {/if}
 
       <!-- Toggle UX & Keamanan Cepat (keduanya default MATI) -->
       <div class="quick-safety-row">
-        <label class="safety-chk" title="Default MATI: seret garis di chart memunculkan bar konfirmasi">
+        <label class="safety-chk" use:tooltip={{ label: 'Default MATI: seret garis di chart memunculkan bar konfirmasi', placement: 'left' }}>
           <input
             type="checkbox"
             checked={brokerInstantDrag}
@@ -815,7 +1160,7 @@
           />
           <span>Drag Instan</span>
         </label>
-        <label class="safety-chk" title="Default MATI: klik Buy/Sell/Close tetap minta konfirmasi">
+        <label class="safety-chk" use:tooltip={{ label: 'Default MATI: klik Buy/Sell/Close tetap minta konfirmasi', placement: 'left' }}>
           <input
             type="checkbox"
             checked={brokerOneClickOrder}
@@ -823,7 +1168,7 @@
           />
           <span>One-Click</span>
         </label>
-        <label class="safety-chk" title="Widget mini Buy/Sell mengambang di pojok kiri atas chart">
+        <label class="safety-chk" use:tooltip={{ label: 'Widget mini Buy/Sell mengambang di pojok kiri atas chart', commandId: 'toggle-floating-quick-trade', placement: 'left' }}>
           <input
             type="checkbox"
             checked={brokerFloatingQuickTrade}
@@ -856,7 +1201,7 @@
         type="button"
         class="submit-order-btn {side === 'BUY' ? 'buy' : 'sell'}"
         disabled={isTicketOrderBlocked}
-        title={isTicketOrderBlocked ? mt5TicketMarketStatus?.reason : undefined}
+        use:tooltip={{ label: isTicketOrderBlocked ? (mt5TicketMarketStatus?.reason || 'Market Tutup') : '', disabled: !isTicketOrderBlocked, placement: 'left' }}
         onclick={() => {
           if (!isTicketOrderBlocked) handlePrepareSubmit();
         }}
@@ -912,8 +1257,11 @@
                     <button
                       type="button"
                       class="pos-act-btn"
-                      title="Atur Auto-BEP, Trailing Stop, & Partial TP di EA MT5"
-                      onclick={() => (editingProtectionPos = pos)}
+                      use:tooltip={{ label: 'Atur Auto-BEP, Trailing Mode R, & Partial TP di EA MT5', placement: 'left' }}
+                      onclick={() => {
+                        editingProtectionOrder = null;
+                        editingProtectionPos = pos;
+                      }}
                     >
                       <Shield size={10} />
                       <span>Protect</span>
@@ -923,7 +1271,7 @@
                     type="button"
                     class="pos-act-btn"
                     disabled={posClosed}
-                    title={posClosed ? posMarket?.reason : $tr('Oprek SL/TP', 'Modify SL/TP', 'Modify SL/TP')}
+                    use:tooltip={{ label: posClosed ? (posMarket?.reason || 'Market Closed') : $tr('Oprek SL/TP', 'Modify SL/TP', 'Modify SL/TP'), placement: 'left' }}
                     onclick={() => openModifyPanel(pos)}
                   >
                     <SlidersHorizontal size={10} />
@@ -933,7 +1281,7 @@
                     type="button"
                     class="pos-act-btn close"
                     disabled={posClosed}
-                    title={posClosed ? posMarket?.reason : $tr('Tutup Posisi (Penuh / Parsial)', 'Tutup Posisi (Penuh / Parsial)', 'Close Position (Full / Partial)')}
+                    use:tooltip={{ label: posClosed ? (posMarket?.reason || 'Market Closed') : $tr('Tutup Posisi (Penuh / Parsial)', 'Tutup Posisi (Penuh / Parsial)', 'Close Position (Full / Partial)'), placement: 'left' }}
                     onclick={() => openClosePanel(pos)}
                   >
                     <Scissors size={10} />
@@ -1016,24 +1364,54 @@
         {#each openOrders as ord (ord.order_id)}
           {@const ordMarket = getPosMarketStatus(ord.symbol)}
           {@const ordClosed = ordMarket?.state === 'CLOSED'}
+          {@const ordProt = session.protections.find((r) => r.ticket === ord.order_id)}
+          {@const hasOrdProt = Boolean(ordProt && (ordProt.bep_enabled || ordProt.trail_enabled || ordProt.partial_enabled))}
           <div class="pos-row mono-nums">
             <div>
               <strong>{ord.side} {ord.order_type}</strong>
               <span> {ord.symbol}</span>
-              {#if ordClosed}
-                <span class="pos-mkt-tag closed" title={ordMarket?.reason}>CLOSED</span>
+              {#if hasOrdProt && ordProt}
+                <span
+                  class="ord-armed-badge"
+                  use:tooltip={{ label: `Pre-Setup ARMED: ${formatProtectionSummaryBadge(ordProt)}`, placement: 'left' }}
+                >
+                  <Shield size={9} /> ARMED
+                </span>
               {/if}
-              <div class="sub-meta">Qty: {ord.quantity} @ {ord.price}</div>
+              {#if ordClosed}
+                <span class="pos-mkt-tag closed" use:tooltip={{ label: ordMarket?.reason || 'Market Closed', placement: 'left' }}>CLOSED</span>
+              {/if}
+              <div class="sub-meta">
+                Qty: {ord.quantity} @ {ord.price}
+                {#if ord.stop_loss} · SL: {ord.stop_loss}{/if}
+              </div>
             </div>
-            <button
-              type="button"
-              class="cancel-ord-btn"
-              disabled={ordClosed}
-              title={ordClosed ? ordMarket?.reason : $tr('Batalkan Order', 'Batalkan Order', 'Cancel Order')}
-              onclick={() => handleCancelOrder(ord.symbol, ord.order_id)}
-            >
-              <Trash2 size={11} />
-            </button>
+            <div class="ord-actions-row">
+              {#if selectedBroker === 'mt5'}
+                <button
+                  type="button"
+                  class="pos-act-btn {hasOrdProt ? 'armed' : ''}"
+                  aria-label="Pre-Setup Proteksi Pending {ord.symbol}"
+                  use:tooltip={{ label: hasOrdProt && ordProt ? `Ubah Pre-Setup (${formatProtectionSummaryBadge(ordProt)})` : 'Pasang Pre-Setup BEP / Trailing sebelum kejemput', placement: 'left' }}
+                  onclick={() => {
+                    editingProtectionPos = null;
+                    editingProtectionOrder = ord;
+                  }}
+                >
+                  <Shield size={10} />
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="cancel-ord-btn"
+                disabled={ordClosed}
+                aria-label="Batalkan Order {ord.symbol}"
+                use:tooltip={{ label: ordClosed ? (ordMarket?.reason || 'Market Closed') : $tr('Batalkan Order', 'Batalkan Order', 'Cancel Order'), placement: 'left' }}
+                onclick={() => handleCancelOrder(ord.symbol, ord.order_id)}
+              >
+                <Trash2 size={11} />
+              </button>
+            </div>
           </div>
         {/each}
       {/if}
@@ -1086,8 +1464,22 @@
 
 <BrokerProtectionModal
   position={editingProtectionPos}
-  existingRule={editingProtectionPos ? (session.protections.find((r) => r.ticket === editingProtectionPos?.id) ?? null) : null}
-  onClose={() => (editingProtectionPos = null)}
+  pendingOrder={editingProtectionOrder}
+  existingRule={editingProtectionPos
+    ? (session.protections.find((r) => r.ticket === editingProtectionPos?.id) ?? null)
+    : editingProtectionOrder
+      ? (session.protections.find((r) => r.ticket === editingProtectionOrder?.order_id) ?? null)
+      : null}
+  eaVersion={summary?.ea_version}
+  onOpenMt5Tutorial={() => {
+    editingProtectionPos = null;
+    editingProtectionOrder = null;
+    showMt5Tutorial = true;
+  }}
+  onClose={() => {
+    editingProtectionPos = null;
+    editingProtectionOrder = null;
+  }}
   {onLog}
 />
 
@@ -1784,5 +2176,169 @@
   .cancel-ord-btn:disabled {
     opacity: 0.48;
     cursor: not-allowed;
+  }
+
+  .ea-outdated-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--status-warn, #f59e0b) 14%, transparent);
+    color: var(--status-warn, #f59e0b);
+    font-size: 10px;
+    line-height: 1.35;
+  }
+  .ea-outdated-text {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+  }
+  .inline-help-btn.warn {
+    background: var(--bg-elevated);
+    border: 1px solid var(--status-warn, #f59e0b);
+    color: var(--status-warn, #f59e0b);
+  }
+
+  .prot-accordion.has-armed {
+    box-shadow: inset 2px 0 0 var(--brand-cyan);
+  }
+  .prot-hdr-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .prot-summary-pill {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-panel);
+    color: var(--text-muted);
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .prot-summary-pill.active {
+    background: color-mix(in srgb, var(--brand-cyan) 16%, transparent);
+    color: var(--brand-cyan);
+  }
+  .prot-preset-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.08);
+  }
+  .auto-apply-chk {
+    font-size: 9.5px;
+    color: var(--text-main);
+  }
+  .save-default-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: none;
+    background: var(--bg-elevated);
+    color: var(--brand-cyan);
+    font-size: 9.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .save-default-btn:hover {
+    background: var(--bg-hover);
+  }
+  .trail-preset-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .trail-subgrid {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-left: 16px;
+  }
+  .trail-subrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .mini-unit-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .unit-toggle-mini {
+    border: none;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 9px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .unit-toggle-mini.active {
+    background: var(--brand-cyan);
+    color: var(--on-brand-primary, #0f0f0f);
+  }
+  .unit-lbl {
+    font-size: 9px;
+    color: var(--text-muted);
+  }
+  .prot-live-preview {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--brand-cyan) 10%, transparent);
+    color: var(--text-main);
+    font-size: 9.5px;
+  }
+  .prot-r-warn {
+    padding: 4px 6px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--bear-color) 16%, transparent);
+    color: var(--bear-color);
+    font-size: 9.5px;
+    line-height: 1.3;
+  }
+  .prot-note-nonmt5 {
+    padding: 5px 8px;
+    border-radius: 5px;
+    background: var(--bg-surface);
+    color: var(--text-dim);
+    font-size: 9.5px;
+    line-height: 1.35;
+  }
+  .ord-armed-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 4px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--brand-cyan) 18%, transparent);
+    color: var(--brand-cyan);
+    font-size: 9px;
+    font-weight: 800;
+  }
+  .ord-actions-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .pos-act-btn.armed {
+    background: color-mix(in srgb, var(--brand-cyan) 20%, transparent);
+    color: var(--brand-cyan);
   }
 </style>
