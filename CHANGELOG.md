@@ -5,6 +5,20 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.66.0] - 2026-12-04
+
+### 🚀 Ditambahkan (Added)
+- **Panel Diagnostik & Log Runtime Lokal (`Terminal Logs` / `Ctrl + \``):**
+  - Laci log bawah kini dilengkapi filter kategori (**Semua**, **Error**, **Warn**, **Info**, dan **Log Disk**), penanda jumlah error aktif langsung di bilah status bawah, serta rincian jejak klik dan aksi terakhir untuk memudahkan pelaporan kendala ke pengembang.
+  - Tersedia tombol **Salin Diagnostik** (menyertakan konteks simbol, timeframe, broker aktif, riwayat interaksi terakhir, dan catatan log yang sudah tersaring dari informasi sensitif seperti kunci API), tombol **Folder Log** untuk membuka berkas log lokal harian secara langsung, dan tombol **Bersihkan**.
+  - Aplikasi desktop otomatis menyimpan catatan error, peringatan konsol, maupun crash tak terduga (termasuk sejak awal aplikasi mulai dimuat) ke folder log lokal dengan rotasi berkas otomatis agar tidak memenuhi penyimpanan.
+
+### 🐛 Diperbaiki (Fixed)
+- **Eliminasi Peringatan Konsol Berulang & Auto-Save Ruang Kerja Berlebih:**
+  - Memperbaiki cara aplikasi membandingkan perubahan daftar Trading Plan, posisi kartu tesis, dan pratinjau gestur gambar sehingga tidak lagi memicu peringatan konsol berulang maupun proses simpan otomatis ruang kerja yang tidak perlu setiap kali pengguna berinteraksi dengan grafik.
+- **Peringatan Palsu Sinkronisasi Crosshair Saat Startup:**
+  - Mengatur agar sinkronisasi crosshair diaktifkan tepat setelah panel grafik selesai dibuat, sehingga peringatan palsu saat aplikasi baru dibuka tidak lagi muncul sementara sinkronisasi crosshair multi-chart tetap berjalan normal.
+
 ## [0.65.1] - 2026-12-04
 
 ### 🐛 Diperbaiki (Fixed)
