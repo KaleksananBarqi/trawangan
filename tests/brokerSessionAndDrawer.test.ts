@@ -453,4 +453,44 @@ describe('BrokerSessionStore, Diff Feedback, & Bottom Trading Drawer', () => {
       'brokerSessionStore.setActiveProtectionPreview di BrokerProtectionModal harus berada di dalam untrack()'
     );
   });
+
+  test('Regresi interaktivitas: BrokerProtectionModal & Mt5SetupTutorialModal mendukung pointer-events: auto dan tidak terjebak di dalam trading-overlay-root', () => {
+    const modalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/components/broker/BrokerProtectionModal.svelte'),
+      'utf8'
+    );
+    assert.match(
+      modalSrc,
+      /\.prot-backdrop\s*\{[^}]*pointer-events:\s*auto\s*;/s,
+      '.prot-backdrop harus menetapkan pointer-events: auto agar tidak mewarisi pointer-events: none'
+    );
+
+    const tutorialSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/components/Mt5SetupTutorialModal.svelte'),
+      'utf8'
+    );
+    assert.match(
+      tutorialSrc,
+      /\.mt5-tutorial-backdrop\s*\{[^}]*pointer-events:\s*auto\s*;/s,
+      '.mt5-tutorial-backdrop harus menetapkan pointer-events: auto'
+    );
+
+    const overlaySrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/components/chart/ChartTradingOverlay.svelte'),
+      'utf8'
+    );
+    const overlayRootStart = overlaySrc.indexOf('<div class="trading-overlay-root');
+    const styleStart = overlaySrc.indexOf('<style>');
+    const modalMountIdx = overlaySrc.indexOf('<BrokerProtectionModal');
+    assert.ok(overlayRootStart !== -1 && styleStart !== -1 && modalMountIdx !== -1);
+    const rootBlockBeforeStyle = overlaySrc.slice(overlayRootStart, modalMountIdx);
+    // Hitung keseimbangan <div> .. </div> sebelum <BrokerProtectionModal> agar modal berada di luar root overlay
+    const opens = (rootBlockBeforeStyle.match(/<div\b/g) || []).length;
+    const closes = (rootBlockBeforeStyle.match(/<\/div>/g) || []).length;
+    assert.strictEqual(
+      opens,
+      closes,
+      'BrokerProtectionModal harus dirender di luar .trading-overlay-root (stacking context z-index: 19 / pointer-events: none)'
+    );
+  });
 });

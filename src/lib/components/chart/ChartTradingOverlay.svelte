@@ -1479,22 +1479,6 @@
       {/if}
     {/each}
 
-    <BrokerProtectionModal
-      position={editingProtectionPos}
-      pendingOrder={editingProtectionOrder}
-      existingRule={editingProtectionPos
-        ? getProtection(editingProtectionPos.id)
-        : editingProtectionOrder
-          ? getProtection(editingProtectionOrder.order_id)
-          : null}
-      eaVersion={session.summary?.ea_version}
-      onClose={() => {
-        editingProtectionPos = null;
-        editingProtectionOrder = null;
-      }}
-      {onLog}
-    />
-
     <!-- Mini-Popover Inline untuk Membuat / Mengedit Level Partial TP/SL -->
     {#if partialPopover}
       <PartialLevelPopover
@@ -1552,6 +1536,22 @@
     {/if}
   </div>
 {/if}
+
+<BrokerProtectionModal
+  position={editingProtectionPos}
+  pendingOrder={editingProtectionOrder}
+  existingRule={editingProtectionPos
+    ? getProtection(editingProtectionPos.id)
+    : editingProtectionOrder
+      ? getProtection(editingProtectionOrder.order_id)
+      : null}
+  eaVersion={session.summary?.ea_version}
+  onClose={() => {
+    editingProtectionPos = null;
+    editingProtectionOrder = null;
+  }}
+  {onLog}
+/>
 
 <style>
   .trading-overlay-root {

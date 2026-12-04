@@ -379,7 +379,14 @@
 {#if activeTarget}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="prot-backdrop" role="dialog" aria-modal="true" onclick={onClose}>
+  <div
+    class="prot-backdrop"
+    role="dialog"
+    aria-modal="true"
+    onpointerdown={(e) => e.stopPropagation()}
+    onmousedown={(e) => e.stopPropagation()}
+    onclick={onClose}
+  >
     <div class="prot-modal obsidian-panel" onclick={(e) => e.stopPropagation()}>
       <div class="prot-hdr">
         <div class="hdr-title">
@@ -674,6 +681,7 @@
 
 <style>
   .prot-backdrop {
+    pointer-events: auto;
     position: fixed;
     inset: 0;
     z-index: 1680;

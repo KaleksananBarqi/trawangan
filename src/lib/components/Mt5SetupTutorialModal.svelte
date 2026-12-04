@@ -69,7 +69,13 @@
 <svelte:window onkeydown={handleKeyDown} />
 
 {#if isOpen}
-  <div class="mt5-tutorial-backdrop" onclick={onClose} role="presentation">
+  <div
+    class="mt5-tutorial-backdrop"
+    onpointerdown={(e) => e.stopPropagation()}
+    onmousedown={(e) => e.stopPropagation()}
+    onclick={onClose}
+    role="presentation"
+  >
     <div
       class="mt5-tutorial-modal obsidian-panel"
       onclick={(e) => e.stopPropagation()}
@@ -462,9 +468,10 @@
 
 <style>
   .mt5-tutorial-backdrop {
+    pointer-events: auto;
     position: fixed;
     inset: 0;
-    z-index: 1650;
+    z-index: 1700;
     background: rgba(6, 8, 12, 0.78);
     display: flex;
     align-items: center;
