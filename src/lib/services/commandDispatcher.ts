@@ -379,7 +379,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       category: 'Navigasi & Simbol',
       keys: ['Alt', 'W'],
       desc: 'Buka atau sembunyikan panel daftar pantau (Watchlist)',
-      match: { alt: true, ctrlOrMeta: false, key: 'w', code: 'KeyW' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'w', code: 'KeyW' },
     },
     {
       id: 'toggle-objects-tree',
@@ -387,7 +387,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       keys: ['Alt', 'O'],
       desc: 'Buka atau sembunyikan panel Object Tree & Lapisan Indikator',
       allowInInput: false,
-      match: { alt: true, ctrlOrMeta: false, key: 'o', code: 'KeyO' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'o', code: 'KeyO' },
     },
     {
       id: 'toggle-alerts-dock',
@@ -562,7 +562,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       category: 'Alat Gambar (Drawing Tools)',
       keys: ['Alt', 'T'],
       desc: 'Buka atau sembunyikan bilah alat gambar kiri (Left Drawing Toolbar)',
-      match: { alt: true, ctrlOrMeta: false, key: 't', code: 'KeyT' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 't', code: 'KeyT' },
     },
     {
       id: 'draw-handpull',
@@ -591,14 +591,14 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       category: 'Alat Gambar (Drawing Tools)',
       keys: ['Alt', 'V'],
       desc: 'Aktifkan alat Garis Vertikal (Vertical Line)',
-      match: { alt: true, ctrlOrMeta: false, key: 'v', code: 'KeyV' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'v', code: 'KeyV' },
     },
     {
       id: 'draw-position',
       category: 'Alat Gambar (Drawing Tools)',
       keys: ['Alt', 'R'],
       desc: 'Aktifkan alat Kalkulasi Posisi Long / Short (Risk / Reward)',
-      match: { alt: true, ctrlOrMeta: false, key: 'r', code: 'KeyR' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'r', code: 'KeyR' },
     },
     {
       id: 'open-import-plan',
@@ -629,21 +629,21 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       category: 'Alat Gambar (Drawing Tools)',
       keys: ['Alt', 'F'],
       desc: 'Aktifkan alat Retracement Fibonacci',
-      match: { alt: true, ctrlOrMeta: false, key: 'f', code: 'KeyF' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'f', code: 'KeyF' },
     },
     {
       id: 'draw-measure',
       category: 'Alat Gambar (Drawing Tools)',
       keys: ['Alt', 'M'],
       desc: 'Aktifkan alat Penggaris / Jarak Bar (Measure Tool)',
-      match: { alt: true, ctrlOrMeta: false, key: 'm', code: 'KeyM' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'm', code: 'KeyM' },
     },
     {
       id: 'draw-box',
       category: 'Alat Gambar (Drawing Tools)',
       keys: ['Alt', 'B'],
       desc: 'Aktifkan alat Kotak Area (Box / Rectangle Area)',
-      match: { alt: true, ctrlOrMeta: false, key: 'b', code: 'KeyB' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'b', code: 'KeyB' },
     },
     {
       id: 'create-alert-cursor',
@@ -715,7 +715,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       keys: ['Alt', 'K'],
       desc: 'Sembunyikan atau tampilkan seluruh objek gambar pada chart',
       allowInInput: false,
-      match: { alt: true, ctrlOrMeta: false, key: 'k', code: 'KeyK' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'k', code: 'KeyK' },
     },
     {
       id: 'toggle-lock-drawings',
@@ -723,7 +723,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       keys: ['Alt', 'L'],
       desc: 'Kunci atau buka kunci seluruh objek gambar untuk mencegah pergeseran tidak sengaja',
       allowInInput: false,
-      match: { alt: true, ctrlOrMeta: false, key: 'l', code: 'KeyL' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'l', code: 'KeyL' },
     },
     {
       id: 'clear-all-drawings',
@@ -810,7 +810,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       category: 'Analisis & Indikator',
       keys: ['Alt', 'E'],
       desc: 'Buka atau tutup Pine Script IDE / Editor Strategi',
-      match: { alt: true, ctrlOrMeta: false, key: 'e', code: 'KeyE' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'e', code: 'KeyE' },
     },
     {
       id: 'toggle-hide-indicators',
@@ -827,7 +827,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       category: 'Skala & Tampilan Grafik',
       keys: ['Alt', 'Z'],
       desc: 'Reset skala & pas kanvas grafik (Auto Fit)',
-      match: { alt: true, ctrlOrMeta: false, key: 'z', code: 'KeyZ' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'z', code: 'KeyZ' },
     },
     {
       id: 'fit-chart-f',
@@ -842,7 +842,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       keys: ['Alt', 'I'],
       desc: 'Balikkan orientasi skala harga vertikal (Invert Scale)',
       allowInInput: false,
-      match: { alt: true, ctrlOrMeta: false, key: 'i', code: 'KeyI' },
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'i', code: 'KeyI' },
     },
     {
       id: 'cycle-price-style',
@@ -852,6 +852,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       allowInInput: false,
       match: {
         alt: true,
+        shift: false,
         ctrlOrMeta: false,
         key: ['y', 's'],
         code: ['KeyY', 'KeyS'],
@@ -865,6 +866,7 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       allowInInput: false,
       match: {
         alt: true,
+        shift: false,
         ctrlOrMeta: false,
         key: ['r', 'R'],
         code: ['KeyR'],

@@ -1138,8 +1138,13 @@
       }),
       // Shortcut Broker & Eksekusi (Opt-In Execution Bridge)
       commandDispatcher.bindHandler('toggle-order-tab', () => {
+        isShortcutCheatsheetOpen = false;
         if (!appSettings.executionBridgeEnabled) {
-          addSystemLog('Shortcut Order Manual: aktifkan Execution Bridge terlebih dahulu (Alt+Shift+B)', 'info');
+          const msg = 'Order Manual butuh Execution Bridge aktif — tekan Alt+Shift+B untuk Pengaturan Broker.';
+          addSystemLog(msg, 'info');
+          brokerExecutionToast = { id: `req-${Date.now()}`, message: msg, kind: 'info' };
+          if (brokerToastTimer) clearTimeout(brokerToastTimer);
+          brokerToastTimer = setTimeout(() => { brokerExecutionToast = null; }, 4200);
           return;
         }
         if (workspaceMode === 'pine') {
@@ -1149,16 +1154,26 @@
         addSystemLog('Shortcut: Beralih tab Order Manual di panel kanan (Alt+Shift+O)', 'info');
       }),
       commandDispatcher.bindHandler('toggle-bottom-trading-drawer', () => {
+        isShortcutCheatsheetOpen = false;
         if (!appSettings.executionBridgeEnabled) {
-          addSystemLog('Shortcut Trading Drawer: aktifkan Execution Bridge terlebih dahulu (Alt+Shift+B)', 'info');
+          const msg = 'Trading Drawer butuh Execution Bridge aktif — tekan Alt+Shift+B untuk Pengaturan Broker.';
+          addSystemLog(msg, 'info');
+          brokerExecutionToast = { id: `req-${Date.now()}`, message: msg, kind: 'info' };
+          if (brokerToastTimer) clearTimeout(brokerToastTimer);
+          brokerToastTimer = setTimeout(() => { brokerExecutionToast = null; }, 4200);
           return;
         }
         workspaceShellService.toggleBottomTradingDrawer();
         addSystemLog('Shortcut: Buka/lipat Bottom Trading Drawer (Alt+Shift+P)', 'info');
       }),
       commandDispatcher.bindHandler('toggle-broker-chart-lines', () => {
+        isShortcutCheatsheetOpen = false;
         if (!appSettings.executionBridgeEnabled) {
-          addSystemLog('Shortcut Garis Trading: aktifkan Execution Bridge terlebih dahulu (Alt+Shift+B)', 'info');
+          const msg = 'Garis Trading butuh Execution Bridge aktif — tekan Alt+Shift+B untuk Pengaturan Broker.';
+          addSystemLog(msg, 'info');
+          brokerExecutionToast = { id: `req-${Date.now()}`, message: msg, kind: 'info' };
+          if (brokerToastTimer) clearTimeout(brokerToastTimer);
+          brokerToastTimer = setTimeout(() => { brokerExecutionToast = null; }, 4200);
           return;
         }
         const nextVal = !(appSettings.brokerShowChartLines ?? true);
@@ -1169,8 +1184,13 @@
         );
       }),
       commandDispatcher.bindHandler('toggle-floating-quick-trade', () => {
+        isShortcutCheatsheetOpen = false;
         if (!appSettings.executionBridgeEnabled) {
-          addSystemLog('Shortcut Quick Bar: aktifkan Execution Bridge terlebih dahulu (Alt+Shift+B)', 'info');
+          const msg = 'Quick Bar butuh Execution Bridge aktif — tekan Alt+Shift+B untuk Pengaturan Broker.';
+          addSystemLog(msg, 'info');
+          brokerExecutionToast = { id: `req-${Date.now()}`, message: msg, kind: 'info' };
+          if (brokerToastTimer) clearTimeout(brokerToastTimer);
+          brokerToastTimer = setTimeout(() => { brokerExecutionToast = null; }, 4200);
           return;
         }
         const nextVal = !(appSettings.brokerFloatingQuickTrade ?? false);
@@ -1181,6 +1201,7 @@
         );
       }),
       commandDispatcher.bindHandler('open-broker-settings', () => {
+        isShortcutCheatsheetOpen = false;
         settingsInitialTab = 'broker';
         isSettingsModalOpen = true;
         addSystemLog('Shortcut: Buka Pengaturan Broker & Eksekusi (Alt+Shift+B)', 'info');

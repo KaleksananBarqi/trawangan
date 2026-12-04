@@ -114,6 +114,12 @@ export interface Mt5MarketWatchSymbol {
   volume_min?: number;
   volume_step?: number;
   volume_max?: number;
+  trade_mode?: number | null;
+  market_status?: 'OPEN' | 'CLOSE_ONLY' | 'CLOSED' | string | null;
+  next_open_ms?: number | null;
+  next_close_ms?: number | null;
+  last_tick_time_ms?: number | null;
+  server_time_ms?: number | null;
 }
 
 export interface BrokerProtectionRule {
@@ -168,6 +174,51 @@ export interface Mt5TickEvent {
   ask: number;
   last: number;
   volume: number;
+}
+
+export interface BrokerPartialTpSlItem {
+  id: string;
+  position_id: string;
+  symbol: string;
+  kind: 'TP' | 'SL';
+  trigger_price: number;
+  quantity: number;
+  percentage: number;
+  bep_after_hit?: boolean;
+  status: 'ACTIVE' | 'DONE';
+}
+
+export interface UpsertPartialTpSlInput {
+  broker_id: BrokerId;
+  position_id: string;
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  kind: 'TP' | 'SL';
+  level_id?: string | null;
+  trigger_price: number;
+  quantity: number;
+  percentage: number;
+  bep_after_hit?: boolean;
+}
+
+export interface ModifyPartialTpSlPriceInput {
+  broker_id: BrokerId;
+  position_id: string;
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  kind: 'TP' | 'SL';
+  level_id: string;
+  trigger_price: number;
+  quantity: number;
+  percentage: number;
+  bep_after_hit?: boolean;
+}
+
+export interface CancelPartialTpSlInput {
+  broker_id: BrokerId;
+  position_id: string;
+  symbol: string;
+  level_id: string;
 }
 
 /** Pola pesan error Rust (broker_bridge.rs) beserta terjemahan 3 bahasa (jv, id, en). */
@@ -523,6 +574,63 @@ export async function getMt5Protections(): Promise<BrokerProtectionRule[]> {
     return [];
   }
   return invokeTauri<BrokerProtectionRule[]>('get_mt5_protections');
+}
+
+export async function getBrokerPartialTpSl(brokerId: BrokerId): Promise<BrokerPartialTpSlItem[]> {
+  if (!isTauriEnvironment()) {
+    return [];
+  }
+  return invokeTauri<BrokerPartialTpSlItem[]>('get_broker_partial_tpsl', { brokerId });
+}
+
+export async function upsertBrokerPartialTpSl(
+  input: UpsertPartialTpSlInput
+): Promise<ManualOrderResponse> {
+  if (!isTauriEnvironment()) {
+    return {
+      success: true,
+      order_id: input.level_id || `sim-pt-${Date.now()}`,
+      message: `[Simulated] Partial ${input.kind} ${input.percentage}% @ ${input.trigger_price} tersimpan.`
+    };
+  }
+  return invokeTauri<ManualOrderResponse>('upsert_broker_partial_tpsl', {
+    input: {
+      ...input,
+      level_id: input.level_id ?? null,
+      bep_after_hit: Boolean(input.bep_after_hit)
+    }
+  });
+}
+
+export async function modifyBrokerPartialTpSlPrice(
+  input: ModifyPartialTpSlPriceInput
+): Promise<ManualOrderResponse> {
+  if (!isTauriEnvironment()) {
+    return {
+      success: true,
+      order_id: input.level_id,
+      message: `[Simulated] Partial ${input.kind} digeser ke ${input.trigger_price}.`
+    };
+  }
+  return invokeTauri<ManualOrderResponse>('modify_broker_partial_tpsl_price', {
+    input: {
+      ...input,
+      bep_after_hit: Boolean(input.bep_after_hit)
+    }
+  });
+}
+
+export async function cancelBrokerPartialTpSl(
+  input: CancelPartialTpSlInput
+): Promise<ManualOrderResponse> {
+  if (!isTauriEnvironment()) {
+    return {
+      success: true,
+      order_id: input.level_id,
+      message: `[Simulated] Level Partial #${input.level_id} dihapus.`
+    };
+  }
+  return invokeTauri<ManualOrderResponse>('cancel_broker_partial_tpsl', { input });
 }
 
 export async function getBrokerTradeHistory(

@@ -487,7 +487,7 @@
             onclick={() => downloadMt5ExpertAdvisorFile(mt5Port, mt5Token || 'trawangan-mt5-local')}
           >
             <Download size={13} />
-            <span>{$tr('Undhuh File EA', 'Unduh File EA', 'Download EA File')} <code>TrawanganMT5Bridge.mq5</code></span>
+            <span>{$tr('Undhuh File EA', 'Unduh File EA', 'Download EA File')} <code>TrawanganMT5Bridge.mq5</code> (v2.11)</span>
           </button>
 
           <button type="button" class="btn-secondary" onclick={handleCopyMt5Source}>
@@ -513,6 +513,13 @@
         {#if showMt5Code}
           <pre class="ea-code-preview mono-nums">{generateMt5ExpertAdvisorSource(mt5Port, mt5Token || 'trawangan-mt5-local')}</pre>
         {/if}
+        <p class="mt5-v211-note">
+          {$tr(
+            'EA v2.11 nggawa dukungan Per-Symbol Market Status (Open / Close-Only / Closed) lan Multi-Level Partial TP/SL nganti 5 level.',
+            'EA v2.11 mendukung Per-Symbol Market Status (Open / Close-Only / Closed) dan Multi-Level Partial TP/SL hingga 5 level.',
+            'EA v2.11 adds Per-Symbol Market Status (Open / Close-Only / Closed) and Multi-Level Partial TP/SL up to 5 levels.'
+          )}
+        </p>
       {/if}
 
       <div class="action-buttons-row">
@@ -1203,5 +1210,10 @@
     font-size: 10px;
     color: var(--text-muted);
     line-height: 1.35;
+  }
+  .mt5-v211-note {
+    margin: 4px 0 0;
+    font-size: var(--font-size-sm, 10px);
+    color: var(--text-muted);
   }
 </style>

@@ -19,6 +19,11 @@ import {
   type Mt5TickEvent,
 } from './brokerBridgeService';
 import { inferMt5QuoteAsset, stripMt5Prefix } from './market/adapters/mt5Adapter';
+import {
+  buildMt5CalendarWindows,
+  isMt5CryptoSymbol,
+  resolveMt5MarketStatus,
+} from './mt5MarketStatus';
 
 export interface Mt5ChartProviderOptions {
   healthSink?: StreamHealthSink;
@@ -270,6 +275,7 @@ export class Mt5ChartProvider {
     }
 
     const quote = inferMt5QuoteAsset(clean);
+    const isCrypto = isMt5CryptoSymbol(meta?.symbol || clean, meta?.description || '');
     return {
       ticker: meta?.symbol || clean,
       name: meta?.symbol || clean,
@@ -277,8 +283,10 @@ export class Mt5ChartProvider {
       description: meta?.description || `${clean} (${quote} · MT5)`,
       type: clean.toUpperCase().includes('XAU') || clean.toUpperCase().includes('XAG')
         ? 'commodity'
-        : 'forex',
-      session: '24x5',
+        : isCrypto
+          ? 'crypto'
+          : 'forex',
+      session: isCrypto ? '24x7' : '0000-2359',
       timezone: 'Etc/UTC',
       minmov: 1,
       pricescale,
@@ -286,5 +294,32 @@ export class Mt5ChartProvider {
       supported_resolutions: ['1', '3', '5', '15', '30', '60', '120', '240', '360', '720', '1D', '1W', '1M'],
       volume_precision: 2,
     };
+  }
+
+  /**
+   * Kontrak resmi Vela `MarketStatusTracker`: menyinkronkan status Market Open / Market Closed
+   * per simbol MT5 berdasarkan metadata EA v2.11+ dan fallback jadwal 24x5.
+   */
+  async getCalendar(
+    ticker: string,
+    range: { from?: number; to?: number; session?: 'regular' | 'extended' } = {}
+  ): Promise<Array<[number, number]>> {
+    const clean = stripMt5Prefix(ticker);
+    const loader = this.options.fetchSymbolsFn ?? getMt5Symbols;
+    try {
+      const list = await loader();
+      if (Array.isArray(list) && list.length > 0) {
+        this.cachedSymbols = list;
+      }
+    } catch {
+      // Pertahankan cache simbol terakhir saat polling sementara gagal
+    }
+
+    const meta =
+      this.cachedSymbols.find((s) => s.symbol === clean) ??
+      this.cachedSymbols.find((s) => s.symbol.toLowerCase() === clean.toLowerCase());
+    const status = resolveMt5MarketStatus(meta, clean);
+    const sess = range?.session === 'extended' ? 'extended' : 'regular';
+    return buildMt5CalendarWindows(status, sess);
   }
 }

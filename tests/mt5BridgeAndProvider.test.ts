@@ -67,6 +67,11 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
     assert.ok(ea.includes('MODIFY_ORDER') && ea.includes('OrderModify'), 'EA harus mendukung geser pending order');
     assert.ok(ea.includes('SET_PROTECTION') && ea.includes('CLEAR_PROTECTION') && ea.includes('trawangan_protections.csv'), 'EA harus mendukung proteksi Auto-BEP/Trailing/Partial TP tahan restart');
     assert.ok(ea.includes('HISTORY') && ea.includes('/mt5-history') && ea.includes('HistorySelect'), 'EA harus mendukung riwayat trade tertutup');
+
+    // v2.11 Per-symbol Market Status & Multi-level Partial TP/SL
+    assert.ok(ea.includes('EvaluateSymbolMarketStatus') && ea.includes('SymbolInfoSessionTrade') && ea.includes('marketStatus'), 'EA v2.11 harus mengirim status sesi market per simbol');
+    assert.ok(ea.includes('SET_PARTIAL_LEVEL') && ea.includes('MODIFY_PARTIAL_LEVEL') && ea.includes('DELETE_PARTIAL_LEVEL'), 'EA v2.11 harus mendukung multi-level Partial TP/SL');
+    assert.ok(ea.includes('trawangan_partial_levels.csv') && ea.includes('partialLevels'), 'EA v2.11 harus mem-persist dan mengirim partialLevels');
   });
 
   test('Slice 2: Validasi STOP order, Close Position (full & partial), dan Modify SL/TP di brokerBridgeService', async () => {
@@ -366,7 +371,8 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
     assert.ok(brokerTabSrc.includes('brokerInstantDrag') && brokerTabSrc.includes('brokerOneClickOrder'));
     assert.ok(brokerTabSrc.includes('brokerFloatingQuickTrade') && brokerTabSrc.includes('brokerShowChartLines'));
     assert.ok(chartOverlaySrc.includes('floating-confirm-bar') && chartOverlaySrc.includes('instantDrag'));
-    assert.ok(chartOverlaySrc.includes('startDragOutLevel') && chartOverlaySrc.includes('calculateLevelMetrics'));
+    assert.ok(chartOverlaySrc.includes('startEntryTpSlHandle') && chartOverlaySrc.includes('calculateLevelMetrics'));
+    assert.ok(chartOverlaySrc.includes('ep-toggle') && chartOverlaySrc.includes('PartialLevelPopover'));
     assert.ok(quickBarSrc.includes('quick-trade-pill') && quickBarSrc.includes('oneClickOrder'));
     assert.ok(bottomDrawerSrc.includes('startVerticalResizeSession') && bottomDrawerSrc.includes('closeAllBrokerPositions'));
     assert.ok(protModalSrc.includes('setMt5PositionProtection') && protModalSrc.includes('trawangan_protections.csv'));
@@ -375,5 +381,40 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
     assert.ok(helpTabSrc.includes('Mt5SetupTutorialModal'));
     assert.ok(searchModalSrc.includes("selectedExchange === 'mt5'") || searchModalSrc.includes("'mt5'"));
     assert.ok(searchModalSrc.includes('MetaTrader 5'));
+  });
+
+  test('v2.11: Mt5ChartProvider.getCalendar sinkron status CLOSED/OPEN & EA v2.11 memuat Market Status + Multi-Level Partial', async () => {
+    const providerClosed = new Mt5ChartProvider({
+      fetchSymbolsFn: async () => [
+        {
+          symbol: 'XAUUSD',
+          description: 'Gold',
+          digits: 2,
+          point: 0.01,
+          tick_size: 0.01,
+          bid: 2650,
+          ask: 2650.25,
+          spread: 25,
+          updated_at_ms: Date.now(),
+          market_status: 'CLOSED',
+          trade_mode: 4,
+          next_open_ms: Date.now() + 3_600_000,
+        },
+      ],
+    });
+    const info = await providerClosed.getSymbolInfo('mt5:XAUUSD');
+    assert.strictEqual(info.session, '0000-2359');
+    const now = Date.now();
+    const regClosed = await providerClosed.getCalendar('mt5:XAUUSD', { session: 'regular' });
+    assert.strictEqual(regClosed.some(([s, e]) => now >= s && now < e), false);
+
+    const ea = generateMt5ExpertAdvisorSource(15555, 'tok-v211');
+    assert.ok(ea.includes('#property version   "2.11"'));
+    assert.ok(ea.includes('EvaluateSymbolMarketStatus'));
+    assert.ok(ea.includes('SymbolInfoSessionTrade'));
+    assert.ok(ea.includes('SET_PARTIAL_LEVEL'));
+    assert.ok(ea.includes('MODIFY_PARTIAL_LEVEL'));
+    assert.ok(ea.includes('DELETE_PARTIAL_LEVEL'));
+    assert.ok(ea.includes('partialLevels'));
   });
 });

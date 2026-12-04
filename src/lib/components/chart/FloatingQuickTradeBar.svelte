@@ -134,7 +134,18 @@
   });
 
   const cleanSymbol = $derived(symbol.replace(/^[^:]+:/, '').trim());
+  const isMt5Symbol = $derived(
+    session.selectedBroker === 'mt5' || symbol.toLowerCase().startsWith('mt5:')
+  );
   const spec = $derived(session.symbolSpecs[cleanSymbol]);
+  const mt5MarketStatus = $derived.by(() => {
+    if (!isMt5Symbol) return null;
+    void session.symbolSpecs;
+    return brokerSessionStore.getMt5SymbolMarketStatus(cleanSymbol);
+  });
+  const isMarketBlocked = $derived(
+    isMt5Symbol && mt5MarketStatus !== null && mt5MarketStatus.state !== 'OPEN'
+  );
   const bidPrice = $derived(spec && spec.bid > 0 ? spec.bid : currentPrice);
   const askPrice = $derived(spec && spec.ask > 0 ? spec.ask : currentPrice);
   const digits = $derived(spec?.digits ?? 2);
@@ -147,6 +158,7 @@
   );
 
   async function executeMarketOrder(side: 'BUY' | 'SELL') {
+    if (isMarketBlocked) return;
     const qty = parseManualNumericInput(lotInput);
     if (qty === undefined || qty <= 0 || !cleanSymbol || isSending) return;
     isSending = true;
@@ -178,6 +190,7 @@
   }
 
   function handleSideClick(side: 'BUY' | 'SELL') {
+    if (isMarketBlocked) return;
     if (oneClickOrder) {
       void executeMarketOrder(side);
     } else {
@@ -211,9 +224,9 @@
       <button
         type="button"
         class="qt-btn sell"
-        disabled={isSending}
+        disabled={isSending || isMarketBlocked}
         onclick={() => handleSideClick('SELL')}
-        title="Market SELL / SHORT"
+        title={isMarketBlocked ? mt5MarketStatus?.reason : 'Market SELL / SHORT'}
       >
         <span class="qt-side">SELL</span>
         <span class="qt-px">{bidPrice ? bidPrice.toFixed(digits) : '--'}</span>
@@ -228,7 +241,11 @@
           bind:value={lotInput}
           aria-label="Quick Lot Size"
         />
-        {#if spreadLabel}
+        {#if isMarketBlocked && mt5MarketStatus}
+          <span class="qt-closed-badge" title={mt5MarketStatus.reason}>
+            {mt5MarketStatus.state === 'CLOSE_ONLY' ? 'CLOSE-ONLY' : 'CLOSED'}
+          </span>
+        {:else if spreadLabel}
           <span class="qt-spread">Spr {spreadLabel}</span>
         {/if}
       </div>
@@ -236,9 +253,9 @@
       <button
         type="button"
         class="qt-btn buy"
-        disabled={isSending}
+        disabled={isSending || isMarketBlocked}
         onclick={() => handleSideClick('BUY')}
-        title="Market BUY / LONG"
+        title={isMarketBlocked ? mt5MarketStatus?.reason : 'Market BUY / LONG'}
       >
         <span class="qt-side">BUY</span>
         <span class="qt-px">{askPrice ? askPrice.toFixed(digits) : '--'}</span>
@@ -350,6 +367,15 @@
   .qt-spread {
     font-size: 8.5px;
     color: var(--text-dim);
+  }
+  .qt-closed-badge {
+    font-size: 8.5px;
+    font-weight: 800;
+    color: var(--bear-color);
+  }
+  .qt-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   .qt-confirm,

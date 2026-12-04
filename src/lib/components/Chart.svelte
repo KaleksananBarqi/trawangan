@@ -57,6 +57,7 @@
   import ChartContextMenu from './ChartContextMenu.svelte';
   import RangePresetBar from './RangePresetBar.svelte';
   import MacroEventStripOverlay from './MacroEventStripOverlay.svelte';
+  import { brokerSessionStore } from '../services/brokerSessionStore';
   import ChartTradingOverlay from './chart/ChartTradingOverlay.svelte';
   import FloatingQuickTradeBar from './chart/FloatingQuickTradeBar.svelte';
   import type { MacroCalendarEvent } from '../services/timelineMarksController';
@@ -178,6 +179,7 @@
   let isSkippingToEnd = false;
   let isLoadingHistoricalContext = false;
   let isHandpullActive = $state(false);
+  let isTradingOverlayDragging = $state(false);
   let isGestureActive = $state(false);
   let gestureCreationState = $state<GestureCreationState | null>(null);
   let gestureInkCanvas: HTMLCanvasElement | null = $state(null);
@@ -227,6 +229,8 @@
   let unsubOverlay: (() => void) | null = null;
   let unsubTimelineMarks: (() => void) | null = null;
   let unsubFeedConnection: (() => void) | null = null;
+  let unsubBrokerStatus: (() => void) | null = null;
+  let lastTrackedMt5MarketState: string | null = null;
   let unsubReplayEvents: Array<() => void> = [];
   let dblClickPaneCaptureTimer: ReturnType<typeof setTimeout> | null = null;
   let lastPointerClientY: number | null = null;
@@ -263,11 +267,13 @@
   }
 
   function handleChartWrapperPointerDown(e: PointerEvent) {
+    if (isTradingOverlayDragging) return;
     lastPointerClientY = e.clientY;
     priceScaleOverlayController.startLiveSync();
   }
 
   function handleChartWrapperPointerMove(e: PointerEvent) {
+    if (isTradingOverlayDragging) return;
     lastPointerClientY = e.clientY;
     // Saat drawing tool aktif digambar ATAU handle posisi Long/Short di mode 'cursor' sedang digeser,
     // pembaruan posisi badge sudah dijadwalkan oleh subscribeDraft() sekali per rAF.
@@ -530,6 +536,14 @@
     unsubFeedConnection = marketFeed.onConnectionChange((st: FeedConnectionStatus) => {
       feedConnectionStatus = st; if (st.state === 'connected') isDismissedConnectionWarning = false;
     });
+    unsubBrokerStatus = brokerSessionStore.subscribe(() => {
+      if (providerId !== 'mt5' && !symbol.toLowerCase().startsWith('mt5:')) return;
+      const nextState = brokerSessionStore.getMt5SymbolMarketStatus(symbol).state;
+      if (lastTrackedMt5MarketState !== null && lastTrackedMt5MarketState !== nextState) {
+        controller.refreshActiveMarketStatus();
+      }
+      lastTrackedMt5MarketState = nextState;
+    });
     cancelTemplatePersistenceReady = onPersistenceReady(() => {
       void drawingTemplateService.hydrate();
     });
@@ -544,7 +558,7 @@
       clearTimeout(dblClickPaneCaptureTimer);
       dblClickPaneCaptureTimer = null;
     }
-    unsubController?.(); unsubAlerts?.(); unsubDrawingDraft?.(); unsubDrawingState?.(); unsubOverlay?.(); unsubTimelineMarks?.(); unsubFeedConnection?.();
+    unsubController?.(); unsubAlerts?.(); unsubDrawingDraft?.(); unsubDrawingState?.(); unsubOverlay?.(); unsubTimelineMarks?.(); unsubFeedConnection?.(); unsubBrokerStatus?.();
     unsubAttachWorkspace?.(); unsubAttachOverlay?.(); unsubAttachDataWindow?.();
     for (const off of unsubReplayEvents) off();
     unsubReplayEvents = [];
@@ -1433,7 +1447,7 @@
     </div>
   {/if}
 
-  <div bind:this={chartContainer} class="vela-container"></div>
+  <div bind:this={chartContainer} class="vela-container {isTradingOverlayDragging ? 'is-overlay-dragging' : ''}"></div>
   <canvas
     bind:this={gestureInkCanvas}
     class="gesture-ink-canvas {isGestureActive ? 'active' : ''}"
@@ -1561,6 +1575,7 @@
       oneClickOrder={brokerOneClickOrder}
       {overlayTick}
       getCandles={() => controller.getActiveBars() ?? cachedCandles}
+      onDraggingChange={(active) => (isTradingOverlayDragging = active)}
       onLog={onBrokerLog}
     />
     <FloatingQuickTradeBar

@@ -146,6 +146,20 @@
       ? buildRiskSpecFromMt5Symbol(session.symbolSpecs[cleanOrderSym])
       : null
   );
+  const mt5TicketMarketStatus = $derived.by(() => {
+    if (selectedBroker !== 'mt5') return null;
+    void session.symbolSpecs;
+    return brokerSessionStore.getMt5SymbolMarketStatus(cleanOrderSym);
+  });
+  const isTicketOrderBlocked = $derived(
+    selectedBroker === 'mt5' && mt5TicketMarketStatus !== null && mt5TicketMarketStatus.state !== 'OPEN'
+  );
+
+  function getPosMarketStatus(sym: string) {
+    if (selectedBroker !== 'mt5') return null;
+    void session.symbolSpecs;
+    return brokerSessionStore.getMt5SymbolMarketStatus(sym);
+  }
 
   const effectiveEntryPrice = $derived.by(() => {
     if (orderType === 'MARKET') {
@@ -825,12 +839,37 @@
         </div>
       {/if}
 
+      {#if isTicketOrderBlocked && mt5TicketMarketStatus}
+        <div class="mkt-guard-banner {mt5TicketMarketStatus.state === 'CLOSE_ONLY' ? 'warn' : 'closed'} mono-nums" title={mt5TicketMarketStatus.reason}>
+          <span class="mkt-guard-title">
+            {mt5TicketMarketStatus.state === 'CLOSE_ONLY'
+              ? $tr('Mode Close-Only', 'Mode Close-Only', 'Close-Only Mode')
+              : $tr('Pasar Tutup', 'Market Closed', 'Market Closed')} · {cleanOrderSym}
+          </span>
+          {#if mt5TicketMarketStatus.countdownText}
+            <span class="mkt-guard-sub">{$tr('Bukak', 'Buka dalam', 'Opens in')} {mt5TicketMarketStatus.countdownText}</span>
+          {/if}
+        </div>
+      {/if}
+
       <button
         type="button"
         class="submit-order-btn {side === 'BUY' ? 'buy' : 'sell'}"
-        onclick={handlePrepareSubmit}
+        disabled={isTicketOrderBlocked}
+        title={isTicketOrderBlocked ? mt5TicketMarketStatus?.reason : undefined}
+        onclick={() => {
+          if (!isTicketOrderBlocked) handlePrepareSubmit();
+        }}
       >
-        <span>{side === 'BUY' ? $tr('Tembak Manual BUY / LONG', 'Kirim Manual BUY / LONG', 'Place Manual BUY / LONG') : $tr('Tembak Manual SELL / SHORT', 'Kirim Manual SELL / SHORT', 'Place Manual SELL / SHORT')}</span>
+        <span>
+          {#if isTicketOrderBlocked}
+            {mt5TicketMarketStatus?.state === 'CLOSE_ONLY'
+              ? $tr('Close-Only (Order Anyar Dikunci)', 'Close-Only (Order Baru Dikunci)', 'Close-Only (New Orders Locked)')
+              : $tr('Market Closed (Draft Tetep Iso)', 'Market Closed (Draft Tetap Aktif)', 'Market Closed (Draft Still Active)')}
+          {:else}
+            {side === 'BUY' ? $tr('Tembak Manual BUY / LONG', 'Kirim Manual BUY / LONG', 'Place Manual BUY / LONG') : $tr('Tembak Manual SELL / SHORT', 'Kirim Manual SELL / SHORT', 'Place Manual SELL / SHORT')}
+          {/if}
+        </span>
       </button>
     </div>
 
@@ -841,11 +880,18 @@
         <div class="empty-mini">{$tr('Durung ono posisi sing kebukak.', 'Tidak ada posisi terbuka.', 'No open positions.')}</div>
       {:else}
         {#each positions as pos (pos.id)}
+          {@const posMarket = getPosMarketStatus(pos.symbol)}
+          {@const posClosed = posMarket?.state === 'CLOSED'}
           <div class="pos-card mono-nums">
             <div class="pos-row">
               <div>
                 <strong class={pos.side === 'LONG' ? 'text-bull' : 'text-bear'}>{pos.side}</strong>
                 <span> {pos.symbol} · {pos.size}</span>
+                {#if posMarket && posMarket.state !== 'OPEN'}
+                  <span class="pos-mkt-tag {posClosed ? 'closed' : 'warn'}" title={posMarket.reason}>
+                    {posClosed ? 'CLOSED' : 'CLOSE-ONLY'}
+                  </span>
+                {/if}
                 <div class="sub-meta">
                   Entry: {pos.entry_price}{#if pos.current_price} · Now: {pos.current_price}{/if}
                 </div>
@@ -876,7 +922,8 @@
                   <button
                     type="button"
                     class="pos-act-btn"
-                    title={$tr('Oprek SL/TP', 'Modify SL/TP', 'Modify SL/TP')}
+                    disabled={posClosed}
+                    title={posClosed ? posMarket?.reason : $tr('Oprek SL/TP', 'Modify SL/TP', 'Modify SL/TP')}
                     onclick={() => openModifyPanel(pos)}
                   >
                     <SlidersHorizontal size={10} />
@@ -885,7 +932,8 @@
                   <button
                     type="button"
                     class="pos-act-btn close"
-                    title={$tr('Tutup Posisi (Penuh / Parsial)', 'Tutup Posisi (Penuh / Parsial)', 'Close Position (Full / Partial)')}
+                    disabled={posClosed}
+                    title={posClosed ? posMarket?.reason : $tr('Tutup Posisi (Penuh / Parsial)', 'Tutup Posisi (Penuh / Parsial)', 'Close Position (Full / Partial)')}
                     onclick={() => openClosePanel(pos)}
                   >
                     <Scissors size={10} />
@@ -966,16 +1014,22 @@
         <div class="empty-mini">{$tr('Gak ono antrean limit/stop order.', 'Tidak ada antrean pending order.', 'No pending orders.')}</div>
       {:else}
         {#each openOrders as ord (ord.order_id)}
+          {@const ordMarket = getPosMarketStatus(ord.symbol)}
+          {@const ordClosed = ordMarket?.state === 'CLOSED'}
           <div class="pos-row mono-nums">
             <div>
               <strong>{ord.side} {ord.order_type}</strong>
               <span> {ord.symbol}</span>
+              {#if ordClosed}
+                <span class="pos-mkt-tag closed" title={ordMarket?.reason}>CLOSED</span>
+              {/if}
               <div class="sub-meta">Qty: {ord.quantity} @ {ord.price}</div>
             </div>
             <button
               type="button"
               class="cancel-ord-btn"
-              title={$tr('Batalkan Order', 'Batalkan Order', 'Cancel Order')}
+              disabled={ordClosed}
+              title={ordClosed ? ordMarket?.reason : $tr('Batalkan Order', 'Batalkan Order', 'Cancel Order')}
               onclick={() => handleCancelOrder(ord.symbol, ord.order_id)}
             >
               <Trash2 size={11} />
@@ -1686,4 +1740,49 @@
     color: var(--text-muted);
   }
   .safety-chk { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+
+  .mkt-guard-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: var(--radius-sm, 5px);
+    font-size: var(--font-size-sm, 10px);
+    font-weight: 700;
+  }
+  .mkt-guard-banner.closed {
+    background: color-mix(in srgb, var(--bear-color) 14%, transparent);
+    color: var(--bear-color);
+  }
+  .mkt-guard-banner.warn {
+    background: color-mix(in srgb, var(--status-warn, #f59e0b) 14%, transparent);
+    color: var(--status-warn, #f59e0b);
+  }
+  .mkt-guard-sub {
+    font-weight: 600;
+    opacity: 0.9;
+  }
+  .pos-mkt-tag {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 0 4px;
+    border-radius: var(--radius-xs, 3px);
+    font-size: var(--font-size-2xs, 9px);
+    font-weight: 800;
+  }
+  .pos-mkt-tag.closed {
+    background: color-mix(in srgb, var(--bear-color) 16%, transparent);
+    color: var(--bear-color);
+  }
+  .pos-mkt-tag.warn {
+    background: color-mix(in srgb, var(--status-warn, #f59e0b) 16%, transparent);
+    color: var(--status-warn, #f59e0b);
+  }
+  .submit-order-btn:disabled,
+  .pos-act-btn:disabled,
+  .cancel-ord-btn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
 </style>

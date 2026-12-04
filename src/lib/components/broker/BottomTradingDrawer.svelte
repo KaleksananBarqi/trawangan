@@ -461,8 +461,17 @@
             <tbody>
               {#each session.positions as pos (pos.id)}
                 {@const prot = getProtection(pos.id)}
+                {@const posMarket = session.selectedBroker === 'mt5' ? ((void session.symbolSpecs), brokerSessionStore.getMt5SymbolMarketStatus(pos.symbol)) : null}
+                {@const posClosed = posMarket?.state === 'CLOSED'}
                 <tr>
-                  <td><strong>{pos.symbol}</strong></td>
+                  <td>
+                    <strong>{pos.symbol}</strong>
+                    {#if posMarket && posMarket.state !== 'OPEN'}
+                      <span class="mkt-badge {posClosed ? 'closed' : 'warn'}" title={posMarket.reason}>
+                        {posClosed ? 'CLOSED' : 'CLOSE-ONLY'}
+                      </span>
+                    {/if}
+                  </td>
                   <td class={pos.side === 'LONG' ? 'text-bull' : 'text-bear'}><strong>{pos.side}</strong></td>
                   <td>{pos.size}</td>
                   <td>{pos.entry_price} → {pos.current_price ?? '--'}</td>
@@ -496,13 +505,13 @@
                     <button
                       type="button"
                       class="act-btn"
-                      disabled={isMutating}
+                      disabled={isMutating || posClosed}
                       onclick={() =>
                         requestRowAction(
                           `Quick BEP: geser SL ${pos.symbol} ke ${resolveQuickBepPrice(pos)}?`,
                           () => handleQuickBep(pos)
                         )}
-                      title="Geser SL ke harga Entry"
+                      title={posClosed ? posMarket?.reason : 'Geser SL ke harga Entry'}
                     >BEP</button>
                     {#if session.selectedBroker === 'mt5'}
                       <button type="button" class="act-btn cyan" onclick={() => (editingProtectionPos = pos)} title="Atur Auto-BEP, Trailing Stop, & Partial TP">
@@ -510,11 +519,12 @@
                         <span>Protect</span>
                       </button>
                     {/if}
-                    <button type="button" class="act-btn" onclick={() => startInlineSlTp(pos)}>SL/TP</button>
+                    <button type="button" class="act-btn" disabled={posClosed} title={posClosed ? posMarket?.reason : undefined} onclick={() => startInlineSlTp(pos)}>SL/TP</button>
                     <button
                       type="button"
                       class="act-btn"
-                      disabled={isMutating}
+                      disabled={isMutating || posClosed}
+                      title={posClosed ? posMarket?.reason : undefined}
                       onclick={() =>
                         requestRowAction(
                           `Tutup 50% posisi ${pos.side} ${pos.symbol} (${pos.size})?`,
@@ -524,7 +534,8 @@
                     <button
                       type="button"
                       class="act-btn danger"
-                      disabled={isMutating}
+                      disabled={isMutating || posClosed}
+                      title={posClosed ? posMarket?.reason : undefined}
                       onclick={() =>
                         requestRowAction(
                           `Tutup penuh posisi ${pos.side} ${pos.symbol} (${pos.size})?`,
@@ -554,8 +565,15 @@
             </thead>
             <tbody>
               {#each session.openOrders as ord (ord.order_id)}
+                {@const ordMarket = session.selectedBroker === 'mt5' ? ((void session.symbolSpecs), brokerSessionStore.getMt5SymbolMarketStatus(ord.symbol)) : null}
+                {@const ordClosed = ordMarket?.state === 'CLOSED'}
                 <tr>
-                  <td><strong>{ord.symbol}</strong></td>
+                  <td>
+                    <strong>{ord.symbol}</strong>
+                    {#if ordClosed}
+                      <span class="mkt-badge closed" title={ordMarket?.reason}>CLOSED</span>
+                    {/if}
+                  </td>
                   <td class="text-warn"><strong>{ord.side} {ord.order_type}</strong></td>
                   <td>{ord.quantity}</td>
                   <td>
@@ -583,9 +601,9 @@
                     <button
                       type="button"
                       class="act-btn"
-                      disabled={isMutating}
+                      disabled={isMutating || ordClosed}
                       onclick={() => startInlineOrderModify(ord)}
-                      title="Ubah harga, SL, atau TP pending order"
+                      title={ordClosed ? ordMarket?.reason : 'Ubah harga, SL, atau TP pending order'}
                     >
                       <SlidersHorizontal size={10} />
                       <span>Modify</span>
@@ -593,7 +611,8 @@
                     <button
                       type="button"
                       class="act-btn danger"
-                      disabled={isMutating}
+                      disabled={isMutating || ordClosed}
+                      title={ordClosed ? ordMarket?.reason : undefined}
                       onclick={() =>
                         requestRowAction(
                           `Batalkan pending order ${ord.side} ${ord.order_type} ${ord.symbol} #${ord.order_id}?`,
@@ -919,4 +938,25 @@
   .text-bear { color: var(--bear-color); }
   .text-warn { color: var(--status-warn, #f59e0b); }
   .dim { color: var(--text-dim); }
+
+  .mkt-badge {
+    display: inline-block;
+    margin-left: 5px;
+    padding: 0 4px;
+    border-radius: var(--radius-xs, 3px);
+    font-size: var(--font-size-2xs, 9px);
+    font-weight: 800;
+  }
+  .mkt-badge.closed {
+    background: color-mix(in srgb, var(--bear-color) 16%, transparent);
+    color: var(--bear-color);
+  }
+  .mkt-badge.warn {
+    background: color-mix(in srgb, var(--status-warn, #f59e0b) 16%, transparent);
+    color: var(--status-warn, #f59e0b);
+  }
+  .act-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 </style>

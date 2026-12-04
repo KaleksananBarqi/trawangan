@@ -6,7 +6,7 @@
  * `volumeMin`, `volumeStep`, `volumeMax`) maupun pasar Crypto (`contractSize = 1`).
  */
 
-import type { Mt5MarketWatchSymbol } from './brokerBridgeService';
+import type { BrokerPartialTpSlItem, Mt5MarketWatchSymbol } from './brokerBridgeService';
 
 export type OrderSizingMode = 'lot' | 'risk_pct' | 'risk_usd';
 
@@ -190,4 +190,111 @@ export function calculateLevelMetrics(params: {
     }
   }
   return { usdDelta, rMultiple };
+}
+
+export const MAX_PARTIAL_LEVELS_PER_SIDE = 5;
+
+/**
+ * Menghitung sisa persentase alokasi yang tersedia (0..100) serta jumlah level aktif
+ * pada satu posisi & arah (`TP` atau `SL`), mengecualikan `excludeLevelId` bila sedang mengedit.
+ */
+export function calculateRemainingPartialAllocation(params: {
+  levels: BrokerPartialTpSlItem[];
+  positionId: string;
+  kind: 'TP' | 'SL';
+  excludeLevelId?: string | null;
+}): {
+  activeCount: number;
+  usedPct: number;
+  remainingPct: number;
+  defaultNextPct: number;
+} {
+  const active = params.levels.filter(
+    (lv) =>
+      lv.position_id === params.positionId &&
+      lv.kind === params.kind &&
+      lv.status !== 'DONE' &&
+      lv.id !== params.excludeLevelId
+  );
+  const usedPct = Number(
+    active.reduce((sum, lv) => sum + (Number.isFinite(lv.percentage) ? lv.percentage : 0), 0).toFixed(2)
+  );
+  const remainingPct = Math.max(0, Number((100 - usedPct).toFixed(2)));
+  const defaultNextPct = remainingPct >= 50 && active.length === 0 ? 50 : remainingPct > 0 ? remainingPct : 0;
+  return {
+    activeCount: active.length,
+    usedPct,
+    remainingPct,
+    defaultNextPct,
+  };
+}
+
+/**
+ * Mengonversi persentase Partial (1..100) menjadi volume/lot yang selaras dengan `volumeStep` posisi.
+ */
+export function resolvePartialVolumeFromPct(params: {
+  positionSize: number;
+  percentage: number;
+  spec?: Partial<ContractRiskSpec> | null;
+}): number {
+  if (!Number.isFinite(params.positionSize) || params.positionSize <= 0) return 0;
+  const pct = Math.max(0, Math.min(100, params.percentage));
+  if (pct <= 0) return 0;
+  if (pct >= 99.9) return params.positionSize;
+
+  const step = params.spec?.volumeStep && params.spec.volumeStep > 0 ? params.spec.volumeStep : 0.01;
+  const minVol = params.spec?.volumeMin && params.spec.volumeMin > 0 ? params.spec.volumeMin : step;
+  const raw = params.positionSize * (pct / 100);
+  return alignVolumeToStep(raw, minVol, step, params.positionSize);
+}
+
+/**
+ * Mengonversi input volume/lot parsial kembali ke persentase posisi (0..100).
+ */
+export function resolvePartialPctFromVolume(positionSize: number, volume: number): number {
+  if (!Number.isFinite(positionSize) || positionSize <= 0 || !Number.isFinite(volume) || volume <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.max(0.1, Number(((volume / positionSize) * 100).toFixed(2))));
+}
+
+/**
+ * Memvalidasi apakah penambahan/penyuntingan level Partial TP/SL memenuhi batas maksimal 5 level
+ * dan total alokasi <= 100% per arah.
+ */
+export function validatePartialAllocation(params: {
+  levels: BrokerPartialTpSlItem[];
+  positionId: string;
+  kind: 'TP' | 'SL';
+  nextPercentage: number;
+  nextVolume: number;
+  positionSize: number;
+  editingLevelId?: string | null;
+}): { ok: true } | { ok: false; error: string } {
+  const { activeCount, remainingPct } = calculateRemainingPartialAllocation({
+    levels: params.levels,
+    positionId: params.positionId,
+    kind: params.kind,
+    excludeLevelId: params.editingLevelId,
+  });
+
+  if (!params.editingLevelId && activeCount >= MAX_PARTIAL_LEVELS_PER_SIDE) {
+    return {
+      ok: false,
+      error: `Maksimal ${MAX_PARTIAL_LEVELS_PER_SIDE} level Partial ${params.kind} per posisi.`,
+    };
+  }
+  if (!Number.isFinite(params.nextPercentage) || params.nextPercentage <= 0) {
+    return { ok: false, error: 'Persentase harus lebih besar dari 0%.' };
+  }
+  if (params.nextPercentage > remainingPct + 0.05) {
+    return {
+      ok: false,
+      error: `Total alokasi ${params.kind} melebihi 100% (tersisa ${remainingPct}%).`,
+    };
+  }
+  if (!Number.isFinite(params.nextVolume) || params.nextVolume <= 0 || params.nextVolume > params.positionSize + 1e-8) {
+    return { ok: false, error: 'Volume parsial melebihi ukuran posisi atau tidak valid.' };
+  }
+  return { ok: true };
 }

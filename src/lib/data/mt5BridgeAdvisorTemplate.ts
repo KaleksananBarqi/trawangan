@@ -21,8 +21,8 @@ export function generateMt5ExpertAdvisorSource(
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026 Kaleksanan Barqi Aji Massani (Apache-2.0)"
 #property link      "https://github.com/KaleksananBarqi/trawangan"
-#property version   "2.10"
-#property description "Localhost Execution + MarketWatch + Live OHLCV/Tick + Native Protection Bridge for trawangan (Zero Cloud Relay)."
+#property version   "2.11"
+#property description "Localhost Execution + MarketWatch + Market Status + Live OHLCV/Tick + Multi-Partial Protection Bridge for trawangan."
 
 #include <Trade\\Trade.mqh>
 
@@ -53,12 +53,27 @@ struct ProtectionRule
    bool   partialDone;
 };
 
+struct PartialLevel
+{
+   string id;
+   ulong  ticket;
+   string symbol;
+   string kind;
+   double price;
+   double targetVol;
+   double pct;
+   bool   bepAfterHit;
+   bool   done;
+};
+
 CTrade ExtTrade;
 datetime ExtLastSymbolSyncAt = 0;
 ulong    ExtInitTickMs = 0;
 string   ExtWatchSymbols[];
 ProtectionRule ExtProtections[];
+PartialLevel   ExtPartialLevels[];
 string   ExtProtectionFile = "trawangan_protections.csv";
+string   ExtPartialFile    = "trawangan_partial_levels.csv";
 
 string EscapeJsonString(string raw)
 {
@@ -112,9 +127,93 @@ void SendAckToTrawangan(const string cmdId, const bool ok, const ulong ticket, c
    HttpPostJson("/mt5-ack", payload, dummy, 1500);
 }
 
+void EvaluateSymbolMarketStatus(
+   const string sym,
+   const datetime nowSrv,
+   const long lastTickSec,
+   long &outTradeMode,
+   string &outStatus,
+   long &outNextOpenSec,
+   long &outNextCloseSec
+)
+{
+   outTradeMode = SymbolInfoInteger(sym, SYMBOL_TRADE_MODE);
+   outNextOpenSec = 0;
+   outNextCloseSec = 0;
+
+   if(outTradeMode == SYMBOL_TRADE_MODE_DISABLED)
+   {
+      outStatus = "CLOSED";
+      return;
+   }
+
+   MqlDateTime dtNow;
+   TimeToStruct(nowSrv, dtNow);
+   long secOfDay = (long)dtNow.hour * 3600 + (long)dtNow.min * 60 + (long)dtNow.sec;
+   long dayStartEpoch = (long)nowSrv - secOfDay;
+
+   bool hasAnySessionSpec = false;
+   bool insideSession = false;
+
+   for(int dayOff = 0; dayOff <= 7; dayOff++)
+   {
+      int dow = (dtNow.day_of_week + dayOff) % 7;
+      long baseEpoch = dayStartEpoch + (long)dayOff * 86400;
+      for(uint sIdx = 0; sIdx < 16; sIdx++)
+      {
+         datetime sFrom = 0, sTo = 0;
+         if(!SymbolInfoSessionTrade(sym, (ENUM_DAY_OF_WEEK)dow, sIdx, sFrom, sTo))
+            break;
+         hasAnySessionSpec = true;
+         long fromSec = (long)sFrom;
+         long toSec   = (long)sTo;
+         if(toSec <= fromSec) continue;
+
+         long absStart = baseEpoch + fromSec;
+         long absEnd   = baseEpoch + toSec;
+
+         if(dayOff == 0 && (long)nowSrv >= absStart && (long)nowSrv < absEnd)
+         {
+            insideSession = true;
+            if(outNextCloseSec == 0 || absEnd < outNextCloseSec)
+               outNextCloseSec = absEnd;
+         }
+         else if(absStart > (long)nowSrv)
+         {
+            if(outNextOpenSec == 0 || absStart < outNextOpenSec)
+               outNextOpenSec = absStart;
+         }
+      }
+   }
+
+   if(!hasAnySessionSpec)
+   {
+      if(outTradeMode == SYMBOL_TRADE_MODE_CLOSEONLY)
+         outStatus = "CLOSE_ONLY";
+      else if(lastTickSec > 0 && ((long)nowSrv - lastTickSec) > 180 && dtNow.hour >= 22 && dtNow.hour <= 23)
+         outStatus = "CLOSED";
+      else
+         outStatus = "OPEN";
+      return;
+   }
+
+   if(!insideSession)
+   {
+      outStatus = "CLOSED";
+      return;
+   }
+
+   if(outTradeMode == SYMBOL_TRADE_MODE_CLOSEONLY)
+      outStatus = "CLOSE_ONLY";
+   else
+      outStatus = "OPEN";
+}
+
 void SyncMarketWatchSymbols()
 {
    int total = SymbolsTotal(true);
+   datetime srvNow = TimeTradeServer();
+   if(srvNow <= 0) srvNow = TimeCurrent();
    string arr = "[";
    bool first = true;
    for(int i = 0; i < total; i++)
@@ -133,20 +232,26 @@ void SyncMarketWatchSymbols()
       double volMax = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
       MqlTick tk;
       double bid = 0.0, ask = 0.0;
+      long lastTickSec = 0;
       if(SymbolInfoTick(sym, tk))
       {
          bid = tk.bid;
          ask = tk.ask;
+         lastTickSec = (long)tk.time;
       }
+      long tradeMode = 4;
+      string mktStatus = "OPEN";
+      long nextOpenSec = 0, nextCloseSec = 0;
+      EvaluateSymbolMarketStatus(sym, srvNow, lastTickSec, tradeMode, mktStatus, nextOpenSec, nextCloseSec);
       if(!first) arr += ",";
       first = false;
       arr += StringFormat(
-         "{\\"symbol\\":\\"%s\\",\\"description\\":\\"%s\\",\\"digits\\":%I64d,\\"point\\":%.8f,\\"tickSize\\":%.8f,\\"bid\\":%.6f,\\"ask\\":%.6f,\\"spread\\":%I64d,\\"contractSize\\":%.4f,\\"tickValue\\":%.6f,\\"volumeMin\\":%.4f,\\"volumeStep\\":%.4f,\\"volumeMax\\":%.2f}",
-         EscapeJsonString(sym), EscapeJsonString(desc), digits, point, tickSize, bid, ask, spread, contractSize, tickValue, volMin, volStep, volMax
+         "{\\"symbol\\":\\"%s\\",\\"description\\":\\"%s\\",\\"digits\\":%I64d,\\"point\\":%.8f,\\"tickSize\\":%.8f,\\"bid\\":%.6f,\\"ask\\":%.6f,\\"spread\\":%I64d,\\"contractSize\\":%.4f,\\"tickValue\\":%.6f,\\"volumeMin\\":%.4f,\\"volumeStep\\":%.4f,\\"volumeMax\\":%.2f,\\"tradeMode\\":%I64d,\\"marketStatus\\":\\"%s\\",\\"nextOpenEpochSec\\":%I64d,\\"nextCloseEpochSec\\":%I64d,\\"lastTickTimeSec\\":%I64d,\\"serverTimeSec\\":%I64d}",
+         EscapeJsonString(sym), EscapeJsonString(desc), digits, point, tickSize, bid, ask, spread, contractSize, tickValue, volMin, volStep, volMax, tradeMode, mktStatus, nextOpenSec, nextCloseSec, lastTickSec, (long)srvNow
       );
    }
    arr += "]";
-   string payload = "{\\"symbols\\":" + arr + "}";
+   string payload = StringFormat("{\\"serverTimeSec\\":%I64d,\\"symbols\\":%s}", (long)srvNow, arr);
    string resp = "";
    int code = HttpPostJson("/mt5-symbols", payload, resp, 2000);
    if(code == 200)
@@ -171,6 +276,78 @@ void RemoveProtectionAt(const int idx)
    for(int j = idx; j < sz - 1; j++)
       ExtProtections[j] = ExtProtections[j + 1];
    ArrayResize(ExtProtections, sz - 1);
+}
+
+int FindPartialLevelIndex(const ulong ticket, const string levelId)
+{
+   int sz = ArraySize(ExtPartialLevels);
+   for(int i = 0; i < sz; i++)
+   {
+      if(ExtPartialLevels[i].ticket == ticket && ExtPartialLevels[i].id == levelId)
+         return i;
+   }
+   return -1;
+}
+
+void RemovePartialLevelAt(const int idx)
+{
+   int sz = ArraySize(ExtPartialLevels);
+   if(idx < 0 || idx >= sz) return;
+   for(int j = idx; j < sz - 1; j++)
+      ExtPartialLevels[j] = ExtPartialLevels[j + 1];
+   ArrayResize(ExtPartialLevels, sz - 1);
+}
+
+void SavePartialLevelsToDisk()
+{
+   int fh = FileOpen(ExtPartialFile, FILE_WRITE|FILE_TXT|FILE_ANSI);
+   if(fh == INVALID_HANDLE) return;
+   int sz = ArraySize(ExtPartialLevels);
+   for(int i = 0; i < sz; i++)
+   {
+      PartialLevel lv = ExtPartialLevels[i];
+      string line = StringFormat(
+         "%s;%I64u;%s;%s;%.6f;%.4f;%.2f;%d;%d\\n",
+         lv.id, lv.ticket, lv.symbol, lv.kind, lv.price, lv.targetVol, lv.pct,
+         lv.bepAfterHit ? 1 : 0, lv.done ? 1 : 0
+      );
+      FileWriteString(fh, line);
+   }
+   FileClose(fh);
+}
+
+void LoadPartialLevelsFromDisk()
+{
+   ArrayResize(ExtPartialLevels, 0);
+   if(!FileIsExist(ExtPartialFile)) return;
+   int fh = FileOpen(ExtPartialFile, FILE_READ|FILE_TXT|FILE_ANSI);
+   if(fh == INVALID_HANDLE) return;
+   while(!FileIsEnding(fh))
+   {
+      string line = FileReadString(fh);
+      StringTrimLeft(line);
+      StringTrimRight(line);
+      if(line == "") continue;
+      string cols[];
+      int n = StringSplit(line, ';', cols);
+      if(n < 9) continue;
+      ulong ticket = (ulong)StringToInteger(cols[1]);
+      if(ticket == 0 || cols[0] == "") continue;
+      PartialLevel lv;
+      lv.id          = cols[0];
+      lv.ticket      = ticket;
+      lv.symbol      = cols[2];
+      lv.kind        = cols[3];
+      lv.price       = StringToDouble(cols[4]);
+      lv.targetVol   = StringToDouble(cols[5]);
+      lv.pct         = StringToDouble(cols[6]);
+      lv.bepAfterHit = (StringToInteger(cols[7]) != 0);
+      lv.done        = (StringToInteger(cols[8]) != 0);
+      int sz = ArraySize(ExtPartialLevels);
+      ArrayResize(ExtPartialLevels, sz + 1);
+      ExtPartialLevels[sz] = lv;
+   }
+   FileClose(fh);
 }
 
 void SaveProtectionsToDisk()
@@ -384,6 +561,100 @@ void EvaluateProtections()
 
    if(dirty)
       SaveProtectionsToDisk();
+
+   // Evaluasi multi-level Partial TP/SL (hingga 5 TP + 5 SL per posisi)
+   bool partialDirty = false;
+   for(int j = ArraySize(ExtPartialLevels) - 1; j >= 0; j--)
+   {
+      ulong pTicket = ExtPartialLevels[j].ticket;
+      if(!PositionSelectByTicket(pTicket))
+      {
+         if(connected && (GetTickCount64() - ExtInitTickMs) > 5000)
+         {
+            RemovePartialLevelAt(j);
+            partialDirty = true;
+         }
+         continue;
+      }
+
+      if(ExtPartialLevels[j].done || ExtPartialLevels[j].price <= 0.0)
+         continue;
+
+      string pSym   = PositionGetString(POSITION_SYMBOL);
+      long   pType  = PositionGetInteger(POSITION_TYPE);
+      double pOpen  = PositionGetDouble(POSITION_PRICE_OPEN);
+      double pSl    = PositionGetDouble(POSITION_SL);
+      double pTp    = PositionGetDouble(POSITION_TP);
+      double pVol   = PositionGetDouble(POSITION_VOLUME);
+
+      MqlTick pTk;
+      if(!SymbolInfoTick(pSym, pTk)) continue;
+      double pCurPx = (pType == POSITION_TYPE_BUY) ? pTk.bid : pTk.ask;
+      double pPoint = SymbolInfoDouble(pSym, SYMBOL_POINT);
+      if(pPoint <= 0.0) continue;
+      int pDigits = (int)SymbolInfoInteger(pSym, SYMBOL_DIGITS);
+      double pMinStop = (double)SymbolInfoInteger(pSym, SYMBOL_TRADE_STOPS_LEVEL) * pPoint;
+
+      bool hitLevel = false;
+      if(ExtPartialLevels[j].kind == "TP")
+      {
+         hitLevel = (pType == POSITION_TYPE_BUY && pCurPx >= ExtPartialLevels[j].price) ||
+                    (pType == POSITION_TYPE_SELL && pCurPx <= ExtPartialLevels[j].price);
+      }
+      else
+      {
+         hitLevel = (pType == POSITION_TYPE_BUY && pCurPx <= ExtPartialLevels[j].price) ||
+                    (pType == POSITION_TYPE_SELL && pCurPx >= ExtPartialLevels[j].price);
+      }
+
+      if(!hitLevel) continue;
+
+      double vMin  = SymbolInfoDouble(pSym, SYMBOL_VOLUME_MIN);
+      double vStep = SymbolInfoDouble(pSym, SYMBOL_VOLUME_STEP);
+      if(vStep <= 0.0) vStep = 0.01;
+      double desiredVol = ExtPartialLevels[j].targetVol > 0.0
+         ? ExtPartialLevels[j].targetVol
+         : (pVol * (ExtPartialLevels[j].pct / 100.0));
+      double closeVol = MathFloor((MathMin(pVol, desiredVol) / vStep) + 0.0001) * vStep;
+      closeVol = NormalizeDouble(closeVol, 4);
+
+      ExtTrade.SetTypeFillingBySymbol(pSym);
+      bool closedOk = false;
+      if(closeVol >= pVol - vMin * 0.5 || ExtPartialLevels[j].pct >= 99.9)
+         closedOk = ExtTrade.PositionClose(pTicket);
+      else if(closeVol >= vMin)
+         closedOk = ExtTrade.PositionClosePartial(pTicket, closeVol);
+      else
+      {
+         ExtPartialLevels[j].done = true;
+         partialDirty = true;
+      }
+
+      if(closedOk)
+      {
+         ExtPartialLevels[j].done = true;
+         partialDirty = true;
+         Print("[trawangan MT5 Bridge] Partial ", ExtPartialLevels[j].kind, " #", pTicket, " closed=", closeVol);
+
+         if(ExtPartialLevels[j].kind == "TP" && ExtPartialLevels[j].bepAfterHit && PositionSelectByTicket(pTicket))
+         {
+            double latestSl = PositionGetDouble(POSITION_SL);
+            double latestTp = PositionGetDouble(POSITION_TP);
+            double bepSl = NormalizeDouble(pOpen, pDigits);
+            bool improves = (pType == POSITION_TYPE_BUY)
+               ? (latestSl == 0.0 || bepSl > latestSl + pPoint * 0.5)
+               : (latestSl == 0.0 || bepSl < latestSl - pPoint * 0.5);
+            bool validStop = (pType == POSITION_TYPE_BUY)
+               ? ((pCurPx - bepSl) >= pMinStop)
+               : ((bepSl - pCurPx) >= pMinStop);
+            if(improves && validStop)
+               ExtTrade.PositionModify(pTicket, bepSl, latestTp);
+         }
+      }
+   }
+
+   if(partialDirty)
+      SavePartialLevelsToDisk();
 }
 
 int OnInit()
@@ -391,9 +662,10 @@ int OnInit()
    ExtInitTickMs = GetTickCount64();
    ExtTrade.SetExpertMagicNumber(InpMagicNumber);
    LoadProtectionsFromDisk();
+   LoadPartialLevelsFromDisk();
    EventSetMillisecondTimer(InpPollMs);
    SyncMarketWatchSymbols();
-   Print("[trawangan MT5 Bridge] v2.10 Active & ready. URL=", InpBridgeUrl, " Protections=", ArraySize(ExtProtections));
+   Print("[trawangan MT5 Bridge] v2.11 Active & ready. URL=", InpBridgeUrl, " Protections=", ArraySize(ExtProtections), " Partials=", ArraySize(ExtPartialLevels));
    return(INIT_SUCCEEDED);
 }
 
@@ -406,6 +678,7 @@ void OnDeinit(const int reason)
 {
    EventKillTimer();
    SaveProtectionsToDisk();
+   SavePartialLevelsToDisk();
    Print("[trawangan MT5 Bridge] Stopped.");
 }
 
@@ -498,9 +771,33 @@ string BuildAccountSnapshotJson()
    }
    protJson += "]";
 
+   string partialJson = "[";
+   int totalPartials = ArraySize(ExtPartialLevels);
+   for(int i = 0; i < totalPartials; i++)
+   {
+      if(i > 0) partialJson += ",";
+      PartialLevel lv = ExtPartialLevels[i];
+      partialJson += StringFormat(
+         "{\\"id\\":\\"%s\\",\\"positionId\\":\\"%I64u\\",\\"symbol\\":\\"%s\\",\\"kind\\":\\"%s\\",\\"triggerPrice\\":%.6f,\\"quantity\\":%.4f,\\"percentage\\":%.2f,\\"bepAfterHit\\":%s,\\"status\\":\\"%s\\"}",
+         EscapeJsonString(lv.id),
+         lv.ticket,
+         EscapeJsonString(lv.symbol),
+         EscapeJsonString(lv.kind),
+         lv.price,
+         lv.targetVol,
+         lv.pct,
+         lv.bepAfterHit ? "true" : "false",
+         lv.done ? "DONE" : "ACTIVE"
+      );
+   }
+   partialJson += "]";
+
+   datetime srvNow = TimeTradeServer();
+   if(srvNow <= 0) srvNow = TimeCurrent();
+
    return StringFormat(
-      "{\\"currency\\":\\"%s\\",\\"server\\":\\"%s\\",\\"balance\\":%.2f,\\"equity\\":%.2f,\\"freeMargin\\":%.2f,\\"positions\\":%s,\\"orders\\":%s,\\"protections\\":%s}",
-      EscapeJsonString(currency), EscapeJsonString(server), balance, equity, freeMgn, posJson, ordJson, protJson
+      "{\\"currency\\":\\"%s\\",\\"server\\":\\"%s\\",\\"serverTimeSec\\":%I64d,\\"balance\\":%.2f,\\"equity\\":%.2f,\\"freeMargin\\":%.2f,\\"positions\\":%s,\\"orders\\":%s,\\"protections\\":%s,\\"partialLevels\\":%s}",
+      EscapeJsonString(currency), EscapeJsonString(server), (long)srvNow, balance, equity, freeMgn, posJson, ordJson, protJson, partialJson
    );
 }
 
@@ -910,6 +1207,112 @@ void ExecuteClearProtectionCommand(const string respText)
    SendAckToTrawangan(cmdId, true, ticket, 10009, "Proteksi EA MT5 dihapus");
 }
 
+void ExecuteSetPartialLevelCommand(const string respText)
+{
+   string cmdId   = ExtractJsonString(respText, "cmdId");
+   ulong  ticket  = ExtractJsonUlong(respText, "ticket");
+   string levelId = ExtractJsonString(respText, "levelId");
+   string kind    = ExtractJsonString(respText, "kind");
+   double price   = ExtractJsonDouble(respText, "price");
+   double qty     = ExtractJsonDouble(respText, "quantity");
+   double pct     = ExtractJsonDouble(respText, "percentage");
+   bool   bepHit  = ExtractJsonBool(respText, "bepAfterHit");
+
+   if(ticket == 0 || !PositionSelectByTicket(ticket))
+   {
+      SendAckToTrawangan(cmdId, false, ticket, 10013, "Posisi tidak ditemukan untuk Partial TP/SL #" + IntegerToString((long)ticket));
+      return;
+   }
+   if(kind != "TP" && kind != "SL") kind = "TP";
+   if(price <= 0.0 || pct <= 0.0)
+   {
+      SendAckToTrawangan(cmdId, false, ticket, 10013, "Harga atau persentase Partial TP/SL tidak valid");
+      return;
+   }
+   if(levelId == "")
+      levelId = StringFormat("pt%I64u_%I64u", ticket, GetTickCount64());
+
+   string sym = PositionGetString(POSITION_SYMBOL);
+   double curVol = PositionGetDouble(POSITION_VOLUME);
+   if(qty <= 0.0)
+      qty = curVol * (pct / 100.0);
+
+   int existingIdx = FindPartialLevelIndex(ticket, levelId);
+   if(existingIdx < 0)
+   {
+      int activeCount = 0;
+      for(int i = 0; i < ArraySize(ExtPartialLevels); i++)
+      {
+         if(ExtPartialLevels[i].ticket == ticket && ExtPartialLevels[i].kind == kind && !ExtPartialLevels[i].done)
+            activeCount++;
+      }
+      if(activeCount >= 5)
+      {
+         SendAckToTrawangan(cmdId, false, ticket, 10013, "Maksimal 5 level Partial " + kind + " per posisi");
+         return;
+      }
+   }
+
+   PartialLevel lv;
+   lv.id          = levelId;
+   lv.ticket      = ticket;
+   lv.symbol      = sym;
+   lv.kind        = kind;
+   lv.price       = price;
+   lv.targetVol   = qty;
+   lv.pct         = pct;
+   lv.bepAfterHit = bepHit;
+   lv.done        = false;
+
+   if(existingIdx >= 0)
+      ExtPartialLevels[existingIdx] = lv;
+   else
+   {
+      int sz = ArraySize(ExtPartialLevels);
+      ArrayResize(ExtPartialLevels, sz + 1);
+      ExtPartialLevels[sz] = lv;
+   }
+   SavePartialLevelsToDisk();
+   SendAckToTrawangan(cmdId, true, ticket, 10009, "Partial " + kind + " tersimpan");
+}
+
+void ExecuteModifyPartialLevelCommand(const string respText)
+{
+   string cmdId   = ExtractJsonString(respText, "cmdId");
+   ulong  ticket  = ExtractJsonUlong(respText, "ticket");
+   string levelId = ExtractJsonString(respText, "levelId");
+   double price   = ExtractJsonDouble(respText, "price");
+
+   int idx = FindPartialLevelIndex(ticket, levelId);
+   if(idx < 0)
+   {
+      SendAckToTrawangan(cmdId, false, ticket, 10013, "Level Partial tidak ditemukan: " + levelId);
+      return;
+   }
+   if(price <= 0.0)
+   {
+      SendAckToTrawangan(cmdId, false, ticket, 10013, "Harga baru Partial tidak valid");
+      return;
+   }
+   ExtPartialLevels[idx].price = price;
+   SavePartialLevelsToDisk();
+   SendAckToTrawangan(cmdId, true, ticket, 10009, "Harga Partial diperbarui");
+}
+
+void ExecuteDeletePartialLevelCommand(const string respText)
+{
+   string cmdId   = ExtractJsonString(respText, "cmdId");
+   ulong  ticket  = ExtractJsonUlong(respText, "ticket");
+   string levelId = ExtractJsonString(respText, "levelId");
+   int idx = FindPartialLevelIndex(ticket, levelId);
+   if(idx >= 0)
+   {
+      RemovePartialLevelAt(idx);
+      SavePartialLevelsToDisk();
+   }
+   SendAckToTrawangan(cmdId, true, ticket, 10009, "Level Partial dihapus");
+}
+
 void ExecuteHistoryCommand(const string respText)
 {
    string cmdId = ExtractJsonString(respText, "cmdId");
@@ -1010,6 +1413,12 @@ void OnTimer()
          ExecuteSetProtectionCommand(respText);
       else if(StringFind(respText, "\\"action\\":\\"CLEAR_PROTECTION\\"") >= 0)
          ExecuteClearProtectionCommand(respText);
+      else if(StringFind(respText, "\\"action\\":\\"SET_PARTIAL_LEVEL\\"") >= 0)
+         ExecuteSetPartialLevelCommand(respText);
+      else if(StringFind(respText, "\\"action\\":\\"MODIFY_PARTIAL_LEVEL\\"") >= 0)
+         ExecuteModifyPartialLevelCommand(respText);
+      else if(StringFind(respText, "\\"action\\":\\"DELETE_PARTIAL_LEVEL\\"") >= 0)
+         ExecuteDeletePartialLevelCommand(respText);
       else if(StringFind(respText, "\\"action\\":\\"HISTORY\\"") >= 0)
          ExecuteHistoryCommand(respText);
       else if(StringFind(respText, "\\"action\\":\\"RATES\\"") >= 0)

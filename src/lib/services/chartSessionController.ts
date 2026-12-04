@@ -2937,6 +2937,23 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   /**
+   * Menyegarkan evaluasi status pasar (Market Open / Market Closed) di statusline Vela
+   * ketika metadata MT5 berubah secara dinamis tanpa menunggu siklus polling internal Vela.
+   */
+  public refreshActiveMarketStatus(): void {
+    const ws: any = this.workspace;
+    if (!ws) return;
+    const cells: any[] = typeof ws.cells === 'function' ? ws.cells() : ws.active ? [ws.active] : [];
+    for (const cell of cells) {
+      const sym = cell?.state?.symbol || cell?.symbol;
+      const data = cell?.inner?.data;
+      if (sym && data && typeof cell?.marketStatus?.track === 'function') {
+        cell.marketStatus.track(data, sym);
+      }
+    }
+  }
+
+  /**
    * Mengubah timeframe aktif
    */
   public setTimeframe(timeframe: Timeframe): void {

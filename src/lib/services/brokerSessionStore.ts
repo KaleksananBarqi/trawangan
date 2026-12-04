@@ -12,17 +12,23 @@ import {
   getBrokerAccountState,
   getMt5Symbols,
   getMt5Protections,
+  getBrokerPartialTpSl,
   getBrokerTradeHistory,
   localizeBrokerBridgeError,
   type BrokerAccountSummary,
   type BrokerConfigPublic,
   type BrokerOpenOrderItem,
+  type BrokerPartialTpSlItem,
   type BrokerPositionItem,
   type BrokerProtectionRule,
   type BrokerTradeHistoryItem,
   type Mt5MarketWatchSymbol,
 } from './brokerBridgeService';
 import { playExecutionSound, type ExecutionSoundKind } from './brokerExecutionFeedback';
+import {
+  resolveMt5MarketStatus,
+  type ResolvedMt5MarketStatus,
+} from './mt5MarketStatus';
 
 export interface DraftOrderPreview {
   brokerId: BrokerId;
@@ -57,6 +63,7 @@ export interface BrokerSessionState {
   positions: BrokerPositionItem[];
   openOrders: BrokerOpenOrderItem[];
   protections: BrokerProtectionRule[];
+  partialTpSl: BrokerPartialTpSlItem[];
   symbolSpecs: Record<string, Mt5MarketWatchSymbol>;
   tradeHistory: BrokerTradeHistoryItem[];
   historyDays: 1 | 7 | 30;
@@ -72,6 +79,7 @@ export interface BrokerSessionDeps {
   getBrokerAccountStateFn?: typeof getBrokerAccountState;
   getMt5SymbolsFn?: typeof getMt5Symbols;
   getMt5ProtectionsFn?: typeof getMt5Protections;
+  getBrokerPartialTpSlFn?: typeof getBrokerPartialTpSl;
   getBrokerTradeHistoryFn?: typeof getBrokerTradeHistory;
   playSoundFn?: (kind: ExecutionSoundKind, enabled?: boolean) => void;
 }
@@ -157,6 +165,7 @@ export class BrokerSessionStore {
     positions: [],
     openOrders: [],
     protections: [],
+    partialTpSl: [],
     symbolSpecs: {},
     tradeHistory: [],
     historyDays: 7,
@@ -185,9 +194,20 @@ export class BrokerSessionStore {
       getBrokerAccountStateFn: deps.getBrokerAccountStateFn ?? getBrokerAccountState,
       getMt5SymbolsFn: deps.getMt5SymbolsFn ?? getMt5Symbols,
       getMt5ProtectionsFn: deps.getMt5ProtectionsFn ?? getMt5Protections,
+      getBrokerPartialTpSlFn: deps.getBrokerPartialTpSlFn ?? getBrokerPartialTpSl,
       getBrokerTradeHistoryFn: deps.getBrokerTradeHistoryFn ?? getBrokerTradeHistory,
       playSoundFn: deps.playSoundFn ?? playExecutionSound,
     };
+  }
+
+  public getMt5SymbolMarketStatus(symbol: string): ResolvedMt5MarketStatus {
+    const clean = symbol.replace(/^mt5:/i, '').trim();
+    const spec =
+      this.state.symbolSpecs[clean] ??
+      Object.values(this.state.symbolSpecs).find(
+        (s) => s.symbol.toLowerCase() === clean.toLowerCase()
+      );
+    return resolveMt5MarketStatus(spec, clean);
   }
 
   public getSnapshot(): BrokerSessionState {
@@ -197,6 +217,7 @@ export class BrokerSessionStore {
       positions: [...this.state.positions],
       openOrders: [...this.state.openOrders],
       protections: [...this.state.protections],
+      partialTpSl: [...this.state.partialTpSl],
       symbolSpecs: { ...this.state.symbolSpecs },
       tradeHistory: [...this.state.tradeHistory],
     };
@@ -251,6 +272,7 @@ export class BrokerSessionStore {
         this.state.positions = [];
         this.state.openOrders = [];
         this.state.protections = [];
+        this.state.partialTpSl = [];
         this.state.draftPreview = null;
         this.notify();
       } else {
@@ -342,6 +364,7 @@ export class BrokerSessionStore {
         this.state.positions = [];
         this.state.openOrders = [];
         this.state.protections = [];
+        this.state.partialTpSl = [];
         this.hasInitializedDiff = false;
         this.notify();
         return;
@@ -358,6 +381,12 @@ export class BrokerSessionStore {
 
       const res = await this.deps.getBrokerAccountStateFn(this.state.selectedBroker);
       let nextProtections: BrokerProtectionRule[] = [];
+      let nextPartials: BrokerPartialTpSlItem[] = [];
+      try {
+        nextPartials = await this.deps.getBrokerPartialTpSlFn(this.state.selectedBroker);
+      } catch {
+        nextPartials = [];
+      }
       if (this.state.selectedBroker === 'mt5') {
         try {
           nextProtections = await this.deps.getMt5ProtectionsFn();
@@ -365,7 +394,7 @@ export class BrokerSessionStore {
           nextProtections = [];
         }
         const now = Date.now();
-        if (now - this.lastSpecFetchMs > 15_000 || Object.keys(this.state.symbolSpecs).length === 0) {
+        if (now - this.lastSpecFetchMs > 10_000 || Object.keys(this.state.symbolSpecs).length === 0) {
           this.lastSpecFetchMs = now;
           try {
             const syms = await this.deps.getMt5SymbolsFn();
@@ -384,6 +413,7 @@ export class BrokerSessionStore {
       this.state.positions = res.positions;
       this.state.openOrders = res.openOrders;
       this.state.protections = nextProtections;
+      this.state.partialTpSl = nextPartials;
       this.state.stateError = null;
 
       if (this.hasInitializedDiff) {

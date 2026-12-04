@@ -256,13 +256,17 @@ describe('BrokerSessionStore, Diff Feedback, & Bottom Trading Drawer', () => {
       { id: 'open-broker-settings', key: 'b', code: 'KeyB' },
     ];
 
+    // Bind seluruh command agar konflik dengan shortcut Alt+O/B/L ikut teruji
+    for (const cmd of dispatcher.getCommands()) {
+      dispatcher.bindHandler(cmd.id, () => {
+        fired.push(cmd.id);
+      });
+    }
+
     for (const item of expected) {
       const def = dispatcher.get(item.id);
       assert.ok(def, `Shortcut ${item.id} harus terdaftar`);
       assert.strictEqual(def?.category, 'Broker & Eksekusi');
-      dispatcher.bindHandler(item.id, () => {
-        fired.push(item.id);
-      });
     }
 
     for (const item of expected) {
@@ -271,7 +275,7 @@ describe('BrokerSessionStore, Diff Feedback, & Bottom Trading Drawer', () => {
         shiftKey: true,
         ctrlKey: false,
         metaKey: false,
-        key: item.key,
+        key: item.key.toUpperCase(),
         code: item.code,
         target: null,
         preventDefault: () => {},

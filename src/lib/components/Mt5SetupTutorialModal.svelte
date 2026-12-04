@@ -121,8 +121,15 @@
           onclick={() => downloadMt5ExpertAdvisorFile(activePort, effectiveToken)}
         >
           <Download size={14} />
-          <span>{$tr('Undhuh', 'Unduh', 'Download')} <code>TrawanganMT5Bridge.mq5</code></span>
+          <span>{$tr('Undhuh', 'Unduh', 'Download')} <code>TrawanganMT5Bridge.mq5</code> (v2.11)</span>
         </button>
+      </div>
+      <div class="ea-v211-summary mono-nums">
+        {$tr(
+          'Anyar nang EA v2.11: Per-Symbol Market Status (Open/Close-Only/Closed) & Multi-Level Partial TP/SL nganti 5 level.',
+          'Baru di EA v2.11: Dukungan Per-Symbol Market Status (Open/Close-Only/Closed) & Multi-Level Partial TP/SL hingga 5 level.',
+          'New in EA v2.11: Per-Symbol Market Status (Open/Close-Only/Closed) & Multi-Level Partial TP/SL up to 5 levels.'
+        )}
       </div>
 
       <!-- Sub-Nav -->
@@ -846,6 +853,14 @@
 
   .text-bull { color: var(--bull-color); }
   .text-cyan { color: var(--brand-cyan); }
+  .ea-v211-summary {
+    margin: 6px 14px 0;
+    padding: 5px 8px;
+    border-radius: var(--radius-sm, 4px);
+    background: color-mix(in srgb, var(--brand-cyan) 10%, transparent);
+    color: var(--text-muted);
+    font-size: var(--font-size-xs, 9.5px);
+  }
 
   @media (max-width: 680px) {
     .os-paths {

@@ -49,6 +49,18 @@ pub struct Mt5MarketWatchSymbol {
     pub volume_step: f64,
     #[serde(default)]
     pub volume_max: f64,
+    #[serde(default)]
+    pub trade_mode: Option<i64>,
+    #[serde(default)]
+    pub market_status: Option<String>,
+    #[serde(default)]
+    pub next_open_ms: Option<i64>,
+    #[serde(default)]
+    pub next_close_ms: Option<i64>,
+    #[serde(default)]
+    pub last_tick_time_ms: Option<i64>,
+    #[serde(default)]
+    pub server_time_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +171,58 @@ pub struct SetMt5ProtectionInput {
     pub bep_after_partial: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerPartialTpSlItem {
+    pub id: String,
+    pub position_id: String,
+    pub symbol: String,
+    pub kind: String, // "TP" | "SL"
+    pub trigger_price: f64,
+    pub quantity: f64,
+    pub percentage: f64,
+    #[serde(default)]
+    pub bep_after_hit: bool,
+    pub status: String, // "ACTIVE" | "DONE"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertPartialTpSlInput {
+    pub broker_id: String,
+    pub position_id: String,
+    pub symbol: String,
+    pub side: String, // "LONG" | "SHORT"
+    pub kind: String, // "TP" | "SL"
+    pub level_id: Option<String>,
+    pub trigger_price: f64,
+    pub quantity: f64,
+    pub percentage: f64,
+    #[serde(default)]
+    pub bep_after_hit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModifyPartialTpSlPriceInput {
+    pub broker_id: String,
+    pub position_id: String,
+    pub symbol: String,
+    pub side: String,
+    pub kind: String,
+    pub level_id: String,
+    pub trigger_price: f64,
+    pub quantity: f64,
+    pub percentage: f64,
+    #[serde(default)]
+    pub bep_after_hit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CancelPartialTpSlInput {
+    pub broker_id: String,
+    pub position_id: String,
+    pub symbol: String,
+    pub level_id: String,
+}
+
 #[derive(Default)]
 struct Mt5Cache {
     expected_token: String,
@@ -167,6 +231,7 @@ struct Mt5Cache {
     positions: Vec<BrokerPositionItem>,
     orders: Vec<BrokerOpenOrderItem>,
     protections: Vec<BrokerProtectionRule>,
+    partial_levels: Vec<BrokerPartialTpSlItem>,
     pending_commands: VecDeque<serde_json::Value>,
     pending_acks: HashMap<String, oneshot::Sender<Mt5CommandAck>>,
     pending_rates: HashMap<String, oneshot::Sender<Result<Vec<crate::db::Candle>, String>>>,
@@ -543,6 +608,9 @@ fn process_mt5_http_request(
             if let Some(arr) = val.get("protections").and_then(|v| v.as_array()) {
                 guard.protections = parse_mt5_protections(arr);
             }
+            if let Some(arr) = val.get("partialLevels").and_then(|v| v.as_array()) {
+                guard.partial_levels = parse_mt5_partial_levels(arr);
+            }
             let watch_list: Vec<serde_json::Value> = guard
                 .watch_symbols
                 .iter()
@@ -605,6 +673,16 @@ fn process_mt5_http_request(
                 );
             };
             let now_ms = chrono::Utc::now().timestamp_millis();
+            let normalize_epoch_ms = |v: Option<i64>| -> Option<i64> {
+                v.filter(|t| *t > 0)
+                    .map(|t| if t < 10_000_000_000 { t * 1000 } else { t })
+            };
+            let top_server_ms = normalize_epoch_ms(
+                val.get("serverTimeMs")
+                    .or_else(|| val.get("server_time_ms"))
+                    .or_else(|| val.get("serverTimeSec"))
+                    .and_then(|v| v.as_i64()),
+            );
             let mut parsed = Vec::new();
             if let Some(arr) = val.get("symbols").and_then(|v| v.as_array()) {
                 for item in arr {
@@ -612,6 +690,12 @@ fn process_mt5_http_request(
                     if sym.is_empty() {
                         continue;
                     }
+                    let raw_status = pick_json_string(item, &["marketStatus", "market_status"]);
+                    let market_status = if raw_status.is_empty() {
+                        None
+                    } else {
+                        Some(raw_status)
+                    };
                     parsed.push(Mt5MarketWatchSymbol {
                         symbol: sym,
                         description: pick_json_string(item, &["description", "desc"]),
@@ -627,6 +711,36 @@ fn process_mt5_http_request(
                         volume_min: pick_json_f64(item, &["volumeMin", "volume_min"]).unwrap_or(0.01),
                         volume_step: pick_json_f64(item, &["volumeStep", "volume_step"]).unwrap_or(0.01),
                         volume_max: pick_json_f64(item, &["volumeMax", "volume_max"]).unwrap_or(100.0),
+                        trade_mode: item
+                            .get("tradeMode")
+                            .or_else(|| item.get("trade_mode"))
+                            .and_then(|v| v.as_i64()),
+                        market_status,
+                        next_open_ms: normalize_epoch_ms(
+                            item.get("nextOpenMs")
+                                .or_else(|| item.get("next_open_ms"))
+                                .or_else(|| item.get("nextOpenEpochSec"))
+                                .and_then(|v| v.as_i64()),
+                        ),
+                        next_close_ms: normalize_epoch_ms(
+                            item.get("nextCloseMs")
+                                .or_else(|| item.get("next_close_ms"))
+                                .or_else(|| item.get("nextCloseEpochSec"))
+                                .and_then(|v| v.as_i64()),
+                        ),
+                        last_tick_time_ms: normalize_epoch_ms(
+                            item.get("lastTickTimeMs")
+                                .or_else(|| item.get("last_tick_time_ms"))
+                                .or_else(|| item.get("lastTickTimeSec"))
+                                .and_then(|v| v.as_i64()),
+                        ),
+                        server_time_ms: normalize_epoch_ms(
+                            item.get("serverTimeMs")
+                                .or_else(|| item.get("server_time_ms"))
+                                .or_else(|| item.get("serverTimeSec"))
+                                .and_then(|v| v.as_i64()),
+                        )
+                        .or(top_server_ms),
                     });
                 }
             }
@@ -1178,6 +1292,156 @@ pub fn parse_mt5_protections(arr: &[serde_json::Value]) -> Vec<BrokerProtectionR
         .collect()
 }
 
+pub fn parse_mt5_partial_levels(arr: &[serde_json::Value]) -> Vec<BrokerPartialTpSlItem> {
+    arr.iter()
+        .filter_map(|p| {
+            let id = pick_json_string(p, &["id", "levelId"]);
+            let position_id = pick_json_string(p, &["positionId", "position_id", "ticket"]);
+            let symbol = pick_json_string(p, &["symbol"]);
+            if id.is_empty() || position_id.is_empty() || symbol.is_empty() {
+                return None;
+            }
+            let kind_raw = pick_json_string(p, &["kind"]).to_ascii_uppercase();
+            let kind = if kind_raw == "SL" { "SL".to_string() } else { "TP".to_string() };
+            let status_raw = pick_json_string(p, &["status"]).to_ascii_uppercase();
+            let status = if status_raw == "DONE" { "DONE".to_string() } else { "ACTIVE".to_string() };
+            Some(BrokerPartialTpSlItem {
+                id,
+                position_id,
+                symbol,
+                kind,
+                trigger_price: pick_json_f64(p, &["triggerPrice", "trigger_price", "price"]).unwrap_or(0.0),
+                quantity: pick_json_f64(p, &["quantity", "qty"]).unwrap_or(0.0),
+                percentage: pick_json_f64(p, &["percentage", "pct"]).unwrap_or(0.0),
+                bep_after_hit: pick_json_bool(p, &["bepAfterHit", "bep_after_hit"]),
+                status,
+            })
+        })
+        .collect()
+}
+
+fn compute_partial_pct(qty: f64, pos_size: f64) -> f64 {
+    if pos_size <= 0.0 || qty <= 0.0 {
+        return 0.0;
+    }
+    let pct = ((qty / pos_size) * 100.0).min(100.0);
+    (pct * 100.0).round() / 100.0
+}
+
+pub fn parse_binance_partial_tpsl_orders(
+    open_orders_arr: &[serde_json::Value],
+    positions: &[BrokerPositionItem],
+) -> Vec<BrokerPartialTpSlItem> {
+    let mut out = Vec::new();
+    for o in open_orders_arr {
+        let otype = o.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if otype != "STOP_MARKET" && otype != "TAKE_PROFIT_MARKET" {
+            continue;
+        }
+        let close_pos = o.get("closePosition").and_then(|v| v.as_bool()).unwrap_or(false);
+        let reduce_only = o.get("reduceOnly").and_then(|v| v.as_bool()).unwrap_or(false);
+        if close_pos || !reduce_only {
+            continue;
+        }
+        let sym = o.get("symbol").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let oside = o.get("side").and_then(|v| v.as_str()).unwrap_or("");
+        let target_pos_side = if oside == "SELL" { "LONG" } else { "SHORT" };
+        let Some(pos) = positions.iter().find(|p| p.symbol == sym && p.side == target_pos_side) else {
+            continue;
+        };
+        let qty = o
+            .get("origQty")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let stop_price = o
+            .get("stopPrice")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        if qty <= 0.0 || stop_price <= 0.0 {
+            continue;
+        }
+        let oid = o
+            .get("orderId")
+            .map(|v| v.to_string().trim_matches('"').to_string())
+            .unwrap_or_default();
+        if oid.is_empty() {
+            continue;
+        }
+        out.push(BrokerPartialTpSlItem {
+            id: oid,
+            position_id: pos.id.clone(),
+            symbol: sym,
+            kind: if otype == "STOP_MARKET" { "SL".to_string() } else { "TP".to_string() },
+            trigger_price: stop_price,
+            quantity: qty,
+            percentage: compute_partial_pct(qty, pos.size),
+            bep_after_hit: false,
+            status: "ACTIVE".to_string(),
+        });
+    }
+    out
+}
+
+pub fn parse_bitunix_partial_tpsl_orders(
+    tpsl_arr: &[serde_json::Value],
+    positions: &[BrokerPositionItem],
+) -> Vec<BrokerPartialTpSlItem> {
+    let mut out = Vec::new();
+    for item in tpsl_arr {
+        let oid = pick_json_string(item, &["id", "orderId"]);
+        let pid = pick_json_string(item, &["positionId"]);
+        let sym = pick_json_string(item, &["symbol"]);
+        let otype = pick_json_string(item, &["type"]).to_ascii_uppercase();
+        if oid.is_empty() || sym.is_empty() || otype == "POSITION_TPSL" {
+            continue;
+        }
+        let pos_opt = positions
+            .iter()
+            .find(|p| (!pid.is_empty() && p.id == pid) || (pid.is_empty() && p.symbol == sym));
+        let pos_id = pos_opt
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| if !pid.is_empty() { pid.clone() } else { sym.clone() });
+        let pos_size = pos_opt.map(|p| p.size).unwrap_or(0.0);
+
+        let tp_price = pick_json_f64(item, &["tpPrice"]).unwrap_or(0.0);
+        let tp_qty = pick_json_f64(item, &["tpQty"]).unwrap_or(0.0);
+        let sl_price = pick_json_f64(item, &["slPrice"]).unwrap_or(0.0);
+        let sl_qty = pick_json_f64(item, &["slQty"]).unwrap_or(0.0);
+        let has_both = tp_price > 0.0 && tp_qty > 0.0 && sl_price > 0.0 && sl_qty > 0.0;
+
+        if tp_price > 0.0 && tp_qty > 0.0 {
+            out.push(BrokerPartialTpSlItem {
+                id: if has_both { format!("{}:TP", oid) } else { oid.clone() },
+                position_id: pos_id.clone(),
+                symbol: sym.clone(),
+                kind: "TP".to_string(),
+                trigger_price: tp_price,
+                quantity: tp_qty,
+                percentage: compute_partial_pct(tp_qty, pos_size),
+                bep_after_hit: false,
+                status: "ACTIVE".to_string(),
+            });
+        }
+
+        if sl_price > 0.0 && sl_qty > 0.0 {
+            out.push(BrokerPartialTpSlItem {
+                id: if has_both { format!("{}:SL", oid) } else { oid },
+                position_id: pos_id,
+                symbol: sym,
+                kind: "SL".to_string(),
+                trigger_price: sl_price,
+                quantity: sl_qty,
+                percentage: compute_partial_pct(sl_qty, pos_size),
+                bep_after_hit: false,
+                status: "ACTIVE".to_string(),
+            });
+        }
+    }
+    out
+}
+
 /// Menyusun snapshot akun MT5 dengan penjaga kedaluwarsa heartbeat (`> 10_000ms` -> `connected = false`).
 fn resolve_mt5_account_snapshot(
     cache: &Mt5Cache,
@@ -1561,10 +1825,7 @@ async fn fetch_account_summary_internal(
     broker_id: &str,
     cfg: &StoredBrokerRow,
 ) -> Result<BrokerAccountSummary, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http_client_10s()?;
 
     match broker_id {
         "binance" => {
@@ -1860,10 +2121,7 @@ pub async fn get_broker_account_state(
     let mut positions = Vec::new();
     let mut open_orders = Vec::new();
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http_client_10s()?;
 
     if broker_id == "binance" && cfg.market_mode != "spot" {
         let ts = chrono::Utc::now().timestamp_millis();
@@ -1946,6 +2204,7 @@ pub async fn get_broker_account_state(
                         })
                         .unwrap_or(0.0);
                     let close_pos = o.get("closePosition").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let reduce_only = o.get("reduceOnly").and_then(|v| v.as_bool()).unwrap_or(false);
                     if close_pos && (otype == "STOP_MARKET" || otype == "TAKE_PROFIT_MARKET") && price_val > 0.0 {
                         let target_pos_side = if side == "SELL" { "LONG" } else { "SHORT" };
                         for p in &mut positions {
@@ -1957,6 +2216,10 @@ pub async fn get_broker_account_state(
                                 }
                             }
                         }
+                        continue;
+                    }
+                    // Order reduceOnly non-closePosition (STOP_MARKET / TAKE_PROFIT_MARKET) dikelola sebagai Partial TP/SL
+                    if reduce_only && !close_pos && (otype == "STOP_MARKET" || otype == "TAKE_PROFIT_MARKET") {
                         continue;
                     }
                     open_orders.push(BrokerOpenOrderItem {
@@ -2303,10 +2566,7 @@ pub async fn cancel_manual_broker_order(
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         load_stored_broker(&conn, &broker_id)?
     };
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http_client_10s()?;
 
     match broker_id.as_str() {
         "binance" => {
@@ -3161,6 +3421,503 @@ pub fn get_mt5_protections(
 ) -> Result<Vec<BrokerProtectionRule>, String> {
     let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
     Ok(guard.protections.clone())
+}
+
+fn format_clean_num(val: f64) -> String {
+    let s = format!("{:.8}", val);
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if trimmed.is_empty() || trimmed == "-0" {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn http_client_10s() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn strip_bitunix_kind_suffix(raw_id: &str) -> &str {
+    raw_id
+        .trim()
+        .strip_suffix(":TP")
+        .or_else(|| raw_id.trim().strip_suffix(":SL"))
+        .unwrap_or(raw_id.trim())
+}
+
+pub fn align_qty_to_step(raw_qty: f64, step_size: f64, min_qty: f64) -> f64 {
+    if !raw_qty.is_finite() || raw_qty <= 0.0 {
+        return min_qty.max(0.0);
+    }
+    let step = if step_size > 0.0 { step_size } else { 0.001 };
+    let min_v = if min_qty > 0.0 { min_qty } else { step };
+    let steps = ((raw_qty + 1e-12) / step).floor();
+    let aligned = (steps * step).max(min_v);
+    (aligned * 1e8).round() / 1e8
+}
+
+async fn align_binance_futures_qty(client: &reqwest::Client, sym: &str, raw_qty: f64) -> f64 {
+    if let Ok(resp) = client
+        .get(format!("https://fapi.binance.com/fapi/v1/exchangeInfo?symbol={}", sym))
+        .send()
+        .await
+    {
+        if let Ok(json) = resp.json::<serde_json::Value>().await {
+            if let Some(symbols) = json.get("symbols").and_then(|v| v.as_array()) {
+                if let Some(info) = symbols.iter().find(|s| s.get("symbol").and_then(|v| v.as_str()) == Some(sym)) {
+                    if let Some(filters) = info.get("filters").and_then(|v| v.as_array()) {
+                        for f in filters {
+                            if f.get("filterType").and_then(|v| v.as_str()) == Some("LOT_SIZE") {
+                                let step = f
+                                    .get("stepSize")
+                                    .and_then(|v| v.as_str())
+                                    .and_then(|s| s.parse::<f64>().ok())
+                                    .unwrap_or(0.0);
+                                let min_q = f
+                                    .get("minQty")
+                                    .and_then(|v| v.as_str())
+                                    .and_then(|s| s.parse::<f64>().ok())
+                                    .unwrap_or(0.0);
+                                if step > 0.0 {
+                                    return align_qty_to_step(raw_qty, step, min_q);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    raw_qty
+}
+
+#[tauri::command]
+pub async fn get_broker_partial_tpsl(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+) -> Result<Vec<BrokerPartialTpSlItem>, String> {
+    if broker_id == "mt5" {
+        let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
+        return Ok(guard.partial_levels.clone());
+    }
+
+    let cfg = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        load_stored_broker(&conn, &broker_id)?
+    };
+    if !cfg.is_verified {
+        return Ok(Vec::new());
+    }
+
+    let client = http_client_10s()?;
+
+    if broker_id == "binance" {
+        if cfg.market_mode == "spot" {
+            return Ok(Vec::new());
+        }
+        let mut positions = Vec::new();
+        let ts = chrono::Utc::now().timestamp_millis();
+        let q = format!("timestamp={}&recvWindow=5000", ts);
+        let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
+        if let Ok(resp) = client
+            .get(format!("https://fapi.binance.com/fapi/v2/positionRisk?{}&signature={}", q, sig))
+            .header("X-MBX-APIKEY", &cfg.api_key)
+            .send()
+            .await
+        {
+            if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
+                for item in arr {
+                    let amt: f64 = item
+                        .get("positionAmt")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0.0);
+                    if amt.abs() > 0.0 {
+                        let sym = item.get("symbol").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let side = if amt > 0.0 { "LONG" } else { "SHORT" }.to_string();
+                        positions.push(BrokerPositionItem {
+                            id: format!("{}:{}", sym, side),
+                            symbol: sym,
+                            side,
+                            size: amt.abs(),
+                            entry_price: 0.0,
+                            unrealized_pnl: 0.0,
+                            leverage: None,
+                            current_price: None,
+                            stop_loss: None,
+                            take_profit: None,
+                        });
+                    }
+                }
+            }
+        }
+        let ts2 = chrono::Utc::now().timestamp_millis();
+        let q2 = format!("timestamp={}&recvWindow=5000", ts2);
+        let sig2 = hmac_sha256_hex(&cfg.api_secret_plain, &q2);
+        if let Ok(resp) = client
+            .get(format!("https://fapi.binance.com/fapi/v1/openOrders?{}&signature={}", q2, sig2))
+            .header("X-MBX-APIKEY", &cfg.api_key)
+            .send()
+            .await
+        {
+            if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
+                return Ok(parse_binance_partial_tpsl_orders(&arr, &positions));
+            }
+        }
+        return Ok(Vec::new());
+    }
+
+    if broker_id == "bitunix" {
+        let base = bitunix_base_url(&cfg.endpoint_url);
+        let mut positions = Vec::new();
+        if let Ok(json) = bitunix_get_json(&client, base, "/api/v1/futures/position/get_pending_positions", "", &cfg.api_key, &cfg.api_secret_plain).await {
+            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let qty = pick_json_f64(item, &["qty", "positionQty"]).unwrap_or(0.0);
+                    if qty.abs() <= 0.0 {
+                        continue;
+                    }
+                    let sym = pick_json_string(item, &["symbol"]);
+                    let side = normalize_position_side(&pick_json_string(item, &["side"]));
+                    let pid = pick_json_string(item, &["positionId", "id"]);
+                    positions.push(BrokerPositionItem {
+                        id: if pid.is_empty() { format!("{}:{}", sym, side) } else { pid },
+                        symbol: sym,
+                        side,
+                        size: qty.abs(),
+                        entry_price: 0.0,
+                        unrealized_pnl: 0.0,
+                        leverage: None,
+                        current_price: None,
+                        stop_loss: None,
+                        take_profit: None,
+                    });
+                }
+            }
+        }
+        if let Ok(json) = bitunix_get_json(&client, base, "/api/v1/futures/tpsl/get_pending_orders", "", &cfg.api_key, &cfg.api_secret_plain).await {
+            let list = json
+                .get("data")
+                .and_then(|d| d.get("orderList").or_else(|| Some(d)))
+                .and_then(|v| v.as_array());
+            if let Some(arr) = list {
+                return Ok(parse_bitunix_partial_tpsl_orders(arr, &positions));
+            }
+        }
+        return Ok(Vec::new());
+    }
+
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub async fn upsert_broker_partial_tpsl(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: UpsertPartialTpSlInput,
+) -> Result<ManualOrderResponse, String> {
+    if input.trigger_price <= 0.0 || input.quantity <= 0.0 || input.percentage <= 0.0 {
+        return Err("Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string());
+    }
+    let kind = if input.kind.trim().eq_ignore_ascii_case("SL") { "SL" } else { "TP" };
+    let cfg = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        load_stored_broker(&conn, &input.broker_id)?
+    };
+    if !cfg.is_verified {
+        return Err("Broker belum terverifikasi.".to_string());
+    }
+
+    match input.broker_id.as_str() {
+        "mt5" => {
+            if !is_local_mt5_loopback(&cfg.endpoint_url) {
+                return Err("Partial TP/SL MT5 membutuhkan Local MT5 Bridge.".to_string());
+            }
+            ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
+            let level_id = input
+                .level_id
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| next_mt5_cmd_id("pt"));
+            let cmd = serde_json::json!({
+                "action": "SET_PARTIAL_LEVEL",
+                "ticket": input.position_id.trim(),
+                "levelId": level_id,
+                "symbol": input.symbol.trim(),
+                "kind": kind,
+                "price": input.trigger_price,
+                "quantity": input.quantity,
+                "percentage": input.percentage,
+                "bepAfterHit": input.bep_after_hit,
+            });
+            let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: level_id,
+                message: if ack.message.is_empty() {
+                    format!("Partial {} {}% MT5 disimpan @ {}.", kind, input.percentage, input.trigger_price)
+                } else {
+                    ack.message
+                },
+            })
+        }
+        "binance" => {
+            if cfg.market_mode == "spot" {
+                return Err("Binance Spot tidak mendukung Partial TP/SL pada posisi terbuka.".to_string());
+            }
+            let client = http_client_10s()?;
+            let sym = clean_exchange_symbol(&input.symbol);
+            let aligned_qty = align_binance_futures_qty(&client, &sym, input.quantity).await;
+            if let Some(old_id) = input.level_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                let ts_del = chrono::Utc::now().timestamp_millis();
+                let q_del = format!("symbol={}&orderId={}&timestamp={}&recvWindow=5000", sym, old_id.trim(), ts_del);
+                let sig_del = hmac_sha256_hex(&cfg.api_secret_plain, &q_del);
+                let _ = client
+                    .delete(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q_del, sig_del))
+                    .header("X-MBX-APIKEY", &cfg.api_key)
+                    .send()
+                    .await;
+            }
+            let close_side = if input.side.trim().eq_ignore_ascii_case("SHORT") { "BUY" } else { "SELL" };
+            let otype = if kind == "SL" { "STOP_MARKET" } else { "TAKE_PROFIT_MARKET" };
+            let ts = chrono::Utc::now().timestamp_millis();
+            let q = format!(
+                "symbol={}&side={}&type={}&stopPrice={}&quantity={}&reduceOnly=true&workingType=MARK_PRICE&timestamp={}&recvWindow=5000",
+                sym,
+                close_side,
+                otype,
+                format_clean_num(input.trigger_price),
+                format_clean_num(aligned_qty),
+                ts
+            );
+            let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
+            let resp = client
+                .post(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q, sig))
+                .header("X-MBX-APIKEY", &cfg.api_key)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            let status = resp.status();
+            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal pasang Partial TP/SL Binance");
+                return Err(format!("Binance Partial TPSL Error: {}", msg));
+            }
+            let new_id = json
+                .get("orderId")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or_default();
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: new_id,
+                message: format!("Partial {} Binance {} ({}%) dipasang @ {}.", kind, sym, input.percentage, input.trigger_price),
+            })
+        }
+        "bitunix" => {
+            let client = http_client_10s()?;
+            let sym = clean_exchange_symbol(&input.symbol);
+            let base = bitunix_base_url(&cfg.endpoint_url);
+            let px_str = format_clean_num(input.trigger_price);
+            let qty_str = format_clean_num(input.quantity);
+
+            let build_body = |with_order_id: Option<&str>| {
+                let mut b = serde_json::json!({
+                    "symbol": sym,
+                    "positionId": input.position_id.trim(),
+                });
+                if let Some(oid) = with_order_id {
+                    b["orderId"] = serde_json::Value::String(strip_bitunix_kind_suffix(oid).to_string());
+                }
+                if kind == "TP" {
+                    b["tpPrice"] = serde_json::Value::String(px_str.clone());
+                    b["tpQty"] = serde_json::Value::String(qty_str.clone());
+                    b["tpOrderType"] = serde_json::Value::String("MARKET".to_string());
+                    b["tpStopType"] = serde_json::Value::String("MARK_PRICE".to_string());
+                } else {
+                    b["slPrice"] = serde_json::Value::String(px_str.clone());
+                    b["slQty"] = serde_json::Value::String(qty_str.clone());
+                    b["slOrderType"] = serde_json::Value::String("MARKET".to_string());
+                    b["slStopType"] = serde_json::Value::String("MARK_PRICE".to_string());
+                }
+                b
+            };
+
+            if let Some(old_id) = input.level_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                let raw_oid = strip_bitunix_kind_suffix(old_id);
+                let mod_body = build_body(Some(raw_oid));
+                let mod_json = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/modify_order", &mod_body, &cfg.api_key, &cfg.api_secret_plain).await?;
+                if mod_json.get("code").and_then(|c| c.as_i64()) == Some(0) {
+                    return Ok(ManualOrderResponse {
+                        success: true,
+                        order_id: old_id.to_string(),
+                        message: format!("Partial {} Bitunix {} diperbarui @ {}.", kind, sym, input.trigger_price),
+                    });
+                }
+                let cancel_body = serde_json::json!({ "symbol": sym, "orderId": raw_oid });
+                let _ = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/cancel_order", &cancel_body, &cfg.api_key, &cfg.api_secret_plain).await;
+            }
+
+            let place_body = build_body(None);
+            let place_json = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/place_order", &place_body, &cfg.api_key, &cfg.api_secret_plain).await?;
+            let code = place_json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            if code != 0 {
+                let msg = place_json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal memasang Partial TP/SL Bitunix");
+                return Err(format!("Bitunix Partial TPSL Error: {}", msg));
+            }
+            let new_id = place_json
+                .get("data")
+                .map(|d| pick_json_string(d, &["orderId", "id"]))
+                .unwrap_or_default();
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: new_id,
+                message: format!("Partial {} Bitunix {} ({}%) dipasang @ {}.", kind, sym, input.percentage, input.trigger_price),
+            })
+        }
+        _ => Err("Broker tidak didukung untuk Partial TP/SL.".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn modify_broker_partial_tpsl_price(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: ModifyPartialTpSlPriceInput,
+) -> Result<ManualOrderResponse, String> {
+    if input.trigger_price <= 0.0 {
+        return Err("Harga target baru wajib lebih besar dari 0.".to_string());
+    }
+    if input.broker_id == "mt5" {
+        let cfg = {
+            let conn = db.conn.lock().map_err(|e| e.to_string())?;
+            load_stored_broker(&conn, "mt5")?
+        };
+        if !cfg.is_verified || !is_local_mt5_loopback(&cfg.endpoint_url) {
+            return Err("Local MT5 Bridge belum aktif/terverifikasi.".to_string());
+        }
+        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
+        let cmd = serde_json::json!({
+            "action": "MODIFY_PARTIAL_LEVEL",
+            "ticket": input.position_id.trim(),
+            "levelId": input.level_id.trim(),
+            "price": input.trigger_price,
+        });
+        let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
+        return Ok(ManualOrderResponse {
+            success: true,
+            order_id: input.level_id,
+            message: if ack.message.is_empty() {
+                format!("Harga Partial MT5 digeser ke {}.", input.trigger_price)
+            } else {
+                ack.message
+            },
+        });
+    }
+
+    upsert_broker_partial_tpsl(
+        db,
+        mt5_state,
+        UpsertPartialTpSlInput {
+            broker_id: input.broker_id,
+            position_id: input.position_id,
+            symbol: input.symbol,
+            side: input.side,
+            kind: input.kind,
+            level_id: Some(input.level_id),
+            trigger_price: input.trigger_price,
+            quantity: input.quantity,
+            percentage: input.percentage,
+            bep_after_hit: input.bep_after_hit,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_broker_partial_tpsl(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: CancelPartialTpSlInput,
+) -> Result<ManualOrderResponse, String> {
+    let cfg = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        load_stored_broker(&conn, &input.broker_id)?
+    };
+    if !cfg.is_verified {
+        return Err("Broker belum terverifikasi.".to_string());
+    }
+
+    match input.broker_id.as_str() {
+        "mt5" => {
+            if !is_local_mt5_loopback(&cfg.endpoint_url) {
+                return Err("Hapus Partial TP/SL MT5 membutuhkan Local MT5 Bridge.".to_string());
+            }
+            ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
+            let cmd = serde_json::json!({
+                "action": "DELETE_PARTIAL_LEVEL",
+                "ticket": input.position_id.trim(),
+                "levelId": input.level_id.trim(),
+            });
+            let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: input.level_id,
+                message: if ack.message.is_empty() {
+                    "Level Partial MT5 dihapus.".to_string()
+                } else {
+                    ack.message
+                },
+            })
+        }
+        "binance" => {
+            let client = http_client_10s()?;
+            let sym = clean_exchange_symbol(&input.symbol);
+            let ts = chrono::Utc::now().timestamp_millis();
+            let q = format!("symbol={}&orderId={}&timestamp={}&recvWindow=5000", sym, input.level_id.trim(), ts);
+            let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
+            let resp = client
+                .delete(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q, sig))
+                .header("X-MBX-APIKEY", &cfg.api_key)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                let txt = resp.text().await.unwrap_or_default();
+                return Err(format!("Gagal hapus Partial Binance: {}", txt));
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: input.level_id,
+                message: format!("Level Partial Binance {} dihapus.", sym),
+            })
+        }
+        "bitunix" => {
+            let client = http_client_10s()?;
+            let sym = clean_exchange_symbol(&input.symbol);
+            let base = bitunix_base_url(&cfg.endpoint_url);
+            let raw_oid = strip_bitunix_kind_suffix(&input.level_id);
+            let cancel_body = serde_json::json!({
+                "symbol": sym,
+                "orderId": raw_oid,
+            });
+            let json = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/cancel_order", &cancel_body, &cfg.api_key, &cfg.api_secret_plain).await?;
+            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            if code != 0 {
+                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal hapus Partial Bitunix");
+                return Err(format!("Bitunix Cancel TPSL Error: {}", msg));
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: input.level_id,
+                message: format!("Level Partial Bitunix {} dihapus.", sym),
+            })
+        }
+        _ => Err("Broker tidak didukung.".to_string()),
+    }
 }
 
 async fn fetch_mt5_history_from_cache(
@@ -4056,5 +4813,90 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].symbol, "XAUUSD");
         assert!((history[0].realized_pnl - 60.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_v211_market_status_and_multi_partial_tpsl_parsers() {
+        let cache = auth_cache("tok-v211");
+        let sym_body = r#"{"serverTimeSec":1796450000,"symbols":[
+            {"symbol":"XAUUSD","description":"Gold","digits":2,"point":0.01,"tickSize":0.01,"bid":3680.0,"ask":3680.25,"spread":25,"tradeMode":4,"marketStatus":"CLOSED","nextOpenEpochSec":1796510000,"lastTickTimeSec":1796449000},
+            {"symbol":"BTCUSD","description":"Bitcoin","digits":2,"point":0.01,"tickSize":0.01,"bid":95000.0,"ask":95010.0,"spread":10,"tradeMode":4,"marketStatus":"OPEN"}
+        ]}"#;
+        let (st_sym, _) = call_mt5(&cache, None, "POST", "/mt5-symbols", "tok-v211", sym_body);
+        assert_eq!(st_sym, "HTTP/1.1 200 OK");
+        {
+            let g = cache.lock().unwrap();
+            assert_eq!(g.symbols.len(), 2);
+            assert_eq!(g.symbols[0].market_status.as_deref(), Some("CLOSED"));
+            assert_eq!(g.symbols[0].trade_mode, Some(4));
+            assert_eq!(g.symbols[0].next_open_ms, Some(1796510000 * 1000));
+            assert_eq!(g.symbols[0].server_time_ms, Some(1796450000 * 1000));
+            assert_eq!(g.symbols[1].market_status.as_deref(), Some("OPEN"));
+        }
+
+        let sync_body = r#"{"currency":"USD","server":"Exness","balance":10000,"equity":10000,"freeMargin":9900,"positions":[],"orders":[],
+            "partialLevels":[
+                {"id":"pt-1","positionId":"777","symbol":"XAUUSD","kind":"TP","triggerPrice":3700.0,"quantity":0.05,"percentage":50.0,"bepAfterHit":true,"status":"ACTIVE"},
+                {"id":"pt-2","positionId":"777","symbol":"XAUUSD","kind":"SL","triggerPrice":3660.0,"quantity":0.05,"percentage":50.0,"bepAfterHit":false,"status":"ACTIVE"}
+            ]}"#;
+        let (st_sync, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-v211", sync_body);
+        assert_eq!(st_sync, "HTTP/1.1 200 OK");
+        {
+            let g = cache.lock().unwrap();
+            assert_eq!(g.partial_levels.len(), 2);
+            assert_eq!(g.partial_levels[0].kind, "TP");
+            assert!(g.partial_levels[0].bep_after_hit);
+            assert_eq!(g.partial_levels[1].kind, "SL");
+        }
+
+        // Binance Futures partial parser (memfilter reduceOnly=true & closePosition=false)
+        let binance_pos = vec![BrokerPositionItem {
+            id: "BTCUSDT:LONG".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            side: "LONG".to_string(),
+            size: 0.4,
+            entry_price: 90000.0,
+            unrealized_pnl: 0.0,
+            leverage: None,
+            current_price: None,
+            stop_loss: None,
+            take_profit: None,
+        }];
+        let binance_orders = vec![
+            serde_json::json!({ "orderId": 101, "symbol": "BTCUSDT", "side": "SELL", "type": "TAKE_PROFIT_MARKET", "stopPrice": "95000", "origQty": "0.1", "reduceOnly": true, "closePosition": false }),
+            serde_json::json!({ "orderId": 102, "symbol": "BTCUSDT", "side": "SELL", "type": "STOP_MARKET", "stopPrice": "88000", "origQty": "0", "reduceOnly": true, "closePosition": true }),
+        ];
+        let b_partials = parse_binance_partial_tpsl_orders(&binance_orders, &binance_pos);
+        assert_eq!(b_partials.len(), 1);
+        assert_eq!(b_partials[0].id, "101");
+        assert_eq!(b_partials[0].kind, "TP");
+        assert!((b_partials[0].percentage - 25.0).abs() < 1e-6);
+
+        // Bitunix partial parser
+        let bitunix_pos = vec![BrokerPositionItem {
+            id: "pos-bx-1".to_string(),
+            symbol: "ETHUSDT".to_string(),
+            side: "LONG".to_string(),
+            size: 2.0,
+            entry_price: 3000.0,
+            unrealized_pnl: 0.0,
+            leverage: None,
+            current_price: None,
+            stop_loss: None,
+            take_profit: None,
+        }];
+        let bitunix_tpsl = vec![
+            serde_json::json!({ "id": "bx-1", "positionId": "pos-bx-1", "symbol": "ETHUSDT", "type": "TPSL", "tpPrice": "3300", "tpQty": "1.0" }),
+            serde_json::json!({ "id": "bx-both", "positionId": "pos-bx-1", "symbol": "ETHUSDT", "type": "TPSL", "tpPrice": "3400", "tpQty": "0.5", "slPrice": "2700", "slQty": "0.5" }),
+            serde_json::json!({ "id": "bx-full", "positionId": "pos-bx-1", "symbol": "ETHUSDT", "type": "POSITION_TPSL", "slPrice": "2800" }),
+        ];
+        let bx_partials = parse_bitunix_partial_tpsl_orders(&bitunix_tpsl, &bitunix_pos);
+        assert_eq!(bx_partials.len(), 3);
+        assert_eq!(bx_partials[0].id, "bx-1");
+        assert_eq!(bx_partials[1].id, "bx-both:TP");
+        assert_eq!(bx_partials[2].id, "bx-both:SL");
+        assert_eq!(strip_bitunix_kind_suffix("bx-both:TP"), "bx-both");
+        assert!((align_qty_to_step(0.129, 0.01, 0.01) - 0.12).abs() < 1e-9);
+        assert!((bx_partials[0].percentage - 50.0).abs() < 1e-6);
     }
 }

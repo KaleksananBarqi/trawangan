@@ -27,6 +27,8 @@
   import { watchlistRegistry } from '../../services/watchlistRegistryService';
   import WatchlistSwitcher from '../WatchlistSwitcher.svelte';
   import SymbolLogo from '../common/SymbolLogo.svelte';
+  import { brokerSessionStore } from '../../services/brokerSessionStore';
+  import type { Mt5MarketWatchSymbol } from '../../services/brokerBridgeService';
   import type { WatchlistRecord } from '../../types/market';
   import { tr } from '../../i18n';
 
@@ -59,6 +61,12 @@
     Record<string, { price: number; change24h: number; high24h: number; low24h: number; volume24h: number }>
   >({});
   let unsubWatchlistFeed: (() => void) | null = null;
+  let mt5SymbolSpecs = $state<Record<string, Mt5MarketWatchSymbol>>(
+    brokerSessionStore.getSnapshot().symbolSpecs
+  );
+  const unsubMt5Specs = brokerSessionStore.subscribe((snap) => {
+    mt5SymbolSpecs = snap.symbolSpecs;
+  });
 
   // State modal dan menu kategori (section)
   let showRenameSectionModal = $state(false);
@@ -93,6 +101,7 @@
   });
 
   onDestroy(() => {
+    unsubMt5Specs();
     if (unsubWatchlistFeed) {
       unsubWatchlistFeed();
       unsubWatchlistFeed = null;
@@ -417,6 +426,13 @@
                   <span class="type-tag idr mono-nums">IDR</span>
                 {:else if parsedPair.quoteAsset && parsedPair.quoteAsset !== 'USDT'}
                   <span class="type-tag spot mono-nums">{parsedPair.quoteAsset}</span>
+                {:else if entry.providerId === 'mt5'}
+                  {@const mt5St = ((void mt5SymbolSpecs), brokerSessionStore.getMt5SymbolMarketStatus(entry.symbol))}
+                  {#if mt5St.state !== 'OPEN'}
+                    <span class="type-tag mkt-closed mono-nums" title={mt5St.reason}>
+                      {mt5St.state === 'CLOSE_ONLY' ? 'CLOSE-ONLY' : 'CLOSED'}
+                    </span>
+                  {/if}
                 {:else}
                   <span class="type-tag spot mono-nums">SPOT</span>
                 {/if}
@@ -748,6 +764,11 @@
     background-color: color-mix(in srgb, var(--bull-text) 14%, transparent);
     color: var(--bull-text);
     border-color: color-mix(in srgb, var(--bull-text) 30%, transparent);
+  }
+  .type-tag.mkt-closed {
+    background-color: color-mix(in srgb, var(--bear-color) 16%, transparent);
+    color: var(--bear-color);
+    border: 1px solid color-mix(in srgb, var(--bear-color) 32%, transparent);
   }
 
   .row-price {

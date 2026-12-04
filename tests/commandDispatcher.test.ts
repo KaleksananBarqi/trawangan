@@ -721,7 +721,7 @@ test('Deep Command Dispatcher Seam Suite', async (t) => {
     assert.deepEqual(cmd.keys, ['Alt', 'O']);
     assert.equal(cmd.desc, 'Buka atau sembunyikan panel Object Tree & Lapisan Indikator');
     assert.equal(cmd.allowInInput, false, 'allowInInput harus bernilai false');
-    assert.deepEqual(cmd.match, { alt: true, ctrlOrMeta: false, key: 'o', code: 'KeyO' });
+    assert.deepEqual(cmd.match, { alt: true, shift: false, ctrlOrMeta: false, key: 'o', code: 'KeyO' });
 
     // 2. Eksekusi handler saat Alt+O ditekan di kanvas
     let toggleCount = 0;

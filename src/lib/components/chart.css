@@ -30,6 +30,11 @@
   cursor: crosshair !important;
 }
 
+.chart-wrapper .vela-container.is-overlay-dragging {
+  pointer-events: none;
+  user-select: none;
+}
+
 .gesture-ink-canvas {
   position: absolute;
   top: 0;
