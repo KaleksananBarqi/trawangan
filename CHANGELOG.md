@@ -5,6 +5,28 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.64.0] - 2026-12-04
+
+### 🚀 Ditambahkan (Added)
+- **Mode Chart Trading Gaya Bitunix Ultra (Saklar Entire / Partial & Multi-Level TP/SL):**
+  - Garis posisi aktif di grafik kini dilengkapi saklar kompak **`E | P`** (*Entire* vs *Partial*) serta handle **`TP↕`** dan **`SL↕`** yang selalu siap ditarik keluar.
+  - Di mode **E (Entire)**, menarik dari garis entry langsung memasang atau menggeser Take Profit dan Stop Loss untuk 100% posisi; di mode **P (Partial)**, setiap tarikan membuat level keluar bertahap baru hingga **5 level Partial TP** dan **5 level Partial SL** per posisi di **Bitunix**, **Binance Futures**, maupun **MetaTrader 5**.
+  - Mode **E** dan **P** dapat hidup berdampingan pada posisi yang sama (misalnya Stop Loss 100% sebagai jaring pengaman sambil mengambil profit bertahap di beberapa target).
+  - Saat melepas tarikan Partial baru atau mengklik garis Partial di grafik, muncul panel ringkas inline untuk memilih porsi (`25%`, `50%`, `75%`, `100%`, atau jumlah manual), melihat estimasi nominal `$` dan rasio `R`, serta opsi **Auto-BEP setelah kena** khusus MT5.
+  - Garis pratinjau rencana order (*Draft Preview*) kini juga dapat ditarik langsung keluar untuk memasang TP dan SL sebelum order dikirim.
+- **Status Market per Simbol MT5 (`Market Open`, `Close-Only`, & `Market Closed`) + EA MT5 v2.11:**
+  - Badge status pasar pada grafik simbol MetaTrader 5 (seperti `XAUUSD`) kini otomatis menampilkan **`Market Closed`** saat akhir pekan atau jeda rollover harian broker, sementara aset kripto 24/7 (seperti `BTCUSD`) tetap **`Market Open`**.
+  - Menambahkan perlindungan lembut (*Soft Guard*) beserta estimasi jam buka pasar di Tiket Order, Quick Buy/Sell Bar, Laci Trading Bawah, garis overlay chart, dan Watchlist agar tombol order tidak salah tertekan saat pasar tutup, sementara penyusunan draft dan Kalkulator Risiko tetap dapat digunakan.
+  - Pembaruan template **EA MT5 v2.11** dengan laporan status sesi pasar per simbol dan eksekusi otomatis multi-level Partial TP/SL native di MetaTrader 5.
+
+### 🐛 Diperbaiki (Fixed)
+- **Tarikan Garis TP/SL Lebih Mulus & Tidak Melompat Balik:**
+  - Memperbaiki masalah saat menarik garis TP/SL di grafik yang sebelumnya patah-patah dan membuat kanvas grafik ikut terseret.
+  - Garis TP, SL, Partial, dan Pending Order kini langsung menetap di harga baru setelah dilepas tanpa berkedip balik ke harga lama selama menunggu balasan broker (dan otomatis kembali jika broker menolak).
+  - Menekan `Esc` saat sedang menyeret garis kini membatalkan tarikan dengan bersih, serta tombol tutup posisi (`✕`) di grafik kembali normal untuk Binance dan Bitunix.
+- **Pintasan Keyboard Broker (`Alt + Shift + O/P/L/Q/B`):**
+  - Memperbaiki bentrokan dengan pintasan `Alt + O`, `Alt + B`, dan `Alt + L` sehingga seluruh pintasan **Broker & Eksekusi** (`Alt + Shift + O/P/L/Q/B`) kini bekerja normal, otomatis menutup modal Pusat Pintasan saat ditekan, dan menampilkan notifikasi bila Execution Bridge belum diaktifkan.
+
 ## [0.63.0] - 2026-12-03
 
 ### 🚀 Ditambahkan (Added)
