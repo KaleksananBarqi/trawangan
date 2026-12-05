@@ -593,12 +593,20 @@ export interface PriceScaleState {
   invert?: boolean;
   auto?: boolean;
   manualScale?: { min: number; max: number } | null;
+  scalePriceOnly?: boolean;
+}
+
+export interface PaneIndicatorMember {
+  title: string;
+  nativeType?: string;
+  ownScale?: boolean;
 }
 
 export interface PaneLayoutEntry {
   signature: string;
   weight: number;
   collapsed?: boolean;
+  indicators?: PaneIndicatorMember[];
 }
 
 export interface NativeIndicatorSnapshot {

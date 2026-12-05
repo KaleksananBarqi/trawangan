@@ -971,6 +971,13 @@
         sessionController?.fitChart();
         addSystemLog('Shortcut: Fit grafik ke viewport (F)', 'info');
       }),
+      commandDispatcher.bindHandler('toggle-scale-price-only', () => {
+        const active = sessionController?.toggleScalePriceOnly();
+        addSystemLog(
+          `Shortcut: Skala Harga Saja ${active ? 'diaktifkan' : 'dinonaktifkan'} (Alt+P)`,
+          'info'
+        );
+      }),
       commandDispatcher.bindHandler('create-alert-cursor', () => {
         const cursorPrice = chartView?.getLastHoveredPrice() ?? ticker?.price;
         handleRequestCreateAlert(activeSymbol, cursorPrice);

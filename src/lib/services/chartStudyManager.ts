@@ -6,10 +6,12 @@ export { normalizeVpvrInputs, toEngineVpvrOptions, type VpvrOptions, type Engine
 import { resolveEffectiveVolumeColors } from '../constants/themes';
 import { isVolumeIndicator } from '../data/indicatorPresets';
 import { computePaneSignature } from './persistence/workspaceSchema';
+import { buildNativeTypeMap } from './chartPaneTopology';
 import type {
   ActiveIndicatorInfo,
   CustomThemePalette,
   NativeIndicatorSnapshot,
+  PaneIndicatorMember,
   PaneLayoutEntry,
   SavedWorkspaceIndicator,
   ThemePresetId,
@@ -518,6 +520,8 @@ export class ChartStudyManager {
       const orderedScenePanes: any[] =
         typeof native.scene.orderedPanes === 'function' ? native.scene.orderedPanes() : [];
 
+      const nativeTypeById = buildNativeTypeMap(chart);
+
       if (chart?.panes && typeof chart.panes.list === 'function') {
         const listed = chart.panes.list() || [];
         if (listed.length > 0) {
@@ -534,10 +538,31 @@ export class ChartStudyManager {
                   : 1;
             const collapsed =
               typeof p.collapsed === 'boolean' ? p.collapsed : Boolean(sp?.collapsed);
+
+            const rawIndicators: any[] = Array.isArray(p.indicators) ? p.indicators : [];
+            const mappedMembers: PaneIndicatorMember[] = rawIndicators
+              .map((item: any): PaneIndicatorMember | null => {
+                const title = String(item?.title || item?.shorttitle || '').trim();
+                const nativeType = item?.id ? nativeTypeById.get(item.id) : undefined;
+                if (!title && !nativeType) return null;
+                return {
+                  title: title || nativeType || 'Indicator',
+                  ...(nativeType ? { nativeType } : {}),
+                  ownScale: Boolean(item?.ownScale),
+                };
+              })
+              .filter((m): m is PaneIndicatorMember => m !== null);
+
+            // Urutkan anggota master (ownScale === false) terlebih dahulu agar konsisten saat rekonsiliasi
+            const masterMembers = mappedMembers.filter((m) => !m.ownScale);
+            const ownScaleMembers = mappedMembers.filter((m) => m.ownScale);
+            const indicators = [...masterMembers, ...ownScaleMembers];
+
             return {
               signature: computePaneSignature(p),
               weight,
               ...(collapsed ? { collapsed: true } : {}),
+              ...(indicators.length > 0 ? { indicators } : {}),
             };
           });
         }

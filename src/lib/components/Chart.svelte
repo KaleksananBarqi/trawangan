@@ -190,6 +190,7 @@
   let contextMenuTickSize = $state<number | undefined>(undefined);
   let contextMenuDrawingsCount = $state(0);
   let contextMenuIndicatorsCount = $state(0);
+  let isContextMenuScalePriceOnly = $state(true);
 
   let allAlerts = $state.raw<PriceAlert[]>([]);
   let activeSymbolAlerts = $derived.by(() => {
@@ -1047,6 +1048,7 @@
     contextMenuTime = Date.now();
     contextMenuDrawingsCount = chartDrawingController.getSnapshot().activeDrawings.length;
     contextMenuIndicatorsCount = controller.getActiveIndicators().length;
+    isContextMenuScalePriceOnly = controller.isScalePriceOnlyEnabled();
     isContextMenuOpen = true;
   }
 
@@ -1744,6 +1746,11 @@
     onCreateTrendlineAlert={(drawing) => { onRequestCreateTrendlineAlert?.(symbol, drawing); isContextMenuOpen = false; }}
     onDrawHorizontalLine={() => { chartDrawingController.setTool('hline'); isContextMenuOpen = false; }}
     onResetChartScale={() => controller.fitChart()}
+    scalePriceOnly={isContextMenuScalePriceOnly}
+    onToggleScalePriceOnly={() => {
+      controller.toggleScalePriceOnly();
+      isContextMenuScalePriceOnly = controller.isScalePriceOnlyEnabled();
+    }}
     onRemoveAllDrawings={() => { void chartDrawingController.clearAll(); }}
     onToggleHideAllIndicators={() => { controller.toggleAllIndicatorsVisibility(); }}
     onRemoveAllIndicators={() => { controller.clearAllIndicators(); }}

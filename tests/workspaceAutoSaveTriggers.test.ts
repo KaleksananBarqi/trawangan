@@ -298,8 +298,16 @@ describe('Fase 3: Pemicu Auto-Save Lengkap & Flush saat Exit', () => {
     assert.equal(payload.activeRightDockPanel, 'plan');
     assert.equal(payload.activePlans?.length, 2, 'Semua plan lintas koin wajib disertakan');
     assert.deepEqual(payload.paneLayout, [
-      { signature: 'price', weight: 3.4 },
-      { signature: 'RSI', weight: 0.6 },
+      {
+        signature: 'price',
+        weight: 3.4,
+        indicators: [{ title: 'Volume', nativeType: 'volume', ownScale: false }],
+      },
+      {
+        signature: 'RSI',
+        weight: 0.6,
+        indicators: [{ title: 'RSI', ownScale: false }],
+      },
     ]);
     assert.equal(payload.nativeIndicators?.length, 1);
     assert.equal(payload.nativeIndicators?.[0].type, 'volume');

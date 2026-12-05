@@ -74,6 +74,7 @@ import {
   type CustomThemePalette,
   type GridMode,
   type ProviderConfig,
+  type PaneIndicatorMember,
   type PaneLayoutEntry,
   type NativeIndicatorSnapshot,
   type CellSnapshot,
@@ -85,6 +86,12 @@ import {
   VALID_PRICE_STYLES,
 } from '../types/market';
 import { WORKSPACE_SCHEMA_VERSION, computePaneSignature } from './persistence/workspaceSchema';
+import {
+  arePaneTargetMembersReady,
+  extractPaneMembers,
+  reconcilePaneTopology,
+} from './chartPaneTopology';
+import { trInstant } from '../i18n';
 import {
   buildWorkspaceSnapshotPayload,
   restoreCellThroughPipeline,
@@ -307,7 +314,11 @@ export function isDrawingSyncEligible(sourceCell: any, targetCell: any): boolean
 }
 
 import { attachPriceScaleInputGuard } from './chartPriceScaleInputGuard';
-export { attachPriceScaleInputGuard };
+import {
+  attachMainPanePriceScalePolicy,
+  DEFAULT_SCALE_PRICE_ONLY,
+} from './chartPriceScalePolicy';
+export { attachPriceScaleInputGuard, attachMainPanePriceScalePolicy };
 
 /**
  * Memasang boundary guard pada workspace untuk mencegah kebocoran drawing
@@ -546,6 +557,8 @@ export class ChartSessionController implements WorkspaceChartPort {
   private priceScaleCountdown: boolean;
   private wallClock: any = null;
   private priceScaleCountdownByCell = new WeakMap<any, boolean>();
+  private scalePriceOnlyByCell = new WeakMap<any, boolean>();
+  private isSyncingPaneTopology = false;
   private showVolume: boolean;
   private showWatermark: boolean;
   private lastAppliedReactiveRendererConfig: Record<string, any> | null = null;
@@ -1902,6 +1915,21 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.installHollowCandleChromeGuard(cell);
     attachMainPaneOpacityAdapter(cell, this.mainPaneObjectsOpacity);
     attachPriceScaleInputGuard(cell);
+    if (!this.scalePriceOnlyByCell.has(cell)) {
+      this.scalePriceOnlyByCell.set(cell, DEFAULT_SCALE_PRICE_ONLY);
+    }
+    attachMainPanePriceScalePolicy(cell, {
+      getScalePriceOnly: () => this.isScalePriceOnlyEnabled(cell),
+      onToggleScalePriceOnly: () => {
+        this.toggleScalePriceOnly(cell);
+      },
+      getTooltipText: () =>
+        trInstant(
+          'Skala Rega Wae (Alt+P)',
+          'Skala Harga Saja (Alt+P)',
+          'Scale Price Only (Alt+P)'
+        ),
+    });
 
     const chart = cell.chart || cell.inner;
     if (chart) {
@@ -1978,6 +2006,25 @@ export class ChartSessionController implements WorkspaceChartPort {
         chart.on('indicator:moved', () => {
           this.capturePaneLayoutIfChanged(cell, { silent: true });
           this.emitPersistableChange('indicator:moved');
+          // Live-sync penggabungan/perpindahan pane ke sel follower saat Sync Indicators aktif
+          if (
+            !this.isRestoringWorkspace &&
+            !this.isApplyingLayout &&
+            !this.isSyncingPaneTopology &&
+            this.syncConfig.indicators &&
+            cell === this.workspace?.active
+          ) {
+            const followers = this.getAllCells().filter((c) => c !== cell);
+            const activeLayout = this.getPaneLayout(cell);
+            if (followers.length > 0 && activeLayout.length > 0) {
+              this.isSyncingPaneTopology = true;
+              void Promise.all(
+                followers.map((f) => this.applyPaneLayout(activeLayout, { timeoutMs: 1500 }, f))
+              ).finally(() => {
+                this.isSyncingPaneTopology = false;
+              });
+            }
+          }
         });
         chart.on('indicator:inputs', () => {
           this.notifyActiveIndicators();
@@ -3414,6 +3461,8 @@ export class ChartSessionController implements WorkspaceChartPort {
       try {
         const restoring = this.isRestoringWorkspace;
         const activeSnapshot = restoring ? [] : this.getActiveIndicators();
+        // Tangkap topologi pane sel aktif SEBELUM setLayout() mengubah komposisi sel
+        const activePaneLayout = restoring ? [] : this.getPaneLayout(this.workspace.active);
         this.workspace.setLayout(layout as any);
 
         const activeCell = this.workspace.active;
@@ -3441,9 +3490,15 @@ export class ChartSessionController implements WorkspaceChartPort {
           });
 
           if (layout === '1') {
-            this.ensureSingleCellMatchesSnapshot(activeSnapshot);
+            this.ensureSingleCellMatchesSnapshot(activeSnapshot, activePaneLayout);
           } else {
             this.cloneIndicatorsToCells(activeSnapshot);
+            if (activeSnapshot.length > 0 && activePaneLayout.length > 0) {
+              for (const cell of this.getAllCells()) {
+                if (cell === activeCell) continue;
+                void this.applyPaneLayout(activePaneLayout, { timeoutMs: 3000 }, cell);
+              }
+            }
           }
         }
 
@@ -3568,7 +3623,10 @@ export class ChartSessionController implements WorkspaceChartPort {
   /**
    * Menjamin saat berpindah kembali ke layout 1 chart, cell tunggal memuat indikator cell aktif
    */
-  public ensureSingleCellMatchesSnapshot(snapshot: ActiveIndicatorInfo[]): void {
+  public ensureSingleCellMatchesSnapshot(
+    snapshot: ActiveIndicatorInfo[],
+    preservedPaneLayout?: PaneLayoutEntry[]
+  ): void {
     if (!this.workspace) return;
     try {
       const activeCell = this.workspace.active || this.getAllCells()[0];
@@ -3577,6 +3635,11 @@ export class ChartSessionController implements WorkspaceChartPort {
 
       const existingNative = Array.from(chart.indicators() || []);
       const snapshotTitles = new Set(snapshot.map((i) => i.title));
+
+      const activePaneLayout =
+        preservedPaneLayout && preservedPaneLayout.length > 0
+          ? preservedPaneLayout
+          : this.getPaneLayout(activeCell);
 
       for (const h of existingNative as any[]) {
         if (h?.nativeType === 'volume') continue;
@@ -3588,6 +3651,10 @@ export class ChartSessionController implements WorkspaceChartPort {
       }
 
       this.cloneIndicatorsToCells(snapshot);
+
+      if (activePaneLayout.length > 0) {
+        void this.applyPaneLayout(activePaneLayout, { timeoutMs: 3000 }, activeCell);
+      }
     } catch (err) {
       console.warn('[ChartSessionController] Gagal revert ke layout 1:', err);
     }
@@ -3601,6 +3668,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     try {
       const activeCell = this.workspace.active;
       const activeSnapshot = this.getActiveIndicators();
+      const activePaneLayout = this.getPaneLayout(activeCell);
 
       const cells = this.getAllCells();
       for (const cell of cells) {
@@ -3618,6 +3686,13 @@ export class ChartSessionController implements WorkspaceChartPort {
       }
 
       this.cloneIndicatorsToCells(activeSnapshot);
+
+      if (!this.isRestoringWorkspace && activeSnapshot.length > 0 && activePaneLayout.length > 0) {
+        for (const cell of cells) {
+          if (cell === activeCell) continue;
+          void this.applyPaneLayout(activePaneLayout, { timeoutMs: 3000 }, cell);
+        }
+      }
 
       // Selaraskan juga status volume native dari activeCell ke follower cells
       const activeVolumeHidden =
@@ -3885,8 +3960,8 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   /**
-   * Memulihkan tata letak pane (heightWeight & collapsed) berbasis signature secara event-driven
-   * menunggu sub-pane worker Pine/native terbentuk hingga batas waktu timeoutMs.
+   * Memulihkan tata letak pane (keanggotaan gabungan, urutan, heightWeight & collapsed) secara event-driven
+   * menunggu indikator Pine/native muncul hingga batas waktu timeoutMs.
    */
   public async applyPaneLayout(
     entries: PaneLayoutEntry[],
@@ -3915,9 +3990,21 @@ export class ChartSessionController implements WorkspaceChartPort {
       }
     }
 
-    const targetStudySigs = entries
-      .map((e) => e?.signature)
-      .filter((s): s is string => Boolean(s) && s !== 'price' && !s.startsWith('study:'));
+    const targetMembers: PaneIndicatorMember[] = [];
+    for (const entry of entries) {
+      if (!entry) continue;
+      const members = extractPaneMembers(entry);
+      if (entry.signature === 'price') {
+        // Jangan blokir wait jika hanya menunggu volume bawaan
+        for (const m of members) {
+          if (m.nativeType !== 'volume' && m.title.toLowerCase() !== 'volume') {
+            targetMembers.push(m);
+          }
+        }
+      } else if (!entry.signature.startsWith('study:')) {
+        targetMembers.push(...members);
+      }
+    }
 
     const getListedPanesWithSig = (): Array<{ id: string; kind: string; signature: string; scenePane: any }> => {
       const listed = typeof chart?.panes?.list === 'function' ? chart.panes.list() || [] : null;
@@ -3942,22 +4029,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       }));
     };
 
-    const allTargetsReady = (): boolean => {
-      if (targetStudySigs.length === 0) return true;
-      const current = getListedPanesWithSig();
-      const availCounts = new Map<string, number>();
-      for (const p of current) {
-        availCounts.set(p.signature, (availCounts.get(p.signature) || 0) + 1);
-      }
-      const neededCounts = new Map<string, number>();
-      for (const sig of targetStudySigs) {
-        neededCounts.set(sig, (neededCounts.get(sig) || 0) + 1);
-      }
-      for (const [sig, count] of neededCounts.entries()) {
-        if ((availCounts.get(sig) || 0) < count) return false;
-      }
-      return true;
-    };
+    const allTargetsReady = (): boolean => arePaneTargetMembersReady(chart, targetMembers);
 
     if (!allTargetsReady() && typeof chart?.on === 'function') {
       await this.waitForChartCondition(
@@ -3968,6 +4040,11 @@ export class ChartSessionController implements WorkspaceChartPort {
       );
       if (this.isDestroyed) return false;
     }
+
+    // Tahap 2: Rekonsiliasi keanggotaan gabungan & urutan pane sebelum menerapkan bobot tinggi
+    this.withSuppressedPersistEvents(() => {
+      reconcilePaneTopology(chart, native, entries);
+    });
 
     const currentPanes = getListedPanesWithSig();
     const matchedIds = new Set<string>();
@@ -4121,6 +4198,64 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   /**
+   * Memeriksa apakah mode "Skala Harga Saja" (hanya candlestick) aktif pada main price pane sel target.
+   */
+  public isScalePriceOnlyEnabled(cell?: any): boolean {
+    const targetCell = this.resolveTargetCell(cell);
+    if (targetCell && this.scalePriceOnlyByCell.has(targetCell)) {
+      return Boolean(this.scalePriceOnlyByCell.get(targetCell));
+    }
+    return DEFAULT_SCALE_PRICE_ONLY;
+  }
+
+  /**
+   * Mengatur mode "Skala Harga Saja" pada main price pane sel target atau sel aktif.
+   * Saat diaktifkan dengan `autoSnap` (default true), manual drag sebelumnya otomatis
+   * dilepas agar skala candlestick langsung menyesuaikan seketika.
+   */
+  public setScalePriceOnly(
+    enabled: boolean,
+    cell?: any,
+    options?: { autoSnap?: boolean; silent?: boolean }
+  ): boolean {
+    const targetCell = this.resolveTargetCell(cell);
+    const nextValue = Boolean(enabled);
+    if (targetCell) {
+      this.scalePriceOnlyByCell.set(targetCell, nextValue);
+    }
+
+    const chart = targetCell?.chart || targetCell?.inner;
+    const native = chart?.renderer?.renderer || chart?.renderer;
+    const pricePane =
+      native?.scene?.panes?.get?.('price') ||
+      native?.scene?.orderedPanes?.().find((p: any) => p.kind === 'price' || p.id === 'price');
+
+    if (pricePane && nextValue && options?.autoSnap !== false) {
+      pricePane.manualScale = null;
+    }
+
+    try {
+      native?.computeScales?.();
+      native?.scheduler?.invalidate?.(4);
+      native?.axisScaleButtons?.sync?.();
+    } catch (_) { }
+
+    if (!options?.silent) {
+      this.emitPersistableChange('priceScale');
+      this.notify();
+    }
+    return nextValue;
+  }
+
+  /**
+   * Beralih antara mode "Skala Harga Saja" (ON) dan mode normal dengan Smart Clamp (OFF).
+   */
+  public toggleScalePriceOnly(cell?: any): boolean {
+    const next = !this.isScalePriceOnlyEnabled(cell);
+    return this.setScalePriceOnly(next, cell, { autoSnap: next, silent: false });
+  }
+
+  /**
    * Membaca status mode skala sumbu harga kanan pada sel target atau sel aktif.
    */
   public getPriceScaleState(cell?: any): any {
@@ -4138,6 +4273,7 @@ export class ChartSessionController implements WorkspaceChartPort {
         invert: Boolean(cfg?.priceScale?.invert),
         auto: pricePane ? pricePane.manualScale == null : true,
         manualScale: pricePane?.manualScale ? { ...pricePane.manualScale } : null,
+        scalePriceOnly: this.isScalePriceOnlyEnabled(targetCell),
       };
     } catch (err) {
       console.warn('[ChartSessionController] Gagal membaca priceScaleState:', err);
@@ -4151,6 +4287,8 @@ export class ChartSessionController implements WorkspaceChartPort {
     const prevMode = prevLog || prev.mode === 'log' ? 'log' : (prev.mode || 'price');
     const prevInvert = Boolean(prev.invert);
     const prevAuto = prev.auto !== undefined ? Boolean(prev.auto) : prev.manualScale == null;
+    const prevScalePriceOnly =
+      prev.scalePriceOnly !== undefined ? Boolean(prev.scalePriceOnly) : DEFAULT_SCALE_PRICE_ONLY;
 
     const hasLogOrMode = next.log !== undefined || next.mode !== undefined;
     const targetLog = hasLogOrMode ? (next.mode === 'log' || next.log === true) : prevLog;
@@ -4159,12 +4297,15 @@ export class ChartSessionController implements WorkspaceChartPort {
       : prevMode;
     const targetInvert = next.invert !== undefined ? Boolean(next.invert) : prevInvert;
     const targetAuto = next.auto !== undefined ? Boolean(next.auto) : prevAuto;
+    const targetScalePriceOnly =
+      next.scalePriceOnly !== undefined ? Boolean(next.scalePriceOnly) : prevScalePriceOnly;
 
     if (
       prevMode !== targetMode ||
       prevLog !== targetLog ||
       prevInvert !== targetInvert ||
-      prevAuto !== targetAuto
+      prevAuto !== targetAuto ||
+      prevScalePriceOnly !== targetScalePriceOnly
     ) {
       return false;
     }
@@ -4202,6 +4343,12 @@ export class ChartSessionController implements WorkspaceChartPort {
       }
 
       this.withSuppressedPersistEvents(() => {
+        const nextScalePriceOnly =
+          typeof state.scalePriceOnly === 'boolean'
+            ? state.scalePriceOnly
+            : DEFAULT_SCALE_PRICE_ONLY;
+        this.setScalePriceOnly(nextScalePriceOnly, targetCell, { autoSnap: false, silent: true });
+
         if (state.log !== undefined || state.mode !== undefined || state.invert !== undefined) {
           const patch: any = { priceScale: {} };
           if (state.mode === 'log' || state.log === true) {
@@ -4238,9 +4385,11 @@ export class ChartSessionController implements WorkspaceChartPort {
           } else if (state.auto === true) {
             pricePane.manualScale = null;
           }
+          native.computeScales?.();
           if (native.scheduler?.invalidate) {
             native.scheduler.invalidate(4);
           }
+          native.axisScaleButtons?.sync?.();
         }
       });
       this.emitPersistableChange('priceScale');
@@ -4774,6 +4923,11 @@ export class ChartSessionController implements WorkspaceChartPort {
               ? snap.indicators
               : options?.sharedIndicators;
 
+        if (!snap.priceScaleState) {
+          // Reset ke default ON saat memulihkan sel workspace lama tanpa priceScaleState (Spec Q5)
+          this.setScalePriceOnly(DEFAULT_SCALE_PRICE_ONLY, cell, { autoSnap: false, silent: true });
+        }
+
         await restoreCellThroughPipeline(
           snap,
           {
@@ -4983,6 +5137,11 @@ export class ChartSessionController implements WorkspaceChartPort {
             : Array.isArray(primaryCell.indicators)
               ? primaryCell.indicators
               : undefined;
+
+        if (!primaryCell.priceScaleState) {
+          // Reset ke default ON saat memulihkan workspace lama tanpa priceScaleState (Spec Q5)
+          this.setScalePriceOnly(DEFAULT_SCALE_PRICE_ONLY, undefined, { autoSnap: false, silent: true });
+        }
 
         await restoreCellThroughPipeline(
           primaryCell,

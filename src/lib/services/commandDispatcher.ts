@@ -837,6 +837,14 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       match: { ctrlOrMeta: false, alt: false, shift: false, key: 'f', code: 'KeyF' },
     },
     {
+      id: 'toggle-scale-price-only',
+      category: 'Skala & Tampilan Grafik',
+      keys: ['Alt', 'P'],
+      desc: 'Aktifkan/matikan mode Skala Harga Saja (anti-gepeng indikator)',
+      allowInInput: false,
+      match: { alt: true, shift: false, ctrlOrMeta: false, key: 'p', code: 'KeyP' },
+    },
+    {
       id: 'invert-price-scale',
       category: 'Skala & Tampilan Grafik',
       keys: ['Alt', 'I'],

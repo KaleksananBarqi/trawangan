@@ -31,6 +31,8 @@
     onCreateTrendlineAlert?: (drawing: ChartDrawingItem) => void;
     onDrawHorizontalLine?: (price: number) => void;
     onResetChartScale?: () => void;
+    scalePriceOnly?: boolean;
+    onToggleScalePriceOnly?: () => void;
     onRemoveAllDrawings?: () => void;
     onToggleHideAllIndicators?: () => void;
     onRemoveAllIndicators?: () => void;
@@ -58,6 +60,8 @@
     onCreateTrendlineAlert,
     onDrawHorizontalLine,
     onResetChartScale,
+    scalePriceOnly = true,
+    onToggleScalePriceOnly,
     onRemoveAllDrawings,
     onToggleHideAllIndicators,
     onRemoveAllIndicators,
@@ -376,6 +380,30 @@
         <span class="shortcut-tag mono-nums">Alt+Z</span>
       </button>
 
+      {#if onToggleScalePriceOnly}
+        <button
+          type="button"
+          class="menu-item {scalePriceOnly ? 'toggle-active' : ''}"
+          role="menuitemcheckbox"
+          aria-checked={scalePriceOnly}
+          onclick={(e) => {
+            e.stopPropagation();
+            onToggleScalePriceOnly?.();
+            onClose();
+          }}
+        >
+          <div class="item-left">
+            <span class="icon-wrap {scalePriceOnly ? 'check-active' : 'check-inactive'}">
+              <Check size={13} />
+            </span>
+            <span class="item-label">
+              {$tr('Skala Rega Wae', 'Skala Harga Saja', 'Scale Price Only')}
+            </span>
+          </div>
+          <span class="shortcut-tag mono-nums">Alt+P</span>
+        </button>
+      {/if}
+
       {#if onRemoveAllDrawings || onRemoveAllIndicators}
         <div class="menu-divider"></div>
 
@@ -662,6 +690,15 @@
   .menu-item.submenu-active {
     background-color: var(--bg-elevated, #1e1e1e);
     color: var(--text-main, #f7f7f7);
+  }
+
+  .check-active {
+    color: var(--brand-primary, #00f090);
+    opacity: 1;
+  }
+
+  .check-inactive {
+    opacity: 0.22;
   }
 
   .context-template-submenu {
