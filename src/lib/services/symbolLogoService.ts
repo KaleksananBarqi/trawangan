@@ -1,5 +1,5 @@
 // Layanan resolusi logo multi-aset (crypto, saham, indeks, komoditas, dan forex).
-import { parseAdaptiveSymbol } from './market/symbolSearchService';
+import { resolveInstrumentIdentity } from './instrumentIdentity';
 import { canonicalizeMacroIndexSymbol, isMacroIndexSymbol } from './macroIndexCatalog';
 import {
   IDX_COMPANY_DOMAINS,
@@ -163,8 +163,8 @@ export function extractCleanBaseAsset(raw: string): string {
   if (STOCK_EXCHANGE_SUFFIX_RE.test(trimmed)) {
     return stripStockSuffix(trimmed);
   }
-  const parsed = parseAdaptiveSymbol(trimmed);
-  return parsed.baseAsset || trimmed;
+  const ident = resolveInstrumentIdentity(trimmed);
+  return ident.base || trimmed;
 }
 
 export function classifySymbolForLogo(
@@ -199,11 +199,13 @@ export function classifySymbolForLogo(
     return 'market-index';
   }
 
-  const parsed = parseAdaptiveSymbol(rawSymbol || baseUpper);
+  const parsed = resolveInstrumentIdentity(rawSymbol || baseUpper, {
+    activeVenue: provider || undefined,
+  });
   if (
-    FIAT_FLAG_MAP[parsed.baseAsset] &&
-    FIAT_FLAG_MAP[parsed.quoteAsset] &&
-    parsed.baseAsset !== parsed.quoteAsset
+    FIAT_FLAG_MAP[parsed.base] &&
+    FIAT_FLAG_MAP[parsed.quote] &&
+    parsed.base !== parsed.quote
   ) {
     return 'forex';
   }
@@ -217,7 +219,7 @@ export function classifySymbolForLogo(
   }
 
   // Pair kripto eksplisit (.P atau berkuotasi kripto/stablecoin) tidak boleh salah masuk ke saham meski ticker kembar
-  if (parsed.isPerp || (parsed.isQuoteExplicit && CRYPTO_EXPLICIT_QUOTES.has(parsed.quoteAsset))) {
+  if (parsed.isPerp || (parsed.isQuoteExplicit && CRYPTO_EXPLICIT_QUOTES.has(parsed.quote))) {
     return 'crypto';
   }
 
@@ -396,9 +398,9 @@ export function resolveCoinLogoUrl(
   }
 
   if (assetClass === 'forex') {
-    const parsed = parseAdaptiveSymbol(rawInput);
-    const baseCountry = FIAT_FLAG_MAP[parsed.baseAsset] || 'US';
-    const quoteCountry = FIAT_FLAG_MAP[parsed.quoteAsset] || 'US';
+    const parsed = resolveInstrumentIdentity(rawInput);
+    const baseCountry = FIAT_FLAG_MAP[parsed.base] || 'US';
+    const quoteCountry = FIAT_FLAG_MAP[parsed.quote] || 'US';
     const baseFlag = resolveFlagUrls(baseCountry);
     const quoteFlag = resolveFlagUrls(quoteCountry);
     const secondaryResolution: LogoResolution = {
@@ -406,7 +408,7 @@ export function resolveCoinLogoUrl(
       fallbacks: quoteFlag.fallback ? [quoteFlag.fallback] : [],
       isLocal: Boolean(LOCAL_FLAG_ICON_PATHS[quoteCountry]),
       cdnFallback: quoteFlag.fallback,
-      baseAsset: parsed.quoteAsset,
+      baseAsset: parsed.quote,
       assetClass,
       cacheKey: buildLogoCacheKey(assetClass, quoteCountry),
       needsContrastBacking: false,
@@ -416,9 +418,9 @@ export function resolveCoinLogoUrl(
       fallbacks: baseFlag.fallback ? [baseFlag.fallback] : [],
       isLocal: Boolean(LOCAL_FLAG_ICON_PATHS[baseCountry]),
       cdnFallback: baseFlag.fallback,
-      baseAsset: parsed.baseAsset,
+      baseAsset: parsed.base,
       assetClass,
-      cacheKey: buildLogoCacheKey(assetClass, `${parsed.baseAsset}${parsed.quoteAsset}`),
+      cacheKey: buildLogoCacheKey(assetClass, `${parsed.base}${parsed.quote}`),
       needsContrastBacking: false,
       secondaryResolution,
     };

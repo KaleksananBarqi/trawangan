@@ -20,9 +20,8 @@
   import { marketFeed } from '../../services/market';
   import { alertService, computeTrendlinePriceAt } from '../../services/alertService';
   import { pineAlertBridge, resolveIndicatorMuteKey, type PineAlertRecord } from '../../services/pineAlertBridge';
-  import { isSameSymbol } from '../../services/instrumentIdentity';
+  import { isSameSymbol, resolveInstrumentIdentity } from '../../services/instrumentIdentity';
   import { dedupeByKey } from '../../utils/dedupeByKey';
-  import { parseAdaptiveSymbol } from '../../services/market/symbolSearchService';
   import { formatPriceWithQuoteSymbol } from '../../services/priceScaleLabelService';
   import {
     buildAutoAlertLabel,
@@ -36,6 +35,7 @@
 
   interface Props {
     activeSymbol: string;
+    activeProviderId?: string;
     availableSymbols?: string[];
     onSelectSymbol: (symbol: string, providerId?: string) => void;
     onRequestCreateAlert?: () => void;
@@ -48,6 +48,7 @@
 
   let {
     activeSymbol,
+    activeProviderId,
     availableSymbols = [],
     onSelectSymbol,
     onRequestCreateAlert,
@@ -240,7 +241,9 @@
 
   function formatAlertPrice(p?: number, sym?: string): string {
     if (!p) return '--';
-    const quote = sym ? parseAdaptiveSymbol(sym).quoteAsset : undefined;
+    const quote = sym
+      ? resolveInstrumentIdentity(sym, { activeVenue: activeProviderId || undefined }).quote
+      : undefined;
     return formatPriceWithQuoteSymbol(p, quote, sym);
   }
 
@@ -414,7 +417,9 @@
     const diff = target - cur;
     const pct = (diff / cur) * 100;
     const isBull = diff > 0;
-    const quote = parseAdaptiveSymbol(sym).quoteAsset;
+    const quote = resolveInstrumentIdentity(sym, {
+      activeVenue: activeProviderId || undefined,
+    }).quote;
     return {
       diffText: `${isBull ? '+' : '-'}${formatPriceWithQuoteSymbol(Math.abs(diff), quote, sym)}`,
       pctText: `${isBull ? '+' : ''}${pct.toFixed(2)}%`,

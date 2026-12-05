@@ -24,6 +24,7 @@ import {
 import { getAdaptiveTickSize, roundToTickSize } from './priceSnapService';
 import { computeRiskPercent } from './tradePlanFormService';
 import { safeClone } from '../utils/safeClone';
+import { isSameInstrument } from './instrumentIdentity';
 
 export const CONTEXT_ZONE_STYLES = {
   bull: {
@@ -65,12 +66,7 @@ export const ENTRY_ZONE_STYLES = {
  * Membandingkan dua simbol instrumen perdagangan dengan normalisasi nama dan toleransi sufiks kontrak (.P / PERP)
  */
 export function isSamePlanSymbol(symA?: string, symB?: string): boolean {
-  if (!symA || !symB) return false;
-  const cleanA = symA.replace(/^[^:]+:/, '').trim().toUpperCase();
-  const cleanB = symB.replace(/^[^:]+:/, '').trim().toUpperCase();
-  if (cleanA === cleanB) return true;
-  const strip = (s: string) => s.replace(/\.P$|-PERP$|PERP$/i, '').replace(/[-_/]/g, '');
-  return strip(cleanA) === strip(cleanB);
+  return isSameInstrument(symA, symB);
 }
 
 export type ActiveTradingPlan = ParsedTradingPlan & {

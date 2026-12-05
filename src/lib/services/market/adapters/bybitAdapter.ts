@@ -3,7 +3,7 @@ import type { MarketProviderAdapter, SearchFilterType } from '../types';
 import type { Candle, TickerInfo, MarketSearchResult } from '../../../types/market';
 import { normalizeTicker, VERIFIED_CRYPTO_ASSETS } from '../constants';
 import { toExchangeInterval } from '../../../utils/timeframeAdapter';
-import { parseAdaptiveSymbol } from '../symbolSearchService';
+import { resolveInstrumentIdentity } from '../../instrumentIdentity';
 import { universalFetch } from '../../httpClient';
 
 export const BYBIT_REST_BASE = 'https://api.bybit.com';
@@ -228,7 +228,7 @@ export class BybitAdapter implements MarketProviderAdapter {
       return [];
     }
 
-    const q = query.trim().replace(/^BYBIT:/i, '').trim().toUpperCase();
+    const q = resolveInstrumentIdentity(query, { activeVenue: 'bybit' }).symbol;
     const results: MarketSearchResult[] = [];
 
     for (const asset of VERIFIED_CRYPTO_ASSETS) {
@@ -263,25 +263,25 @@ export class BybitAdapter implements MarketProviderAdapter {
     }
 
     if (q && !results.some((r) => r.symbol.startsWith(q))) {
-      const parsed = parseAdaptiveSymbol(q);
+      const parsed = resolveInstrumentIdentity(q, { activeVenue: 'bybit' });
       const isCryptoQuote =
-        parsed.isQuoteExplicit && parsed.quoteAsset !== 'USDT' && parsed.quoteAsset !== 'USDC';
+        parsed.isQuoteExplicit && parsed.quote !== 'USDT' && parsed.quote !== 'USDC';
 
       if (isCryptoQuote) {
         // Venue Capability Guard: pasangan non-USDT/USDC (mis. ETHBTC) hanya tersedia di Spot, tanpa kontrak .P palsu
         if (filterType === 'all' || filterType === 'spot') {
           results.unshift({
-            symbol: `${parsed.baseAsset}${parsed.quoteAsset}`,
-            baseAsset: parsed.baseAsset,
-            quoteAsset: parsed.quoteAsset,
-            displayName: `${parsed.baseAsset} / ${parsed.quoteAsset} Spot`,
+            symbol: `${parsed.base}${parsed.quote}`,
+            baseAsset: parsed.base,
+            quoteAsset: parsed.quote,
+            displayName: `${parsed.base} / ${parsed.quote} Spot`,
             type: 'spot',
             provider: 'Bybit Spot',
           });
         }
       } else {
-        const quote = parsed.isQuoteExplicit ? parsed.quoteAsset : 'USDT';
-        const cleanBase = parsed.baseAsset || q.replace(/(USDT|USDC)$/i, '').replace(/\.P$/i, '');
+        const quote = parsed.isQuoteExplicit ? parsed.quote : 'USDT';
+        const cleanBase = parsed.base || q.replace(/(USDT|USDC)$/i, '').replace(/\.P$/i, '');
         if (cleanBase) {
           if (filterType === 'all' || filterType === 'perp') {
             results.unshift({

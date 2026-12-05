@@ -8,6 +8,7 @@ import {
   getDukascopyInstrumentMeta,
   normalizeDukascopySymbol,
 } from '../../dukascopyProvider';
+import { resolveInstrumentIdentity } from '../../instrumentIdentity';
 
 export class DukascopyAdapter implements MarketProviderAdapter {
   id = 'dukascopy';
@@ -81,7 +82,7 @@ export class DukascopyAdapter implements MarketProviderAdapter {
       return [];
     }
 
-    const q = (query || '').trim().toUpperCase().replace(/^DUKASCOPY:/i, '').replace(/[\/\-_\s]/g, '');
+    const q = query ? resolveInstrumentIdentity(query, { activeVenue: 'dukascopy' }).symbol : '';
     const results: MarketSearchResult[] = [];
 
     for (const item of DUKASCOPY_INSTRUMENTS) {

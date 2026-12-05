@@ -439,6 +439,7 @@
     {:else if activeTab === "alerts"}
       <AlertsTab
         {activeSymbol}
+        {activeProviderId}
         availableSymbols={availableSymbolList}
         {onSelectSymbol}
         {onRequestCreateAlert}

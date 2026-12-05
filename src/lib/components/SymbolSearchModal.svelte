@@ -2,7 +2,8 @@
   import { tick } from 'svelte';
   import { Search, X, Check, Star, ArrowRight, CornerDownLeft, SlidersHorizontal } from '@lucide/svelte';
   import { marketFeed } from '../services/market';
-  import { getSearchResultKey, parseAdaptiveSymbol } from '../services/market/symbolSearchService';
+  import { getSearchResultKey } from '../services/market/symbolSearchService';
+  import { resolveInstrumentIdentity } from '../services/instrumentIdentity';
   import {
     groupSearchResultsByAsset,
     resolvePrimaryVenue,
@@ -114,7 +115,9 @@
       selectedAssetGroup?.venues.some((v) => normalizeProviderId(v.provider) === 'yahoo')
   );
 
-  const activeParsedContext = $derived(parseAdaptiveSymbol(activeSymbol));
+  const activeParsedContext = $derived(
+    resolveInstrumentIdentity(activeSymbol, { activeVenue: activeProviderId })
+  );
 
   // Sinkronkan state saat modal dibuka serta picu lazy-load katalog IDX
   $effect(() => {
@@ -491,8 +494,8 @@
         {#if showContextChip && activeSymbol}
           <span class="context-chip mono-nums">
             <SymbolLogo
-              baseAsset={activeParsedContext.baseAsset}
-              quoteAsset={activeParsedContext.quoteAsset}
+              baseAsset={activeParsedContext.base}
+              quoteAsset={activeParsedContext.quote}
               symbol={activeSymbol}
               provider={activeProviderId}
               size="xs"
@@ -717,15 +720,15 @@
               </div>
               <div class="recent-chips">
                 {#each parsedRecentEntries as rec (rec.raw)}
-                  {@const parsedPair = parseAdaptiveSymbol(rec.symbol)}
+                  {@const parsedPair = resolveInstrumentIdentity(rec.symbol, { activeVenue: rec.providerId })}
                   <button
                     type="button"
                     class="recent-chip mono-nums"
                     onclick={() => handlePickSymbol(rec.symbol, rec.providerId)}
                   >
                     <SymbolLogo
-                      baseAsset={parsedPair.baseAsset}
-                      quoteAsset={parsedPair.quoteAsset}
+                      baseAsset={parsedPair.base}
+                      quoteAsset={parsedPair.quote}
                       symbol={rec.symbol}
                       provider={rec.providerId}
                       size="xs"

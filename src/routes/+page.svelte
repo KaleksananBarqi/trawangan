@@ -40,7 +40,7 @@
   import { getAdaptiveTickSize } from '../lib/services/priceSnapService';
   import { formatPriceWithQuoteSymbol } from '../lib/services/priceScaleLabelService';
   import type { MarketSession } from '../lib/services/marketSessionService';
-  import { parseAdaptiveSymbol } from '../lib/services/market/symbolSearchService';
+  import { resolveInstrumentIdentity } from '../lib/services/instrumentIdentity';
   import {
     compositeSnapshot,
     captureSnapshot,
@@ -72,7 +72,6 @@
   import { chartDrawingController, isSameSymbol } from '../lib/services/chartDrawingController';
   import { resolveSavedPlanHistoricalAnchor } from '../lib/services/tradingPlanLifecycle';
   import { drawingTemplateService } from '../lib/services/drawingTemplateService';
-  import { routeVenueForSymbol } from '../lib/services/instrumentIdentity';
   import { canonicalizeMacroIndexSymbol } from '../lib/services/macroIndexCatalog';
   import {
     executeWorkspaceLoadPipeline,
@@ -767,7 +766,7 @@
         } else {
           const triggerPriceStr = formatPriceWithQuoteSymbol(
             actualPrice,
-            parseAdaptiveSymbol(alert.symbol).quoteAsset,
+            resolveInstrumentIdentity(alert.symbol, { activeVenue: activeProviderId }).quote,
             alert.symbol
           );
           addSystemLog(`🔔 Price Alert Terpicu: ${alert.symbol} di ${triggerPriceStr}`, 'warn');
@@ -1451,11 +1450,12 @@
   }
 
   async function handleSymbolChange(newSym: string, providerHint?: string) {
-    const targetProvider = routeVenueForSymbol(newSym, activeProviderId, providerHint);
-    const nextSym =
-      targetProvider === 'macro'
-        ? (canonicalizeMacroIndexSymbol(newSym) || newSym)
-        : newSym.replace(/^[A-Za-z0-9_-]+:/, '');
+    const resolved = resolveInstrumentIdentity(newSym, {
+      activeVenue: activeProviderId,
+      venueHint: providerHint,
+    });
+    const targetProvider = resolved.providerId || activeProviderId;
+    const nextSym = resolved.symbol || newSym;
 
     if (targetProvider !== activeProviderId) {
       if (targetProvider === 'macro') {
@@ -2845,7 +2845,7 @@
       const targetSym = newAlert.symbol || activeSymbol;
       const priceStr = formatPriceWithQuoteSymbol(
         newAlert.targetPrice,
-        parseAdaptiveSymbol(targetSym).quoteAsset,
+        resolveInstrumentIdentity(targetSym, { activeVenue: activeProviderId }).quote,
         targetSym
       );
       addSystemLog(`Price Alert dibuat: ${newAlert.symbol} @ ${priceStr}`, 'success');
@@ -2854,7 +2854,7 @@
       const targetSym = upAlert.symbol || activeSymbol;
       const priceStr = formatPriceWithQuoteSymbol(
         upAlert.targetPrice,
-        parseAdaptiveSymbol(targetSym).quoteAsset,
+        resolveInstrumentIdentity(targetSym, { activeVenue: activeProviderId }).quote,
         targetSym
       );
       addSystemLog(`Price Alert diperbarui: ${upAlert.symbol} @ ${priceStr}`, 'success');
@@ -2864,6 +2864,7 @@
   <!-- Alert Triggered Floating Toasts -->
   <AlertNotificationToast
     alerts={triggeredAlertsToasts}
+    {activeProviderId}
     onSelectSymbol={handleSymbolChange}
     onMuteIndicator={(muteKey) => {
       pineAlertBridge.setIndicatorAlertMuted(muteKey, true);

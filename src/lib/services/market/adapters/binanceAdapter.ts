@@ -11,7 +11,7 @@ import {
   aggregateTradesToCandles,
   resampleCandlesToBucketMs,
 } from '../../../utils/candleResampler';
-import { parseAdaptiveSymbol } from '../symbolSearchService';
+import { resolveInstrumentIdentity } from '../../instrumentIdentity';
 import { universalFetch } from '../../httpClient';
 
 // Urutan mirror publik resmi Binance Spot untuk fallback saat endpoint utama terblokir/timeout
@@ -463,22 +463,22 @@ export class BinanceAdapter implements MarketProviderAdapter {
     }
 
     if (q && !results.some((r) => r.symbol.startsWith(q))) {
-      const parsed = parseAdaptiveSymbol(q);
-      const isCryptoQuote = parsed.isQuoteExplicit && parsed.quoteAsset !== 'USDT' && parsed.quoteAsset !== 'USDC';
+      const parsed = resolveInstrumentIdentity(q, { activeVenue: 'binance' });
+      const isCryptoQuote = parsed.isQuoteExplicit && parsed.quote !== 'USDT' && parsed.quote !== 'USDC';
       if (isCryptoQuote) {
         // Venue Capability Guard: Pasangan kripto-ke-kripto (misal BTC, ETH quote) hanya tersedia di Spot, supresi sintesis Futures .P
         if (filterType === 'all' || filterType === 'spot') {
           results.unshift({
-            symbol: `${parsed.baseAsset}${parsed.quoteAsset}`,
-            baseAsset: parsed.baseAsset,
-            quoteAsset: parsed.quoteAsset,
-            displayName: `${parsed.baseAsset} / ${parsed.quoteAsset} Spot Pair`,
+            symbol: `${parsed.base}${parsed.quote}`,
+            baseAsset: parsed.base,
+            quoteAsset: parsed.quote,
+            displayName: `${parsed.base} / ${parsed.quote} Spot Pair`,
             type: 'spot',
             provider: 'Binance Spot',
           });
         }
       } else {
-        const cleanBase = parsed.baseAsset || q.replace(/USDT$/i, '').replace(/\.P$/i, '');
+        const cleanBase = parsed.base || q.replace(/USDT$/i, '').replace(/\.P$/i, '');
         if (filterType === 'all' || filterType === 'perp') {
           results.unshift({
             symbol: `${cleanBase}USDT.P`,

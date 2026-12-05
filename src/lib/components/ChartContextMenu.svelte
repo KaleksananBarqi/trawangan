@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { Bell, Minus, Copy, RotateCcw, Check, LayoutTemplate, ChevronRight, Eraser, Activity, Settings, Eye, EyeOff } from '@lucide/svelte';
-  import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
+  import { resolveInstrumentIdentity } from '../services/instrumentIdentity';
   import { formatCopyPriceValue, formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
   import { getToolMeta } from '../services/drawingToolsService';
   import type { ChartDrawingItem } from '../services/chartDrawingController';
@@ -16,6 +16,7 @@
     x: number;
     y: number;
     symbol: string;
+    providerId?: string;
     price: number | null;
     tickSize?: number;
     time: number | null;
@@ -45,6 +46,7 @@
     x,
     y,
     symbol,
+    providerId,
     price,
     tickSize,
     time,
@@ -138,7 +140,9 @@
 
   function formatMenuPrice(p: number | null): string {
     if (p === null || p === undefined || isNaN(p) || p <= 0) return '--';
-    const quote = symbol ? parseAdaptiveSymbol(symbol).quoteAsset : 'USDT';
+    const quote = symbol
+      ? resolveInstrumentIdentity(symbol, { activeVenue: providerId || undefined }).quote
+      : 'USDT';
     return formatPriceWithQuoteSymbol(p, quote, symbol);
   }
 

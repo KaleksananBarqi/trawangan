@@ -26,6 +26,7 @@ import {
   type Mt5MarketWatchSymbol,
 } from './brokerBridgeService';
 import { playExecutionSound, type ExecutionSoundKind } from './brokerExecutionFeedback';
+import { stripMt5Prefix } from './instrumentIdentity';
 import {
   resolveMt5MarketStatus,
   type ResolvedMt5MarketStatus,
@@ -295,7 +296,7 @@ export class BrokerSessionStore {
   }
 
   public getMt5SymbolMarketStatus(symbol: string): ResolvedMt5MarketStatus {
-    const clean = symbol.replace(/^mt5:/i, '').trim();
+    const clean = stripMt5Prefix(symbol);
     const spec =
       this.state.symbolSpecs[clean] ??
       Object.values(this.state.symbolSpecs).find(

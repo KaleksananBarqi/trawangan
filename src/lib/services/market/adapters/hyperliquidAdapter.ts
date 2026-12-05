@@ -10,6 +10,7 @@ import {
 } from '../../../utils/timeframeAdapter';
 import { aggregateTradesToCandles } from '../../../utils/candleResampler';
 import { universalFetch } from '../../httpClient';
+import { resolveInstrumentIdentity } from '../../instrumentIdentity';
 
 const HYPERLIQUID_INFO_URL = 'https://api.hyperliquid.xyz/info';
 
@@ -35,27 +36,9 @@ const INTERVAL_MS_MAP: Record<string, number> = {
  */
 export function normalizeHyperliquidCoin(symbol: string): string {
   if (!symbol) return 'BTC';
-  const raw = symbol.trim().replace(/^hyperliquid:/i, '').trim();
-  if (!raw) return 'BTC';
-
-  // Pasangan spot Hyperliquid menggunakan format ber-slash seperti PURR/USDC
-  if (raw.includes('/')) {
-    return raw
-      .split('/')
-      .map((seg) => seg.trim().toUpperCase())
-      .join('/');
-  }
-
-  const stripped = raw
-    .replace(/\.P$/i, '')
-    .replace(/-PERP$/i, '')
-    .replace(/_PERP$/i, '')
-    .replace(/PERP$/i, '')
-    .replace(/(USDT|USDC|USD)$/i, '')
-    .replace(/[\-_]/g, '')
-    .toUpperCase();
-
-  return stripped || raw.toUpperCase();
+  const ident = resolveInstrumentIdentity(symbol, { activeVenue: 'hyperliquid' });
+  const raw = ident.velaKey.replace(/^hyperliquid:/i, '').trim();
+  return raw || 'BTC';
 }
 
 function mapHyperliquidInterval(interval: string): string {

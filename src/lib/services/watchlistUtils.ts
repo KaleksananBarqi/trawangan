@@ -3,11 +3,11 @@
  */
 
 import {
-  canonicalizeMacroIndexSymbol,
-  hasExplicitNonMacroProvider,
-  isMacroProviderAlias,
-} from './macroIndexCatalog';
-import { isDukascopySymbol } from './instrumentIdentity';
+  normalizeProviderId,
+  resolveInstrumentIdentity,
+} from './instrumentIdentity';
+
+export { normalizeProviderId };
 
 export interface ParsedWatchlistEntry {
   providerId: string;
@@ -15,90 +15,34 @@ export interface ParsedWatchlistEntry {
 }
 
 /**
- * Normalisasi id provider dari string sembarang (misal: 'Binance Official Public' -> 'binance')
- */
-export function normalizeProviderId(rawProvider?: string): string {
-  if (!rawProvider) return 'binance';
-  const clean = rawProvider.trim().toLowerCase();
-  if (clean.includes('indodax') || clean === 'indodax') return 'indodax';
-  if (clean.includes('bitunix') || clean === 'bitunix') return 'bitunix';
-  if (clean.includes('bybit') || clean === 'bybit') return 'bybit';
-  if (clean.includes('binance') || clean === 'binance') return 'binance';
-  if (clean.includes('hyperliquid') || clean === 'hyperliquid') return 'hyperliquid';
-  if (clean.includes('coinbase') || clean === 'coinbase') return 'coinbase';
-  if (clean.includes('yahoo') || clean === 'yahoo') return 'yahoo';
-  if (clean.includes('dukascopy') || clean === 'dukascopy') return 'dukascopy';
-  if (clean.includes('mt5') || clean.includes('metatrader') || clean === 'mt5') return 'mt5';
-  if (clean.includes('macro') || clean === 'macro') return 'macro';
-  return clean.replace(/[^a-z0-9_-]/g, '') || 'binance';
-}
-
-/**
- * Mengurai string watchlist mentah menjadi { providerId, symbol }
- * Mendukung kompatibilitas mundur untuk data warisan tanpa prefix bursa.
+ * Mengurai string watchlist mentah menjadi { providerId, symbol }.
+ * Wrapper tipis di atas single seam `resolveInstrumentIdentity`.
  */
 export function parseWatchlistEntry(rawEntry: string): ParsedWatchlistEntry {
   if (!rawEntry) return { providerId: 'binance', symbol: '' };
-  const trimmed = rawEntry.trim();
-  if (!trimmed || trimmed.startsWith('#section:')) return { providerId: 'binance', symbol: '' };
-
-  if (trimmed.includes(':')) {
-    const parts = trimmed.split(':');
-    const p = normalizeProviderId(parts[0]);
-    const rawSymPart = parts.slice(1).join(':').trim();
-    const rawSym = p === 'mt5' ? rawSymPart : rawSymPart.toUpperCase();
-    if (isMacroProviderAlias(p)) {
-      const macroSym = canonicalizeMacroIndexSymbol(rawSym);
-      return { providerId: 'macro', symbol: macroSym || rawSym };
-    }
-    if (!hasExplicitNonMacroProvider(trimmed)) {
-      const macroSym = canonicalizeMacroIndexSymbol(rawSym);
-      if (macroSym) {
-        return { providerId: 'macro', symbol: macroSym };
-      }
-    }
-    return { providerId: p, symbol: rawSym };
+  const ident = resolveInstrumentIdentity(rawEntry);
+  if (!ident.symbol || ident.isSectionToken) {
+    return { providerId: 'binance', symbol: '' };
   }
-
-  const upper = trimmed.toUpperCase();
-  const macroSym = canonicalizeMacroIndexSymbol(upper);
-  if (macroSym) {
-    return { providerId: 'macro', symbol: macroSym };
-  }
-  // Legacy Fallback
-  if (upper.endsWith('IDR')) {
-    return { providerId: 'indodax', symbol: upper };
-  }
-  if (isDukascopySymbol(upper)) {
-    return { providerId: 'dukascopy', symbol: upper };
-  }
-  return { providerId: 'binance', symbol: upper };
+  return {
+    providerId: ident.providerId || 'binance',
+    symbol: ident.symbol,
+  };
 }
 
 /**
- * Menghasilkan string terstandarisasi provider:symbol (misal: 'binance:BTCUSDT')
+ * Menghasilkan string terstandarisasi provider:symbol (misal: 'binance:BTCUSDT').
+ * Wrapper tipis di atas single seam `resolveInstrumentIdentity`.
  */
 export function formatWatchlistEntry(symbol: string, rawProvider?: string): string {
   if (!symbol || symbol.startsWith('#section:')) return '';
-  const explicitNonMacro = hasExplicitNonMacroProvider(symbol, rawProvider);
-  const rawHasColon = symbol.includes(':');
-  const colonPrefix = rawHasColon ? normalizeProviderId(symbol.split(':')[0]) : '';
-  const rawCleanSym = symbol.trim().replace(/^[A-Za-z0-9_-]+:/, '');
-  const resolvedProviderRaw =
-    rawHasColon && colonPrefix.startsWith('custom')
-      ? colonPrefix
-      : rawProvider || (rawHasColon ? symbol.split(':')[0] : 'binance');
-  const providerId = normalizeProviderId(resolvedProviderRaw);
-  const cleanSym = providerId === 'mt5' ? rawCleanSym : rawCleanSym.toUpperCase();
-
-  if (!explicitNonMacro && (!rawHasColon || isMacroProviderAlias(colonPrefix))) {
-    const macroSym = canonicalizeMacroIndexSymbol(cleanSym);
-    if (macroSym) {
-      return `macro:${macroSym}`;
-    }
-  }
-
-  return `${providerId}:${cleanSym}`;
+  const hasHint = typeof rawProvider === 'string' && rawProvider.trim().length > 0;
+  const ident = resolveInstrumentIdentity(
+    symbol,
+    hasHint ? { venueHint: rawProvider } : undefined
+  );
+  if (!ident.symbol || ident.isSectionToken) return '';
+  return `${ident.providerId}:${ident.symbol}`;
 }
 
 // ─── Pembatas Kategori Watchlist (Section Dividers) ───
@@ -271,8 +215,8 @@ interface ResolvedWatchlistTarget {
 }
 
 /**
- * Mengurai target (symbol, providerId) menjadi bentuk kanonik providerId:symbol.
- * Jika providerId diabaikan, menggunakan fallback parseWatchlistEntry (termasuk inferensi IDR -> indodax).
+ * Mengurai target (symbol, providerId) menjadi bentuk kanonik providerId:symbol
+ * menggunakan single seam `resolveInstrumentIdentity`.
  */
 function resolveWatchlistTarget(symbol: string, providerId?: string): ResolvedWatchlistTarget | null {
   if (!symbol || typeof symbol !== 'string') return null;
@@ -280,26 +224,17 @@ function resolveWatchlistTarget(symbol: string, providerId?: string): ResolvedWa
   if (!trimmed || isSectionToken(trimmed)) return null;
 
   const hasExplicitProvider = typeof providerId === 'string' && providerId.trim().length > 0;
-  let targetProvider: string;
-  let cleanSymbol: string;
+  const resolved = resolveInstrumentIdentity(
+    trimmed,
+    hasExplicitProvider ? { venueHint: providerId } : undefined
+  );
 
-  if (hasExplicitProvider) {
-    targetProvider = normalizeProviderId(providerId);
-    cleanSymbol = trimmed.includes(':') ? parseWatchlistEntry(trimmed).symbol : trimmed.toUpperCase();
-  } else {
-    const parsed = parseWatchlistEntry(trimmed);
-    targetProvider = parsed.providerId;
-    cleanSymbol = parsed.symbol;
-  }
-
-  if (!cleanSymbol) return null;
-  const entry = formatWatchlistEntry(cleanSymbol, targetProvider);
-  if (!entry) return null;
-
+  if (!resolved.symbol || resolved.isSectionToken) return null;
+  const targetProvider = resolved.providerId || 'binance';
   return {
     providerId: targetProvider,
-    symbol: cleanSymbol,
-    entry,
+    symbol: resolved.symbol,
+    entry: `${targetProvider}:${resolved.symbol}`,
   };
 }
 

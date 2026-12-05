@@ -6,8 +6,7 @@ import {
   formatPriceWithQuoteSymbol,
   type PriceScaleBadge
 } from './priceScaleLabelService';
-import { parseAdaptiveSymbol } from './market/symbolSearchService';
-import { isSameInstrument } from './instrumentIdentity';
+import { isSameInstrument, resolveInstrumentIdentity } from './instrumentIdentity';
 import { resolveMacroIndexDescriptor } from './macroIndexCatalog';
 
 export interface PlotMetrics {
@@ -85,6 +84,7 @@ export class PriceScaleOverlayController {
 
   private alerts: PriceAlert[] = [];
   private activeSymbol = '';
+  private activeProviderId = 'binance';
 
   private activeDrawings: any[] = [];
   private showDrawingLabels = true;
@@ -206,13 +206,15 @@ export class PriceScaleOverlayController {
    * Mengambil quote currency dari simbol aktif
    */
   private getQuoteCurrency(): string {
-    const s = (this.activeSymbol || '').toUpperCase();
-    const macroDesc = resolveMacroIndexDescriptor(s);
+    const s = (this.activeSymbol || '').trim();
+    const macroDesc = resolveMacroIndexDescriptor(s.toUpperCase());
     if (macroDesc) {
       return macroDesc.quoteUnit === '%' ? '%' : 'USD';
     }
-    const parsed = parseAdaptiveSymbol(s);
-    return parsed.quoteAsset || 'USDT';
+    const ident = resolveInstrumentIdentity(s, {
+      activeVenue: this.activeProviderId || undefined,
+    });
+    return ident.quote || 'USDT';
   }
 
   /**
@@ -483,11 +485,16 @@ export class PriceScaleOverlayController {
   /**
    * Perbarui daftar alerts dan simbol aktif
    */
-  updateAlerts(alerts: PriceAlert[], activeSymbol: string): void {
-    const sameInputs = this.alerts === alerts && this.activeSymbol === activeSymbol;
+  updateAlerts(alerts: PriceAlert[], activeSymbol: string, activeProviderId?: string): void {
+    const nextProv = activeProviderId || this.activeProviderId || 'binance';
+    const sameInputs =
+      this.alerts === alerts &&
+      this.activeSymbol === activeSymbol &&
+      this.activeProviderId === nextProv;
     const prevMap = this.alertYPositions;
     this.alerts = alerts;
     this.activeSymbol = activeSymbol;
+    this.activeProviderId = nextProv;
     this.recomputeAlertPositions();
     if (sameInputs && areYMapsEqual(prevMap, this.alertYPositions)) {
       return;

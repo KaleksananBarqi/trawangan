@@ -6,50 +6,9 @@ import {
   getMt5Symbols,
   type Mt5MarketWatchSymbol,
 } from '../../brokerBridgeService';
+import { inferMt5QuoteAsset, stripMt5Prefix } from '../../instrumentIdentity';
 
-const KNOWN_FIAT_OR_CRYPTO_QUOTES = [
-  'USDT',
-  'USDC',
-  'USD',
-  'EUR',
-  'GBP',
-  'JPY',
-  'CHF',
-  'AUD',
-  'CAD',
-  'NZD',
-  'IDR',
-] as const;
-
-/**
- * Menghapus prefix `mt5:` tanpa mengubah huruf besar/kecil asli simbol broker MT5 (mis. `MT5:XAUUSDm` -> `XAUUSDm`).
- */
-export function stripMt5Prefix(rawSymbol: string): string {
-  const trimmed = (rawSymbol || '').trim();
-  if (!trimmed) return '';
-  const colonIdx = trimmed.indexOf(':');
-  if (colonIdx > 0 && trimmed.slice(0, colonIdx).trim().toLowerCase() === 'mt5') {
-    return trimmed.slice(colonIdx + 1).trim();
-  }
-  return trimmed;
-}
-
-/**
- * Mengurai aset kuotasi perkiraan dari simbol broker MT5 (mis. `XAUUSDm` -> `USD`, `EURJPY.raw` -> `JPY`)
- * sambil mempertahankan simbol asli penuh.
- */
-export function inferMt5QuoteAsset(symbol: string): string {
-  const clean = stripMt5Prefix(symbol);
-  const withoutDotSuffix = clean.split('.')[0] || clean;
-  const stem = withoutDotSuffix.replace(/[a-z]+$/, '');
-  const upperStem = (stem || withoutDotSuffix).toUpperCase();
-  for (const q of KNOWN_FIAT_OR_CRYPTO_QUOTES) {
-    if (upperStem.endsWith(q) && upperStem.length > q.length) {
-      return q;
-    }
-  }
-  return 'USD';
-}
+export { inferMt5QuoteAsset, stripMt5Prefix };
 
 export interface Mt5AdapterOptions {
   fetchSymbolsFn?: () => Promise<Mt5MarketWatchSymbol[]>;

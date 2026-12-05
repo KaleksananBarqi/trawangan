@@ -1,14 +1,17 @@
 import type { MarketSearchResult } from '../../types/market';
 import type { MarketProviderAdapter, SearchFilterType, SearchSymbolsOptions } from './types';
-import { KNOWN_QUOTE_ASSETS } from '../instrumentIdentity';
+import {
+  KNOWN_QUOTE_ASSETS,
+  inferMt5QuoteAsset,
+  resolveInstrumentIdentity,
+} from '../instrumentIdentity';
 import {
   MACRO_INDEX_CATALOG,
   isMacroIndexSymbol,
   resolveMacroIndexDescriptor,
 } from '../macroIndexCatalog';
 import { VERIFIED_CRYPTO_ASSETS } from './constants';
-import { DUKASCOPY_INSTRUMENTS, getDukascopyInstrumentMeta } from '../dukascopyProvider';
-import { inferMt5QuoteAsset } from './adapters/mt5Adapter';
+import { DUKASCOPY_INSTRUMENTS } from '../dukascopyProvider';
 
 /**
  * Daftar token populer tambahan untuk memastikan cakupan offline registry instan (< 10ms).
@@ -125,95 +128,20 @@ export { KNOWN_QUOTE_ASSETS };
 
 /**
  * Adaptive Quote Parser: Memecah query menjadi base & quote asset secara cerdas.
- * Mendeteksi delimiter (/, -, _, spasi) maupun sufiks kuotasi yang dikenal.
+ * Wrapper tipis di atas single seam `resolveInstrumentIdentity`.
  */
-export function parseAdaptiveSymbol(raw: string): ParsedSymbolPair {
-  if (!raw) {
+export function parseAdaptiveSymbol(raw: string, activeVenue?: string): ParsedSymbolPair {
+  const ident = resolveInstrumentIdentity(raw, activeVenue ? { activeVenue } : undefined);
+  if (!ident.symbol || ident.isSectionToken) {
     return { baseAsset: '', quoteAsset: 'USDT', cleanSymbol: '', isQuoteExplicit: false, isPerp: false };
   }
 
-  const macroDesc = resolveMacroIndexDescriptor(raw);
-  if (macroDesc) {
-    return {
-      baseAsset: macroDesc.symbol,
-      quoteAsset: macroDesc.quoteUnit,
-      cleanSymbol: macroDesc.symbol,
-      isQuoteExplicit: true,
-      isPerp: false,
-    };
-  }
-
-  let s = raw.trim().toUpperCase();
-  // Instrumen Forex & Spot Metals Dukascopy (mis. EURUSD, USDJPY, XAUUSD, XAGUSD)
-  const dukascopyMeta = getDukascopyInstrumentMeta(s);
-  if (dukascopyMeta) {
-    return {
-      baseAsset: dukascopyMeta.base,
-      quoteAsset: dukascopyMeta.quote,
-      cleanSymbol: dukascopyMeta.symbol,
-      isQuoteExplicit: true,
-      isPerp: false,
-    };
-  }
-  // Instrumen saham IDX (.JK) dan indeks IDX (^JKSE, ^JKLQ45) berkuotasi IDR
-  if (/^[A-Z0-9]+\.JK$/.test(s)) {
-    const base = s.slice(0, -3);
-    return {
-      baseAsset: base,
-      quoteAsset: 'IDR',
-      cleanSymbol: s,
-      isQuoteExplicit: true,
-      isPerp: false,
-    };
-  }
-  if (s === '^JKSE' || s === '^JKLQ45') {
-    return {
-      baseAsset: s.slice(1),
-      quoteAsset: 'IDR',
-      cleanSymbol: s,
-      isQuoteExplicit: true,
-      isPerp: false,
-    };
-  }
-
-  const isPerp = s.endsWith('.P');
-  if (isPerp) s = s.slice(0, -2);
-
-  // 1. Delimiter match: ETH/BTC, ETH-BTC, ETH_BTC, ETH BTC
-  const delimMatch = s.match(/^([A-Z0-9]+)[\/\-_\s]([A-Z0-9]+)$/);
-  if (delimMatch) {
-    const base = delimMatch[1];
-    const quote = delimMatch[2];
-    return {
-      baseAsset: base,
-      quoteAsset: quote,
-      cleanSymbol: `${base}${quote}`,
-      isQuoteExplicit: true,
-      isPerp,
-    };
-  }
-
-  // 2. Cek sufiks kuotasi umum (panjang s harus lebih besar dari panjang quote agar tidak salah memecah query "BTC")
-  for (const q of KNOWN_QUOTE_ASSETS) {
-    if (s.endsWith(q) && s.length > q.length) {
-      const base = s.slice(0, -q.length);
-      return {
-        baseAsset: base,
-        quoteAsset: q,
-        cleanSymbol: `${base}${q}`,
-        isQuoteExplicit: true,
-        isPerp,
-      };
-    }
-  }
-
-  // 3. Simbol tunggal tanpa kuotasi eksplisit (misal: SOL, BTC, PEPE) -> default kuotasi USDT
   return {
-    baseAsset: s,
-    quoteAsset: 'USDT',
-    cleanSymbol: `${s}USDT`,
-    isQuoteExplicit: false,
-    isPerp,
+    baseAsset: ident.base,
+    quoteAsset: ident.quote,
+    cleanSymbol: ident.searchCleanSymbol,
+    isQuoteExplicit: ident.isQuoteExplicit,
+    isPerp: ident.isPerp,
   };
 }
 
@@ -616,38 +544,31 @@ export class SymbolSearchEngine {
       if (options.quoteAsset) quoteAsset = options.quoteAsset;
     }
 
-    // Normalisasi dan parsing adaptif query (termasuk prefix bursa opsional seperti BITUNIX:MMTUSDT.P atau MT5:XAUUSDm)
-    let rawQ = query.trim();
-    const colonIdx = rawQ.indexOf(':');
-    let hasMt5Prefix = false;
-    if (colonIdx > 0) {
-      const prefix = rawQ.slice(0, colonIdx).trim().toLowerCase();
-      const rest = rawQ.slice(colonIdx + 1).trim();
-      if (prefix === 'mt5') {
-        hasMt5Prefix = true;
-        if (exchange === 'all') {
-          exchange = 'mt5';
-        }
-        rawQ = rest;
-      } else if (rest) {
-        if (
-          exchange === 'all' &&
-          ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo', 'dukascopy', 'mt5'].includes(prefix)
-        ) {
-          exchange = prefix;
-        }
-        rawQ = rest;
-      }
+    // Normalisasi dan parsing adaptif query via single seam InstrumentIdentity
+    const trimmedQuery = query.trim();
+    const hasPrefix = trimmedQuery.includes(':') && trimmedQuery.indexOf(':') > 0;
+    const identQuery = resolveInstrumentIdentity(
+      trimmedQuery,
+      exchange !== 'all' ? { activeVenue: exchange } : undefined
+    );
+    const hasMt5Prefix = hasPrefix && identQuery.providerId === 'mt5';
+    if (
+      hasPrefix &&
+      exchange === 'all' &&
+      identQuery.providerId &&
+      ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo', 'dukascopy', 'mt5'].includes(identQuery.providerId)
+    ) {
+      exchange = identQuery.providerId;
     }
-    const parsedQuery = parseAdaptiveSymbol(rawQ);
+    const rawQ = hasPrefix ? identQuery.symbol || trimmedQuery : trimmedQuery;
     let effectiveQuery =
       hasMt5Prefix || exchange === 'mt5'
         ? rawQ
-        : parsedQuery.isQuoteExplicit
-          ? parsedQuery.cleanSymbol
+        : identQuery.isQuoteExplicit
+          ? identQuery.searchCleanSymbol
           : rawQ;
-    if (!hasMt5Prefix && exchange !== 'mt5' && parsedQuery.isQuoteExplicit && quoteAsset === 'all') {
-      const qUpper = parsedQuery.quoteAsset.toUpperCase();
+    if (!hasMt5Prefix && exchange !== 'mt5' && identQuery.isQuoteExplicit && quoteAsset === 'all') {
+      const qUpper = identQuery.quote.toUpperCase();
       if (['IDR', 'USDT', 'BTC', 'USDC'].includes(qUpper)) {
         quoteAsset = qUpper as any;
       }
@@ -742,111 +663,111 @@ export class SymbolSearchEngine {
       exchange !== 'mt5' &&
       exchange !== 'macro' &&
       !isMacroIndexSymbol(cleanQ) &&
-      !deduplicated.some((r) => r.baseAsset === cleanQ || r.symbol === cleanQ || r.symbol === parsedQuery.cleanSymbol)
+      !deduplicated.some((r) => r.baseAsset === cleanQ || r.symbol === cleanQ || r.symbol === identQuery.searchCleanSymbol)
     ) {
       const isBinanceAllowed = exchange === 'all' || exchange === 'binance';
       const isBitunixAllowed = exchange === 'all' || exchange === 'bitunix';
       const isBybitAllowed = exchange === 'bybit';
       const isIndodaxAllowed = exchange === 'all' || exchange === 'indodax';
       const isYahooAllowed = exchange === 'all' || exchange === 'yahoo';
-      const isExplicitIdxQuery = parsedQuery.cleanSymbol.endsWith('.JK');
+      const isExplicitIdxQuery = identQuery.searchCleanSymbol.endsWith('.JK');
 
-      if (parsedQuery.isQuoteExplicit) {
+      if (identQuery.isQuoteExplicit) {
         // Kuotasi eksplisit (misal ETHBTC, BTCIDR, SOLUSDT, BBTN.JK, dsb.)
         if (isExplicitIdxQuery) {
           // Fallback sintetis untuk ticker emiten IDX 4 huruf yang belum masuk katalog (mis. IPO baru)
-          if (isYahooAllowed && (filterType === 'all' || filterType === 'spot') && /^[A-Z]{4}$/.test(parsedQuery.baseAsset)) {
+          if (isYahooAllowed && (filterType === 'all' || filterType === 'spot') && /^[A-Z]{4}$/.test(identQuery.base)) {
             deduplicated.unshift({
-              symbol: `${parsedQuery.baseAsset}.JK`,
-              baseAsset: parsedQuery.baseAsset,
+              symbol: `${identQuery.base}.JK`,
+              baseAsset: identQuery.base,
               quoteAsset: 'IDR',
-              displayName: `${parsedQuery.baseAsset} (IDX Saham)`,
+              displayName: `${identQuery.base} (IDX Saham)`,
               type: 'spot',
               provider: 'Yahoo Finance',
             });
           }
-        } else if (parsedQuery.quoteAsset === 'BTC' && (isBinanceAllowed || isBybitAllowed)) {
+        } else if (identQuery.quote === 'BTC' && (isBinanceAllowed || isBybitAllowed)) {
           // Venue Capability Guard: Hanya Spot untuk kuotasi BTC (tidak ada futures .P)
           if (filterType === 'all' || filterType === 'spot') {
             if (isBybitAllowed) {
               deduplicated.unshift({
-                symbol: `${parsedQuery.baseAsset}BTC`,
-                baseAsset: parsedQuery.baseAsset,
+                symbol: `${identQuery.base}BTC`,
+                baseAsset: identQuery.base,
                 quoteAsset: 'BTC',
-                displayName: `${parsedQuery.baseAsset} / Bitcoin Spot`,
+                displayName: `${identQuery.base} / Bitcoin Spot`,
                 type: 'spot',
                 provider: 'Bybit Spot',
               });
             }
             if (isBinanceAllowed) {
               deduplicated.unshift({
-                symbol: `${parsedQuery.baseAsset}BTC`,
-                baseAsset: parsedQuery.baseAsset,
+                symbol: `${identQuery.base}BTC`,
+                baseAsset: identQuery.base,
                 quoteAsset: 'BTC',
-                displayName: `${parsedQuery.baseAsset} / Bitcoin Spot`,
+                displayName: `${identQuery.base} / Bitcoin Spot`,
                 type: 'spot',
                 provider: 'Binance Spot',
               });
             }
           }
-        } else if (parsedQuery.quoteAsset === 'IDR' && isIndodaxAllowed) {
+        } else if (identQuery.quote === 'IDR' && isIndodaxAllowed) {
           if (filterType === 'all' || filterType === 'spot') {
             deduplicated.unshift({
-              symbol: `${parsedQuery.baseAsset}IDR`,
-              baseAsset: parsedQuery.baseAsset,
+              symbol: `${identQuery.base}IDR`,
+              baseAsset: identQuery.base,
               quoteAsset: 'IDR',
-              displayName: `${parsedQuery.baseAsset}/IDR Spot Pair`,
+              displayName: `${identQuery.base}/IDR Spot Pair`,
               type: 'spot',
               provider: 'Indodax Spot',
             });
           }
-        } else if (parsedQuery.quoteAsset === 'USDT' && (isBinanceAllowed || isBitunixAllowed || isBybitAllowed)) {
+        } else if (identQuery.quote === 'USDT' && (isBinanceAllowed || isBitunixAllowed || isBybitAllowed)) {
           if (isBybitAllowed && (filterType === 'all' || filterType === 'perp')) {
             deduplicated.unshift({
-              symbol: `${parsedQuery.baseAsset}USDT.P`,
-              baseAsset: parsedQuery.baseAsset,
+              symbol: `${identQuery.base}USDT.P`,
+              baseAsset: identQuery.base,
               quoteAsset: 'USDT',
-              displayName: `${parsedQuery.baseAsset} Perpetual Contract`,
+              displayName: `${identQuery.base} Perpetual Contract`,
               type: 'perp',
               provider: 'Bybit Perpetual',
             });
           }
-          if (isBybitAllowed && !parsedQuery.isPerp && (filterType === 'all' || filterType === 'spot')) {
+          if (isBybitAllowed && !identQuery.isPerp && (filterType === 'all' || filterType === 'spot')) {
             deduplicated.unshift({
-              symbol: `${parsedQuery.baseAsset}USDT`,
-              baseAsset: parsedQuery.baseAsset,
+              symbol: `${identQuery.base}USDT`,
+              baseAsset: identQuery.base,
               quoteAsset: 'USDT',
-              displayName: `${parsedQuery.baseAsset} Spot Pair`,
+              displayName: `${identQuery.base} Spot Pair`,
               type: 'spot',
               provider: 'Bybit Spot',
             });
           }
           if (isBitunixAllowed && (filterType === 'all' || filterType === 'perp')) {
             deduplicated.unshift({
-              symbol: `${parsedQuery.baseAsset}USDT.P`,
-              baseAsset: parsedQuery.baseAsset,
+              symbol: `${identQuery.base}USDT.P`,
+              baseAsset: identQuery.base,
               quoteAsset: 'USDT',
-              displayName: `${parsedQuery.baseAsset} Perpetual Contract`,
+              displayName: `${identQuery.base} Perpetual Contract`,
               type: 'perp',
               provider: 'Bitunix Futures',
             });
           }
           if (isBinanceAllowed && (filterType === 'all' || filterType === 'perp')) {
             deduplicated.unshift({
-              symbol: `${parsedQuery.baseAsset}USDT.P`,
-              baseAsset: parsedQuery.baseAsset,
+              symbol: `${identQuery.base}USDT.P`,
+              baseAsset: identQuery.base,
               quoteAsset: 'USDT',
-              displayName: `${parsedQuery.baseAsset} Perpetual Contract`,
+              displayName: `${identQuery.base} Perpetual Contract`,
               type: 'perp',
               provider: 'Binance Futures',
             });
           }
           if (isBinanceAllowed && (filterType === 'all' || filterType === 'spot')) {
             deduplicated.unshift({
-              symbol: `${parsedQuery.baseAsset}USDT`,
-              baseAsset: parsedQuery.baseAsset,
+              symbol: `${identQuery.base}USDT`,
+              baseAsset: identQuery.base,
               quoteAsset: 'USDT',
-              displayName: `${parsedQuery.baseAsset} Spot Pair`,
+              displayName: `${identQuery.base} Spot Pair`,
               type: 'spot',
               provider: 'Binance Spot',
             });
@@ -854,7 +775,7 @@ export class SymbolSearchEngine {
         }
       } else {
         // Kuotasi implisit / koin tunggal (misal 'SOL') -> fallback USDT & IDR
-        const cleanBase = parsedQuery.baseAsset;
+        const cleanBase = identQuery.base;
         const hasExplicitExchangePrefix = query.includes(':');
         const insertFallback = (item: MarketSearchResult) => {
           if (hasExplicitExchangePrefix || deduplicated.length === 0) {

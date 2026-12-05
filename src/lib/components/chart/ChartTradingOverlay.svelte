@@ -5,6 +5,7 @@
   import { priceScaleOverlayController } from '../../services/priceScaleOverlayController';
   import { chartDrawingController } from '../../services/chartDrawingController';
   import { isEditableElement } from '../../services/commandDispatcher';
+  import { resolveInstrumentIdentity, stripMt5Prefix } from '../../services/instrumentIdentity';
   import { findNearestOhlcPoint } from '../../services/priceSnapService';
   import {
     brokerSessionStore,
@@ -243,7 +244,9 @@
     queuedClientY = null;
   }
 
-  const cleanChartSymbol = $derived(symbol.replace(/^[^:]+:/, '').trim());
+  const cleanChartSymbol = $derived(
+    resolveInstrumentIdentity(symbol, { activeVenue: providerId || session.selectedBroker || undefined }).symbol
+  );
 
   function matchesChartSymbol(brokerSymbol: string): boolean {
     const b = brokerSymbol.trim();
@@ -275,7 +278,7 @@
   }
 
   function getMt5Spec(sym: string) {
-    const clean = sym.replace(/^mt5:/i, '').trim();
+    const clean = stripMt5Prefix(sym);
     return (
       session.symbolSpecs[clean] ??
       Object.values(session.symbolSpecs).find((s) => s.symbol.toLowerCase() === clean.toLowerCase())

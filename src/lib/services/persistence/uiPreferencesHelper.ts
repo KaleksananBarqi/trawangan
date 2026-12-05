@@ -1,5 +1,6 @@
 // Helper persistensi preferensi UI (lebar panel, favorit indikator, dan riwayat pencarian simbol)
 import { clampPanelWidth } from '../panelResizeHelper';
+import { resolveInstrumentIdentity } from '../instrumentIdentity';
 import { storage } from './index';
 import type { IPersistenceService, UiPreferenceKey } from './types';
 
@@ -79,10 +80,16 @@ export async function recordRecentSymbolSearch(
   if (!rawSym) return currentRecent;
 
   const cleanProv = providerId ? providerId.trim().toLowerCase() : '';
-  const normalizedSym = cleanProv === 'mt5' ? rawSym : rawSym.toUpperCase();
-  const entry = cleanProv && !normalizedSym.includes(':')
-    ? `${cleanProv}:${normalizedSym}`
-    : normalizedSym;
+  const ident = resolveInstrumentIdentity(
+    rawSym,
+    cleanProv ? { venueHint: cleanProv } : undefined
+  );
+  const symPart = ident.symbol || (cleanProv === 'mt5' ? rawSym : rawSym.toUpperCase());
+  const shouldIncludePrefix = Boolean(cleanProv) || rawSym.includes(':');
+  const entry =
+    shouldIncludePrefix && ident.providerId
+      ? `${ident.providerId}:${symPart}`
+      : symPart;
 
   const entryKey = entry.toUpperCase();
   const filtered = currentRecent.filter((s) => s.toUpperCase() !== entryKey);

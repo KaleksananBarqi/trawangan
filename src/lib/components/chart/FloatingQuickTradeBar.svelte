@@ -11,6 +11,7 @@
     parseManualNumericInput,
   } from '../../services/brokerBridgeService';
   import { tooltip } from '../../services/tooltipService';
+  import { resolveInstrumentIdentity } from '../../services/instrumentIdentity';
 
   interface Props {
     symbol: string;
@@ -134,7 +135,9 @@
     };
   });
 
-  const cleanSymbol = $derived(symbol.replace(/^[^:]+:/, '').trim());
+  const cleanSymbol = $derived(
+    resolveInstrumentIdentity(symbol, { activeVenue: session.selectedBroker || undefined }).symbol
+  );
   const isMt5Symbol = $derived(
     session.selectedBroker === 'mt5' || symbol.toLowerCase().startsWith('mt5:')
   );

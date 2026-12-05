@@ -4,6 +4,8 @@
  * spesifikasi jam bursa, dan token warna tematik WebGL2 Vela.
  */
 
+import { resolveInstrumentIdentity } from './instrumentIdentity';
+
 // Token warna tematik sesuai spesifikasi Vela WebGL2
 export const SESSION_PRE = '#f97316';
 export const SESSION_POST = '#0ea5e9';
@@ -29,8 +31,15 @@ export interface SessionSpec {
  * Feed kripto continuous 24/7 (Binance, Indodax, Bitunix, Coinbase, dsb) mengembalikan false.
  */
 export function isSessionSupported(symbol: string, providerId?: string): boolean {
-  if (!symbol) return false;
-  const prov = (providerId || '').toLowerCase();
+  return resolveSessionCleanSymbol(symbol, providerId) !== null;
+}
+
+function resolveSessionCleanSymbol(symbol: string, providerId?: string): string | null {
+  if (!symbol) return null;
+  const resolved = resolveInstrumentIdentity(symbol, {
+    activeVenue: providerId || undefined,
+  });
+  const prov = resolved.providerId;
 
   // Venue continuous kripto tidak memiliki jam bursa / session shading
   if (
@@ -42,12 +51,12 @@ export function isSessionSupported(symbol: string, providerId?: string): boolean
     prov === 'hyperliquid' ||
     prov === 'dukascopy' ||
     prov === 'mt5' ||
-    prov === 'custom'
+    prov.startsWith('custom')
   ) {
-    return false;
+    return null;
   }
 
-  const clean = symbol.replace(/^(yahoo|binance|indodax|bitunix|bybit|coinbase|dukascopy|mt5|macro):/i, '').trim().toUpperCase();
+  const clean = resolved.symbol.toUpperCase();
 
   // Kripto pairs (USDT, BUSD, USDC, IDR, BTC, ETH) diabaikan secara aman
   if (
@@ -58,35 +67,25 @@ export function isSessionSupported(symbol: string, providerId?: string): boolean
     clean.includes('USDT.P') ||
     clean.includes('-USD')
   ) {
-    return false;
+    return null;
   }
 
   // Yahoo Finance Equities & Indices (Saham US, ETF, dan Indeks global)
   if (prov === 'yahoo' || symbol.toLowerCase().startsWith('yahoo:')) {
-    // Bursa Indonesia (.JK) hanya memiliki sesi reguler (tidak ada pre/post market retail)
-    if (clean.endsWith('.JK') || clean === '^JKSE') {
-      return true;
-    }
-    // Komoditas futures (=F) memiliki jam trading overnight
-    if (clean.includes('=F')) {
-      return true;
-    }
-    // US Equities & Indices (^GSPC, ^IXIC, AAPL, TSLA, SPY, QQQ, dll)
-    return true;
+    return clean;
   }
 
-  return false;
+  return null;
 }
 
 /**
  * Mengambil spesifikasi sesi pasar berdasarkan simbol dan provider.
  */
 export function getSymbolSessionSpec(symbol: string, providerId?: string): SessionSpec | null {
-  if (!isSessionSupported(symbol, providerId)) {
+  const clean = resolveSessionCleanSymbol(symbol, providerId);
+  if (!clean) {
     return null;
   }
-
-  const clean = symbol.replace(/^(yahoo|binance|indodax|bitunix|coinbase|macro):/i, '').trim().toUpperCase();
 
   // Bursa Efek Indonesia (.JK dan ^JKSE): 09:00 - 16:15 WIB
   if (clean.endsWith('.JK') || clean === '^JKSE') {

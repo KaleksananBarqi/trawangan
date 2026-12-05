@@ -1,13 +1,14 @@
 <script lang="ts">
   import { Bell, BellOff, X, ExternalLink, CheckCircle } from '@lucide/svelte';
   import type { PriceAlert } from '../types/market';
-  import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
+  import { resolveInstrumentIdentity } from '../services/instrumentIdentity';
   import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
   import { dedupeByKey } from '../utils/dedupeByKey';
   import { tr } from '../i18n';
 
   interface Props {
     alerts: PriceAlert[];
+    activeProviderId?: string;
     onSelectSymbol?: (symbol: string) => void;
     onMuteIndicator?: (muteKey: string) => void;
     onDismiss: (id: string) => void;
@@ -15,6 +16,7 @@
 
   let {
     alerts = [],
+    activeProviderId,
     onSelectSymbol,
     onMuteIndicator,
     onDismiss,
@@ -24,7 +26,9 @@
 
   function formatToastPrice(p?: number, sym?: string): string {
     if (p === undefined || p === null || isNaN(p) || p <= 0) return '--';
-    const quote = sym ? parseAdaptiveSymbol(sym).quoteAsset : 'USDT';
+    const quote = sym
+      ? resolveInstrumentIdentity(sym, { activeVenue: activeProviderId || undefined }).quote
+      : 'USDT';
     return formatPriceWithQuoteSymbol(p, quote, sym);
   }
 

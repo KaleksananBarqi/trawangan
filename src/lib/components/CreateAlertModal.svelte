@@ -9,8 +9,7 @@
   } from '../services/alertService';
   import type { ChartDrawingItem } from '../services/chartDrawingController';
   import { marketFeed } from '../services/market';
-  import { isSameInstrument } from '../services/instrumentIdentity';
-  import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
+  import { isSameInstrument, resolveInstrumentIdentity } from '../services/instrumentIdentity';
   import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
   import { resolveMacroIndexDescriptor } from '../services/macroIndexCatalog';
   import {
@@ -84,7 +83,7 @@
   let isDifferentFromChart = $derived(!isSameInstrument(canonicalSymbol, effectiveChartSymbol));
   let macroDescriptor = $derived(resolveMacroIndexDescriptor(canonicalSymbol));
   let targetQuote = $derived(
-    macroDescriptor ? macroDescriptor.quoteUnit : (parseAdaptiveSymbol(canonicalSymbol).quoteAsset || 'USDT')
+    macroDescriptor ? macroDescriptor.quoteUnit : (resolveInstrumentIdentity(canonicalSymbol).quote || 'USDT')
   );
   let symbolSuggestions = $derived(
     mergeAlertSymbolSuggestions(effectiveChartSymbol, availableSymbols, symbolInput)

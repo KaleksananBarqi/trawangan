@@ -2,6 +2,7 @@
 import type { MarketSearchResult } from '../../types/market';
 import { normalizeProviderId } from '../watchlistUtils';
 import { isMacroIndexSymbol } from '../macroIndexCatalog';
+import { resolveInstrumentIdentity } from '../instrumentIdentity';
 
 export interface GroupedSearchAsset {
   id: string;
@@ -220,20 +221,21 @@ export function resolvePrimaryVenue(
  */
 export function parseRecentSearchEntry(raw: string): ParsedRecentSearchEntry {
   const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return { raw: '', symbol: '' };
+  }
   const colonIdx = trimmed.indexOf(':');
+  const ident = resolveInstrumentIdentity(trimmed);
   if (colonIdx > 0 && colonIdx < trimmed.length - 1) {
-    const rawProv = trimmed.slice(0, colonIdx);
-    const sym = trimmed.slice(colonIdx + 1).trim();
-    const providerId = normalizeProviderId(rawProv);
     return {
       raw: trimmed,
-      symbol: providerId === 'mt5' ? sym : sym.toUpperCase(),
-      providerId,
-      shortBadge: getProviderShortBadge(providerId),
+      symbol: ident.symbol,
+      providerId: ident.providerId,
+      shortBadge: getProviderShortBadge(ident.providerId),
     };
   }
   return {
     raw: trimmed,
-    symbol: trimmed.toUpperCase(),
+    symbol: ident.symbol || trimmed.toUpperCase(),
   };
 }

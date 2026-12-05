@@ -19,6 +19,7 @@
     BookmarkCheck,
   } from '@lucide/svelte';
   import type { BrokerDefaultProtectionPreset, BrokerId } from '../../types/market';
+  import { resolveInstrumentIdentity } from '../../services/instrumentIdentity';
   import {
     DEFAULT_BROKER_PROTECTION_PRESET,
     resolveBrokerDefaultProtection,
@@ -251,10 +252,14 @@
 
   const mt5Config = $derived(verifiedBrokers.find((b) => b.broker_id === 'mt5') || null);
 
+  function extractOrderSymbol(sym: string): string {
+    return resolveInstrumentIdentity(sym, { activeVenue: selectedBroker || undefined }).symbol;
+  }
+
   $effect(() => {
     if (activeSymbol && activeSymbol !== lastTrackedChartSymbol) {
       lastTrackedChartSymbol = activeSymbol;
-      orderSymbol = activeSymbol.replace(/^[^:]+:/, '');
+      orderSymbol = extractOrderSymbol(activeSymbol);
     }
   });
 
@@ -421,7 +426,7 @@
   });
 
   onMount(() => {
-    orderSymbol = activeSymbol.replace(/^[^:]+:/, '');
+    orderSymbol = extractOrderSymbol(activeSymbol);
     const unsub = brokerSessionStore.subscribe((snap) => {
       session = snap;
     });

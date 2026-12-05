@@ -403,7 +403,7 @@
         priceScaleOverlayController.updateDrawings(chartDrawingController.getSnapshot().activeDrawings || [], showDrawingLabels);
       }
       if (s !== prevOverlaySymbol || alerts !== prevOverlayAlerts) {
-        priceScaleOverlayController.updateAlerts(alerts, s);
+        priceScaleOverlayController.updateAlerts(alerts, s, providerId);
       }
       if (showIndLabels !== prevShowIndicatorLabels) {
         prevShowIndicatorLabels = showIndLabels;
@@ -468,7 +468,7 @@
     });
     unsubAlerts = alertService.subscribe((alerts) => {
       allAlerts = alerts;
-      priceScaleOverlayController.updateAlerts(alerts, symbol);
+      priceScaleOverlayController.updateAlerts(alerts, symbol, providerId);
     });
     unsubDrawingDraft = chartDrawingController.subscribeDraft((draftDrawings) => {
       priceScaleOverlayController.updateDrawings(draftDrawings || [], showDrawingPriceLabels);
@@ -1727,6 +1727,7 @@
     x={contextMenuX}
     y={contextMenuY}
     {symbol}
+    {providerId}
     price={contextMenuPrice}
     tickSize={contextMenuTickSize}
     time={contextMenuTime}

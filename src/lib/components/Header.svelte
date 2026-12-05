@@ -26,7 +26,7 @@
   import PriceStylePicker from './header/PriceStylePicker.svelte';
   import SnapshotMenu from './header/SnapshotMenu.svelte';
   import SymbolLogo from './common/SymbolLogo.svelte';
-  import { parseAdaptiveSymbol } from '../services/market/symbolSearchService';
+  import { resolveInstrumentIdentity } from '../services/instrumentIdentity';
   import { tooltip } from '../services/tooltipService';
 
   interface Props {
@@ -193,7 +193,9 @@
   let localTelemetrySnapshot = $state<DerivativesTelemetrySnapshot | null>(null);
   let unsubTelemetry: (() => void) | null = null;
 
-  const activeParsedSymbol = $derived(parseAdaptiveSymbol(activeSymbol));
+  const activeParsedSymbol = $derived(
+    resolveInstrumentIdentity(activeSymbol, { activeVenue: activeProviderId })
+  );
 
   const resolvedTabs = $derived.by<ChartTabItem[]>(() => {
     if (chartTabs && chartTabs.length > 0) return chartTabs;
@@ -275,8 +277,8 @@
         onclick={() => onOpenSymbolSearch?.()}
       >
         <SymbolLogo
-          baseAsset={activeParsedSymbol.baseAsset}
-          quoteAsset={activeParsedSymbol.quoteAsset}
+          baseAsset={activeParsedSymbol.base}
+          quoteAsset={activeParsedSymbol.quote}
           symbol={activeSymbol}
           provider={activeProviderId}
           size="sm"

@@ -16,16 +16,38 @@ import {
   isMacroProviderAlias,
   resolveMacroIndexDescriptor,
 } from './macroIndexCatalog';
-import { DUKASCOPY_KNOWN_SYMBOLS, normalizeDukascopySymbol } from './dukascopyProvider';
+import {
+  DUKASCOPY_KNOWN_SYMBOLS,
+  getDukascopyInstrumentMeta,
+  normalizeDukascopySymbol,
+} from './dukascopyProvider';
+
+export type InstrumentContractType = 'spot' | 'perp' | 'futures' | 'index';
+
+export interface ResolveInstrumentOptions {
+  /** Konteks venue/provider aktif saat ini (default `'binance'`). */
+  activeVenue?: string;
+  /** Petunjuk provider eksplisit (mis. nama bursa dari hasil pencarian atau UI). */
+  venueHint?: string;
+  /** ID workspace untuk penyusunan kunci penyimpanan coretan (`drawingKey`). */
+  workspaceId?: string | null;
+}
 
 export interface InstrumentIdentity {
   raw: string;
   providerId: string;
   symbol: string;
   canonicalSymbol: string;
+  /** Simbol pencarian kanonikal (melengkapi quote default untuk ticker polos kripto, menjaga `custom-*`/`mt5`/`yahoo`/`macro`/`dukascopy`). */
+  searchCleanSymbol: string;
+  velaKey: string;
   base: string;
   quote: string;
-  contractType: 'spot' | 'perp' | 'futures' | 'index';
+  contractType: InstrumentContractType;
+  drawingKey: string;
+  isQuoteExplicit: boolean;
+  isPerp: boolean;
+  isSectionToken: boolean;
 }
 
 export const KNOWN_QUOTE_ASSETS = [
@@ -48,13 +70,91 @@ const QUOTE_JOIN_PATTERN = KNOWN_QUOTE_ASSETS.join('|');
 const DELIM_QUOTE_REGEX = new RegExp(`^([A-Za-z0-9]+)[-_](${QUOTE_JOIN_PATTERN})(\\.P)?$`, 'i');
 const DEFAULT_EXACT_YAHOO_SYMBOLS = new Set(['QQQ', 'SPY']);
 
+const MT5_KNOWN_QUOTES = [
+  'USDT',
+  'USDC',
+  'USD',
+  'EUR',
+  'GBP',
+  'JPY',
+  'CHF',
+  'AUD',
+  'CAD',
+  'NZD',
+  'IDR',
+] as const;
+
+const CRYPTO_PERP_SUFFIX_REGEX = /(?:\.P|-PERP|_PERP|PERP)$/i;
+
+/**
+ * Menormalkan ID atau label nama penyedia pasar menjadi identifier kanonik huruf kecil
+ * (misal: `'Binance Official Public'` -> `'binance'`, `'Bybit Spot'` -> `'bybit'`, `'custom-1'` -> `'custom-1'`).
+ * Prefix `custom*` diperiksa lebih dulu agar nama custom node yang mengandung nama bursa tidak terbajak.
+ */
+export function normalizeProviderId(rawProvider?: string | null): string {
+  if (!rawProvider || typeof rawProvider !== 'string') return 'binance';
+  const clean = rawProvider.trim().toLowerCase();
+  if (!clean) return 'binance';
+  if (clean.startsWith('custom')) {
+    return clean.replace(/[^a-z0-9_-]/g, '') || 'custom';
+  }
+  if (clean.includes('indodax')) return 'indodax';
+  if (clean.includes('bitunix')) return 'bitunix';
+  if (clean.includes('bybit')) return 'bybit';
+  if (clean.includes('binance')) return 'binance';
+  if (clean.includes('hyperliquid')) return 'hyperliquid';
+  if (clean.includes('coinbase')) return 'coinbase';
+  if (clean.includes('yahoo')) return 'yahoo';
+  if (clean.includes('dukascopy')) return 'dukascopy';
+  if (clean.includes('mt5') || clean.includes('metatrader')) return 'mt5';
+  if (clean.includes('macro') || clean === 'cryptocap' || clean === 'index') return 'macro';
+  return clean.replace(/[^a-z0-9_-]/g, '') || 'binance';
+}
+
+/**
+ * Menghapus prefix `mt5:` tanpa mengubah huruf besar/kecil asli simbol broker MT5 (mis. `MT5:XAUUSDm` -> `XAUUSDm`).
+ */
+export function stripMt5Prefix(rawSymbol: string): string {
+  const trimmed = (rawSymbol || '').trim();
+  if (!trimmed) return '';
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx > 0 && trimmed.slice(0, colonIdx).trim().toLowerCase() === 'mt5') {
+    return trimmed.slice(colonIdx + 1).trim();
+  }
+  return trimmed;
+}
+
+/**
+ * Memecah aset dasar dan kuotasi perkiraan dari simbol broker MT5 (mis. `XAUUSDm` -> `{ base: 'XAU', quote: 'USD' }`).
+ */
+function splitMt5AssetPair(symbol: string): { base: string; quote: string } {
+  const clean = stripMt5Prefix(symbol);
+  const withoutDotSuffix = clean.split('.')[0] || clean;
+  const stem = withoutDotSuffix.replace(/[a-z]+$/, '');
+  const upperStem = (stem || withoutDotSuffix).toUpperCase();
+  for (const q of MT5_KNOWN_QUOTES) {
+    if (upperStem.endsWith(q) && upperStem.length > q.length) {
+      return { base: upperStem.slice(0, -q.length), quote: q };
+    }
+  }
+  return { base: upperStem || clean, quote: 'USD' };
+}
+
+/**
+ * Mengurai aset kuotasi perkiraan dari simbol broker MT5 (mis. `XAUUSDm` -> `USD`, `EURJPY.raw` -> `JPY`)
+ * sambil mempertahankan simbol asli penuh.
+ */
+export function inferMt5QuoteAsset(symbol: string): string {
+  return splitMt5AssetPair(symbol).quote;
+}
+
 /**
  * Memeriksa apakah simbol merupakan instrumen bursa Yahoo Finance
  * (Saham Indonesia .JK, Indeks ^, atau Komoditas Berjangka =F)
  */
 export function isYahooSymbol(symbol?: string | null): boolean {
   if (!symbol) return false;
-  const clean = symbol.includes(':') ? symbol.split(':')[1].trim() : symbol.trim();
+  const clean = symbol.includes(':') ? symbol.split(':').slice(1).join(':').trim() : symbol.trim();
   const upper = clean.toUpperCase();
   return upper.endsWith('.JK') || upper.startsWith('^') || upper.endsWith('=F') || upper.includes('=F');
 }
@@ -312,73 +412,415 @@ export function filterPlansByContractSymbol<T extends { symbol?: string | null }
 export const isSameSymbol = isSameInstrument;
 
 /**
- * Mengurai string simbol dan petunjuk bursa menjadi representasi InstrumentIdentity terstruktur
+ * Menormalkan pasangan simbol kripto/custom (menghilangkan spasi dan pemisah pair, mempertahankan .P).
  */
-export function parseInstrumentIdentity(rawSymbol: string, providerHint?: string): InstrumentIdentity {
-  const raw = String(rawSymbol || '').trim();
-  let providerId = (providerHint || 'binance').trim().toLowerCase();
-  let cleanSymbol = raw;
-
-  if (raw.includes(':')) {
-    const parts = raw.split(':');
-    if (parts[0].trim()) {
-      providerId = parts[0].trim().toLowerCase();
-    }
-    cleanSymbol = parts.slice(1).join(':').trim();
+function formatCryptoOrCustomSymbol(
+  providerId: string,
+  symbolBody: string,
+  base: string,
+  quote: string,
+  isQuoteExplicit: boolean,
+  isPerp: boolean
+): string {
+  const upperBody = symbolBody.trim().toUpperCase();
+  if (providerId === 'coinbase' && upperBody.includes('-')) {
+    return upperBody.replace(/\s+/g, '');
   }
+  if (providerId === 'hyperliquid' && upperBody.includes('/')) {
+    return upperBody
+      .split('/')
+      .map((seg) => seg.trim())
+      .join('/');
+  }
+  if (providerId.startsWith('custom')) {
+    return upperBody.replace(/\s+/g, '');
+  }
+  if (isQuoteExplicit) {
+    const combined = `${base}${quote}`;
+    return isPerp ? `${combined}.P` : combined;
+  }
+  const compact = upperBody.replace(/[\s\/\-_]/g, '').replace(CRYPTO_PERP_SUFFIX_REGEX, '');
+  return isPerp ? `${compact}.P` : compact;
+}
 
-  const explicitNonMacro = hasExplicitNonMacroProvider(raw, providerHint);
-  const rawHasColon = raw.includes(':');
-  const macroDesc = explicitNonMacro ? null : resolveMacroIndexDescriptor(cleanSymbol);
-  if (macroDesc && (!rawHasColon || isMacroProviderAlias(providerId))) {
+/**
+ * Memecah pasangan kripto (base/quote/isQuoteExplicit/isPerp) dari body simbol mentah.
+ */
+function parseCryptoAssetPair(
+  symbolBody: string,
+  providerId: string
+): { base: string; quote: string; isQuoteExplicit: boolean; isPerp: boolean; canonicalCore: string } {
+  const upper = symbolBody.trim().toUpperCase();
+  const isPerp = CRYPTO_PERP_SUFFIX_REGEX.test(upper);
+  const core = upper.replace(CRYPTO_PERP_SUFFIX_REGEX, '');
+
+  const delimMatch = core.match(/^([A-Z0-9]+)[\/\-_\s]+([A-Z0-9]+)$/);
+  if (delimMatch) {
+    const base = delimMatch[1];
+    const quote = delimMatch[2];
     return {
-      raw,
-      providerId: 'macro',
-      symbol: macroDesc.symbol,
-      canonicalSymbol: macroDesc.symbol,
-      base: macroDesc.symbol,
-      quote: macroDesc.quoteUnit,
-      contractType: 'index',
+      base,
+      quote,
+      isQuoteExplicit: true,
+      isPerp,
+      canonicalCore: `${base}${quote}`,
     };
   }
 
-  const upper = cleanSymbol.toUpperCase();
-  const canonical = explicitNonMacro
-    ? upper.replace(/\.P$|-PERP$|PERP$/i, '').replace(/[\/\-_]/g, '')
-    : normalizeSymbolForMatching(cleanSymbol);
-
-  // Deteksi tipe kontrak
-  let contractType: 'spot' | 'perp' | 'futures' = 'spot';
-  if (upper.endsWith('.P') || upper.endsWith('-PERP') || upper.endsWith('PERP') || providerId === 'bitunix' || providerId === 'hyperliquid') {
-    contractType = 'perp';
-  }
-
-  // Deteksi Base & Quote
-  let quote = 'USDT';
-  let base = canonical;
-
+  const compact = core.replace(/[\s\/\-_]/g, '');
   for (const q of COMMON_QUOTES) {
-    if (canonical.endsWith(q) && canonical.length > q.length) {
-      quote = q;
-      base = canonical.slice(0, -q.length);
-      break;
+    if (compact.endsWith(q) && compact.length > q.length) {
+      return {
+        base: compact.slice(0, -q.length),
+        quote: q,
+        isQuoteExplicit: true,
+        isPerp,
+        canonicalCore: compact,
+      };
     }
   }
 
   return {
-    raw,
-    providerId,
-    symbol: providerId === 'mt5' ? cleanSymbol : cleanSymbol.toUpperCase(),
-    canonicalSymbol: providerId === 'mt5' ? cleanSymbol : canonical,
-    base,
-    quote,
-    contractType,
+    base: compact || upper,
+    quote: providerId === 'indodax' ? 'IDR' : 'USDT',
+    isQuoteExplicit: false,
+    isPerp,
+    canonicalCore: compact || upper,
   };
 }
 
 /**
- * Menghasilkan kunci persistensi gabungan workspace, bursa, dan simbol yang ternormalisasi kanonikal
- * Format: [workspaceId:]providerId:SYMBOL (misal: 'default_workspace:binance:BTCUSDT' atau 'binance:BTCUSDT')
+ * Menyusun kunci simbol format engine WebGL2 Vela berdasarkan provider dan body simbol.
+ */
+function formatVelaKeyForIdentity(
+  providerId: string,
+  symbolBody: string,
+  resolvedSymbol: string
+): string {
+  if (providerId === 'macro') {
+    return `macro:${resolvedSymbol}`;
+  }
+  if (providerId === 'mt5') {
+    return `mt5:${resolvedSymbol}`;
+  }
+  if (providerId === 'yahoo') {
+    return `yahoo:${resolvedSymbol}`;
+  }
+  if (providerId === 'dukascopy') {
+    return `dukascopy:${resolvedSymbol}`;
+  }
+  if (providerId === 'indodax') {
+    const pair = symbolBody.replace(/[\s\/\-_]/g, '').toUpperCase();
+    return `indodax:${pair}`;
+  }
+  if (providerId === 'hyperliquid') {
+    if (symbolBody.includes('/')) {
+      const spotPair = symbolBody
+        .split('/')
+        .map((seg) => seg.trim().toUpperCase())
+        .join('/');
+      return `hyperliquid:${spotPair}`;
+    }
+    const coin = symbolBody
+      .replace(CRYPTO_PERP_SUFFIX_REGEX, '')
+      .replace(/(USDT|USDC|USD)$/i, '')
+      .replace(/[\s\/\-_]/g, '')
+      .toUpperCase();
+    return `hyperliquid:${coin || resolvedSymbol}`;
+  }
+  if (providerId === 'coinbase') {
+    return `coinbase:${normalizeCoinbaseProductId(symbolBody)}`;
+  }
+  if (providerId.startsWith('custom')) {
+    return `${toVelaProviderId(providerId)}:${symbolBody.trim().toUpperCase()}`;
+  }
+  const resolvedVenue = providerId === 'bitunix' ? 'bitunix' : providerId === 'bybit' ? 'bybit' : 'binance';
+  const compact = symbolBody.replace(/[\s\/\-_]/g, '').toUpperCase();
+  const isPerp = compact.endsWith('.P');
+  const bare = compact.replace(/\.P$/i, '');
+  return `${resolvedVenue}:${isPerp ? `${bare}.P` : bare}`;
+}
+
+interface ResolvedAssetProps {
+  symbol: string;
+  canonicalSymbol: string;
+  searchCleanSymbol: string;
+  base: string;
+  quote: string;
+  contractType: InstrumentContractType;
+  isQuoteExplicit: boolean;
+  isPerp: boolean;
+}
+
+function resolveYahooAssetProps(upperBody: string): ResolvedAssetProps {
+  let base = upperBody;
+  let quote = 'USD';
+  let contractType: InstrumentContractType = 'spot';
+  let isQuoteExplicit = DEFAULT_EXACT_YAHOO_SYMBOLS.has(upperBody);
+
+  if (/^[A-Z0-9]+\.JK$/.test(upperBody)) {
+    base = upperBody.slice(0, -3);
+    quote = 'IDR';
+    isQuoteExplicit = true;
+  } else if (upperBody === '^JKSE' || upperBody === '^JKLQ45') {
+    base = upperBody.slice(1);
+    quote = 'IDR';
+    contractType = 'index';
+    isQuoteExplicit = true;
+  } else if (upperBody.endsWith('=F')) {
+    base = upperBody.slice(0, -2);
+    contractType = 'futures';
+    isQuoteExplicit = true;
+  } else if (upperBody.startsWith('^')) {
+    base = upperBody.slice(1);
+    contractType = 'index';
+    isQuoteExplicit = true;
+  }
+
+  return {
+    symbol: upperBody,
+    canonicalSymbol: upperBody,
+    searchCleanSymbol: upperBody,
+    base,
+    quote,
+    contractType,
+    isQuoteExplicit,
+    isPerp: false,
+  };
+}
+
+function resolveDukascopyAssetProps(symbolBody: string): ResolvedAssetProps {
+  const normDuka = normalizeDukascopySymbol(symbolBody);
+  const meta = getDukascopyInstrumentMeta(normDuka);
+  let base = normDuka;
+  let quote = 'USD';
+  if (meta) {
+    base = meta.base;
+    quote = meta.quote;
+  } else if (/^[A-Z]{6}$/.test(normDuka)) {
+    base = normDuka.slice(0, 3);
+    quote = normDuka.slice(3, 6);
+  }
+  return {
+    symbol: normDuka,
+    canonicalSymbol: normDuka,
+    searchCleanSymbol: normDuka,
+    base,
+    quote,
+    contractType: 'spot',
+    isQuoteExplicit: true,
+    isPerp: false,
+  };
+}
+
+/**
+ * Titik masuk tunggal (deep module seam) untuk meresolusi identitas instrumen secara kanonik:
+ * menyatukan deteksi provider tujuan (Dynamic Feeder Context), simbol venue, simbol kanonik,
+ * aset dasar/kuotasi berbasis metadata domain, tipe kontrak, kunci Vela, serta kunci penyimpanan
+ * Exchange-Aware Drawing Isolation (ADR-0006, ADR-0021, ADR-0024, ADR-0027).
+ */
+export function resolveInstrumentIdentity(
+  rawSymbol?: string | null,
+  options: ResolveInstrumentOptions = {}
+): InstrumentIdentity {
+  const raw = typeof rawSymbol === 'string' ? rawSymbol.trim() : '';
+  if (!raw || raw.startsWith('#section:')) {
+    return {
+      raw,
+      providerId: '',
+      symbol: '',
+      canonicalSymbol: '',
+      searchCleanSymbol: '',
+      velaKey: '',
+      base: '',
+      quote: 'USDT',
+      contractType: 'spot',
+      drawingKey: '',
+      isQuoteExplicit: false,
+      isPerp: false,
+      isSectionToken: raw.startsWith('#section:'),
+    };
+  }
+
+  const activeVenue = options.activeVenue ? normalizeProviderId(options.activeVenue) : 'binance';
+  const hasHint = typeof options.venueHint === 'string' && options.venueHint.trim().length > 0;
+  const normalizedHint = hasHint ? normalizeProviderId(options.venueHint) : '';
+
+  const colonIdx = raw.indexOf(':');
+  const hasColon = colonIdx > 0;
+  const rawPrefix = hasColon ? raw.slice(0, colonIdx).trim() : '';
+  const explicitPrefix = rawPrefix ? normalizeProviderId(rawPrefix) : '';
+  const symbolBody = colonIdx >= 0 ? raw.slice(colonIdx + 1).trim() : raw;
+  const upperBody = symbolBody.toUpperCase();
+
+  if (!symbolBody) {
+    return {
+      raw,
+      providerId: explicitPrefix || activeVenue,
+      symbol: '',
+      canonicalSymbol: '',
+      searchCleanSymbol: '',
+      velaKey: '',
+      base: '',
+      quote: 'USDT',
+      contractType: 'spot',
+      drawingKey: '',
+      isQuoteExplicit: false,
+      isPerp: false,
+      isSectionToken: false,
+    };
+  }
+
+  // Isolasi mutlak untuk prefix non-macro eksplisit maupun provider custom-*
+  const explicitNonMacro =
+    hasExplicitNonMacroProvider(raw, options.venueHint) ||
+    (!hasColon && activeVenue.startsWith('custom'));
+
+  const macroCandidate = explicitNonMacro ? null : resolveMacroIndexDescriptor(symbolBody);
+  const yahooCandidate = isYahooSymbol(upperBody);
+
+  // Tentukan providerId tujuan secara deterministik
+  let providerId: string;
+  if (hasColon && explicitPrefix.startsWith('custom') && !normalizedHint.startsWith('custom')) {
+    providerId = explicitPrefix;
+  } else if (hasHint) {
+    // Hanya izinkan override makro bila hint berasal dari default legacy ('binance'/'macro') dan tanpa prefix eksplisit
+    if (
+      !hasColon &&
+      !explicitNonMacro &&
+      macroCandidate &&
+      (normalizedHint === 'macro' || normalizedHint === 'binance')
+    ) {
+      providerId = 'macro';
+    } else {
+      providerId = normalizedHint;
+    }
+  } else if (hasColon) {
+    if (isMacroProviderAlias(explicitPrefix) || (!explicitNonMacro && macroCandidate)) {
+      providerId = 'macro';
+    } else {
+      providerId = explicitPrefix;
+    }
+  } else if (activeVenue.startsWith('custom')) {
+    providerId = activeVenue;
+  } else if (macroCandidate) {
+    providerId = 'macro';
+  } else if (yahooCandidate) {
+    providerId = 'yahoo';
+  } else if (activeVenue === 'mt5') {
+    providerId = 'mt5';
+  } else if (isDukascopySymbol(upperBody)) {
+    providerId = 'dukascopy';
+  } else if (upperBody.endsWith('IDR')) {
+    providerId = 'indodax';
+  } else if (upperBody.endsWith('.P') && activeVenue === 'indodax') {
+    providerId = 'bitunix';
+  } else if (upperBody.includes('USDT') && activeVenue === 'indodax') {
+    providerId = 'binance';
+  } else if (activeVenue === 'macro') {
+    // Hindari simbol non-makro terjebak di provider non-tradable macro
+    providerId = 'binance';
+  } else {
+    providerId = activeVenue || 'binance';
+  }
+
+  // Resolusi properti aset sesuai provider tujuan melalui dispatcher strategi ringkas
+  let props: ResolvedAssetProps;
+  if (providerId === 'macro') {
+    const sym = macroCandidate ? macroCandidate.symbol : upperBody;
+    props = {
+      symbol: sym,
+      canonicalSymbol: sym,
+      searchCleanSymbol: sym,
+      base: sym,
+      quote: macroCandidate ? macroCandidate.quoteUnit : 'USD',
+      contractType: 'index',
+      isQuoteExplicit: Boolean(macroCandidate),
+      isPerp: false,
+    };
+  } else if (providerId === 'mt5') {
+    const mt5Pair = splitMt5AssetPair(symbolBody);
+    props = {
+      symbol: symbolBody,
+      canonicalSymbol: symbolBody,
+      searchCleanSymbol: symbolBody,
+      base: mt5Pair.base,
+      quote: mt5Pair.quote,
+      contractType: 'spot',
+      isQuoteExplicit: true,
+      isPerp: false,
+    };
+  } else if (providerId === 'dukascopy') {
+    props = resolveDukascopyAssetProps(symbolBody);
+  } else if (providerId === 'yahoo' || (!providerId.startsWith('custom') && yahooCandidate)) {
+    props = resolveYahooAssetProps(upperBody);
+  } else {
+    const cryptoPair = parseCryptoAssetPair(symbolBody, providerId);
+    const sym = formatCryptoOrCustomSymbol(
+      providerId,
+      symbolBody,
+      cryptoPair.base,
+      cryptoPair.quote,
+      cryptoPair.isQuoteExplicit,
+      cryptoPair.isPerp
+    );
+    const isCustom = providerId.startsWith('custom');
+    const canonicalSymbol = isCustom ? sym : cryptoPair.canonicalCore;
+    props = {
+      symbol: sym,
+      canonicalSymbol,
+      searchCleanSymbol:
+        isCustom || cryptoPair.isQuoteExplicit
+          ? canonicalSymbol
+          : `${cryptoPair.base}${cryptoPair.quote}`,
+      base: cryptoPair.base,
+      quote: cryptoPair.quote,
+      contractType:
+        !isCustom &&
+        (cryptoPair.isPerp || providerId === 'bitunix' || providerId === 'hyperliquid')
+          ? 'perp'
+          : 'spot',
+      isQuoteExplicit: cryptoPair.isQuoteExplicit,
+      isPerp: cryptoPair.isPerp,
+    };
+  }
+
+  const baseDrawingKey = `${providerId}:${props.symbol}`;
+  const workspaceTrimmed = options.workspaceId?.trim();
+  const drawingKey = workspaceTrimmed
+    ? `${workspaceTrimmed.toLowerCase()}:${baseDrawingKey}`
+    : baseDrawingKey;
+  const velaKey = formatVelaKeyForIdentity(providerId, symbolBody, props.symbol);
+
+  return {
+    raw,
+    providerId,
+    symbol: props.symbol,
+    canonicalSymbol: props.canonicalSymbol,
+    searchCleanSymbol: props.searchCleanSymbol,
+    velaKey,
+    base: props.base,
+    quote: props.quote,
+    contractType: props.contractType,
+    drawingKey,
+    isQuoteExplicit: props.isQuoteExplicit,
+    isPerp: props.isPerp,
+    isSectionToken: false,
+  };
+}
+
+/**
+ * Mengurai string simbol dan petunjuk bursa menjadi representasi InstrumentIdentity terstruktur.
+ * Alias tipis di atas `resolveInstrumentIdentity`.
+ */
+export function parseInstrumentIdentity(rawSymbol: string, providerHint?: string): InstrumentIdentity {
+  return resolveInstrumentIdentity(rawSymbol, { activeVenue: providerHint });
+}
+
+/**
+ * Menghasilkan kunci persistensi gabungan workspace, bursa, dan simbol yang ternormalisasi kanonikal.
+ * Mempertahankan kompatibilitas penuh ADR-0006, ADR-0021, ADR-0024, dan ADR-0027 dengan menghormati
+ * `providerId` eksplisit yang diteruskan pemanggil serta menjaga karakter asli simbol (`BTC/USDT`, `XAUUSDm`).
  */
 export function resolveDrawingStorageKey(
   providerId: string | undefined,
@@ -386,15 +828,21 @@ export function resolveDrawingStorageKey(
   workspaceId?: string | null
 ): string {
   const clean = symbol ? symbol.trim() : 'BTCUSDT';
-  const explicitNonMacro = hasExplicitNonMacroProvider(clean, providerId);
   const rawHasColon = clean.includes(':');
+  const hasExplicitProviderArg = typeof providerId === 'string' && providerId.trim().length > 0;
+
+  if (!hasExplicitProviderArg && !rawHasColon) {
+    return resolveInstrumentIdentity(clean, { workspaceId }).drawingKey;
+  }
+
+  const explicitNonMacro = hasExplicitNonMacroProvider(clean, providerId);
   let provider = (providerId || 'binance').trim().toLowerCase();
   let normalizedSymbol = provider === 'mt5' ? clean : clean.toUpperCase();
 
   if (rawHasColon) {
-    const parts = clean.split(':');
-    provider = parts[0].trim().toLowerCase() || 'binance';
-    const rawRest = parts.slice(1).join(':').trim();
+    const colonIdx = clean.indexOf(':');
+    provider = clean.slice(0, colonIdx).trim().toLowerCase() || 'binance';
+    const rawRest = clean.slice(colonIdx + 1).trim();
     normalizedSymbol = provider === 'mt5' ? rawRest : rawRest.toUpperCase();
   }
 
@@ -486,55 +934,7 @@ export function normalizeCoinbaseProductId(symbol: string): string {
  */
 export function resolveVelaSymbolKey(sym: string, pId: string): string {
   if (!sym) return 'binance:BTCUSDT';
-  const raw = sym.trim();
-  const colonIdx = raw.indexOf(':');
-  const rawPrefix = colonIdx > 0 ? raw.slice(0, colonIdx).trim().toLowerCase() : '';
-  const clean = colonIdx >= 0 ? raw.slice(colonIdx + 1).trim() : raw;
-  const p = rawPrefix || (pId || 'binance').trim().toLowerCase();
-  const explicitNonMacro = hasExplicitNonMacroProvider(raw, pId);
-
-  if (!explicitNonMacro && (!rawPrefix || isMacroProviderAlias(rawPrefix))) {
-    const macroCanonical = canonicalizeMacroIndexSymbol(clean);
-    if (isMacroProviderAlias(p) || macroCanonical) {
-      return `macro:${macroCanonical || clean.toUpperCase()}`;
-    }
-  }
-
-  if (p === 'mt5') {
-    return `mt5:${clean}`;
-  } else if (p === 'yahoo' || isYahooSymbol(clean)) {
-    return `yahoo:${clean.toUpperCase()}`;
-  } else if (p === 'dukascopy' || (!rawPrefix && isDukascopySymbol(clean))) {
-    return `dukascopy:${normalizeDukascopySymbol(clean)}`;
-  } else if (p === 'indodax' || clean.toUpperCase().endsWith('IDR')) {
-    const pair = clean.replace(/[\s\/\-_]/g, '').toUpperCase();
-    return `indodax:${pair}`;
-  } else if (p === 'hyperliquid') {
-    if (clean.includes('/')) {
-      const spotPair = clean
-        .split('/')
-        .map((seg) => seg.trim().toUpperCase())
-        .join('/');
-      return `hyperliquid:${spotPair}`;
-    }
-    const coin = clean
-      .replace(/\.P$/i, '')
-      .replace(/-PERP$/i, '')
-      .replace(/(USDT|USDC|USD)$/i, '')
-      .replace(/[\s\/\-_]/g, '')
-      .toUpperCase();
-    return `hyperliquid:${coin || clean.toUpperCase()}`;
-  } else if (p === 'coinbase') {
-    return `coinbase:${normalizeCoinbaseProductId(clean)}`;
-  } else if (p.startsWith('custom')) {
-    return `${toVelaProviderId(p)}:${clean.toUpperCase()}`;
-  }
-
-  const resolvedVenue = p === 'bitunix' ? 'bitunix' : p === 'bybit' ? 'bybit' : 'binance';
-  const compact = clean.replace(/[\s\/\-_]/g, '').toUpperCase();
-  const isPerp = compact.endsWith('.P');
-  const bare = compact.replace(/\.P$/i, '');
-  return `${resolvedVenue}:${isPerp ? `${bare}.P` : bare}`;
+  return resolveInstrumentIdentity(sym, { activeVenue: pId || 'binance' }).velaKey;
 }
 
 /**
@@ -550,52 +950,10 @@ export function routeVenueForSymbol(
   currentVenue: string = 'binance',
   venueHint?: string
 ): string {
-  const raw = symbol ? symbol.trim() : '';
-  const colonIdx = raw.indexOf(':');
-  const explicitPrefix = colonIdx > 0 ? raw.slice(0, colonIdx).trim().toLowerCase() : '';
-  const clean = colonIdx >= 0 ? raw.slice(colonIdx + 1).trim().toUpperCase() : raw.toUpperCase();
-  const hint = venueHint ? venueHint.trim().toLowerCase() : '';
-
-  if (hint) {
-    if (hint.includes('indodax') || hint === 'indodax') return 'indodax';
-    if (hint.includes('bitunix') || hint === 'bitunix') return 'bitunix';
-    if (hint.includes('bybit') || hint === 'bybit') return 'bybit';
-    if (hint.includes('binance') || hint === 'binance') return 'binance';
-    if (hint.includes('hyperliquid') || hint === 'hyperliquid') return 'hyperliquid';
-    if (hint.includes('coinbase') || hint === 'coinbase') return 'coinbase';
-    if (hint.includes('yahoo') || hint === 'yahoo') return 'yahoo';
-    if (hint.includes('dukascopy') || hint === 'dukascopy') return 'dukascopy';
-    if (hint.includes('mt5') || hint.includes('metatrader') || hint === 'mt5') return 'mt5';
-    if (hint.includes('macro') || hint === 'macro') return 'macro';
-    return hint;
-  }
-
-  if (explicitPrefix) {
-    return isMacroProviderAlias(explicitPrefix) ? 'macro' : explicitPrefix;
-  }
-
-  if (currentVenue && currentVenue.trim().toLowerCase().startsWith('custom')) {
-    return currentVenue.trim().toLowerCase();
-  }
-
-  if (isMacroIndexSymbol(clean)) {
-    return 'macro';
-  } else if (isYahooSymbol(clean)) {
-    return 'yahoo';
-  } else if (isDukascopySymbol(clean)) {
-    return 'dukascopy';
-  } else if (clean.endsWith('IDR')) {
-    return 'indodax';
-  } else if (clean.endsWith('.P') && currentVenue === 'indodax') {
-    return 'bitunix';
-  } else if (clean.includes('USDT') && currentVenue === 'indodax') {
-    return 'binance';
-  } else if (currentVenue === 'macro') {
-    // Hindari pasangan biasa mewarisi provider non-tradable macro setelah user berpindah simbol.
-    return 'binance';
-  }
-
-  return currentVenue || 'binance';
+  return resolveInstrumentIdentity(symbol, {
+    activeVenue: currentVenue,
+    venueHint,
+  }).providerId || currentVenue || 'binance';
 }
 
 /**
@@ -606,51 +964,31 @@ export function getCellMarketIdentity(cell: any): { providerId: string; symbol: 
 
   const rawSymbol = String(cell.symbol || cell.chart?.symbol || '').trim();
   const rawProvider = String(cell.providerId || cell.provider || '').trim().toLowerCase();
-  const explicitNonMacro = hasExplicitNonMacroProvider(rawSymbol, rawProvider);
 
-  if (rawSymbol.includes(':')) {
-    const parts = rawSymbol.split(':');
-    const prefix = parts[0].toLowerCase();
-    const rawSym = parts.slice(1).join(':').trim();
-    const cleanSym = prefix === 'mt5' || rawProvider === 'mt5' ? rawSym : rawSym.toUpperCase();
-    if (!explicitNonMacro && (isMacroProviderAlias(prefix) || isMacroProviderAlias(rawProvider))) {
-      const macroCanonical = canonicalizeMacroIndexSymbol(cleanSym);
-      return {
-        providerId: 'macro',
-        symbol: macroCanonical || cleanSym,
-      };
-    }
+  if (!rawSymbol) {
     return {
-      providerId: prefix.startsWith('custom') ? prefix : rawProvider || prefix,
-      symbol: cleanSym,
+      providerId: rawProvider ? normalizeProviderId(rawProvider) : 'binance',
+      symbol: '',
     };
   }
 
-  if (!explicitNonMacro) {
-    const macroCanonical = canonicalizeMacroIndexSymbol(rawSymbol);
-    if (macroCanonical) {
-      return {
-        providerId: 'macro',
-        symbol: macroCanonical,
-      };
-    }
+  const colonIdx = rawSymbol.indexOf(':');
+  const rawPrefix = colonIdx > 0 ? rawSymbol.slice(0, colonIdx).trim().toLowerCase() : '';
+
+  // Jika cell memakai prefix Vela custom_* sementara cell.providerId menyimpan custom-*, prioritaskan ID asli custom-*
+  if (rawPrefix.startsWith('custom') && rawProvider.startsWith('custom')) {
+    const resolved = resolveInstrumentIdentity(rawSymbol, { activeVenue: rawProvider });
+    return {
+      providerId: toVelaProviderId(rawProvider) === rawPrefix ? rawProvider : resolved.providerId,
+      symbol: resolved.symbol,
+    };
   }
 
-  let providerId = rawProvider;
-  if (!providerId) {
-    if (isYahooSymbol(rawSymbol)) {
-      providerId = 'yahoo';
-    } else if (isDukascopySymbol(rawSymbol)) {
-      providerId = 'dukascopy';
-    } else if (rawSymbol.toUpperCase().endsWith('IDR')) {
-      providerId = 'indodax';
-    } else {
-      providerId = 'binance';
-    }
-  }
-
+  const resolved = resolveInstrumentIdentity(rawSymbol, {
+    activeVenue: rawProvider || undefined,
+  });
   return {
-    providerId,
-    symbol: providerId === 'mt5' ? rawSymbol : rawSymbol.toUpperCase(),
+    providerId: resolved.providerId,
+    symbol: resolved.symbol,
   };
 }

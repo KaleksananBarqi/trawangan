@@ -3,6 +3,7 @@ import type { MarketProviderAdapter } from '../types';
 import type { Candle, TickerInfo, MarketSearchResult } from '../../../types/market';
 import { IndodaxProvider } from '../../indodaxProvider';
 import { universalFetch } from '../../httpClient';
+import { resolveInstrumentIdentity } from '../../instrumentIdentity';
 
 interface IndodaxPairInfo {
   id: string;
@@ -25,7 +26,7 @@ export class IndodaxAdapter implements MarketProviderAdapter {
    * Mengubah format simbol Trawangan (BTCIDR, BTC/IDR, btc_idr) ke key map Indodax (btc_idr)
    */
   private toTickerKey(sym: string): string {
-    const clean = sym.replace(/^indodax:/i, '').replace(/[\/\-_]/g, '').toLowerCase();
+    const clean = resolveInstrumentIdentity(sym, { activeVenue: 'indodax' }).symbol.toLowerCase();
     if (clean.endsWith('idr')) {
       const base = clean.slice(0, -3);
       return `${base}_idr`;
@@ -58,7 +59,7 @@ export class IndodaxAdapter implements MarketProviderAdapter {
       change24h = parseFloat((((last - buy) / buy) * 100).toFixed(2));
     }
 
-    const cleanSymbol = symbol.replace(/^indodax:/i, '').replace(/[\/\-_]/g, '').toUpperCase();
+    const cleanSymbol = resolveInstrumentIdentity(symbol, { activeVenue: 'indodax' }).symbol;
 
     return {
       symbol: cleanSymbol,
@@ -83,7 +84,7 @@ export class IndodaxAdapter implements MarketProviderAdapter {
       console.warn('[IndodaxAdapter] Gagal fetch ticker:', err);
     }
 
-    const cleanSymbol = symbol.replace(/^indodax:/i, '').replace(/[\/\-_]/g, '').toUpperCase();
+    const cleanSymbol = resolveInstrumentIdentity(symbol, { activeVenue: 'indodax' }).symbol;
     return {
       symbol: cleanSymbol,
       name: cleanSymbol,

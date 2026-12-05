@@ -14,7 +14,7 @@
     Globe,
   } from '@lucide/svelte';
   import SymbolLogo from '../common/SymbolLogo.svelte';
-  import { parseAdaptiveSymbol } from '../../services/market/symbolSearchService';
+  import { resolveInstrumentIdentity } from '../../services/instrumentIdentity';
   import type { ChartTabItem } from '../../services/chartTabsService';
   import type { AppLanguage, ColorModePreference } from '../../types/market';
   import { t, SUPPORTED_LANGUAGES, getNextLanguage } from '../../i18n';
@@ -106,7 +106,7 @@
 
     <div class="tabs-strip" role="tablist" aria-label="Quick Chart Tabs">
       {#each tabs as tab, idx (tab.id)}
-        {@const parsed = parseAdaptiveSymbol(tab.symbol)}
+        {@const parsed = resolveInstrumentIdentity(tab.symbol, { activeVenue: tab.providerId })}
         {@const isActive = tab.id === activeTabId}
         <div
           class="chart-tab {isActive ? 'active' : ''} {dragOverTabIndex === idx && draggedTabIndex !== idx ? 'drag-over' : ''}"
@@ -134,8 +134,8 @@
           }}
         >
           <SymbolLogo
-            baseAsset={parsed.baseAsset}
-            quoteAsset={parsed.quoteAsset}
+            baseAsset={parsed.base}
+            quoteAsset={parsed.quote}
             symbol={tab.symbol}
             provider={tab.providerId}
             size="xs"

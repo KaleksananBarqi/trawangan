@@ -27,9 +27,8 @@ import { normalizeTicker } from './constants';
 import { alertService } from '../alertService';
 import { SymbolSearchEngine } from './symbolSearchService';
 import { isSectionToken } from '../watchlistUtils';
-import { isDukascopySymbol, isYahooSymbol } from '../instrumentIdentity';
-import { normalizeDukascopySymbol } from '../dukascopyProvider';
-import { canonicalizeMacroIndexSymbol, isMacroProviderAlias } from '../macroIndexCatalog';
+import { resolveInstrumentIdentity } from '../instrumentIdentity';
+import { isMacroProviderAlias } from '../macroIndexCatalog';
 import { sharedMacroBasketCoordinator } from '../macroBasketCoordinator';
 import { storage } from '../persistence';
 import type { IPersistenceService } from '../persistence/types';
@@ -94,83 +93,22 @@ export function getFeedConnectionActionHint(
 }
 
 /**
- * Memecah simbol pair (baik ber-prefix 'provider:symbol' atau raw) dan menginfer bursa target
+ * Memecah simbol pair (baik ber-prefix 'provider:symbol' atau raw) dan menginfer bursa target.
+ * Wrapper tipis di atas single seam `resolveInstrumentIdentity`.
  */
 export function resolveSymbolProvider(
   rawSymbol: string,
   defaultProvider = 'binance'
 ): { providerId: string; cleanSymbol: string } {
   if (!rawSymbol || isSectionToken(rawSymbol)) return { providerId: '', cleanSymbol: '' };
-  const trimmed = rawSymbol.trim();
-  if (isSectionToken(trimmed)) return { providerId: '', cleanSymbol: '' };
-  if (trimmed.includes(':')) {
-    const colonIdx = trimmed.indexOf(':');
-    const p = trimmed.slice(0, colonIdx).trim();
-    const s = trimmed.slice(colonIdx + 1).trim();
-    const pLower = (p || defaultProvider).toLowerCase();
-    const sUpper = s.toUpperCase();
-    const macroCanon = canonicalizeMacroIndexSymbol(sUpper);
-    if (isMacroProviderAlias(pLower) && macroCanon) {
-      return {
-        providerId: 'macro',
-        cleanSymbol: macroCanon,
-      };
-    }
-    if (isMacroProviderAlias(pLower)) {
-      return {
-        providerId: 'macro',
-        cleanSymbol: sUpper,
-      };
-    }
-    if (pLower === 'dukascopy') {
-      return {
-        providerId: 'dukascopy',
-        cleanSymbol: normalizeDukascopySymbol(s),
-      };
-    }
-    if (pLower === 'mt5') {
-      // Pertahankan case asli simbol broker MT5 (mis. XAUUSDm, EURUSD.raw)
-      return {
-        providerId: 'mt5',
-        cleanSymbol: s,
-      };
-    }
-    return {
-      providerId: pLower,
-      cleanSymbol: sUpper,
-    };
+  const resolved = resolveInstrumentIdentity(rawSymbol, { activeVenue: defaultProvider });
+  if (!resolved.symbol || resolved.isSectionToken) {
+    return { providerId: '', cleanSymbol: '' };
   }
-
-  if (defaultProvider.toLowerCase() === 'mt5') {
-    return { providerId: 'mt5', cleanSymbol: trimmed };
-  }
-
-  const upper = trimmed.toUpperCase();
-  const macroCanon = canonicalizeMacroIndexSymbol(upper);
-  if (macroCanon) {
-    return { providerId: 'macro', cleanSymbol: macroCanon };
-  }
-
-  // Deteksi bursa Yahoo Finance untuk Saham Indo (.JK), Indeks (^), dan Komoditas Futures (=F)
-  if (isYahooSymbol(upper)) {
-    return { providerId: 'yahoo', cleanSymbol: upper };
-  }
-
-  // Deteksi instrumen Forex Majors/Crosses dan Logam Mulia (XAUUSD/XAGUSD) via Dukascopy
-  if (isDukascopySymbol(upper)) {
-    return { providerId: 'dukascopy', cleanSymbol: normalizeDukascopySymbol(upper) };
-  }
-
-  if (upper.endsWith('IDR')) {
-    return { providerId: 'indodax', cleanSymbol: upper };
-  }
-  if (upper.endsWith('.P') && defaultProvider === 'indodax') {
-    return { providerId: 'bitunix', cleanSymbol: upper };
-  }
-  if (upper.includes('USDT') && defaultProvider === 'indodax') {
-    return { providerId: 'binance', cleanSymbol: upper };
-  }
-  return { providerId: defaultProvider.toLowerCase(), cleanSymbol: upper };
+  return {
+    providerId: resolved.providerId,
+    cleanSymbol: resolved.symbol,
+  };
 }
 
 export class MarketFeedService implements IMarketFeedService {

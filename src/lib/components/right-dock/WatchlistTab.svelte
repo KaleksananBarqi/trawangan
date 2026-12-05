@@ -21,7 +21,7 @@
     removeSymbolFromWatchlist,
     type WatchlistSectionToken
   } from '../../services/watchlistUtils';
-  import { parseAdaptiveSymbol } from '../../services/market/symbolSearchService';
+  import { resolveInstrumentIdentity } from '../../services/instrumentIdentity';
   import { formatPriceLabel } from '../../services/priceScaleLabelService';
   import { resolveMacroIndexDescriptor } from '../../services/macroIndexCatalog';
   import { watchlistRegistry } from '../../services/watchlistRegistryService';
@@ -266,7 +266,7 @@
       const compact = formatPriceLabel(p, macroDesc.quoteUnit, sym);
       return macroDesc.quoteUnit === '%' ? compact : `$${compact}`;
     }
-    const quote = sym ? parseAdaptiveSymbol(sym).quoteAsset : undefined;
+    const quote = sym ? resolveInstrumentIdentity(sym).quote : undefined;
     if (quote === 'IDR') {
       return `Rp ${formatPriceLabel(p, 'IDR')}`;
     }
@@ -385,8 +385,8 @@
           {@const entry = parseWatchlistEntry(sym)}
           {@const macroDesc = resolveMacroIndexDescriptor(entry.symbol)}
           {@const isMacroEntry = entry.providerId === 'macro' || Boolean(macroDesc)}
-          {@const parsedPair = parseAdaptiveSymbol(entry.symbol)}
-          {@const displaySymName = macroDesc ? macroDesc.shortName : parsedPair.baseAsset}
+          {@const parsedPair = resolveInstrumentIdentity(entry.symbol, { activeVenue: entry.providerId })}
+          {@const displaySymName = macroDesc ? macroDesc.shortName : parsedPair.base}
           {@const ticker = tickerMap[sym] || tickerMap[entry.symbol]}
           {@const isBull = (ticker?.change24h ?? 0) >= 0}
           {@const isCurrentActive = activeSymbol === entry.symbol && activeProviderId === entry.providerId}
@@ -413,7 +413,7 @@
                   <GripVertical size={10} />
                 </span>
                 <span class="status-pip {isBull ? 'pip-bull' : 'pip-bear'}"></span>
-                <SymbolLogo baseAsset={displaySymName} quoteAsset={isMacroEntry ? '' : parsedPair.quoteAsset} symbol={entry.symbol} provider={entry.providerId} size="sm" />
+                <SymbolLogo baseAsset={displaySymName} quoteAsset={isMacroEntry ? '' : parsedPair.quote} symbol={entry.symbol} provider={entry.providerId} size="sm" />
                 <span class="symbol-name">{displaySymName}</span>
                 <span class="venue-badge {isMacroEntry ? 'macro' : entry.providerId} mono-nums">
                   {isMacroEntry ? 'IDX' : entry.providerId.toUpperCase()}
@@ -424,8 +424,8 @@
                   <span class="type-tag perp mono-nums">.P</span>
                 {:else if entry.symbol.endsWith('IDR')}
                   <span class="type-tag idr mono-nums">IDR</span>
-                {:else if parsedPair.quoteAsset && parsedPair.quoteAsset !== 'USDT'}
-                  <span class="type-tag spot mono-nums">{parsedPair.quoteAsset}</span>
+                {:else if parsedPair.quote && parsedPair.quote !== 'USDT'}
+                  <span class="type-tag spot mono-nums">{parsedPair.quote}</span>
                 {:else if entry.providerId === 'mt5'}
                   {@const mt5St = ((void mt5SymbolSpecs), brokerSessionStore.getMt5SymbolMarketStatus(entry.symbol))}
                   {#if mt5St.state !== 'OPEN'}
