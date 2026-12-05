@@ -5,6 +5,21 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.67.0] - 2026-12-05
+
+### 🚀 Ditambahkan (Added)
+- **Mode Skala Harga Saja (`Scale Price Only` / `Alt + P`) & Pengaman Anti-Gepeng Grafik:**
+  - Grafik candlestick utama kini secara bawaan menggunakan mode **Skala Harga Saja**, sehingga skala vertikal di sumbu kanan selalu fokus pada tinggi-rendah candlestick dan tidak lagi tertekan gepeng ketika memakai indikator ramai gambar (seperti SMC, FVG, PDH/PDL, atau Multi-TF VWAP).
+  - Tersedia tiga cara cepat untuk menyalakan atau mematikan mode ini kapan saja: tombol ringkas **`P`** di pojok kanan bawah sumbu harga (muncul satu baris bersama **`A`** dan **`L`** saat kursor diarahkan ke sumbu kanan), opsi **Skala Harga Saja** di menu klik kanan grafik, serta pintasan keyboard **`Alt + P`**.
+  - Saat mode dimatikan agar indikator ikut dihitung ke sumbu harga, pengaman pintar otomatis tetap menyaring nilai nyasar (seperti angka `0` atau level historis yang terlalu jauh) agar candlestick tetap mudah dibaca.
+  - Pengaturan ini tersimpan per panel di ruang kerja, tetap bertahan saat melakukan *Reset Skala* (`Alt + Z` / `F` / klik ganda sumbu harga), pindah timeframe, atau ganti aset, serta otomatis mengaktifkan kembali skala otomatis begitu dinyalakan setelah menarik sumbu kanan secara manual.
+
+### 🐛 Diperbaiki (Fixed)
+- **Penyimpanan Penggabungan & Susunan Pane Indikator di Ruang Kerja:**
+  - Memperbaiki kendala saat ruang kerja dimuat ulang di mana indikator yang digabungkan ke satu panel bawah (misalnya *Quarterly Theory* yang digabungkan ke *Stochastic*) sebelumnya terpecah kembali menjadi panel terpisah.
+  - Ruang kerja kini menyimpan dan memulihkan secara utuh seluruh susunan panel indikator — termasuk indikator yang digabungkan beserta skala utamanya, pemindahan indikator ke atau dari grafik utama, urutan panel atas-ke-bawah, tinggi panel, serta kondisi terlipat.
+  - Susunan panel indikator yang digabungkan juga kini ikut terbawa utuh saat menambah tampilan multi-chart, berpindah kembali ke tampilan 1 grafik, maupun tersinkronisasi langsung antar panel ketika **Sync Indicators** aktif.
+
 ## [0.66.0] - 2026-12-04
 
 ### 🚀 Ditambahkan (Added)
