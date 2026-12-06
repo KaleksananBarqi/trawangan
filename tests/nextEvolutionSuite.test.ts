@@ -88,7 +88,7 @@ describe('Next Evolution Suite (ADR-0030, ADR-0031, ADR-0032)', () => {
     const aboutSrc = fs.readFileSync(path.resolve('src/lib/components/settings/AboutTab.svelte'), 'utf8');
     assert.ok(aboutSrc.includes('$tr('), 'AboutTab harus memakai $tr untuk lokalisasi Arekan');
 
-    const bridgeRs = fs.readFileSync(path.resolve('src-tauri/src/broker_bridge.rs'), 'utf8');
+    const bridgeRs = fs.readFileSync(path.resolve('src-tauri/src/broker_bridge/mod.rs'), 'utf8');
     assert.ok(bridgeRs.includes('v2:'), 'broker_bridge.rs harus memakai format enkripsi v2 dengan nonce acak per-write');
     assert.ok(bridgeRs.includes('generate_nonce_16'), 'broker_bridge.rs harus membangkitkan nonce 16-byte acak');
 
