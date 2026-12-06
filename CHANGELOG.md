@@ -5,6 +5,27 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.68.0] - 2026-12-06
+
+### 🚀 Ditambahkan (Added)
+- **Mode Berbagi Mobile Portrait (*Mobile Share Mode*) pada Snapshot Grafik:**
+  - Jendela pratinjau snapshot kini menyediakan pilihan orientasi **Desktop** dan **Mobile Portrait** yang dirancang khusus agar rapi dibagikan ke Instagram Story, WhatsApp, Telegram, maupun X tanpa terlihat kekecilan di layar ponsel.
+  - Tersedia dua pilihan rasio kartu: **Adaptif** (tinggi kartu memanjang otomatis sehingga seluruh catatan *Trade Plan* terbaca penuh tanpa terpotong) dan **Story 9:16** (rasio layar penuh ponsel dengan ringkasan tesis otomatis agar tetap lega).
+  - **Auto-Crop Pintar & Geser/Zoom Manual:** Di mode **Auto-Plan**, area grafik otomatis terpotong rapi di sekitar zona *Trade Plan* aktif (atau candle terbaru) sambil mempertahankan sumbu harga kanan dan sumbu waktu bawah tetap sejajar 1:1. Area potongan dapat digeser maupun di-zoom manual langsung di pratinjau, lengkap dengan tombol **Reset ke Auto** dan opsi **Full Chart**.
+  - **Kartu Tesis & Bilah Atribusi Ringkas:** Catatan *Trade Plan* dapat dinyalakan atau dimatikan langsung dari pratinjau Mobile, dipadukan dengan bilah atribusi 2 baris yang menampilkan logo, simbol, timeframe, harga, profil trader, serta stempel waktu WIB secara ringkas.
+
+### 🔄 Diubah (Changed)
+- **Konsolidasi Identitas Simbol Lintas Bursa (#271):**
+  - Penamaan dan pencocokan simbol di seluruh aplikasi (Watchlist, Pencarian Simbol, Alert, Tiket Order, dan Overlay Grafik) kini memakai aturan tunggal yang seragam untuk Binance, Bybit, Hyperliquid, Indodax, Dukascopy, maupun MetaTrader 5, sehingga tidak lagi terjadi perbedaan format saat berpindah antar bursa.
+- **Pembaruan Arsitektur Eksekusi Broker Binance, Bitunix, & MetaTrader 5 (#272, #278–#283):**
+  - Seluruh jalur eksekusi broker — mulai dari verifikasi akun, penempatan dan pembatalan order, tutup posisi (*Close* & *Close All*), ubah SL/TP dan pending order, *Partial TP/SL*, riwayat transaksi, hingga perintah khusus EA MT5 — kini dipisahkan dan diselaraskan per broker agar lebih stabil, mudah dirawat, dan konsisten dalam melaporkan kemampuan tiap bursa.
+- **Penyempurnaan Pengelolaan Ruang Kerja, Aksi Broker, & Pencarian Simbol (#273–#277):**
+  - Pengelolaan sesi ruang kerja, perpindahan simbol dan timeframe aktif (termasuk penyimpanan gambar otomatis saat ganti aset), sinkronisasi panel multi-chart dan *Bar Replay*, penyusunan draf proteksi posisi di seluruh panel trading, serta mesin pencarian simbol lintas bursa kini ditata ulang agar transisi antar panel, aset, dan broker berjalan lebih mulus dan minim regresi.
+
+### 🐛 Diperbaiki (Fixed)
+- **Peringatan Tegas Saat Memasang Stop Loss / Take Profit di Order Awal Binance (#279):**
+  - Memperbaiki kendala di mana nilai Stop Loss atau Take Profit yang diisi saat mengirim order awal Binance sebelumnya terabaikan diam-diam; aplikasi kini langsung menampilkan pesan peringatan yang jelas jika bursa belum mendukung parameter tersebut pada order awal agar proteksi risiko trader tidak pernah terlewat.
+
 ## [0.67.0] - 2026-12-05
 
 ### 🚀 Ditambahkan (Added)
