@@ -5,7 +5,8 @@ use super::bitunix::BitunixAdapter;
 use super::mt5::{Mt5BridgeState, Mt5LoopbackAdapter};
 use super::{
     http_client_10s, load_stored_broker, BrokerAccountSummary, BrokerOpenOrderItem,
-    BrokerPositionItem, ManualOrderResponse, ModifyPendingOrderInput, StoredBrokerRow,
+    BrokerPositionItem, ManualOrderRequest, ManualOrderResponse, ModifyPendingOrderInput,
+    StoredBrokerRow,
 };
 use crate::db::DbState;
 use rusqlite::Connection;
@@ -36,10 +37,19 @@ pub struct BrokerCapabilities {
 
 /// Kontrak internal seragam untuk seluruh konektor broker (Binance, Bitunix, dan Local MT5 Bridge).
 pub trait BrokerAdapter: Send + Sync {
-    #[allow(dead_code)]
+    #[allow(dead_code)] // Dikonsumsi di trait level oleh command Wave 2B (#280) dan tes kapabilitas.
     fn capabilities(&self) -> BrokerCapabilities;
     fn verify_connection(&self) -> BoxFuture<'_, Result<BrokerAccountSummary, String>>;
     fn get_account_state(&self) -> BoxFuture<'_, Result<BrokerAccountState, String>>;
+    fn place_order<'a>(
+        &'a self,
+        req: &'a ManualOrderRequest,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>>;
+    fn cancel_order<'a>(
+        &'a self,
+        symbol: &'a str,
+        order_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>>;
     fn modify_position_tpsl(
         &self,
         symbol: &str,
@@ -51,6 +61,22 @@ pub trait BrokerAdapter: Send + Sync {
         &self,
         input: &ModifyPendingOrderInput,
     ) -> BoxFuture<'_, Result<ManualOrderResponse, String>>;
+}
+
+/// Validasi dasar permintaan order manual lintas broker agar tidak terduplikasi di tiap adapter.
+pub(crate) fn validate_manual_order_request(
+    req: &ManualOrderRequest,
+) -> Result<(String, String, Option<f64>), String> {
+    if !req.quantity.is_finite() || req.quantity <= 0.0 {
+        return Err("Quantity / Lot wajib lebih besar dari 0.".to_string());
+    }
+    let side = req.side.trim().to_uppercase();
+    let order_type = req.order_type.trim().to_uppercase();
+    let valid_price = req.price.filter(|p| p.is_finite() && *p > 0.0);
+    if (order_type == "LIMIT" || order_type == "STOP") && valid_price.is_none() {
+        return Err(format!("Harga {} wajib lebih besar dari 0.", order_type));
+    }
+    Ok((side, order_type, valid_price))
 }
 
 /// Enum dispatch agar pemanggil di lapisan command Tauri tidak membutuhkan alokasi trait object.
@@ -82,6 +108,29 @@ impl BrokerAdapter for ResolvedBrokerAdapter {
             Self::Binance(a) => a.get_account_state(),
             Self::Bitunix(a) => a.get_account_state(),
             Self::Mt5(a) => a.get_account_state(),
+        }
+    }
+
+    fn place_order<'a>(
+        &'a self,
+        req: &'a ManualOrderRequest,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        match self {
+            Self::Binance(a) => a.place_order(req),
+            Self::Bitunix(a) => a.place_order(req),
+            Self::Mt5(a) => a.place_order(req),
+        }
+    }
+
+    fn cancel_order<'a>(
+        &'a self,
+        symbol: &'a str,
+        order_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        match self {
+            Self::Binance(a) => a.cancel_order(symbol, order_id),
+            Self::Bitunix(a) => a.cancel_order(symbol, order_id),
+            Self::Mt5(a) => a.cancel_order(symbol, order_id),
         }
     }
 

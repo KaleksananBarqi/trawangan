@@ -1,13 +1,15 @@
 // Adapter dan protokol Local MT5 Socket Bridge (127.0.0.1) untuk Opt-In Execution Bridge.
 // Menyediakan listener HTTP loopback, antrean perintah EA + ACK oneshot, serta parser payload MT5.
 
-use super::adapter::{BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities};
+use super::adapter::{
+    validate_manual_order_request, BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities,
+};
 use super::{
     normalize_order_side, normalize_position_side, parse_leverage_opt, pick_json_bool,
     pick_json_f64, pick_json_string, BrokerAccountSummary, BrokerOpenOrderItem,
     BrokerPartialTpSlItem, BrokerPositionItem, BrokerProtectionRule, BrokerTradeHistoryItem,
-    ManualOrderResponse, ModifyPendingOrderInput, Mt5CommandAck, Mt5MarketWatchSymbol,
-    Mt5TickPayload, StoredBrokerRow, NONCE_COUNTER,
+    ManualOrderRequest, ManualOrderResponse, ModifyPendingOrderInput, Mt5CommandAck,
+    Mt5MarketWatchSymbol, Mt5TickPayload, StoredBrokerRow, NONCE_COUNTER,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1218,6 +1220,38 @@ impl Mt5LoopbackAdapter {
             ea_version: ea_ver,
         })
     }
+
+    async fn dispatch_loopback_cmd(
+        &self,
+        cmd: serde_json::Value,
+    ) -> Result<Mt5CommandAck, String> {
+        ensure_mt5_loopback_listener(
+            &self.mt5_state,
+            &self.cfg.api_secret_plain,
+            &self.cfg.endpoint_url,
+        );
+        dispatch_mt5_command_with_ack(&self.mt5_state.cache, cmd, 8_000).await
+    }
+
+    async fn post_http_endpoint(
+        &self,
+        path: &str,
+        payload: &serde_json::Value,
+        conn_err_prefix: &str,
+    ) -> Result<(reqwest::StatusCode, String), String> {
+        let base = self.http_base_url();
+        let resp = self
+            .client
+            .post(format!("{}{}", base, path))
+            .header("X-Trawangan-Token", &self.cfg.api_secret_plain)
+            .json(payload)
+            .send()
+            .await
+            .map_err(|e| format!("{}: {}", conn_err_prefix, e))?;
+        let status = resp.status();
+        let body = resp.text().await.map_err(|e| e.to_string())?;
+        Ok((status, body))
+    }
 }
 
 impl BrokerAdapter for Mt5LoopbackAdapter {
@@ -1289,6 +1323,107 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
         })
     }
 
+    fn place_order<'a>(
+        &'a self,
+        req: &'a ManualOrderRequest,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            let (side, order_type, valid_price) = validate_manual_order_request(req)?;
+            let clean_sym = req.symbol.trim();
+            let mut payload = serde_json::json!({
+                "symbol": clean_sym,
+                "side": side,
+                "orderType": order_type,
+                "volume": req.quantity,
+                "price": valid_price.unwrap_or(0.0),
+                "sl": req.stop_loss.unwrap_or(0.0),
+                "tp": req.take_profit.unwrap_or(0.0),
+            });
+
+            if self.uses_loopback() {
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert(
+                        "action".to_string(),
+                        serde_json::Value::String("ORDER".to_string()),
+                    );
+                }
+                let ack = self.dispatch_loopback_cmd(payload).await?;
+                let ticket = ack.ticket.unwrap_or_else(|| ack.cmd_id.clone());
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: ticket.clone(),
+                    message: format!(
+                        "Order {} {} {} Lot {} berhasil dieksekusi MT5 (Ticket #{}).",
+                        side, order_type, req.quantity, clean_sym, ticket
+                    ),
+                });
+            }
+
+            let (status, body) = self
+                .post_http_endpoint("/order", &payload, "Gagal menghubungi MT5 Bridge lokal")
+                .await?;
+            let json: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                let msg = json
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Order ditolak oleh MT5");
+                return Err(format!("MT5 Order Error: {}", msg));
+            }
+            let ticket = json
+                .get("ticket")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or_else(|| "MT5-OK".to_string());
+
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: ticket.clone(),
+                message: format!(
+                    "Order {} {} Lot {} berhasil dieksekusi di MT5 (Ticket #{}).",
+                    side, req.quantity, clean_sym, ticket
+                ),
+            })
+        })
+    }
+
+    fn cancel_order<'a>(
+        &'a self,
+        symbol: &'a str,
+        order_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            if self.uses_loopback() {
+                let cmd = serde_json::json!({
+                    "action": "CANCEL",
+                    "ticket": order_id,
+                    "symbol": symbol.trim(),
+                });
+                let ack = self.dispatch_loopback_cmd(cmd).await?;
+                return Ok(format!(
+                    "Tiket MT5 #{} dibatalkan ({}).",
+                    ack.ticket.unwrap_or_else(|| order_id.to_string()),
+                    if ack.message.is_empty() {
+                        "OK"
+                    } else {
+                        &ack.message
+                    }
+                ));
+            }
+
+            let (status, body) = self
+                .post_http_endpoint(
+                    "/cancel",
+                    &serde_json::json!({ "ticket": order_id }),
+                    "Gagal menghubungi MT5 Bridge lokal",
+                )
+                .await?;
+            if !status.is_success() {
+                return Err(format!("Gagal menutup/membatalkan tiket MT5: {}", body));
+            }
+            Ok(format!("Tiket MT5 #{} ditutup/dibatalkan.", order_id))
+        })
+    }
+
     fn modify_position_tpsl(
         &self,
         symbol: &str,
@@ -1301,21 +1436,22 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
         Box::pin(async move {
             let next_sl = sl.filter(|v| *v > 0.0).unwrap_or(0.0);
             let next_tp = tp.filter(|v| *v > 0.0).unwrap_or(0.0);
+            let payload = serde_json::json!({
+                "ticket": pid,
+                "symbol": sym,
+                "sl": next_sl,
+                "tp": next_tp,
+            });
 
             if self.uses_loopback() {
-                ensure_mt5_loopback_listener(
-                    &self.mt5_state,
-                    &self.cfg.api_secret_plain,
-                    &self.cfg.endpoint_url,
-                );
-                let cmd = serde_json::json!({
-                    "action": "MODIFY",
-                    "ticket": pid,
-                    "symbol": sym,
-                    "sl": next_sl,
-                    "tp": next_tp,
-                });
-                let ack = dispatch_mt5_command_with_ack(&self.mt5_state.cache, cmd, 8_000).await?;
+                let mut cmd = payload;
+                if let Some(obj) = cmd.as_object_mut() {
+                    obj.insert(
+                        "action".to_string(),
+                        serde_json::Value::String("MODIFY".to_string()),
+                    );
+                }
+                let ack = self.dispatch_loopback_cmd(cmd).await?;
                 let ticket = ack.ticket.unwrap_or(pid);
                 return Ok(ManualOrderResponse {
                     success: true,
@@ -1327,23 +1463,11 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
                 });
             }
 
-            let base = self.http_base_url();
-            let resp = self
-                .client
-                .post(format!("{}/modify", base))
-                .header("X-Trawangan-Token", &self.cfg.api_secret_plain)
-                .json(&serde_json::json!({
-                    "ticket": pid,
-                    "symbol": sym,
-                    "sl": next_sl,
-                    "tp": next_tp,
-                }))
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            if !resp.status().is_success() {
-                let txt = resp.text().await.unwrap_or_default();
-                return Err(format!("Gagal memodifikasi SL/TP MT5: {}", txt));
+            let (status, body) = self
+                .post_http_endpoint("/modify", &payload, "Gagal menghubungi MT5 Bridge lokal")
+                .await?;
+            if !status.is_success() {
+                return Err(format!("Gagal memodifikasi SL/TP MT5: {}", body));
             }
             Ok(ManualOrderResponse {
                 success: true,
@@ -1365,11 +1489,6 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
             if self.uses_loopback() {
                 let next_sl = input.stop_loss.filter(|v| *v > 0.0).unwrap_or(0.0);
                 let next_tp = input.take_profit.filter(|v| *v > 0.0).unwrap_or(0.0);
-                ensure_mt5_loopback_listener(
-                    &self.mt5_state,
-                    &self.cfg.api_secret_plain,
-                    &self.cfg.endpoint_url,
-                );
                 let cmd = serde_json::json!({
                     "action": "MODIFY_ORDER",
                     "ticket": input.order_id.trim(),
@@ -1378,7 +1497,7 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
                     "sl": next_sl,
                     "tp": next_tp,
                 });
-                let ack = dispatch_mt5_command_with_ack(&self.mt5_state.cache, cmd, 8_000).await?;
+                let ack = self.dispatch_loopback_cmd(cmd).await?;
                 let ticket = ack.ticket.unwrap_or(input.order_id);
                 return Ok(ManualOrderResponse {
                     success: true,
