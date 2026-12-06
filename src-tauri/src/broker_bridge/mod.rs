@@ -1,0 +1,1006 @@
+// Modul Opt-In Execution Bridge (ADR-0031)
+// Menyediakan enkripsi kredensial lokal di SQLite dan konektor eksekusi manual langsung ke:
+// 1. Binance (Spot & USDⓈ-M Futures) via HMAC-SHA256 murni
+// 2. Bitunix (Spot & Perpetual Futures) via SHA256 OpenAPI
+// 3. Broker CFD / MetaTrader 5 via Local MT5 Socket Bridge (127.0.0.1)
+
+mod adapter;
+mod binance;
+mod bitunix;
+mod mt5;
+
+#[cfg(test)]
+mod tests;
+
+pub use binance::parse_binance_partial_tpsl_orders;
+pub use bitunix::parse_bitunix_partial_tpsl_orders;
+pub use mt5::{
+    parse_local_mt5_loopback, parse_mt5_orders, parse_mt5_partial_levels, parse_mt5_positions,
+    parse_mt5_protections, read_http_request, HttpReadError, Mt5BridgeState, ParsedHttpRequest,
+};
+
+use adapter::{
+    close_all_positions_with_adapter, default_broker_endpoint, modify_partial_tpsl_price_with_adapter,
+    modify_pending_order_with_adapter, prepare_bridge_on_credential_save,
+    prepare_unverified_adapter, prepare_verified_adapter, upsert_partial_tpsl_with_adapter,
+    BrokerAdapter,
+};
+use mt5::Mt5LoopbackAdapter;
+
+use crate::db::DbState;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tauri::{AppHandle, State};
+
+pub(crate) static NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mt5CommandAck {
+    pub cmd_id: String,
+    pub ok: bool,
+    pub ticket: Option<String>,
+    pub retcode: Option<i64>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mt5MarketWatchSymbol {
+    pub symbol: String,
+    pub description: String,
+    pub digits: u32,
+    pub point: f64,
+    pub tick_size: f64,
+    pub bid: f64,
+    pub ask: f64,
+    pub spread: i64,
+    pub updated_at_ms: i64,
+    #[serde(default)]
+    pub contract_size: f64,
+    #[serde(default)]
+    pub tick_value: f64,
+    #[serde(default)]
+    pub volume_min: f64,
+    #[serde(default)]
+    pub volume_step: f64,
+    #[serde(default)]
+    pub volume_max: f64,
+    #[serde(default)]
+    pub trade_mode: Option<i64>,
+    #[serde(default)]
+    pub market_status: Option<String>,
+    #[serde(default)]
+    pub next_open_ms: Option<i64>,
+    #[serde(default)]
+    pub next_close_ms: Option<i64>,
+    #[serde(default)]
+    pub last_tick_time_ms: Option<i64>,
+    #[serde(default)]
+    pub server_time_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mt5TickPayload {
+    pub symbol: String,
+    pub time_ms: i64,
+    pub bid: f64,
+    pub ask: f64,
+    pub last: f64,
+    pub volume: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerProtectionRule {
+    pub ticket: String,
+    pub symbol: String,
+    #[serde(default)]
+    pub bep_enabled: bool,
+    #[serde(default)]
+    pub bep_trigger_r: f64,
+    #[serde(default)]
+    pub bep_trigger_price: f64,
+    #[serde(default)]
+    pub bep_offset_pts: f64,
+    #[serde(default)]
+    pub initial_risk_price: f64,
+    #[serde(default)]
+    pub bep_done: bool,
+    #[serde(default)]
+    pub trail_enabled: bool,
+    #[serde(default)]
+    pub trail_dist_pts: f64,
+    #[serde(default)]
+    pub trail_step_pts: f64,
+    #[serde(default)]
+    pub trail_act_pts: f64,
+    #[serde(default)]
+    pub trail_dist_r: f64,
+    #[serde(default)]
+    pub trail_act_r: f64,
+    #[serde(default)]
+    pub is_pending_armed: bool,
+    #[serde(default)]
+    pub partial_enabled: bool,
+    #[serde(default)]
+    pub partial_price: f64,
+    #[serde(default)]
+    pub partial_pct: f64,
+    #[serde(default)]
+    pub bep_after_partial: bool,
+    #[serde(default)]
+    pub partial_done: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerTradeHistoryItem {
+    pub id: String,
+    pub symbol: String,
+    pub side: String,
+    pub volume: f64,
+    pub entry_price: f64,
+    pub exit_price: f64,
+    pub realized_pnl: f64,
+    pub closed_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModifyPendingOrderInput {
+    pub broker_id: String,
+    pub symbol: String,
+    pub order_id: String,
+    pub side: String,
+    pub order_type: String,
+    pub quantity: f64,
+    pub price: f64,
+    pub stop_loss: Option<f64>,
+    pub take_profit: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloseAllPositionReport {
+    pub position_id: String,
+    pub symbol: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloseAllResult {
+    pub success: bool,
+    pub total: usize,
+    pub closed: usize,
+    pub failed: usize,
+    pub reports: Vec<CloseAllPositionReport>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetMt5ProtectionInput {
+    pub ticket: String,
+    pub symbol: String,
+    pub bep_enabled: bool,
+    pub bep_trigger_r: f64,
+    pub bep_trigger_price: f64,
+    pub bep_offset_pts: f64,
+    pub initial_risk_price: f64,
+    pub trail_enabled: bool,
+    pub trail_dist_pts: f64,
+    pub trail_step_pts: f64,
+    pub trail_act_pts: f64,
+    #[serde(default)]
+    pub trail_dist_r: f64,
+    #[serde(default)]
+    pub trail_act_r: f64,
+    pub partial_enabled: bool,
+    pub partial_price: f64,
+    pub partial_pct: f64,
+    pub bep_after_partial: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerPartialTpSlItem {
+    pub id: String,
+    pub position_id: String,
+    pub symbol: String,
+    pub kind: String, // "TP" | "SL"
+    pub trigger_price: f64,
+    pub quantity: f64,
+    pub percentage: f64,
+    #[serde(default)]
+    pub bep_after_hit: bool,
+    pub status: String, // "ACTIVE" | "DONE"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertPartialTpSlInput {
+    pub broker_id: String,
+    pub position_id: String,
+    pub symbol: String,
+    pub side: String, // "LONG" | "SHORT"
+    pub kind: String, // "TP" | "SL"
+    pub level_id: Option<String>,
+    pub trigger_price: f64,
+    pub quantity: f64,
+    pub percentage: f64,
+    #[serde(default)]
+    pub bep_after_hit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModifyPartialTpSlPriceInput {
+    pub broker_id: String,
+    pub position_id: String,
+    pub symbol: String,
+    pub side: String,
+    pub kind: String,
+    pub level_id: String,
+    pub trigger_price: f64,
+    pub quantity: f64,
+    pub percentage: f64,
+    #[serde(default)]
+    pub bep_after_hit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CancelPartialTpSlInput {
+    pub broker_id: String,
+    pub position_id: String,
+    pub symbol: String,
+    pub level_id: String,
+}
+
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerConfigPublic {
+    pub broker_id: String,
+    pub market_mode: String, // "futures" | "spot" | "cfd"
+    pub api_key_masked: String,
+    pub has_secret: bool,
+    pub endpoint_url: String,
+    pub is_verified: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveBrokerCredentialsInput {
+    pub broker_id: String,
+    pub market_mode: String,
+    pub api_key: String,
+    pub api_secret: String,
+    pub endpoint_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerAccountSummary {
+    pub broker_id: String,
+    pub connected: bool,
+    pub currency: String,
+    pub balance: f64,
+    pub equity: f64,
+    pub available_margin: f64,
+    pub server_info: String,
+    #[serde(default)]
+    pub ea_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerPositionItem {
+    pub id: String,
+    pub symbol: String,
+    pub side: String, // "LONG" | "SHORT"
+    pub size: f64,
+    pub entry_price: f64,
+    pub unrealized_pnl: f64,
+    pub leverage: Option<u32>,
+    #[serde(default)]
+    pub current_price: Option<f64>,
+    #[serde(default)]
+    pub stop_loss: Option<f64>,
+    #[serde(default)]
+    pub take_profit: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerOpenOrderItem {
+    pub order_id: String,
+    pub symbol: String,
+    pub side: String,       // "BUY" | "SELL"
+    pub order_type: String, // "LIMIT" | "MARKET" | "STOP"
+    pub price: f64,
+    pub quantity: f64,
+    #[serde(default)]
+    pub stop_loss: Option<f64>,
+    #[serde(default)]
+    pub take_profit: Option<f64>,
+}
+
+pub(crate) fn pick_json_string(obj: &serde_json::Value, keys: &[&str]) -> String {
+    for k in keys {
+        if let Some(val) = obj.get(*k) {
+            if let Some(s) = val.as_str() {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
+            } else if val.is_u64() || val.is_i64() {
+                return val.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+pub(crate) fn pick_json_f64(obj: &serde_json::Value, keys: &[&str]) -> Option<f64> {
+    for k in keys {
+        if let Some(val) = obj.get(*k) {
+            if let Some(n) = val.as_f64() {
+                if n.is_finite() {
+                    return Some(n);
+                }
+            } else if let Some(s) = val.as_str() {
+                if let Ok(n) = s.trim().parse::<f64>() {
+                    if n.is_finite() {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn parse_leverage_opt(obj: &serde_json::Value) -> Option<u32> {
+    let val = obj.get("leverage")?;
+    if let Some(n) = val.as_u64() {
+        return u32::try_from(n).ok();
+    }
+    if let Some(s) = val.as_str() {
+        let cleaned = s.trim().trim_end_matches(['x', 'X']).trim();
+        return cleaned.parse::<u32>().ok();
+    }
+    None
+}
+
+pub(crate) fn normalize_position_side(raw: &str) -> String {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "SELL" | "SHORT" | "1" => "SHORT".to_string(),
+        _ => "LONG".to_string(),
+    }
+}
+
+pub(crate) fn normalize_order_side(raw: &str) -> String {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "SELL" | "SHORT" | "1" => "SELL".to_string(),
+        _ => "BUY".to_string(),
+    }
+}
+
+pub(crate) fn pick_json_bool(obj: &serde_json::Value, keys: &[&str]) -> bool {
+    for k in keys {
+        if let Some(val) = obj.get(*k) {
+            if let Some(b) = val.as_bool() {
+                return b;
+            }
+            if let Some(n) = val.as_i64() {
+                return n != 0;
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn compute_partial_pct(qty: f64, pos_size: f64) -> f64 {
+    if pos_size <= 0.0 || qty <= 0.0 {
+        return 0.0;
+    }
+    let pct = ((qty / pos_size) * 100.0).min(100.0);
+    (pct * 100.0).round() / 100.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManualOrderRequest {
+    pub broker_id: String,
+    pub symbol: String,
+    pub side: String,       // "BUY" | "SELL"
+    pub order_type: String, // "MARKET" | "LIMIT"
+    pub quantity: f64,
+    pub price: Option<f64>,
+    pub stop_loss: Option<f64>,
+    pub take_profit: Option<f64>,
+    pub leverage: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManualOrderResponse {
+    pub success: bool,
+    pub order_id: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StoredBrokerRow {
+    pub(crate) market_mode: String,
+    pub(crate) api_key: String,
+    pub(crate) api_secret_plain: String,
+    pub(crate) endpoint_url: String,
+    pub(crate) is_verified: bool,
+}
+
+pub fn ensure_broker_table(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS broker_credentials (
+            broker_id TEXT PRIMARY KEY,
+            market_mode TEXT NOT NULL DEFAULT 'futures',
+            api_key TEXT NOT NULL DEFAULT '',
+            api_secret_enc TEXT NOT NULL DEFAULT '',
+            endpoint_url TEXT NOT NULL DEFAULT '',
+            is_verified INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL
+        );",
+    )
+}
+
+fn derive_local_vault_key() -> [u8; 32] {
+    let host_hint = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| "trawangan_local_host".to_string());
+    let user_hint = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "trader".to_string());
+    let mut hasher = Sha256::new();
+    hasher.update(b"trawangan_vault_v1::");
+    hasher.update(host_hint.as_bytes());
+    hasher.update(b"::");
+    hasher.update(user_hint.as_bytes());
+    let digest = hasher.finalize();
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&digest);
+    key
+}
+
+fn generate_nonce_16() -> [u8; 16] {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut h = Sha256::new();
+    h.update(nanos.to_le_bytes());
+    h.update(seq.to_le_bytes());
+    h.update(std::process::id().to_le_bytes());
+    let digest = h.finalize();
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&digest[..16]);
+    out
+}
+
+fn xor_sha256_stream(key: &[u8; 32], nonce: Option<&[u8]>, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    for (idx, b) in data.iter().enumerate() {
+        let mut block_hasher = Sha256::new();
+        block_hasher.update(key);
+        if let Some(n) = nonce {
+            block_hasher.update(n);
+        }
+        block_hasher.update((idx as u64).to_le_bytes());
+        let stream_byte = block_hasher.finalize()[0];
+        out.push(b ^ stream_byte);
+    }
+    out
+}
+
+fn seal_secret(plain: &str) -> String {
+    if plain.is_empty() {
+        return String::new();
+    }
+    let key = derive_local_vault_key();
+    let nonce = generate_nonce_16();
+    let out = xor_sha256_stream(&key, Some(&nonce), plain.as_bytes());
+    format!("v2:{}:{}", hex::encode(nonce), BASE64.encode(out))
+}
+
+fn open_secret(encoded: &str) -> String {
+    if encoded.is_empty() {
+        return String::new();
+    }
+    let key = derive_local_vault_key();
+    if let Some(rest) = encoded.strip_prefix("v2:") {
+        let Some((nonce_hex, b64)) = rest.split_once(':') else {
+            return String::new();
+        };
+        let Ok(nonce) = hex::decode(nonce_hex) else {
+            return String::new();
+        };
+        let Ok(cipher) = BASE64.decode(b64) else {
+            return String::new();
+        };
+        let out = xor_sha256_stream(&key, Some(&nonce), &cipher);
+        return String::from_utf8(out).unwrap_or_default();
+    }
+
+    // Kompatibilitas mundur format v1 (tanpa nonce)
+    let Ok(cipher) = BASE64.decode(encoded) else {
+        return String::new();
+    };
+    let out = xor_sha256_stream(&key, None, &cipher);
+    String::from_utf8(out).unwrap_or_default()
+}
+
+fn mask_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() <= 8 {
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        return "••••••••".to_string();
+    }
+    format!("{}••••{}", &trimmed[..4], &trimmed[trimmed.len() - 4..])
+}
+
+/// Implementasi murni RFC 2104 HMAC-SHA256 menggunakan crate `sha2` tanpa dependensi eksternal tambahan
+pub fn hmac_sha256_hex(secret: &str, message: &str) -> String {
+    const BLOCK_SIZE: usize = 64;
+    let mut key_block = [0u8; BLOCK_SIZE];
+    let secret_bytes = secret.as_bytes();
+    if secret_bytes.len() > BLOCK_SIZE {
+        let mut hasher = Sha256::new();
+        hasher.update(secret_bytes);
+        let digest = hasher.finalize();
+        key_block[..32].copy_from_slice(&digest);
+    } else {
+        key_block[..secret_bytes.len()].copy_from_slice(secret_bytes);
+    }
+
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message.as_bytes());
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    hex::encode(outer.finalize())
+}
+
+pub(crate) fn sha256_hex(input: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(input.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+
+pub(crate) fn load_stored_broker(conn: &Connection, broker_id: &str) -> Result<StoredBrokerRow, String> {
+    ensure_broker_table(conn).map_err(|e| e.to_string())?;
+    conn.query_row(
+        "SELECT market_mode, api_key, api_secret_enc, endpoint_url, is_verified FROM broker_credentials WHERE broker_id = ?1",
+        params![broker_id],
+        |row| {
+            let enc: String = row.get(2)?;
+            let verified_int: i64 = row.get(4)?;
+            Ok(StoredBrokerRow {
+                market_mode: row.get(0)?,
+                api_key: row.get(1)?,
+                api_secret_plain: open_secret(&enc),
+                endpoint_url: row.get(3)?,
+                is_verified: verified_int != 0,
+            })
+        },
+    )
+    .map_err(|_| format!("Kredensial untuk broker '{}' belum dikonfigurasi.", broker_id))
+}
+
+pub(crate) fn mark_broker_verified(conn: &Connection, broker_id: &str) -> Result<(), String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    conn.execute(
+        "UPDATE broker_credentials SET is_verified = 1, updated_at = ?1 WHERE broker_id = ?2",
+        params![now, broker_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(crate) fn clean_exchange_symbol(raw: &str) -> String {
+    raw.split(':')
+        .next_back()
+        .unwrap_or(raw)
+        .trim()
+        .trim_end_matches(".P")
+        .trim_end_matches("-PERP")
+        .replace(['/', '-'], "")
+        .to_uppercase()
+}
+
+#[tauri::command]
+pub fn list_broker_configs(db: State<'_, DbState>) -> Result<Vec<BrokerConfigPublic>, String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_broker_table(&conn).map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at
+             FROM broker_credentials ORDER BY broker_id ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            let key: String = row.get(2)?;
+            let enc: String = row.get(3)?;
+            let verified_int: i64 = row.get(5)?;
+            Ok(BrokerConfigPublic {
+                broker_id: row.get(0)?,
+                market_mode: row.get(1)?,
+                api_key_masked: mask_key(&key),
+                has_secret: !enc.is_empty(),
+                endpoint_url: row.get(4)?,
+                is_verified: verified_int != 0,
+                updated_at: row.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for item in rows {
+        out.push(item.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+pub(crate) fn save_broker_credentials_with_conn(
+    conn: &Connection,
+    mt5_state: &Mt5BridgeState,
+    input: SaveBrokerCredentialsInput,
+) -> Result<BrokerConfigPublic, String> {
+    ensure_broker_table(conn).map_err(|e| e.to_string())?;
+
+    let existing_secret_enc: Option<String> = conn
+        .query_row(
+            "SELECT api_secret_enc FROM broker_credentials WHERE broker_id = ?1",
+            params![input.broker_id],
+            |r| r.get(0),
+        )
+        .ok();
+
+    let existing_key: Option<String> = conn
+        .query_row(
+            "SELECT api_key FROM broker_credentials WHERE broker_id = ?1",
+            params![input.broker_id],
+            |r| r.get(0),
+        )
+        .ok();
+
+    let final_key = if input.api_key.trim().is_empty() {
+        existing_key.unwrap_or_default()
+    } else {
+        input.api_key.trim().to_string()
+    };
+
+    let final_enc = if input.api_secret.trim().is_empty() {
+        existing_secret_enc.clone().unwrap_or_default()
+    } else {
+        seal_secret(input.api_secret.trim())
+    };
+
+    let default_endpoint = default_broker_endpoint(input.broker_id.as_str());
+    let endpoint = input
+        .endpoint_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_endpoint)
+        .to_string();
+
+    let plain_secret = if input.api_secret.trim().is_empty() {
+        existing_secret_enc
+            .as_deref()
+            .map(open_secret)
+            .unwrap_or_default()
+    } else {
+        input.api_secret.trim().to_string()
+    };
+    prepare_bridge_on_credential_save(&input.broker_id, mt5_state, &plain_secret, &endpoint);
+
+    let now = chrono::Utc::now().timestamp_millis();
+    conn.execute(
+        "INSERT OR REPLACE INTO broker_credentials
+         (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+        params![
+            input.broker_id,
+            input.market_mode,
+            final_key,
+            final_enc,
+            endpoint,
+            now
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(BrokerConfigPublic {
+        broker_id: input.broker_id,
+        market_mode: input.market_mode,
+        api_key_masked: mask_key(&final_key),
+        has_secret: !final_enc.is_empty(),
+        endpoint_url: endpoint,
+        is_verified: false,
+        updated_at: now,
+    })
+}
+
+#[tauri::command]
+pub fn save_broker_credentials(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: SaveBrokerCredentialsInput,
+) -> Result<BrokerConfigPublic, String> {
+    mt5_state.set_app_handle(app);
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    save_broker_credentials_with_conn(&conn, mt5_state.inner(), input)
+}
+
+#[tauri::command]
+pub fn delete_broker_credentials(db: State<'_, DbState>, broker_id: String) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_broker_table(&conn).map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM broker_credentials WHERE broker_id = ?1",
+        params![broker_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn verify_broker_connection(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+) -> Result<BrokerAccountSummary, String> {
+    mt5_state.set_app_handle(app);
+    let adapter = prepare_unverified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    let summary = adapter.verify_connection().await?;
+
+    {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        mark_broker_verified(&conn, &broker_id)?;
+    }
+
+    Ok(summary)
+}
+
+#[tauri::command]
+pub async fn get_broker_account_state(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+) -> Result<(BrokerAccountSummary, Vec<BrokerPositionItem>, Vec<BrokerOpenOrderItem>), String> {
+    mt5_state.set_app_handle(app);
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    adapter.get_account_state().await
+}
+
+#[tauri::command]
+pub async fn place_manual_broker_order(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    req: ManualOrderRequest,
+) -> Result<ManualOrderResponse, String> {
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &req.broker_id)?;
+    adapter.place_order(&req).await
+}
+
+#[tauri::command]
+pub async fn cancel_manual_broker_order(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+    symbol: String,
+    order_id: String,
+) -> Result<String, String> {
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    adapter.cancel_order(&symbol, &order_id).await
+}
+
+#[tauri::command]
+pub async fn close_manual_broker_position(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+    symbol: String,
+    position_id: String,
+    side: String,
+    volume: Option<f64>,
+) -> Result<ManualOrderResponse, String> {
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    adapter
+        .close_position(&symbol, &position_id, &side, volume)
+        .await
+}
+
+#[tauri::command]
+pub async fn modify_manual_broker_position(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+    symbol: String,
+    position_id: String,
+    sl: Option<f64>,
+    tp: Option<f64>,
+) -> Result<ManualOrderResponse, String> {
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    adapter
+        .modify_position_tpsl(&symbol, &position_id, sl, tp)
+        .await
+}
+
+#[tauri::command]
+pub async fn modify_pending_broker_order(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: ModifyPendingOrderInput,
+) -> Result<ManualOrderResponse, String> {
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
+    modify_pending_order_with_adapter(&adapter, &input).await
+}
+
+#[tauri::command]
+pub async fn set_mt5_position_protection(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: SetMt5ProtectionInput,
+) -> Result<ManualOrderResponse, String> {
+    let adapter = Mt5LoopbackAdapter::from_verified_loopback_db(db.inner(), mt5_state.inner())?;
+    adapter.set_position_protection(&input).await
+}
+
+#[tauri::command]
+pub async fn clear_mt5_position_protection(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    ticket: String,
+) -> Result<ManualOrderResponse, String> {
+    let adapter = Mt5LoopbackAdapter::from_verified_loopback_db(db.inner(), mt5_state.inner())?;
+    adapter.clear_position_protection(&ticket).await
+}
+
+#[tauri::command]
+pub fn get_mt5_protections(
+    mt5_state: State<'_, Mt5BridgeState>,
+) -> Result<Vec<BrokerProtectionRule>, String> {
+    Mt5LoopbackAdapter::list_protections(mt5_state.inner())
+}
+
+pub(crate) fn format_clean_num(val: f64) -> String {
+    let s = format!("{:.8}", val);
+    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+    if trimmed.is_empty() || trimmed == "-0" {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn align_qty_to_step(raw_qty: f64, step_size: f64, min_qty: f64) -> f64 {
+    if !raw_qty.is_finite() || raw_qty <= 0.0 {
+        return min_qty.max(0.0);
+    }
+    let step = if step_size > 0.0 { step_size } else { 0.001 };
+    let min_v = if min_qty > 0.0 { min_qty } else { step };
+    let steps = ((raw_qty + 1e-12) / step).floor();
+    let aligned = (steps * step).max(min_v);
+    (aligned * 1e8).round() / 1e8
+}
+
+
+#[tauri::command]
+pub async fn get_broker_partial_tpsl(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+) -> Result<Vec<BrokerPartialTpSlItem>, String> {
+    let adapter = match prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id) {
+        Ok(a) => a,
+        // Pertahankan kontrak non-error saat broker belum terverifikasi agar polling UI tetap aman.
+        Err(msg) if msg.contains("belum terverifikasi") => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    adapter.get_partial_tpsl().await
+}
+
+#[tauri::command]
+pub async fn upsert_broker_partial_tpsl(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: UpsertPartialTpSlInput,
+) -> Result<ManualOrderResponse, String> {
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
+    upsert_partial_tpsl_with_adapter(&adapter, &input).await
+}
+
+#[tauri::command]
+pub async fn modify_broker_partial_tpsl_price(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: ModifyPartialTpSlPriceInput,
+) -> Result<ManualOrderResponse, String> {
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
+    modify_partial_tpsl_price_with_adapter(&adapter, &input).await
+}
+
+#[tauri::command]
+pub async fn cancel_broker_partial_tpsl(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: CancelPartialTpSlInput,
+) -> Result<ManualOrderResponse, String> {
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
+    adapter.cancel_partial_tpsl(&input).await
+}
+
+#[tauri::command]
+pub async fn get_broker_trade_history(
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+    days: Option<u32>,
+) -> Result<Vec<BrokerTradeHistoryItem>, String> {
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    adapter.get_trade_history(days.unwrap_or(7).clamp(1, 90)).await
+}
+
+#[tauri::command]
+pub async fn close_all_broker_positions(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    broker_id: String,
+) -> Result<CloseAllResult, String> {
+    mt5_state.set_app_handle(app);
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    close_all_positions_with_adapter(&adapter).await
+}
+
+#[tauri::command]
+pub fn get_mt5_symbols(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+) -> Result<Vec<Mt5MarketWatchSymbol>, String> {
+    mt5_state.set_app_handle(app);
+    Mt5LoopbackAdapter::list_symbols(db.inner(), mt5_state.inner())
+}
+
+#[tauri::command]
+pub async fn fetch_mt5_candles(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    symbol: String,
+    timeframe: String,
+    limit: Option<usize>,
+) -> Result<Vec<crate::db::Candle>, String> {
+    mt5_state.set_app_handle(app);
+    Mt5LoopbackAdapter::fetch_candles(db.inner(), mt5_state.inner(), &symbol, &timeframe, limit)
+        .await
+}
+
+#[tauri::command]
+pub fn set_mt5_watch_symbols(
+    app: AppHandle,
+    mt5_state: State<'_, Mt5BridgeState>,
+    symbols: Vec<String>,
+) -> Result<(), String> {
+    mt5_state.set_app_handle(app);
+    Mt5LoopbackAdapter::update_watch_symbols(mt5_state.inner(), symbols)
+}
+
