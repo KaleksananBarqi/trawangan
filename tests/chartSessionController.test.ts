@@ -133,13 +133,13 @@ test.describe('ChartSessionController Seam Suite (#51)', () => {
 
     const snapshot = controller.getSnapshot();
     assert.equal(snapshot.isAttached, true);
-    assert.ok(controller.getWorkspace());
+    assert.ok(controller.getActiveCell());
 
     // Detach cleans up workspace
     detach();
     assert.equal(controller.getSnapshot().isAttached, false);
     assert.equal(mockWs.isDestroyed(), true);
-    assert.equal(controller.getWorkspace(), null);
+    assert.equal(controller.getActiveCell(), null);
 
     controller.destroy();
   });

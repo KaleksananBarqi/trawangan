@@ -25,7 +25,7 @@
   import DiagnosticConsoleDrawer from '../lib/components/DiagnosticConsoleDrawer.svelte';
   import { diagnosticLogger, type DiagnosticLogSource } from '../lib/services/diagnosticLogService';
   import { brokerSessionStore } from '../lib/services/brokerSessionStore';
-  import { setAppLanguage, tr, trInstant } from '../lib/i18n';
+  import { setAppLanguage, tr } from '../lib/i18n';
   import type {
     TradePlanActivationRequest,
     ApplyPlanFromTabOptions,
@@ -66,23 +66,15 @@
     extractNotificationChannelsConfig,
   } from '../lib/services/systemNotificationService';
   import { marketFeed } from '../lib/services/market';
-  import { telemetryService } from '../lib/services/telemetryService';
+  import { ActiveInstrumentContext } from '../lib/services/activeInstrumentContext';
   import { replaySession, type ReplaySnapshot } from '../lib/services/replay';
   import { commandDispatcher } from '../lib/services/commandDispatcher';
   import { chartDrawingController, isSameSymbol } from '../lib/services/chartDrawingController';
   import { resolveSavedPlanHistoricalAnchor } from '../lib/services/tradingPlanLifecycle';
   import { drawingTemplateService } from '../lib/services/drawingTemplateService';
   import { canonicalizeMacroIndexSymbol } from '../lib/services/macroIndexCatalog';
-  import {
-    executeWorkspaceLoadPipeline,
-    WorkspaceAutoSaveCoordinator,
-    buildWorkspaceSnapshotPayload,
-    executeExitFlush,
-    handleWindowCloseRequest,
-    resolvePendingWorkspaceOverride,
-    clearPendingWorkspaceBackup,
-    resolveStartupWorkspaceAction,
-  } from '../lib/services/workspaceLifecycle';
+  import { WorkspaceSession, type WorkspaceSessionState } from '../lib/services/workspaceSession';
+  import { handleWindowCloseRequest } from '../lib/services/workspaceLifecycle';
   import { isSectionToken, isSymbolInWatchlist, toggleSymbolInWatchlist } from '../lib/services/watchlistUtils';
   import { watchlistRegistry } from '../lib/services/watchlistRegistryService';
   import { formatMultiChartLayoutLabel } from '../lib/utils/workspaceLayoutMeta';
@@ -98,19 +90,9 @@
     ColorModePreference,
     ThemePresetId,
     StrategyPerformanceSummary,
-    PriceAlert,
-    SavedWorkspace
+    PriceAlert
   } from '../lib/types/market';
-  import {
-    storage,
-    saveWorkspace,
-    loadWorkspaces,
-    cloneWorkspaceDrawings,
-    getLastActiveWorkspaceId,
-    setLastActiveWorkspaceId,
-    computeWorkspaceFingerprint,
-    flushDrawings
-  } from '../lib/services/persistence';
+  import { storage } from '../lib/services/persistence';
   import {
     readClampedPanelWidth,
     readMarketSessionsFooterHidden,
@@ -158,29 +140,36 @@
   import {
     getNextFavoriteTimeframe,
     isSubMinuteTimeframe,
-    resolveSubMinuteGuard,
     supportsSubMinuteTimeframe,
   } from '../lib/utils/timeframeAdapter';
 
   import { X, TrendingUp, Sparkles, Layers } from '@lucide/svelte';
   import { updateService } from '../lib/services/updateService';
 
-  // ─── Core Market & Navigation State ───
-  let activeSymbol = $state('BTCUSDT');
-  let activeTimeframe = $state<Timeframe>('1m');
+  // ─── Core Market & Navigation State (Dikelola ActiveInstrumentContext) ───
+  const activeInstrumentContext = new ActiveInstrumentContext({
+    initialState: {
+      symbol: 'BTCUSDT',
+      providerId: 'binance',
+      timeframe: '1m',
+    },
+    onSubMinuteFallback: (effectiveTf) => {
+      sessionController?.setTimeframe(effectiveTf);
+    },
+    onLog: (msg, level, source) =>
+      addSystemLog(msg, level || 'info', source as DiagnosticLogSource | undefined),
+  });
+  let activeSymbol = $state(activeInstrumentContext.getState().symbol);
+  let activeTimeframe = $state<Timeframe>(activeInstrumentContext.getState().timeframe);
   let currentLayout = $state('1');
   let ticker = $state<TickerInfo | null>(null);
-  let activeProviderId = $state('binance');
+  let activeProviderId = $state(activeInstrumentContext.getState().providerId);
   let activePriceStyle = $state<string>('candles');
 
   // Dual Workspace Mode: 'terminal' vs 'pine'
   let workspaceMode = $state<WorkspaceMode>('terminal');
-  let activeWorkspace = $state<SavedWorkspace | null>(null);
-  let isAutoSaveWorkspace = $state<boolean>(true);
   let isPageMounted = $state(false);
   let isPersistenceBootstrapped = $state(false);
-  let isLoadingWorkspace = false;
-  let isClosingApp = false;
   let chartDirtyTick = $state(0);
 
   // Multi-Chart Sync State
@@ -286,6 +275,39 @@
 
   // Docked Structural Shell Reactive States (Unified WorkspaceShell Deep Module)
   let shellState = $state<WorkspaceShellState>(workspaceShellService.getSnapshot());
+  const workspaceSession = new WorkspaceSession({
+    getChart: () => sessionController,
+    plan: chartDrawingController,
+    shell: workspaceShellService,
+    readContext: () => ({
+      symbol: activeSymbol,
+      timeframe: activeTimeframe,
+      layout: currentLayout,
+      providerId: activeProviderId,
+      showVolume: appSettings.showVolume ?? true,
+      syncConfig: { ...syncConfig },
+      fallbackIndicators: activeIndicators,
+      activeRightDockPanel: shellState.isRightDockOpen ? shellState.activeRightDockTab : null,
+    }),
+    onProviderChange: (pId) => handleProviderChange(pId),
+    onSymbolChange: (sym, providerHint) => handleSymbolChange(sym, providerHint),
+    onTimeframeChange: (tf) => handleTimeframeChange(tf as Timeframe),
+    onLayoutChange: (l) => handleLayoutChange(l),
+    onSyncConfigChange: (cfg) => {
+      syncConfig = { ...DEFAULT_SYNC_CONFIG, ...cfg };
+    },
+    onShowVolumeChange: (vol) => handleUpdateSettings({ showVolume: vol }),
+    onPriceStyleChange: (style) => {
+      activePriceStyle = style;
+    },
+    onSyncIndicators: () => syncActiveIndicators(),
+    onAutoSavePreferenceChange: (enabled) => {
+      appSettings.autoSaveWorkspace = enabled;
+      persistAppSettings();
+    },
+    onLog: (msg, lvl) => addSystemLog(msg, (lvl as any) || 'info'),
+  });
+  let workspaceState = $state<WorkspaceSessionState>(workspaceSession.getState());
   let chartSessionState = $state<{ session: MarketSession; sessionAvailable: boolean }>({
     session: 'regular',
     sessionAvailable: false,
@@ -295,6 +317,8 @@
   let activeChartTabId = $state<string>(chartTabsService.getActiveTab()?.id || '');
   let marketSessionsFooterHidden = $state<boolean>(false);
   let unsubShell: (() => void) | null = null;
+  let unsubInstrumentContext: (() => void) | null = null;
+  let unsubWorkspaceSession: (() => void) | null = null;
   let unsubAlertsList: (() => void) | null = null;
   let unsubWatchlistRegistry: (() => void) | null = null;
   let unsubChartTabs: (() => void) | null = null;
@@ -588,6 +612,14 @@
         shellState = s;
         scheduleResizeDispatch(40);
       });
+      unsubWorkspaceSession = workspaceSession.subscribe((state) => {
+        workspaceState = state;
+      });
+      unsubInstrumentContext = activeInstrumentContext.subscribe((ctx) => {
+        activeSymbol = ctx.symbol;
+        activeProviderId = ctx.providerId;
+        activeTimeframe = ctx.timeframe;
+      });
       workspaceShellService.reloadFromPersistence();
       hydrateDrawingToolsFromPersistence();
 
@@ -600,13 +632,13 @@
         const savedSettings = storage.getSettingsSync();
         appSettings = resolveAppSettings(savedSettings);
         if (appSettings.defaultTimeframe) {
-          activeTimeframe = appSettings.defaultTimeframe;
+          activeInstrumentContext.hydrate({ timeframe: appSettings.defaultTimeframe }, { syncServices: false });
         }
         if (appSettings.syncConfig) {
           syncConfig = { ...appSettings.syncConfig };
         }
         if (appSettings.autoSaveWorkspace !== undefined) {
-          isAutoSaveWorkspace = appSettings.autoSaveWorkspace;
+          workspaceSession.setAutoSaveEnabled(appSettings.autoSaveWorkspace);
         }
 
         const savedPineWidth = readClampedPanelWidth('pine_panel_width', 340, 900, storage);
@@ -616,9 +648,7 @@
 
         const activeBootProvider = storage.getProvidersSync().find((p) => p.is_active);
         if (activeBootProvider?.id && activeBootProvider.id.toLowerCase() !== 'macro') {
-          activeProviderId = activeBootProvider.id;
-          marketFeed.setActiveProviderContext(activeBootProvider.id);
-          telemetryService.setActiveProvider(activeBootProvider.id);
+          activeInstrumentContext.hydrate({ providerId: activeBootProvider.id });
         }
 
         marketSessionsFooterHidden = readMarketSessionsFooterHidden(storage);
@@ -639,11 +669,11 @@
       if (!isPageActive) return;
       const bootActiveTab = bootTabsState.tabs.find((t) => t.id === bootTabsState.activeTabId);
       if (bootActiveTab) {
-        activeSymbol = bootActiveTab.symbol;
-        activeProviderId = bootActiveTab.providerId;
-        activeTimeframe = bootActiveTab.timeframe;
-        marketFeed.setActiveProviderContext(bootActiveTab.providerId);
-        telemetryService.setActiveProvider(bootActiveTab.providerId);
+        activeInstrumentContext.hydrate({
+          symbol: bootActiveTab.symbol,
+          providerId: bootActiveTab.providerId,
+          timeframe: bootActiveTab.timeframe,
+        });
       }
 
       timelineMarksController.hydrateFromPersistence();
@@ -659,73 +689,9 @@
       }
 
       // Auto-load workspace terakhir saat startup atau otomatis buat Default Workspace untuk user baru
-      loadWorkspaces()
-        .then(async (list) => {
-          if (!isPageActive) return;
-          const lastWorkspaceId = getLastActiveWorkspaceId();
-          const action = resolveStartupWorkspaceAction({
-            workspaces: list,
-            lastWorkspaceId,
-            autoLoadLastWorkspace: appSettings.autoLoadLastWorkspace !== false,
-          });
-
-          if (action.kind === 'load') {
-            const target = action.workspace;
-            const { workspace: recoveredWs, usedPending } = resolvePendingWorkspaceOverride(target, target.id);
-            if (usedPending) {
-              try {
-                await saveWorkspace(recoveredWs as any);
-              } catch (_) {}
-            }
-            // Beri jeda singkat agar WebGL container mount sempurna sebelum inject layout & indikator
-            schedulePageTimeout(() => {
-              if (!isPageActive) return;
-              handleLoadWorkspace(recoveredWs).catch((err) => {
-                console.warn('[Startup] Gagal auto-load workspace terakhir:', err);
-              });
-            }, 400);
-          } else if (action.kind === 'bootstrap_default') {
-            // User baru: otomatis buat & aktifkan Default Workspace agar indikator & layout langsung ikut auto-save + exit-flush
-            const attemptBootstrapDefaultWorkspace = (attempt = 0) => {
-              schedulePageTimeout(async () => {
-                if (!isPageActive || activeWorkspace) return;
-                if (!sessionController) {
-                  if (attempt < 10) {
-                    attemptBootstrapDefaultWorkspace(attempt + 1);
-                  }
-                  return;
-                }
-                try {
-                  await flushDrawingsWithLog('sebelum bootstrap Default Workspace');
-                  if (!isPageActive || activeWorkspace || !sessionController) return;
-
-                  const payload = buildCurrentWorkspacePayload(action.defaultName);
-                  const saved = await saveWorkspace(payload as any);
-                  if (!isPageActive || activeWorkspace) return;
-
-                  if (saved?.id) {
-                    try {
-                      await cloneWorkspaceDrawings('default_workspace', saved.id);
-                    } catch (_) {}
-                    if (!isPageActive || activeWorkspace) return;
-                    await setLastActiveWorkspaceId(saved.id);
-                  }
-                  if (!isPageActive || activeWorkspace) return;
-                  activeWorkspace = saved;
-                  workspaceCoordinator.setSavedFingerprint(
-                    computeWorkspaceFingerprint({ ...payload, id: saved?.id || payload.id })
-                  );
-                } catch (err) {
-                  console.warn('[Startup] Gagal membuat Default Workspace otomatis:', err);
-                }
-              }, attempt === 0 ? 400 : 250);
-            };
-            attemptBootstrapDefaultWorkspace(0);
-          }
-        })
-        .catch((err) => {
-          console.warn('[Startup] Gagal memuat daftar workspace:', err);
-        });
+      void workspaceSession.bootstrap({
+        autoLoadLastWorkspace: appSettings.autoLoadLastWorkspace !== false,
+      });
 
       // Sinkronisasi preferensi audio notifikasi, desktop sistem, serta kanal eksternal (Telegram & Discord)
       alertService.setSoundEnabled(appSettings.soundEnabled);
@@ -779,8 +745,7 @@
 
       marketFeed.getActiveProviderId().then((pId) => {
         if (pId && isPageActive) {
-          activeProviderId = pId;
-          telemetryService.setActiveProvider(pId);
+          activeInstrumentContext.hydrate({ providerId: pId });
         }
       });
 
@@ -819,18 +784,9 @@
       .catch(() => {});
 
     // Auto-Flush gambar dan simpan pending backup + workspace sebelum aplikasi ditutup (beforeunload & Tauri onCloseRequested)
-    const runExitFlush = () =>
-      executeExitFlush({
-        flushDrawings: () => flushDrawings(),
-        buildSnapshot: () => {
-          if (!isAutoSaveWorkspace || !activeWorkspace || !sessionController) return null;
-          return buildCurrentWorkspacePayload(activeWorkspace.name, activeWorkspace.id);
-        },
-        coordinator: isAutoSaveWorkspace ? workspaceCoordinator : null,
-      });
+    const runExitFlush = () => workspaceSession.exitFlush();
 
     const handleBeforeUnload = () => {
-      isClosingApp = true;
       void runExitFlush();
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
@@ -849,9 +805,6 @@
               flush: runExitFlush,
               timeoutMs: 1500,
               state: closeRequestState,
-              onBeforeFlush: () => {
-                isClosingApp = true;
-              },
             });
           })
           .then((unsub) => {
@@ -1298,7 +1251,15 @@
       clearPageManagedTimers();
       window.removeEventListener('beforeunload', handleBeforeUnload);
       if (unlistenCloseRequested) unlistenCloseRequested();
-      workspaceCoordinator.cancel();
+      workspaceSession.dispose();
+      if (unsubWorkspaceSession) {
+        unsubWorkspaceSession();
+        unsubWorkspaceSession = null;
+      }
+      if (unsubInstrumentContext) {
+        unsubInstrumentContext();
+        unsubInstrumentContext = null;
+      }
       if (detachMediaQuery) detachMediaQuery();
       unbindGlobalListener();
       unsubTypeToSearch();
@@ -1430,66 +1391,12 @@
     }
   }
 
-  async function flushDrawingsWithLog(context: string): Promise<void> {
-    try {
-      await flushDrawings();
-    } catch (err) {
-      addSystemLog(
-        `Gagal menguras gambar ${context}: ${err instanceof Error ? err.message : String(err)}`,
-        'error'
-      );
-    }
-  }
-
-  async function switchCellProviderContext(nextProviderId: string) {
-    if (!nextProviderId || nextProviderId === activeProviderId) return;
-    await flushDrawingsWithLog('sebelum beralih provider sel');
-    activeProviderId = nextProviderId;
-    marketFeed.setActiveProviderContext(nextProviderId);
-    telemetryService.setActiveProvider(nextProviderId);
-  }
-
   async function handleSymbolChange(newSym: string, providerHint?: string) {
-    const resolved = resolveInstrumentIdentity(newSym, {
-      activeVenue: activeProviderId,
-      venueHint: providerHint,
-    });
-    const targetProvider = resolved.providerId || activeProviderId;
-    const nextSym = resolved.symbol || newSym;
-
-    if (targetProvider !== activeProviderId) {
-      if (targetProvider === 'macro') {
-        await switchCellProviderContext('macro');
-      } else {
-        await handleProviderChange(targetProvider);
-      }
-    }
-
-    if (activeSymbol && activeSymbol !== nextSym) {
-      await flushDrawingsWithLog('sebelum ganti simbol');
-    }
-    activeSymbol = nextSym;
-    diagnosticLogger.recordBreadcrumb('chart.symbol', `${targetProvider}:${nextSym}`);
-    addSystemLog(`Simbol berganti ke ${nextSym} (${targetProvider.toUpperCase()})`, 'info', 'chart');
+    await activeInstrumentContext.switchSymbol(newSym, providerHint);
   }
 
   function handleTimeframeChange(newTf: Timeframe) {
-    const guard = resolveSubMinuteGuard(newTf, activeProviderId);
-    if (!guard.allowed) {
-      addSystemLog(
-        trInstant(
-          `Timeframe ${newTf} mung didhukung Binance & Hyperliquid; dialihno menyang ${guard.effectiveTimeframe}.`,
-          `Timeframe ${newTf} hanya didukung Binance & Hyperliquid; dialihkan ke ${guard.effectiveTimeframe}.`,
-          `Timeframe ${newTf} is only supported on Binance & Hyperliquid; switched to ${guard.effectiveTimeframe}.`
-        ),
-        'warn'
-      );
-      activeTimeframe = guard.effectiveTimeframe as Timeframe;
-      return;
-    }
-    activeTimeframe = newTf;
-    diagnosticLogger.recordBreadcrumb('chart.timeframe', String(newTf));
-    addSystemLog(`Timeframe aktif: ${newTf}`, 'info', 'chart');
+    activeInstrumentContext.switchTimeframe(newTf);
   }
 
   function handleLayoutChange(newLayout: string) {
@@ -1498,18 +1405,13 @@
     addSystemLog(`Tata letak chart: ${newLayout}`, 'info', 'chart');
   }
 
-  function handleActiveCellChange(cellInfo: { symbol: string; timeframe: Timeframe; providerId?: string }) {
-    if (cellInfo.symbol && cellInfo.symbol !== activeSymbol) {
-      activeSymbol = cellInfo.symbol;
-    }
-    if (cellInfo.timeframe && cellInfo.timeframe !== activeTimeframe) {
-      activeTimeframe = cellInfo.timeframe;
-    }
-    if (cellInfo.providerId && cellInfo.providerId !== activeProviderId) {
-      activeProviderId = cellInfo.providerId;
-      marketFeed.setActiveProviderContext(cellInfo.providerId);
-      telemetryService.setActiveProvider(cellInfo.providerId);
-    }
+  function handleActiveCellChange(cellInfo: {
+    symbol: string;
+    timeframe: Timeframe;
+    providerId?: string;
+    persistProvider?: boolean;
+  }) {
+    void activeInstrumentContext.syncActiveCell(cellInfo);
   }
 
   function persistAppSettings() {
@@ -1629,10 +1531,10 @@
       syncConfig = { ...newSettings.syncConfig };
     }
     if (newSettings.autoSaveWorkspace !== undefined) {
-      isAutoSaveWorkspace = newSettings.autoSaveWorkspace;
+      workspaceSession.setAutoSaveEnabled(newSettings.autoSaveWorkspace);
     }
     if (newSettings.defaultTimeframe !== undefined) {
-      activeTimeframe = newSettings.defaultTimeframe;
+      activeInstrumentContext.hydrate({ timeframe: newSettings.defaultTimeframe }, { syncServices: false });
     }
     if (newSettings.soundEnabled !== undefined) {
       alertService.setSoundEnabled(newSettings.soundEnabled);
@@ -1696,198 +1598,7 @@
   }
 
   async function handleProviderChange(newProviderId: string) {
-    await flushDrawingsWithLog('sebelum beralih provider');
-    activeProviderId = newProviderId;
-    marketFeed.setActiveProvider(newProviderId);
-    telemetryService.setActiveProvider(newProviderId);
-    const guard = resolveSubMinuteGuard(activeTimeframe, newProviderId);
-    if (!guard.allowed) {
-      activeTimeframe = guard.effectiveTimeframe as Timeframe;
-      sessionController?.setTimeframe(activeTimeframe);
-      addSystemLog(
-        trInstant(
-          `Provider ${newProviderId.toUpperCase()} durung ndhukung timeframe detik; timeframe otomatis bali menyang ${guard.effectiveTimeframe}.`,
-          `Provider ${newProviderId.toUpperCase()} belum mendukung timeframe detik; timeframe otomatis dialihkan ke ${guard.effectiveTimeframe}.`,
-          `Provider ${newProviderId.toUpperCase()} does not support sub-minute timeframes; switched to ${guard.effectiveTimeframe}.`
-        ),
-        'warn'
-      );
-    }
-    addSystemLog(`Data provider beralih ke: ${newProviderId.toUpperCase()}`, 'success');
-  }
-
-  function buildCurrentWorkspacePayload(name: string, id?: string) {
-    return buildWorkspaceSnapshotPayload({
-      id,
-      name,
-      symbol: activeSymbol,
-      timeframe: activeTimeframe,
-      layout: currentLayout,
-      providerId: activeProviderId,
-      showVolume: appSettings.showVolume ?? true,
-      syncConfig: { ...syncConfig },
-      chart: sessionController,
-      plan: chartDrawingController,
-      fallbackIndicators: activeIndicators,
-      activeRightDockPanel: shellState.isRightDockOpen ? shellState.activeRightDockTab : null,
-    });
-  }
-
-  const workspaceCoordinator = new WorkspaceAutoSaveCoordinator({
-    debounceMs: 1500,
-    onSave: async (input) => {
-      if (!isAutoSaveWorkspace || isLoadingWorkspace || !activeWorkspace) return;
-      const saved = await saveWorkspace(input as any);
-      activeWorkspace = saved;
-      if (saved?.id) {
-        await setLastActiveWorkspaceId(saved.id);
-        if (!isClosingApp) {
-          clearPendingWorkspaceBackup(saved.id);
-        }
-      }
-      return saved;
-    },
-    onError: (err) => {
-      console.warn('Auto-save workspace gagal:', err);
-      addSystemLog(
-        `Auto-save workspace gagal: ${err instanceof Error ? err.message : String(err)}`,
-        'error'
-      );
-    },
-  });
-
-  async function handleSaveWorkspace(name: string, overwriteId?: string): Promise<boolean> {
-    workspaceCoordinator.cancel();
-    const prevWsId = activeWorkspace?.id || 'default_workspace';
-    await flushDrawingsWithLog(`sebelum menyimpan workspace "${name}"`);
-
-    const targetId =
-      overwriteId ||
-      (activeWorkspace?.name.trim().toLowerCase() === name.trim().toLowerCase()
-        ? activeWorkspace.id
-        : undefined);
-
-    try {
-      const payload = buildCurrentWorkspacePayload(name, targetId);
-      const saved = await saveWorkspace(payload as any);
-
-      // Klon seluruh drawing dari workspace sumber (misal default_workspace) SEBELUM activeWorkspace berubah
-      if (saved?.id && prevWsId !== saved.id) {
-        try {
-          await cloneWorkspaceDrawings(prevWsId, saved.id);
-        } catch (err) {
-          console.warn('[SaveWorkspace] Gagal menyalin drawings saat Save As:', err);
-          addSystemLog(
-            `Workspace "${name}" tersimpan, tetapi gagal menyalin gambar: ${err instanceof Error ? err.message : String(err)}`,
-            'warn'
-          );
-        }
-      }
-
-      activeWorkspace = saved;
-      if (saved?.id) {
-        await setLastActiveWorkspaceId(saved.id);
-        clearPendingWorkspaceBackup(saved.id);
-      }
-      workspaceCoordinator.setSavedFingerprint(
-        computeWorkspaceFingerprint({ ...payload, id: saved?.id || payload.id })
-      );
-      addSystemLog(`Workspace "${name}" disimpan`, 'success');
-      return true;
-    } catch (err) {
-      console.warn('[SaveWorkspace] Gagal menyimpan workspace:', err);
-      addSystemLog(
-        `Gagal menyimpan workspace "${name}": ${err instanceof Error ? err.message : String(err)}`,
-        'error'
-      );
-      return false;
-    }
-  }
-
-  async function handleNewWorkspace() {
-    workspaceCoordinator.cancel();
-    workspaceCoordinator.setSavedFingerprint('');
-    await flushDrawingsWithLog('sebelum membuat workspace baru');
-    activeWorkspace = null;
-    try {
-      await setLastActiveWorkspaceId(null);
-    } catch (err) {
-      addSystemLog(
-        `Gagal membersihkan referensi workspace aktif terakhir: ${err instanceof Error ? err.message : String(err)}`,
-        'error'
-      );
-    }
-    chartDrawingController.setWorkspaceId('default_workspace');
-    chartDrawingController.clearCanvasVisuals();
-    chartDrawingController.clearAllPlans();
-    activePriceStyle = 'candles';
-    addSystemLog('Workspace aktif dilepas. Siap menyetel tata letak atau indikator untuk workspace baru.', 'info');
-  }
-
-  async function handleLoadWorkspace(w: SavedWorkspace) {
-    workspaceCoordinator.cancel();
-    await flushDrawingsWithLog(`sebelum memuat workspace "${w.name}"`);
-    isLoadingWorkspace = true;
-    try {
-      activeWorkspace = w;
-      if (w?.priceStyle) {
-        activePriceStyle = w.priceStyle;
-      }
-      if (w && w.id) {
-        await setLastActiveWorkspaceId(w.id);
-        clearPendingWorkspaceBackup(w.id);
-      }
-
-      if (!sessionController) {
-        addSystemLog('ChartSessionController belum siap untuk memuat workspace.', 'warn');
-        return;
-      }
-
-      // Jalankan pipeline restorasi workspace melalui deep workspaceLifecycle engine
-      const res = await executeWorkspaceLoadPipeline({
-        workspace: w,
-        chart: sessionController,
-        plan: chartDrawingController,
-        shell: workspaceShellService,
-        activeProviderId,
-        onProviderChange: async (pId) => {
-          if (w.providerId) await handleProviderChange(pId || w.providerId);
-        },
-        onSymbolChange: async (sym) => {
-          await handleSymbolChange(sym || w.symbol, w.providerId);
-        },
-        onTimeframeChange: (tf) => handleTimeframeChange(tf),
-        onLayoutChange: (l) => handleLayoutChange(l),
-        onSyncConfigChange: (cfg) => { syncConfig = { ...DEFAULT_SYNC_CONFIG, ...cfg }; },
-        onShowVolumeChange: (vol) => handleUpdateSettings({ showVolume: vol }),
-        onSyncIndicators: () => syncActiveIndicators(),
-        onLog: (msg, lvl) => addSystemLog(msg, (lvl as any) || 'info'),
-      });
-
-      workspaceCoordinator.setSavedFingerprint(res.fingerprint);
-    } catch (e) {
-      console.warn('Gagal memuat workspace:', e);
-      addSystemLog(`Gagal memuat workspace: ${e instanceof Error ? e.message : String(e)}`, 'error');
-    } finally {
-      isLoadingWorkspace = false;
-    }
-  }
-
-  function handleToggleAutoSaveWorkspace() {
-    isAutoSaveWorkspace = !isAutoSaveWorkspace;
-    appSettings.autoSaveWorkspace = isAutoSaveWorkspace;
-    persistAppSettings();
-    addSystemLog(`Auto-save workspace: ${isAutoSaveWorkspace ? 'AKTIF' : 'NONAKTIF'}`, 'info');
-  }
-
-  function triggerWorkspaceAutoSave() {
-    // KUNCI PENTING: Hanya jalankan auto-save jika ada activeWorkspace yang sedang dimuat!
-    // Jika activeWorkspace === null (sedang membuat workspace baru/lepas), jangan auto-save untuk mencegah tabrakan/overwrite!
-    if (!isAutoSaveWorkspace || !isPageMounted || isLoadingWorkspace || !sessionController || !activeWorkspace) return;
-    const wsName = activeWorkspace.name;
-    const wsId = activeWorkspace.id;
-    // Tunda pembangunan payload lengkap + fingerprint sampai debounce flush dieksekusi
-    workspaceCoordinator.triggerDeferred(() => buildCurrentWorkspacePayload(wsName, wsId));
+    await activeInstrumentContext.switchProvider(newProviderId, { persist: true, logChange: true });
   }
 
   // Pantau perubahan parameter UI & sinyal chartDirtyTick untuk auto-save workspace ber-debounce
@@ -1909,8 +1620,8 @@
       currentThesisCardGeometries,
       chartDirtyTick,
     ];
-    if (isPageMounted && !isLoadingWorkspace) {
-      triggerWorkspaceAutoSave();
+    if (isPageMounted && !workspaceState.isLoading) {
+      workspaceSession.triggerAutoSave();
     }
   });
 
@@ -2342,12 +2053,12 @@
     onToggleActiveWatchlist={handleToggleActiveWatchlist}
     onTimeframeChange={handleTimeframeChange}
     onLayoutChange={handleLayoutChange}
-    {activeWorkspace}
-    {isAutoSaveWorkspace}
-    onToggleAutoSaveWorkspace={handleToggleAutoSaveWorkspace}
-    onSaveWorkspace={handleSaveWorkspace}
-    onLoadWorkspace={handleLoadWorkspace}
-    onNewWorkspace={handleNewWorkspace}
+    activeWorkspace={workspaceState.activeWorkspace}
+    isAutoSaveWorkspace={workspaceState.isAutoSaveEnabled}
+    onToggleAutoSaveWorkspace={() => workspaceSession.toggleAutoSave()}
+    onSaveWorkspace={(name, overwriteId) => workspaceSession.save(name, overwriteId)}
+    onLoadWorkspace={(w) => workspaceSession.loadWorkspace(w)}
+    onNewWorkspace={() => workspaceSession.newWorkspace()}
     onLog={(msg, level) => addSystemLog(msg, level || 'info')}
     onToggleSyncCrosshair={handleToggleSyncCrosshair}
     onToggleSyncViewport={handleToggleSyncViewport}
@@ -2471,7 +2182,7 @@
             defaultTimeframe={appSettings.defaultTimeframe || '15m'}
             layout={currentLayout}
             providerId={activeProviderId}
-            workspaceId={activeWorkspace?.id || 'default_workspace'}
+            workspaceId={workspaceState.activeWorkspace?.id || 'default_workspace'}
             gridMode={appSettings.gridMode || 'normal'}
             themePreset={effectiveChartThemePreset as any}
             customPalette={appSettings.syncChartWithAppTheme !== false ? appSettings.customPalette : undefined}

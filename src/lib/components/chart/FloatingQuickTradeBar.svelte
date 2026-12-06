@@ -6,10 +6,9 @@
     type BrokerSessionState,
   } from '../../services/brokerSessionStore';
   import {
-    placeManualBrokerOrder,
-    localizeBrokerBridgeError,
     parseManualNumericInput,
   } from '../../services/brokerBridgeService';
+  import { brokerActions } from '../../services/brokerActions';
   import { tooltip } from '../../services/tooltipService';
   import { resolveInstrumentIdentity } from '../../services/instrumentIdentity';
 
@@ -126,8 +125,12 @@
     const unsub = brokerSessionStore.subscribe((snap) => {
       session = snap;
     });
+    const unsubMutating = brokerActions.subscribe((mut) => {
+      isSending = mut;
+    });
     return () => {
       unsub();
+      unsubMutating();
       if (statusTimer) {
         clearTimeout(statusTimer);
         statusTimer = null;
@@ -165,31 +168,27 @@
     if (isMarketBlocked) return;
     const qty = parseManualNumericInput(lotInput);
     if (qty === undefined || qty <= 0 || !cleanSymbol || isSending) return;
-    isSending = true;
     statusMsg = null;
-    try {
-      const resp = await placeManualBrokerOrder({
+    const res = await brokerActions.placeOrder(
+      {
         broker_id: session.selectedBroker,
         symbol: cleanSymbol,
         side,
         order_type: 'MARKET',
         quantity: qty,
-      });
+      },
+      { onLog }
+    );
+    if (res.ok) {
       pendingSide = null;
       statusMsg = `${side} ${qty} OK`;
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
       if (statusTimer) clearTimeout(statusTimer);
       statusTimer = setTimeout(() => {
         statusMsg = null;
         statusTimer = null;
       }, 2200);
-    } catch (err) {
-      const msg = localizeBrokerBridgeError(err);
-      statusMsg = msg;
-      onLog?.(`Quick order gagal: ${msg}`, 'warn');
-    } finally {
-      isSending = false;
+    } else {
+      statusMsg = res.message;
     }
   }
 

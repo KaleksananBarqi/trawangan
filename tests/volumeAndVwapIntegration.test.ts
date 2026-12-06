@@ -165,23 +165,72 @@ describe('Ticket 1 & 2: Volume and Session VWAP Indicator Presets', () => {
     assert.equal(visibleSet, true, 'Handle setVisible(true) harus dipanggil');
   });
 
-  it('6. Workspace Persistence: saveWorkspaceState menyertakan showVolume', async () => {
+  it('6. Workspace Persistence: buildWorkspaceSnapshotPayload menyertakan showVolume dari controller', async () => {
     const { ChartSessionController } = await import('../src/lib/services/chartSessionController');
+    const { buildWorkspaceSnapshotPayload } = await import('../src/lib/services/workspaceLifecycle');
     const controller = new ChartSessionController({ showVolume: false });
-    const saved = controller.saveWorkspaceState('Test Workspace');
-    assert.equal(saved.showVolume, false, 'saveWorkspaceState wajib memuat showVolume: false');
+    const saved = buildWorkspaceSnapshotPayload({
+      name: 'Test Workspace',
+      symbol: 'BTCUSDT',
+      timeframe: '15m',
+      layout: '1',
+      showVolume: controller.getSnapshot().showVolume,
+      chart: controller,
+    });
+    assert.equal(saved.showVolume, false, 'Snapshot workspace wajib memuat showVolume: false');
 
     controller.setShowVolume(true);
-    const saved2 = controller.saveWorkspaceState('Test Workspace 2');
-    assert.equal(saved2.showVolume, true, 'saveWorkspaceState wajib memuat showVolume: true');
+    const saved2 = buildWorkspaceSnapshotPayload({
+      name: 'Test Workspace 2',
+      symbol: 'BTCUSDT',
+      timeframe: '15m',
+      layout: '1',
+      showVolume: controller.getSnapshot().showVolume,
+      chart: controller,
+    });
+    assert.equal(saved2.showVolume, true, 'Snapshot workspace wajib memuat showVolume: true');
   });
 
-  it('7. Workspace Persistence: loadWorkspaceState memulihkan showVolume ke controller', async () => {
+  it('7. Workspace Persistence: WorkspaceSession.loadWorkspace memulihkan showVolume ke controller', async () => {
     const { ChartSessionController } = await import('../src/lib/services/chartSessionController');
+    const { WorkspaceSession } = await import('../src/lib/services/workspaceSession');
+    const { PersistenceService } = await import('../src/lib/services/persistence');
+    const { InMemoryLocalStorageAdapter } = await import('../src/lib/services/persistence/inMemoryLocalStorageAdapter');
+
+    const persistence = new PersistenceService(new InMemoryLocalStorageAdapter({ memoryOnly: true }));
+    await persistence.bootstrap();
+
     const controller = new ChartSessionController({ showVolume: true });
     assert.equal(controller.getSnapshot().showVolume, true);
 
-    await controller.loadWorkspaceState({
+    const session = new WorkspaceSession({
+      persistence,
+      getChart: () => controller,
+      plan: {
+        setWorkspaceId: () => {},
+        clearAllPlans: () => {},
+        restorePlans: () => {},
+        getActivePlans: () => [],
+        isThesisCardsVisible: () => true,
+      },
+      readContext: () => ({
+        symbol: 'BTCUSDT',
+        timeframe: '15m',
+        layout: '1',
+        providerId: 'binance',
+        showVolume: controller.getSnapshot().showVolume,
+      }),
+      onProviderChange: async () => {},
+      onSymbolChange: async (sym) => {
+        await controller.setSymbol(sym, '1h', 'binance');
+      },
+      onTimeframeChange: () => {},
+      onLayoutChange: () => {},
+      onShowVolumeChange: (show) => controller.setShowVolume(show),
+      onSyncIndicators: () => {},
+    });
+
+    await session.loadWorkspace({
       id: 'ws_test_1',
       name: 'Custom',
       symbol: 'ETHUSDT',
@@ -192,7 +241,8 @@ describe('Ticket 1 & 2: Volume and Session VWAP Indicator Presets', () => {
       timestamp: Date.now(),
     });
 
-    assert.equal(controller.getSnapshot().showVolume, false, 'loadWorkspaceState harus memulihkan showVolume: false');
+    assert.equal(controller.getSnapshot().showVolume, false, 'WorkspaceSession.loadWorkspace harus memulihkan showVolume: false');
+    session.dispose();
   });
 
   it('8. Kategori Preset: filter kategori Volume mengembalikan preset vwap dan volume', () => {

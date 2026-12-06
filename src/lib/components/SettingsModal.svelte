@@ -39,7 +39,7 @@
     initialTab?: 'general' | 'appearance' | 'typography' | 'chart' | 'profile' | 'feed' | 'broker' | 'system' | 'about' | 'help';
     onClose: () => void;
     onUpdateSettings: (newSettings: Partial<AppSettings>) => void;
-    onProviderChange?: (providerId: string) => void;
+    onProviderChange?: (providerId: string) => void | Promise<void>;
     onOpenChartSettings?: (section?: string) => void;
     onSaveChartAsDefault?: () => Promise<boolean> | boolean;
     onResetChartFactory?: () => void;

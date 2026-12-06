@@ -25,12 +25,6 @@
     resolveBrokerDefaultProtection,
   } from '../../constants/defaults';
   import {
-    placeManualBrokerOrder,
-    cancelManualBrokerOrder,
-    closeManualBrokerPosition,
-    modifyManualBrokerPosition,
-    setMt5PositionProtection,
-    localizeBrokerBridgeError,
     parseManualNumericInput,
     isMt5EaOutdated,
     REQUIRED_MT5_EA_VERSION,
@@ -42,15 +36,24 @@
     type BrokerSessionState,
   } from '../../services/brokerSessionStore';
   import {
+    brokerActions,
+    roundPartialCloseVolume,
+  } from '../../services/brokerActions';
+  import {
     buildRiskSpecFromMt5Symbol,
     calculateManualOrderSize,
     type OrderSizingMode,
   } from '../../services/brokerRiskCalculator';
   import {
-    computeProtectionPreview,
-    formatProtectionSummaryBadge,
-    validateProtectionRuleRMode,
-  } from '../../services/brokerProtectionHelper';
+    createProtectionDraftFromPreset,
+    formatProtectionDraftSummary,
+    hasActiveProtectionDraft,
+    previewProtectionDraft,
+    toBrokerDefaultProtectionPreset,
+    validateProtectionDraft,
+    type ProtectionDraftState,
+  } from '../../services/protectionDraft';
+  import { formatProtectionSummaryBadge } from '../../services/brokerProtectionHelper';
   import { workspaceShellService } from '../../services/workspaceShellService';
   import { tooltip } from '../../services/tooltipService';
   import Mt5SetupTutorialModal from '../Mt5SetupTutorialModal.svelte';
@@ -134,21 +137,9 @@
   );
   const initialAutoApply = untrack(() => Boolean(brokerAutoApplyProtection));
   let showNewOrderProtection = $state(false);
-  let newBepEnabled = $state(initialAutoApply ? resolvedDefaultPreset.bepEnabled : false);
-  let newBepTriggerR = $state(String(resolvedDefaultPreset.bepTriggerR));
-  let newBepOffsetPts = $state(String(resolvedDefaultPreset.bepOffsetPts));
-  let newTrailEnabled = $state(initialAutoApply ? resolvedDefaultPreset.trailEnabled : false);
-  let newTrailDistMode = $state<'r' | 'pts'>(resolvedDefaultPreset.trailDistMode);
-  let newTrailDistR = $state(String(resolvedDefaultPreset.trailDistR));
-  let newTrailDistPts = $state(String(resolvedDefaultPreset.trailDistPts));
-  let newTrailStepPts = $state(String(resolvedDefaultPreset.trailStepPts));
-  let newTrailActMode = $state<'r' | 'pts'>(resolvedDefaultPreset.trailActMode);
-  let newTrailActR = $state(String(resolvedDefaultPreset.trailActR));
-  let newTrailActPts = $state(String(resolvedDefaultPreset.trailActPts));
-  let newPartialEnabled = $state(initialAutoApply ? resolvedDefaultPreset.partialEnabled : false);
-  let newPartialPrice = $state('');
-  let newPartialPct = $state(String(resolvedDefaultPreset.partialPct));
-  let newBepAfterPartial = $state(resolvedDefaultPreset.bepAfterPartial);
+  let newProtDraft = $state<ProtectionDraftState>(
+    createProtectionDraftFromPreset(resolvedDefaultPreset, { autoApply: initialAutoApply })
+  );
   let savedDefaultFlash = $state(false);
 
   // State tutup posisi, ubah SL/TP, dan proteksi per-posisi / per-pending order
@@ -159,46 +150,17 @@
   let modifyTpInput = $state('');
   let editingProtectionPos = $state<BrokerPositionItem | null>(null);
   let editingProtectionOrder = $state<BrokerOpenOrderItem | null>(null);
-  let isMutatingPosition = $state(false);
+  let isMutatingPosition = $state(brokerActions.getIsMutating());
 
   function buildPresetFromTicketForm(): BrokerDefaultProtectionPreset {
-    return resolveBrokerDefaultProtection({
-      bepEnabled: newBepEnabled,
-      bepMode: 'r',
-      bepTriggerR: parseManualNumericInput(newBepTriggerR) ?? 1.0,
-      bepOffsetPts: parseManualNumericInput(newBepOffsetPts) ?? 2,
-      trailEnabled: newTrailEnabled,
-      trailDistMode: newTrailDistMode,
-      trailDistR: parseManualNumericInput(newTrailDistR) ?? 0.5,
-      trailDistPts: parseManualNumericInput(newTrailDistPts) ?? 300,
-      trailStepPts: parseManualNumericInput(newTrailStepPts) ?? 50,
-      trailActMode: newTrailActMode,
-      trailActR: parseManualNumericInput(newTrailActR) ?? 1.5,
-      trailActPts: parseManualNumericInput(newTrailActPts) ?? 0,
-      partialEnabled: newPartialEnabled,
-      partialPct: parseManualNumericInput(newPartialPct) ?? 50,
-      bepAfterPartial: newBepAfterPartial,
-    });
+    return toBrokerDefaultProtectionPreset(newProtDraft, resolvedDefaultPreset);
   }
 
   // Sinkronisasi reaktif ketika default pre-setup atau sakelar auto-apply diubah dari Settings
   let lastSyncedPresetSig = '';
 
   function applyProtectionPresetToTicket(preset: BrokerDefaultProtectionPreset, autoApply: boolean) {
-    newBepEnabled = autoApply ? preset.bepEnabled : false;
-    newBepTriggerR = String(preset.bepTriggerR);
-    newBepOffsetPts = String(preset.bepOffsetPts);
-    newTrailEnabled = autoApply ? preset.trailEnabled : false;
-    newTrailDistMode = preset.trailDistMode;
-    newTrailDistR = String(preset.trailDistR);
-    newTrailDistPts = String(preset.trailDistPts);
-    newTrailStepPts = String(preset.trailStepPts);
-    newTrailActMode = preset.trailActMode;
-    newTrailActR = String(preset.trailActR);
-    newTrailActPts = String(preset.trailActPts);
-    newPartialEnabled = autoApply ? preset.partialEnabled : false;
-    newPartialPct = String(preset.partialPct);
-    newBepAfterPartial = preset.bepAfterPartial;
+    newProtDraft = createProtectionDraftFromPreset(preset, { autoApply });
   }
 
   $effect(() => {
@@ -317,60 +279,26 @@
 
   const ticketRValidation = $derived.by(() => {
     if (selectedBroker !== 'mt5') return { valid: true, usesRMode: false };
-    return validateProtectionRuleRMode({
-      bepEnabled: newBepEnabled,
-      bepMode: 'r',
-      bepTriggerR: parseManualNumericInput(newBepTriggerR),
-      trailEnabled: newTrailEnabled,
-      trailDistMode: newTrailDistMode,
-      trailDistR: parseManualNumericInput(newTrailDistR),
-      trailDistPts: parseManualNumericInput(newTrailDistPts),
-      trailActMode: newTrailActMode,
-      trailActR: parseManualNumericInput(newTrailActR),
-      trailActPts: parseManualNumericInput(newTrailActPts),
+    return validateProtectionDraft(newProtDraft, {
       entryPrice: effectiveEntryPrice,
       stopLoss: parseManualNumericInput(stopLoss),
     });
   });
 
   const ticketProtectionPreview = $derived.by(() => {
-    if (selectedBroker !== 'mt5' || (!newBepEnabled && !newTrailEnabled)) return null;
+    if (selectedBroker !== 'mt5' || (!newProtDraft.bepEnabled && !newProtDraft.trailEnabled)) return null;
     const spec = session.symbolSpecs[cleanOrderSym];
-    return computeProtectionPreview({
+    return previewProtectionDraft(newProtDraft, {
       side,
       entryPrice: effectiveEntryPrice,
       stopLoss: parseManualNumericInput(stopLoss),
       point: spec?.point ?? null,
       digits: spec?.digits ?? 5,
-      bepEnabled: newBepEnabled,
-      bepMode: 'r',
-      bepTriggerR: parseManualNumericInput(newBepTriggerR),
-      bepOffsetPts: parseManualNumericInput(newBepOffsetPts),
-      trailEnabled: newTrailEnabled,
-      trailDistMode: newTrailDistMode,
-      trailDistR: parseManualNumericInput(newTrailDistR),
-      trailDistPts: parseManualNumericInput(newTrailDistPts),
-      trailActMode: newTrailActMode,
-      trailActR: parseManualNumericInput(newTrailActR),
-      trailActPts: parseManualNumericInput(newTrailActPts),
     });
   });
 
   const ticketProtectionSummary = $derived(
-    formatProtectionSummaryBadge({
-      bepEnabled: newBepEnabled,
-      bepMode: 'r',
-      bepTriggerR: parseManualNumericInput(newBepTriggerR) ?? 1,
-      trailEnabled: newTrailEnabled,
-      trailDistMode: newTrailDistMode,
-      trailDistR: parseManualNumericInput(newTrailDistR) ?? 0.5,
-      trailDistPts: parseManualNumericInput(newTrailDistPts) ?? 300,
-      trailActMode: newTrailActMode,
-      trailActR: parseManualNumericInput(newTrailActR) ?? 0,
-      trailActPts: parseManualNumericInput(newTrailActPts) ?? 0,
-      partialEnabled: newPartialEnabled,
-      partialPct: parseManualNumericInput(newPartialPct) ?? 50,
-    })
+    formatProtectionDraftSummary(newProtDraft, resolvedDefaultPreset)
   );
 
   const isMt5EaOld = $derived(
@@ -430,6 +358,10 @@
     const unsub = brokerSessionStore.subscribe((snap) => {
       session = snap;
     });
+    const unsubMut = brokerActions.subscribe((mut) => {
+      isMutatingPosition = mut;
+      isSubmittingOrder = mut;
+    });
     // Sinkronisasi balik sinkron dari drag garis preview di chart ke input form tanpa race condition
     const unsubDrag = brokerSessionStore.onDraftDragged((patch) => {
       if (patch.entryPrice !== undefined && patch.entryPrice > 0) {
@@ -448,6 +380,7 @@
     const releasePoll = brokerSessionStore.acquirePolling();
     return () => {
       unsub();
+      unsubMut();
       unsubDrag();
       releasePoll();
       brokerSessionStore.setDraftPreview(null);
@@ -524,19 +457,18 @@
 
   async function handleConfirmSendOrder() {
     if (isSubmittingOrder) return;
-    isSubmittingOrder = true;
     orderFeedback = null;
-    try {
-      const qtyNum = resolvedOrderQuantity;
-      const priceNum =
-        orderType === 'LIMIT' || orderType === 'STOP'
-          ? parseManualNumericInput(limitPrice)
-          : undefined;
-      const slParsed = parseManualNumericInput(stopLoss);
-      const tpParsed = parseManualNumericInput(takeProfit);
-      const levParsed = parseManualNumericInput(leverage);
+    const qtyNum = resolvedOrderQuantity;
+    const priceNum =
+      orderType === 'LIMIT' || orderType === 'STOP'
+        ? parseManualNumericInput(limitPrice)
+        : undefined;
+    const slParsed = parseManualNumericInput(stopLoss);
+    const tpParsed = parseManualNumericInput(takeProfit);
+    const levParsed = parseManualNumericInput(leverage);
 
-      const resp = await placeManualBrokerOrder({
+    const res = await brokerActions.placeOrder(
+      {
         broker_id: selectedBroker,
         symbol: cleanOrderSym,
         side,
@@ -545,70 +477,25 @@
         price: priceNum,
         stop_loss: slParsed !== undefined && slParsed > 0 ? slParsed : undefined,
         take_profit: tpParsed !== undefined && tpParsed > 0 ? tpParsed : undefined,
-        leverage: levParsed !== undefined && levParsed > 0 ? Math.trunc(levParsed) : undefined
-      });
-
-      if (
-        selectedBroker === 'mt5' &&
-        resp.order_id &&
-        (newBepEnabled || newTrailEnabled || newPartialEnabled)
-      ) {
-        const initRisk =
-          slParsed && slParsed > 0 && effectiveEntryPrice > 0
-            ? Math.abs(effectiveEntryPrice - slParsed)
-            : 0;
-        try {
-          await setMt5PositionProtection({
-            ticket: resp.order_id,
-            symbol: cleanOrderSym,
-            bep_enabled: newBepEnabled,
-            bep_trigger_r: parseManualNumericInput(newBepTriggerR) ?? 1.0,
-            bep_trigger_price: 0,
-            bep_offset_pts: parseManualNumericInput(newBepOffsetPts) ?? 2,
-            initial_risk_price: initRisk,
-            trail_enabled: newTrailEnabled,
-            trail_dist_pts:
-              newTrailDistMode === 'pts' ? (parseManualNumericInput(newTrailDistPts) ?? 300) : 0,
-            trail_step_pts: parseManualNumericInput(newTrailStepPts) ?? 50,
-            trail_act_pts:
-              newTrailActMode === 'pts' ? (parseManualNumericInput(newTrailActPts) ?? 0) : 0,
-            trail_dist_r:
-              newTrailDistMode === 'r' ? (parseManualNumericInput(newTrailDistR) ?? 0.5) : 0,
-            trail_act_r:
-              newTrailActMode === 'r' ? (parseManualNumericInput(newTrailActR) ?? 0) : 0,
-            partial_enabled: newPartialEnabled,
-            partial_price: parseManualNumericInput(newPartialPrice) ?? 0,
-            partial_pct: parseManualNumericInput(newPartialPct) ?? 50,
-            bep_after_partial: newBepAfterPartial,
-          });
-        } catch (protErr) {
-          onLog?.(`Order masuk, tapi Pre-Setup proteksi EA gagal dipasang: ${localizeBrokerBridgeError(protErr)}`, 'warn');
-        }
+        leverage: levParsed !== undefined && levParsed > 0 ? Math.trunc(levParsed) : undefined,
+      },
+      {
+        preSetupDraft: selectedBroker === 'mt5' ? newProtDraft : undefined,
+        entryPriceForProtection: effectiveEntryPrice,
+        onLog,
       }
-
-      showConfirmDialog = false;
-      orderFeedback = { ok: true, text: resp.message };
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err: any) {
-      showConfirmDialog = false;
-      const msg = localizeBrokerBridgeError(err);
-      orderFeedback = { ok: false, text: msg };
-      onLog?.(`Order gagal: ${msg}`, 'warn');
-    } finally {
-      isSubmittingOrder = false;
-    }
+    );
+    showConfirmDialog = false;
+    orderFeedback = { ok: res.ok, text: res.message };
   }
 
   async function handleCancelOrder(symbol: string, orderId: string) {
-    try {
-      const msg = await cancelManualBrokerOrder(selectedBroker, symbol, orderId);
-      orderFeedback = { ok: true, text: msg };
-      onLog?.(msg, 'info');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err: any) {
-      orderFeedback = { ok: false, text: localizeBrokerBridgeError(err) };
-    }
+    orderFeedback = null;
+    const res = await brokerActions.cancelOrder(symbol, orderId, {
+      brokerId: selectedBroker,
+      onLog,
+    });
+    orderFeedback = { ok: res.ok, text: res.message };
   }
 
   function openClosePanel(pos: BrokerPositionItem) {
@@ -626,43 +513,24 @@
       closeVolumeInput = String(pos.size);
       return;
     }
-    const raw = (pos.size * pct) / 100;
-    const rounded = Math.max(0.0001, Math.round(raw * 10000) / 10000);
-    closeVolumeInput = String(rounded);
+    closeVolumeInput = String(
+      roundPartialCloseVolume(pos.size, pct, session.symbolSpecs[pos.symbol])
+    );
   }
 
   async function handleExecuteClosePosition(pos: BrokerPositionItem) {
     if (isMutatingPosition) return;
-    isMutatingPosition = true;
     orderFeedback = null;
-    try {
-      const parsedVol = parseManualNumericInput(closeVolumeInput);
-      const isFull =
-        parsedVol === undefined || parsedVol <= 0 || parsedVol >= pos.size - 1e-8;
-      const targetVol = isFull
-        ? selectedBroker === 'mt5'
-          ? undefined
-          : pos.size
-        : parsedVol;
-
-      const resp = await closeManualBrokerPosition(
-        selectedBroker,
-        pos.symbol,
-        pos.id,
-        pos.side,
-        targetVol
-      );
+    const parsedVol = parseManualNumericInput(closeVolumeInput);
+    const res = await brokerActions.closePosition(pos, 100, {
+      brokerId: selectedBroker,
+      explicitVolume: parsedVol,
+      onLog,
+    });
+    if (res.ok) {
       closingPosId = null;
-      orderFeedback = { ok: true, text: resp.message };
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err: any) {
-      const msg = localizeBrokerBridgeError(err);
-      orderFeedback = { ok: false, text: msg };
-      onLog?.(`Close posisi gagal: ${msg}`, 'warn');
-    } finally {
-      isMutatingPosition = false;
     }
+    orderFeedback = { ok: res.ok, text: res.message };
   }
 
   function openModifyPanel(pos: BrokerPositionItem) {
@@ -678,29 +546,17 @@
 
   async function handleExecuteModifySlTp(pos: BrokerPositionItem) {
     if (isMutatingPosition) return;
-    isMutatingPosition = true;
     orderFeedback = null;
-    try {
-      const slNum = parseManualNumericInput(modifySlInput) ?? 0;
-      const tpNum = parseManualNumericInput(modifyTpInput) ?? 0;
-      const resp = await modifyManualBrokerPosition(
-        selectedBroker,
-        pos.symbol,
-        pos.id,
-        slNum,
-        tpNum
-      );
+    const slNum = parseManualNumericInput(modifySlInput) ?? 0;
+    const tpNum = parseManualNumericInput(modifyTpInput) ?? 0;
+    const res = await brokerActions.modifyPositionSlTp(pos, slNum, tpNum, {
+      brokerId: selectedBroker,
+      onLog,
+    });
+    if (res.ok) {
       modifyingPosId = null;
-      orderFeedback = { ok: true, text: resp.message };
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err: any) {
-      const msg = localizeBrokerBridgeError(err);
-      orderFeedback = { ok: false, text: msg };
-      onLog?.(`Modify SL/TP gagal: ${msg}`, 'warn');
-    } finally {
-      isMutatingPosition = false;
     }
+    orderFeedback = { ok: res.ok, text: res.message };
   }
 </script>
 
@@ -988,7 +844,8 @@
 
       <!-- Pre-Setup Proteksi EA MT5 untuk semua tipe order (LIMIT, STOP, MARKET) -->
       {#if selectedBroker === 'mt5'}
-        <div class="prot-accordion {newBepEnabled || newTrailEnabled || newPartialEnabled ? 'has-armed' : ''}">
+        {@const hasTicketProt = hasActiveProtectionDraft(newProtDraft)}
+        <div class="prot-accordion {hasTicketProt ? 'has-armed' : ''}">
           <button
             type="button"
             class="prot-trigger"
@@ -996,9 +853,9 @@
             onclick={() => (showNewOrderProtection = !showNewOrderProtection)}
           >
             <span class="prot-hdr-left">
-              <Shield size={11} class={newBepEnabled || newTrailEnabled || newPartialEnabled ? 'text-cyan' : ''} />
+              <Shield size={11} class={hasTicketProt ? 'text-cyan' : ''} />
               <span>Pre-Setup Proteksi</span>
-              <span class="prot-summary-pill mono-nums {newBepEnabled || newTrailEnabled || newPartialEnabled ? 'active' : ''}">
+              <span class="prot-summary-pill mono-nums {hasTicketProt ? 'active' : ''}">
                 {ticketProtectionSummary}
               </span>
             </span>
@@ -1028,47 +885,47 @@
               </div>
 
               <label class="chk-row">
-                <input type="checkbox" bind:checked={newBepEnabled} />
+                <input type="checkbox" bind:checked={newProtDraft.bepEnabled} />
                 <span>Auto-BEP di</span>
-                <input type="number" step="0.1" min="0.1" class="mini-num" bind:value={newBepTriggerR} />
-                <span>R (+<input type="number" step="1" class="mini-num" bind:value={newBepOffsetPts} />pt)</span>
+                <input type="number" step="0.1" min="0.1" class="mini-num" bind:value={newProtDraft.bepTriggerR} />
+                <span>R (+<input type="number" step="1" class="mini-num" bind:value={newProtDraft.bepOffsetPts} />pt)</span>
               </label>
 
               <div class="trail-preset-block">
                 <label class="chk-row">
-                  <input type="checkbox" bind:checked={newTrailEnabled} />
+                  <input type="checkbox" bind:checked={newProtDraft.trailEnabled} />
                   <span>Trailing Stop</span>
                 </label>
-                {#if newTrailEnabled}
+                {#if newProtDraft.trailEnabled}
                   <div class="trail-subgrid">
                     <div class="trail-subrow">
                       <span>Aktif di</span>
                       <div class="mini-unit-group">
                         <input
                           type="number"
-                          step={newTrailActMode === 'r' ? '0.1' : '10'}
+                          step={newProtDraft.trailActMode === 'r' ? '0.1' : '10'}
                           min="0"
                           class="mini-num"
-                          bind:value={newTrailActR}
-                          hidden={newTrailActMode !== 'r'}
+                          bind:value={newProtDraft.trailActR}
+                          hidden={newProtDraft.trailActMode !== 'r'}
                         />
                         <input
                           type="number"
                           step="10"
                           min="0"
                           class="mini-num"
-                          bind:value={newTrailActPts}
-                          hidden={newTrailActMode !== 'pts'}
+                          bind:value={newProtDraft.trailActPts}
+                          hidden={newProtDraft.trailActMode !== 'pts'}
                         />
                         <button
                           type="button"
-                          class="unit-toggle-mini {newTrailActMode === 'r' ? 'active' : ''}"
-                          onclick={() => (newTrailActMode = 'r')}
+                          class="unit-toggle-mini {newProtDraft.trailActMode === 'r' ? 'active' : ''}"
+                          onclick={() => (newProtDraft.trailActMode = 'r')}
                         >R</button>
                         <button
                           type="button"
-                          class="unit-toggle-mini {newTrailActMode === 'pts' ? 'active' : ''}"
-                          onclick={() => (newTrailActMode = 'pts')}
+                          class="unit-toggle-mini {newProtDraft.trailActMode === 'pts' ? 'active' : ''}"
+                          onclick={() => (newProtDraft.trailActMode = 'pts')}
                         >pt</button>
                       </div>
                     </div>
@@ -1081,26 +938,26 @@
                           step="0.1"
                           min="0.1"
                           class="mini-num"
-                          bind:value={newTrailDistR}
-                          hidden={newTrailDistMode !== 'r'}
+                          bind:value={newProtDraft.trailDistR}
+                          hidden={newProtDraft.trailDistMode !== 'r'}
                         />
                         <input
                           type="number"
                           step="10"
                           min="1"
                           class="mini-num"
-                          bind:value={newTrailDistPts}
-                          hidden={newTrailDistMode !== 'pts'}
+                          bind:value={newProtDraft.trailDistPts}
+                          hidden={newProtDraft.trailDistMode !== 'pts'}
                         />
                         <button
                           type="button"
-                          class="unit-toggle-mini {newTrailDistMode === 'r' ? 'active' : ''}"
-                          onclick={() => (newTrailDistMode = 'r')}
+                          class="unit-toggle-mini {newProtDraft.trailDistMode === 'r' ? 'active' : ''}"
+                          onclick={() => (newProtDraft.trailDistMode = 'r')}
                         >R</button>
                         <button
                           type="button"
-                          class="unit-toggle-mini {newTrailDistMode === 'pts' ? 'active' : ''}"
-                          onclick={() => (newTrailDistMode = 'pts')}
+                          class="unit-toggle-mini {newProtDraft.trailDistMode === 'pts' ? 'active' : ''}"
+                          onclick={() => (newProtDraft.trailDistMode = 'pts')}
                         >pt</button>
                       </div>
                     </div>
@@ -1108,7 +965,7 @@
                     <div class="trail-subrow">
                       <span>Step</span>
                       <div class="mini-unit-group">
-                        <input type="number" step="5" min="1" class="mini-num" bind:value={newTrailStepPts} />
+                        <input type="number" step="5" min="1" class="mini-num" bind:value={newProtDraft.trailStepPts} />
                         <span class="unit-lbl">pt</span>
                       </div>
                     </div>
@@ -1117,14 +974,14 @@
               </div>
 
               <label class="chk-row">
-                <input type="checkbox" bind:checked={newPartialEnabled} />
+                <input type="checkbox" bind:checked={newProtDraft.partialEnabled} />
                 <span>Partial</span>
-                <input type="number" step="5" class="mini-num" bind:value={newPartialPct} />
-                <span>% @ <input type="number" step="any" class="mini-num wide" placeholder="TP1" bind:value={newPartialPrice} /></span>
+                <input type="number" step="5" class="mini-num" bind:value={newProtDraft.partialPct} />
+                <span>% @ <input type="number" step="any" class="mini-num wide" placeholder="TP1" bind:value={newProtDraft.partialPrice} /></span>
               </label>
-              {#if newPartialEnabled}
+              {#if newProtDraft.partialEnabled}
                 <label class="chk-row">
-                  <input type="checkbox" bind:checked={newBepAfterPartial} />
+                  <input type="checkbox" bind:checked={newProtDraft.bepAfterPartial} />
                   <span>Auto-BEP setelah TP1 kena</span>
                 </label>
               {/if}

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { computeWorkspaceFingerprint } from '../src/lib/services/persistence/workspaceService';
+import { PersistenceService } from '../src/lib/services/persistence';
+import { InMemoryLocalStorageAdapter } from '../src/lib/services/persistence/inMemoryLocalStorageAdapter';
+import { WorkspaceSession } from '../src/lib/services/workspaceSession';
 
 describe('Spec #158: Theming, Context Menu, Watermark & Auto-Save Guard Suite', () => {
   describe('Ticket #159: Chart Context Menu Pruning and Centralized Settings Access', () => {
@@ -67,17 +70,58 @@ describe('Spec #158: Theming, Context Menu, Watermark & Auto-Save Guard Suite', 
       assert.notEqual(fpBase, fpDiffInput, 'Fingerprint harus berubah saat input indikator berubah');
     });
 
-    test('3. +page.svelte menggunakan WorkspaceAutoSaveCoordinator debounce 1500ms dan mengeliminasi log spam autosave rutin', () => {
+    test('3. +page.svelte mendelegasikan auto-save ke WorkspaceSession (debounce 1500ms & tanpa log spam autosave rutin)', async () => {
       const pagePath = path.resolve(process.cwd(), 'src/routes/+page.svelte');
       const pageContent = fs.readFileSync(pagePath, 'utf8');
+      assert.match(pageContent, /new WorkspaceSession\(/, '+page.svelte harus mendelegasikan siklus hidup workspace ke WorkspaceSession');
+      assert.match(pageContent, /workspaceSession\.triggerAutoSave\(\)/, '+page.svelte harus memanggil workspaceSession.triggerAutoSave()');
 
-      assert.match(pageContent, /debounceMs:\s*1500/, 'Debounce auto-save workspace harus disetel ke 1500ms via WorkspaceAutoSaveCoordinator');
-      assert.match(pageContent, /computeWorkspaceFingerprint|WorkspaceAutoSaveCoordinator/, '+page.svelte harus menggunakan computeWorkspaceFingerprint / WorkspaceAutoSaveCoordinator');
-      assert.doesNotMatch(
-        pageContent,
-        /addSystemLog\(`Auto-save: "\${targetName}" tersimpan otomatis`, 'info'\)/,
-        'Log rutin auto-save setiap detik harus disenyapkan dari panel log/terminal'
+      const persistence = new PersistenceService(new InMemoryLocalStorageAdapter({ memoryOnly: true }));
+      await persistence.bootstrap();
+
+      let currentTf = '15m';
+      const logs: string[] = [];
+      const session = new WorkspaceSession({
+        persistence,
+        debounceMs: 25,
+        getChart: () => ({
+          captureWorkspaceSnapshot: () => ({ indicators: [] }),
+          applyWorkspaceSnapshot: async () => {},
+        }),
+        plan: {
+          setWorkspaceId: () => {},
+          clearAllPlans: () => {},
+          restorePlans: () => {},
+          getActivePlans: () => [],
+          isThesisCardsVisible: () => true,
+        },
+        readContext: () => ({
+          symbol: 'BTCUSDT',
+          timeframe: currentTf,
+          layout: '1',
+          providerId: 'binance',
+        }),
+        onProviderChange: async () => {},
+        onSymbolChange: async () => {},
+        onTimeframeChange: () => {},
+        onLayoutChange: () => {},
+        onSyncIndicators: () => {},
+        onLog: (msg) => logs.push(msg),
+      });
+
+      await session.save('Auto Save Silence Check');
+      logs.length = 0;
+
+      currentTf = '1h';
+      session.triggerAutoSave();
+      await new Promise((r) => setTimeout(r, 50));
+
+      assert.equal(
+        logs.some((m) => m.includes('Auto-save:')),
+        false,
+        'Log rutin auto-save setiap perubahan tidak boleh membanjiri panel log/terminal'
       );
+      session.dispose();
     });
   });
 

@@ -13,7 +13,7 @@
 
   interface Props {
     activeProviderId?: string;
-    onProviderChange?: (providerId: string) => void;
+    onProviderChange?: (providerId: string) => void | Promise<void>;
   }
 
   let {
@@ -86,11 +86,10 @@
   });
 
   async function handleSwitchProvider(providerId: string) {
-    if (!providerId || providerId === 'macro') return;
+    if (!providerId || providerId === 'macro' || !onProviderChange) return;
     selectedProviderId = providerId;
-    await marketFeed.setActiveProvider(providerId);
+    await onProviderChange(providerId);
     await loadProviders();
-    onProviderChange?.(providerId);
   }
 
   async function handleTestCustomConnection() {

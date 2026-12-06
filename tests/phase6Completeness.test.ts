@@ -7,6 +7,7 @@ import { ChartDrawingController, chartDrawingController } from '../src/lib/servi
 import {
   buildWorkspaceSnapshotPayload,
   executeWorkspaceLoadPipeline,
+  restoreWorkspaceChartAndPlans,
   type WorkspaceChartPort,
 } from '../src/lib/services/workspaceLifecycle';
 import {
@@ -257,7 +258,7 @@ describe('Phase 6 — Workspace Persistence Completeness Suite', () => {
     const histSnap = (ctrlHist as any).getVisibleRangeSnapshot();
     assert.equal(histSnap.atLiveEdge, false, 'harus menandai atLiveEdge=false saat scroll ke historis');
 
-    // Simulasikan loadWorkspaceState pada target yang history belum selesai (historyCompleted=false)
+    // Simulasikan restore viewport pada target yang history belum selesai (historyCompleted=false)
     const targetRig = createFakeCell({
       bars,
       visibleRange: { from: 70 * 60_000, to: 99 * 60_000 },
@@ -354,7 +355,12 @@ describe('Phase 6 — Workspace Persistence Completeness Suite', () => {
       timestamp: Date.now(),
     };
 
-    await controller.loadWorkspaceState(wsSnapshot);
+    await restoreWorkspaceChartAndPlans({
+      workspace: wsSnapshot,
+      chart: controller,
+      restoreCellDrawings: false,
+      resetPlansWhenEmpty: false,
+    });
     const afterWorkspaceConfig = rig.chart.renderer.getConfig();
     assert.equal(afterWorkspaceConfig.candles.upColor, '#112233', 'workspace rendererConfig harus menang atas default user');
     assert.equal(afterWorkspaceConfig.candles.downColor, '#FF4400', 'setting default user yg tidak ditimpa workspace tetap berlaku');
@@ -527,7 +533,7 @@ describe('Phase 6 — Workspace Persistence Completeness Suite', () => {
 
     // Pastikan +page.svelte memantau snapMode, stayMode, dan thesisCardGeometries pada $effect auto-save
     const pageSrc = fs.readFileSync(path.resolve('src/routes/+page.svelte'), 'utf8');
-    const effectBlockMatch = pageSrc.match(/\/\/ Pantau perubahan parameter UI[\s\S]*?triggerWorkspaceAutoSave\(\);[\s\S]*?\}\);/);
+    const effectBlockMatch = pageSrc.match(/\/\/ Pantau perubahan parameter UI[\s\S]*?workspaceSession\.triggerAutoSave\(\);[\s\S]*?\}\);/);
     assert.ok(effectBlockMatch, 'Blok $effect auto-save harus ditemukan di +page.svelte');
     const effectBlock = effectBlockMatch![0];
     assert.ok(effectBlock.includes('snapMode'), '$effect auto-save harus memantau snapMode');
@@ -620,7 +626,12 @@ describe('Phase 6 — Workspace Persistence Completeness Suite', () => {
       timestamp: Date.now(),
     };
 
-    await controller.loadWorkspaceState(legacyWs);
+    await restoreWorkspaceChartAndPlans({
+      workspace: legacyWs,
+      chart: controller,
+      restoreCellDrawings: false,
+      resetPlansWhenEmpty: false,
+    });
     const afterRestoreCfg = rig.chart.renderer.getConfig();
     assert.notEqual(afterRestoreCfg.layout?.background, '#990000', 'Restore workspace lama tidak boleh menimpa background tema global aktif');
     assert.equal(afterRestoreCfg.grid?.vertLines?.visible, false, 'Restore workspace lama tidak boleh menyalakan ulang grid yang sedang hidden secara global');

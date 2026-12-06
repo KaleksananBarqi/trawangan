@@ -5,6 +5,10 @@ import {
 } from '../src/lib/services/chartSessionController';
 import { commandDispatcher } from '../src/lib/services/commandDispatcher';
 import {
+  buildWorkspaceSnapshotPayload,
+  restoreWorkspaceChartAndPlans,
+} from '../src/lib/services/workspaceLifecycle';
+import {
   isValidPriceStyle,
   PRICE_STYLE_OPTIONS,
   type PriceStyle,
@@ -300,7 +304,7 @@ describe('Header Price Style Selector Suite (#193)', () => {
     controller.destroy();
   });
 
-  test('6. Workspace persistence: saveWorkspaceState & loadWorkspaceState menyimpan dan memulihkan priceStyle dengan faithful', async () => {
+  test('6. Workspace persistence: buildWorkspaceSnapshotPayload & restoreWorkspaceChartAndPlans menyimpan dan memulihkan priceStyle dengan faithful', async () => {
     const mock0 = createMockVelaCell('cell_0', 'candles');
     const mock1 = createMockVelaCell('cell_1', 'line');
 
@@ -318,12 +322,18 @@ describe('Header Price Style Selector Suite (#193)', () => {
     controller.attach({ nodeType: 1 } as any);
 
     controller.setPriceStyle('heikinashi');
-    const saved = controller.saveWorkspaceState('My HeikinAshi Workspace');
+    const saved = buildWorkspaceSnapshotPayload({
+      name: 'My HeikinAshi Workspace',
+      symbol: 'BTCUSDT',
+      timeframe: '15m',
+      layout: '1',
+      chart: controller,
+    });
 
     assert.strictEqual(saved.priceStyle, 'heikinashi');
     assert.strictEqual(saved.cells?.[0]?.priceStyle, 'heikinashi');
 
-    // Pulihkan pada instans controller baru
+    // Pulihkan pada instans controller baru melalui WorkspaceChartPort
     const newMock0 = createMockVelaCell('new_0', 'candles');
     const newMockWs = {
       cells: () => [newMock0.cell],
@@ -342,11 +352,16 @@ describe('Header Price Style Selector Suite (#193)', () => {
     });
     restoredController.attach({ nodeType: 1 } as any);
 
-    await restoredController.loadWorkspaceState({
-      ...saved,
-      id: 'ws_restored_193',
-      timestamp: Date.now()
-    } as SavedWorkspace);
+    await restoreWorkspaceChartAndPlans({
+      workspace: {
+        ...saved,
+        id: 'ws_restored_193',
+        timestamp: Date.now()
+      } as SavedWorkspace,
+      chart: restoredController,
+      restoreCellDrawings: false,
+      resetPlansWhenEmpty: false,
+    });
 
     assert.strictEqual(restoredController.getPriceStyle(), 'heikinashi');
     assert.strictEqual(newMock0.getStyle(), 'heikinashi');

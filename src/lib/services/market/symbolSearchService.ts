@@ -1,10 +1,15 @@
 import type { MarketSearchResult } from '../../types/market';
-import type { MarketProviderAdapter, SearchFilterType, SearchSymbolsOptions } from './types';
+import type { IMarketFeedService, MarketProviderAdapter, SearchFilterType, SearchSymbolsOptions } from './types';
 import {
   KNOWN_QUOTE_ASSETS,
   inferMt5QuoteAsset,
+  normalizeProviderId,
   resolveInstrumentIdentity,
 } from '../instrumentIdentity';
+import {
+  groupSearchResultsByAsset,
+  type GroupedSearchAsset,
+} from './symbolSearchGrouping';
 import {
   MACRO_INDEX_CATALOG,
   isMacroIndexSymbol,
@@ -894,4 +899,224 @@ export class SymbolSearchEngine {
 
     return finalResults;
   }
+}
+
+export type SymbolSearchAssetCategory =
+  | 'all'
+  | 'crypto'
+  | 'forex'
+  | 'idx'
+  | 'macro'
+  | 'metals_indices';
+
+export interface CategorySearchPlan {
+  effectiveExchange: string;
+  effectiveQuote: 'all' | 'IDR' | 'USDT' | 'BTC' | 'USD';
+  normalizedSelectedExchange: string;
+}
+
+export interface SymbolSearchPlanParams {
+  query: string;
+  category: SymbolSearchAssetCategory;
+  selectedExchange: string;
+  filterType: SearchFilterType;
+  activeProviderId: string;
+  maxPreviewCount?: number;
+}
+
+export const DEFAULT_SEARCH_PREVIEW_LIMIT = 20;
+
+const NON_CRYPTO_CANONICAL_PROVIDERS = new Set(['yahoo', 'macro', 'dukascopy', 'mt5']);
+
+/**
+ * Memetakan kategori aset dan pilihan bursa antarmuka menjadi rencana filter bursa/kuotasi kanonikal tunggal.
+ * Digunakan baik saat mengganti tab kategori maupun saat mengeksekusi pencarian agar aturannya selalu identik.
+ */
+export function resolveCategorySearchPlan(
+  category: SymbolSearchAssetCategory,
+  selectedExchange: string
+): CategorySearchPlan {
+  const normEx =
+    !selectedExchange || selectedExchange === 'all'
+      ? 'all'
+      : normalizeProviderId(selectedExchange);
+
+  let effectiveExchange = normEx;
+  let effectiveQuote: 'all' | 'IDR' | 'USDT' | 'BTC' | 'USD' = 'all';
+  let normalizedSelectedExchange = normEx;
+
+  if (category === 'idx') {
+    effectiveExchange = 'yahoo';
+    effectiveQuote = 'IDR';
+    normalizedSelectedExchange = 'yahoo';
+  } else if (category === 'forex') {
+    if (normEx !== 'dukascopy' && normEx !== 'mt5') {
+      effectiveExchange = 'all';
+      normalizedSelectedExchange = 'all';
+    }
+  } else if (category === 'metals_indices') {
+    if (normEx !== 'yahoo' && normEx !== 'dukascopy') {
+      effectiveExchange = 'all';
+      normalizedSelectedExchange = 'all';
+    }
+    effectiveQuote = 'USD';
+  } else if (category === 'macro') {
+    effectiveExchange = 'macro';
+    normalizedSelectedExchange = 'all';
+  } else if (category === 'crypto') {
+    if (NON_CRYPTO_CANONICAL_PROVIDERS.has(normEx)) {
+      effectiveExchange = 'all';
+      normalizedSelectedExchange = 'all';
+    }
+  }
+
+  return {
+    effectiveExchange,
+    effectiveQuote,
+    normalizedSelectedExchange,
+  };
+}
+
+/**
+ * Menyaring hasil pencarian berdasarkan kategori aset menggunakan providerId kanonik (tahan perubahan label UI).
+ */
+export function filterSearchResultsByCategory(
+  items: MarketSearchResult[],
+  category: SymbolSearchAssetCategory
+): MarketSearchResult[] {
+  if (category === 'crypto') {
+    return items.filter((r) => !NON_CRYPTO_CANONICAL_PROVIDERS.has(normalizeProviderId(r.provider)));
+  }
+  if (category === 'forex') {
+    return items.filter((r) => {
+      const prov = normalizeProviderId(r.provider);
+      return prov === 'dukascopy' || prov === 'mt5';
+    });
+  }
+  if (category === 'macro') {
+    return items.filter(
+      (r) => normalizeProviderId(r.provider) === 'macro' || isMacroIndexSymbol(r.symbol)
+    );
+  }
+  if (category === 'idx') {
+    return items.filter(
+      (r) => r.symbol.endsWith('.JK') || r.symbol === '^JKSE' || r.symbol === '^JKLQ45'
+    );
+  }
+  if (category === 'metals_indices') {
+    return items.filter((r) => {
+      const prov = normalizeProviderId(r.provider);
+      return (
+        r.symbol.includes('=F') ||
+        (r.symbol.startsWith('^') && r.symbol !== '^JKSE' && r.symbol !== '^JKLQ45') ||
+        r.symbol === 'QQQ' ||
+        r.symbol === 'SPY' ||
+        (prov === 'dukascopy' &&
+          (r.symbol === 'XAUUSD' ||
+            r.symbol === 'XAGUSD' ||
+            r.symbol === 'USOIL' ||
+            r.symbol === 'BRENT'))
+      );
+    });
+  }
+  return items;
+}
+
+/**
+ * Menghasilkan pengelompokan aset, snapshot cache khusus indeks makro, dan daftar simbol pratinjau terbatasi.
+ */
+export function extractSearchPreviewPlan(
+  items: MarketSearchResult[],
+  activeProviderId: string,
+  getTickerSnapshot?: (symbol: string) => { price: number; change24h: number } | null,
+  maxPreviewCount = DEFAULT_SEARCH_PREVIEW_LIMIT
+): {
+  grouped: GroupedSearchAsset[];
+  macroCachedTickers: Record<string, { price: number; change24h: number }>;
+  previewSymbols: string[];
+} {
+  const macroCachedTickers: Record<string, { price: number; change24h: number }> = {};
+  if (typeof getTickerSnapshot === 'function') {
+    for (const item of items) {
+      const isMacro =
+        normalizeProviderId(item.provider) === 'macro' || isMacroIndexSymbol(item.symbol);
+      if (!isMacro) continue;
+      const snap = getTickerSnapshot(item.symbol);
+      if (snap && snap.price > 0) {
+        macroCachedTickers[item.symbol] = snap;
+      }
+    }
+  }
+
+  const grouped = groupSearchResultsByAsset(items, activeProviderId);
+  const previewSymbols = grouped
+    .filter(
+      (g) =>
+        normalizeProviderId(g.primaryProvider) !== 'macro' && !isMacroIndexSymbol(g.primarySymbol)
+    )
+    .slice(0, Math.max(0, maxPreviewCount))
+    .map((g) => g.primarySymbol);
+
+  return { grouped, macroCachedTickers, previewSymbols };
+}
+
+/**
+ * Menjalankan tier-1 pencarian lokal instan dari cache/katalog offline melalui seam IMarketFeedService.
+ */
+export function executeLocalSymbolSearchPlan(
+  feed: Pick<IMarketFeedService, 'searchLocalSymbols'>,
+  params: SymbolSearchPlanParams
+): {
+  plan: CategorySearchPlan;
+  results: MarketSearchResult[];
+  grouped: GroupedSearchAsset[];
+} {
+  const plan = resolveCategorySearchPlan(params.category, params.selectedExchange);
+  const raw =
+    feed.searchLocalSymbols?.(params.query, {
+      filterType: params.filterType,
+      exchange: plan.effectiveExchange as any,
+      quoteAsset: plan.effectiveQuote,
+    }) ?? [];
+  const results = filterSearchResultsByCategory(raw, params.category);
+  const grouped = groupSearchResultsByAsset(results, params.activeProviderId);
+  return { plan, results, grouped };
+}
+
+/**
+ * Menjalankan orkestrasi pencarian multi-tier (remote/gabungan + filter kategori + pratinjau ticker)
+ * melalui seam IMarketFeedService.
+ */
+export async function executeSymbolSearchPlan(
+  feed: Pick<IMarketFeedService, 'searchSymbols'> & {
+    getTickerSnapshot?: (symbol: string) => { price: number; change24h: number } | null;
+  },
+  params: SymbolSearchPlanParams
+): Promise<{
+  plan: CategorySearchPlan;
+  results: MarketSearchResult[];
+  grouped: GroupedSearchAsset[];
+  macroCachedTickers: Record<string, { price: number; change24h: number }>;
+  previewSymbols: string[];
+}> {
+  const plan = resolveCategorySearchPlan(params.category, params.selectedExchange);
+  const raw = await feed.searchSymbols(params.query, {
+    filterType: params.filterType,
+    exchange: plan.effectiveExchange as any,
+    quoteAsset: plan.effectiveQuote,
+  });
+  const results = filterSearchResultsByCategory(raw, params.category);
+  const { grouped, macroCachedTickers, previewSymbols } = extractSearchPreviewPlan(
+    results,
+    params.activeProviderId,
+    feed.getTickerSnapshot?.bind(feed),
+    params.maxPreviewCount ?? DEFAULT_SEARCH_PREVIEW_LIMIT
+  );
+  return {
+    plan,
+    results,
+    grouped,
+    macroCachedTickers,
+    previewSymbols,
+  };
 }

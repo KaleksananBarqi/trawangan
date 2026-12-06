@@ -22,17 +22,15 @@
   } from '../../services/workspaceShellService';
   import { startVerticalResizeSession } from '../../services/panelResizeHelper';
   import {
-    closeManualBrokerPosition,
-    closeAllBrokerPositions,
-    cancelManualBrokerOrder,
-    modifyManualBrokerPosition,
-    modifyPendingBrokerOrder,
-    localizeBrokerBridgeError,
     parseManualNumericInput,
     type BrokerOpenOrderItem,
     type BrokerPositionItem,
     type BrokerProtectionRule,
   } from '../../services/brokerBridgeService';
+  import {
+    brokerActions,
+    resolveQuickBepPrice as computeQuickBepPrice,
+  } from '../../services/brokerActions';
   import BrokerProtectionModal from './BrokerProtectionModal.svelte';
   import { formatProtectionSummaryBadge } from '../../services/brokerProtectionHelper';
   import { tooltip } from '../../services/tooltipService';
@@ -57,7 +55,7 @@
     workspaceShellService.getSnapshot().bottomTradingDrawer
   );
 
-  let isMutating = $state(false);
+  let isMutating = $state(brokerActions.getIsMutating());
   let feedback = $state<{ ok: boolean; text: string } | null>(null);
   let confirmCloseAll = $state(false);
   let pendingRowAction = $state<{ label: string; run: () => Promise<void> } | null>(null);
@@ -76,12 +74,16 @@
     const unsubBroker = brokerSessionStore.subscribe((snap) => {
       session = snap;
     });
+    const unsubMutating = brokerActions.subscribe((mut) => {
+      isMutating = mut;
+    });
     const unsubShell = workspaceShellService.subscribe((st) => {
       drawerState = st.bottomTradingDrawer;
     });
     const releasePoll = brokerSessionStore.acquirePolling();
     return () => {
       unsubBroker();
+      unsubMutating();
       unsubShell();
       releasePoll();
       resizeSession?.cancel();
@@ -112,16 +114,7 @@
   }
 
   function resolveQuickBepPrice(pos: BrokerPositionItem): number {
-    const prot = getProtection(pos.id);
-    const offsetPts = prot?.bep_offset_pts ?? 0;
-    const symSpec = session.symbolSpecs[pos.symbol];
-    const point = symSpec?.point ?? 0;
-    if (offsetPts > 0 && point > 0) {
-      const raw = pos.side === 'LONG' ? pos.entry_price + offsetPts * point : pos.entry_price - offsetPts * point;
-      const digits = symSpec?.digits ?? 5;
-      return Number(raw.toFixed(digits));
-    }
-    return pos.entry_price;
+    return computeQuickBepPrice(pos, getProtection(pos.id), session.symbolSpecs[pos.symbol]);
   }
 
   function handleSplitterPointerDown(e: PointerEvent) {
@@ -149,57 +142,18 @@
   }
 
   async function handleQuickBep(pos: BrokerPositionItem) {
-    if (isMutating) return;
-    isMutating = true;
     feedback = null;
-    try {
-      const resp = await modifyManualBrokerPosition(
-        session.selectedBroker,
-        pos.symbol,
-        pos.id,
-        resolveQuickBepPrice(pos),
-        pos.take_profit ?? 0
-      );
-      feedback = { ok: true, text: resp.message };
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
-      const msg = localizeBrokerBridgeError(err);
-      feedback = { ok: false, text: msg };
-      onLog?.(`Quick BEP gagal: ${msg}`, 'warn');
-    } finally {
-      isMutating = false;
-    }
+    const res = await brokerActions.quickBep(pos, { brokerId: session.selectedBroker, onLog });
+    feedback = { ok: res.ok, text: res.message };
   }
 
   async function handleCloseFraction(pos: BrokerPositionItem, pct: 50 | 100) {
-    if (isMutating) return;
-    isMutating = true;
     feedback = null;
-    try {
-      const targetVol =
-        pct === 100
-          ? session.selectedBroker === 'mt5'
-            ? undefined
-            : pos.size
-          : Math.max(0.0001, Math.round((pos.size * pct) / 100 * 10000) / 10000);
-      const resp = await closeManualBrokerPosition(
-        session.selectedBroker,
-        pos.symbol,
-        pos.id,
-        pos.side,
-        targetVol
-      );
-      feedback = { ok: true, text: resp.message };
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
-      const msg = localizeBrokerBridgeError(err);
-      feedback = { ok: false, text: msg };
-      onLog?.(`Close posisi gagal: ${msg}`, 'warn');
-    } finally {
-      isMutating = false;
-    }
+    const res = await brokerActions.closePosition(pos, pct, {
+      brokerId: session.selectedBroker,
+      onLog,
+    });
+    feedback = { ok: res.ok, text: res.message };
   }
 
   function requestRowAction(label: string, run: () => Promise<void>) {
@@ -221,40 +175,22 @@
   }
 
   async function handleExecuteCloseAll() {
-    if (isMutating) return;
-    isMutating = true;
     feedback = null;
-    try {
-      const resp = await closeAllBrokerPositions(session.selectedBroker);
-      confirmCloseAll = false;
-      feedback = { ok: resp.success, text: resp.message };
-      onLog?.(resp.message, resp.failed > 0 ? 'warn' : 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
-      confirmCloseAll = false;
-      const msg = localizeBrokerBridgeError(err);
-      feedback = { ok: false, text: msg };
-      onLog?.(`Close All gagal: ${msg}`, 'warn');
-    } finally {
-      isMutating = false;
-    }
+    const res = await brokerActions.closeAllPositions({
+      brokerId: session.selectedBroker,
+      onLog,
+    });
+    confirmCloseAll = false;
+    feedback = { ok: res.ok, text: res.message };
   }
 
   async function handleCancelOrder(symbol: string, orderId: string) {
-    if (isMutating) return;
-    isMutating = true;
     feedback = null;
-    try {
-      const msg = await cancelManualBrokerOrder(session.selectedBroker, symbol, orderId);
-      feedback = { ok: true, text: msg };
-      onLog?.(msg, 'info');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
-      const msg = localizeBrokerBridgeError(err);
-      feedback = { ok: false, text: msg };
-    } finally {
-      isMutating = false;
-    }
+    const res = await brokerActions.cancelOrder(symbol, orderId, {
+      brokerId: session.selectedBroker,
+      onLog,
+    });
+    feedback = { ok: res.ok, text: res.message };
   }
 
   function startInlineSlTp(pos: BrokerPositionItem) {
@@ -268,29 +204,17 @@
   }
 
   async function saveInlineSlTp(pos: BrokerPositionItem) {
-    if (isMutating) return;
-    isMutating = true;
     feedback = null;
-    try {
-      const sl = parseManualNumericInput(slInput) ?? 0;
-      const tp = parseManualNumericInput(tpInput) ?? 0;
-      const resp = await modifyManualBrokerPosition(
-        session.selectedBroker,
-        pos.symbol,
-        pos.id,
-        sl,
-        tp
-      );
+    const sl = parseManualNumericInput(slInput) ?? 0;
+    const tp = parseManualNumericInput(tpInput) ?? 0;
+    const res = await brokerActions.modifyPositionSlTp(pos, sl, tp, {
+      brokerId: session.selectedBroker,
+      onLog,
+    });
+    if (res.ok) {
       slTpEditPosId = null;
-      feedback = { ok: true, text: resp.message };
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
-      const msg = localizeBrokerBridgeError(err);
-      feedback = { ok: false, text: msg };
-    } finally {
-      isMutating = false;
     }
+    feedback = { ok: res.ok, text: res.message };
   }
   function startInlineOrderModify(ord: BrokerOpenOrderItem) {
     if (editingOrderId === ord.order_id) {
@@ -304,18 +228,16 @@
   }
 
   async function saveInlineOrderModify(ord: BrokerOpenOrderItem) {
-    if (isMutating) return;
     const nextPrice = parseManualNumericInput(orderPriceInput);
     if (nextPrice === undefined || nextPrice <= 0) {
       feedback = { ok: false, text: 'Harga pending order harus lebih besar dari 0.' };
       return;
     }
-    isMutating = true;
     feedback = null;
-    try {
-      const sl = parseManualNumericInput(orderSlInput);
-      const tp = parseManualNumericInput(orderTpInput);
-      const resp = await modifyPendingBrokerOrder({
+    const sl = parseManualNumericInput(orderSlInput);
+    const tp = parseManualNumericInput(orderTpInput);
+    const res = await brokerActions.modifyPendingOrder(
+      {
         broker_id: session.selectedBroker,
         symbol: ord.symbol,
         order_id: ord.order_id,
@@ -325,18 +247,13 @@
         price: nextPrice,
         stop_loss: sl !== undefined && sl > 0 ? sl : null,
         take_profit: tp !== undefined && tp > 0 ? tp : null,
-      });
+      },
+      { onLog }
+    );
+    if (res.ok) {
       editingOrderId = null;
-      feedback = { ok: true, text: resp.message };
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
-      const msg = localizeBrokerBridgeError(err);
-      feedback = { ok: false, text: msg };
-      onLog?.(`Ubah pending order gagal: ${msg}`, 'warn');
-    } finally {
-      isMutating = false;
     }
+    feedback = { ok: res.ok, text: res.message };
   }
 </script>
 

@@ -359,8 +359,17 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
       'utf8'
     );
 
-    assert.ok(orderTabSrc.includes('closeManualBrokerPosition'));
-    assert.ok(orderTabSrc.includes('modifyManualBrokerPosition'));
+    const brokerActionsSrc = fs.readFileSync(
+      path.join(root, 'src/lib/services/brokerActions.ts'),
+      'utf8'
+    );
+    const protectionDraftSrc = fs.readFileSync(
+      path.join(root, 'src/lib/services/protectionDraft.ts'),
+      'utf8'
+    );
+
+    assert.ok(orderTabSrc.includes('brokerActions') && brokerActionsSrc.includes('closeManualBrokerPosition'));
+    assert.ok(brokerActionsSrc.includes('modifyManualBrokerPosition'));
     assert.ok(orderTabSrc.includes('25%') && orderTabSrc.includes('50%') && orderTabSrc.includes('100%'));
     assert.ok(orderTabSrc.includes('acquirePolling') && sessionStoreSrc.includes('setInterval') && sessionStoreSrc.includes('clearInterval'));
     assert.ok(orderTabSrc.includes('calculateManualOrderSize') && orderTabSrc.includes('risk_pct') && orderTabSrc.includes('risk_usd'));
@@ -374,8 +383,10 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
     assert.ok(chartOverlaySrc.includes('startEntryTpSlHandle') && chartOverlaySrc.includes('calculateLevelMetrics'));
     assert.ok(chartOverlaySrc.includes('ep-toggle') && chartOverlaySrc.includes('PartialLevelPopover'));
     assert.ok(quickBarSrc.includes('quick-trade-pill') && quickBarSrc.includes('oneClickOrder'));
-    assert.ok(bottomDrawerSrc.includes('startVerticalResizeSession') && bottomDrawerSrc.includes('closeAllBrokerPositions'));
-    assert.ok(protModalSrc.includes('setMt5PositionProtection') && protModalSrc.includes('trawangan_protections.csv'));
+    assert.ok(bottomDrawerSrc.includes('startVerticalResizeSession') && bottomDrawerSrc.includes('brokerActions.closeAllPositions'));
+    assert.ok(brokerActionsSrc.includes('closeAllBrokerPositions'));
+    assert.ok(protModalSrc.includes('brokerActions.upsertProtection') && protectionDraftSrc.includes('toMt5ProtectionUpsertPayload'));
+    assert.ok(protModalSrc.includes('trawangan_protections.csv'));
 
     // HelpTab & SymbolSearchModal
     assert.ok(helpTabSrc.includes('Mt5SetupTutorialModal'));

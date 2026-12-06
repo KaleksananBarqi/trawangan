@@ -169,8 +169,14 @@ describe('IDX Complete Catalog & Search Integration Suite (#247)', () => {
         'utf8'
       );
 
+      const searchServiceSrc = fs.readFileSync(
+        path.resolve('src/lib/services/market/symbolSearchService.ts'),
+        'utf8'
+      );
+
       assert.match(modalSrc, /ensureIdxCatalogLoaded/, 'Modal harus memicu lazy-load katalog IDX saat dibuka');
-      assert.match(modalSrc, /\^JKLQ45/, 'Filter kategori IDX di modal harus menyertakan ^JKLQ45');
+      assert.match(modalSrc, /executeSymbolSearchPlan/, 'Modal harus mendelegasikan perencanaan kueri ke SymbolSearchService');
+      assert.match(searchServiceSrc, /\^JKLQ45/, 'Filter kategori IDX di SymbolSearchService harus menyertakan ^JKLQ45');
       assert.match(modalSrc, /DEFAULT_VISIBLE_LIMIT\s*=\s*60/, 'Modal wajib membatasi slice render awal maksimal 60 baris');
       assert.match(modalSrc, /visibleAssets/, 'Loop render modal wajib memakai visibleAssets yang terpaginasi');
       assert.match(modalSrc, /groupedAssets\.length/, 'Modal wajib menampilkan indikator total aset yang cocok');

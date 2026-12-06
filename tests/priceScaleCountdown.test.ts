@@ -1,6 +1,10 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import { ChartSessionController } from '../src/lib/services/chartSessionController';
+import {
+  buildWorkspaceSnapshotPayload,
+  restoreWorkspaceChartAndPlans,
+} from '../src/lib/services/workspaceLifecycle';
 import { DEFAULT_APP_SETTINGS } from '../src/lib/constants/defaults';
 import type { CellSnapshot, SavedWorkspace } from '../src/lib/types/market';
 
@@ -305,7 +309,7 @@ describe('Price Axis Countdown Bar Timer & WallClock Synchronization Suite (#201
     );
   });
 
-  test('9. Full Workspace State: saveWorkspaceState dan loadWorkspaceState menjaga keutuhan priceScaleCountdown', async () => {
+  test('9. Full Workspace State: buildWorkspaceSnapshotPayload dan restoreWorkspaceChartAndPlans menjaga keutuhan priceScaleCountdown', async () => {
     const mock = createMockVelaCell('cell_ws', false);
     const mockWs: any = {
       cells: () => [mock.cell],
@@ -322,12 +326,18 @@ describe('Price Axis Countdown Bar Timer & WallClock Synchronization Suite (#201
     controller.attach({ nodeType: 1 } as any);
 
     controller.setPriceScaleCountdown(true);
-    const savedState = controller.saveWorkspaceState('Countdown Workspace');
+    const savedState = buildWorkspaceSnapshotPayload({
+      name: 'Countdown Workspace',
+      symbol: 'BTCUSDT',
+      timeframe: '15m',
+      layout: '1',
+      chart: controller,
+    });
 
     assert.strictEqual(
       savedState.priceScaleCountdown,
       true,
-      'saveWorkspaceState wajib menyertakan priceScaleCountdown: true'
+      'Snapshot workspace wajib menyertakan priceScaleCountdown: true'
     );
 
     // Muat pada controller baru
@@ -345,16 +355,21 @@ describe('Price Axis Countdown Bar Timer & WallClock Synchronization Suite (#201
     });
     controller2.attach({ nodeType: 1 } as any);
 
-    await controller2.loadWorkspaceState({
-      ...savedState,
-      id: 'ws_countdown_test',
-      timestamp: Date.now()
-    } as SavedWorkspace);
+    await restoreWorkspaceChartAndPlans({
+      workspace: {
+        ...savedState,
+        id: 'ws_countdown_test',
+        timestamp: Date.now()
+      } as SavedWorkspace,
+      chart: controller2,
+      restoreCellDrawings: false,
+      resetPlansWhenEmpty: false,
+    });
 
     assert.strictEqual(
       controller2.isPriceScaleCountdownEnabled(),
       true,
-      'loadWorkspaceState wajib memulihkan priceScaleCountdown: true'
+      'restoreWorkspaceChartAndPlans wajib memulihkan priceScaleCountdown: true'
     );
   });
 

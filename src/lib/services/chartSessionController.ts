@@ -69,7 +69,6 @@ import {
   type MultiChartSyncConfig,
   type ThemePresetId,
   type ActiveIndicatorInfo,
-  type SavedWorkspace,
   type CustomChartBackgroundConfig,
   type CustomThemePalette,
   type GridMode,
@@ -93,9 +92,7 @@ import {
 } from './chartPaneTopology';
 import { trInstant } from '../i18n';
 import {
-  buildWorkspaceSnapshotPayload,
   restoreCellThroughPipeline,
-  restoreWorkspaceChartAndPlans,
   type ApplyWorkspaceChartSnapshotOptions,
   type WorkspaceChartPort,
   type WorkspaceChartSnapshot,
@@ -5186,71 +5183,6 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   /**
-   * Mengambil snapshot kondisi workspace lengkap untuk disimpan ke persistence SQLite (Single Source of Truth)
-   */
-  public saveWorkspaceState(name: string = 'Workspace'): Omit<SavedWorkspace, 'id' | 'timestamp'> & { id?: string } {
-    return buildWorkspaceSnapshotPayload({
-      name,
-      symbol: this.symbol,
-      timeframe: this.timeframe,
-      layout: this.layout,
-      providerId: this.providerId,
-      showVolume: this.showVolume,
-      syncConfig: this.syncConfig,
-      chart: this,
-      plan: chartDrawingController,
-    });
-  }
-
-  /**
-   * Memulihkan kondisi workspace lengkap secara atomik melalui helper pipeline terpusat
-   */
-  public async loadWorkspaceState(snapshot: SavedWorkspace): Promise<void> {
-    if (!snapshot) return;
-
-    this.beginWorkspaceRestore();
-    try {
-      this.clearAllIndicators();
-
-      if (snapshot.showVolume !== undefined) {
-        this.setShowVolume(snapshot.showVolume);
-      }
-
-      if (snapshot.providerId && snapshot.providerId !== this.providerId) {
-        this.providerId = snapshot.providerId;
-      }
-
-      if (snapshot.symbol || snapshot.timeframe) {
-        await this.setSymbol(
-          snapshot.symbol || this.symbol,
-          (snapshot.timeframe as Timeframe) || this.timeframe,
-          snapshot.providerId || this.providerId
-        );
-      }
-
-      if (snapshot.layout) {
-        this.setLayout(snapshot.layout);
-      }
-
-      if (snapshot.syncConfig) {
-        this.syncLayout(snapshot.syncConfig);
-      }
-
-      await restoreWorkspaceChartAndPlans({
-        workspace: snapshot,
-        chart: this,
-        plan: chartDrawingController,
-        restoreCellDrawings: false,
-        resetPlansWhenEmpty: false,
-      });
-
-      this.notify();
-    } finally {
-      this.endWorkspaceRestore();
-    }
-  }
-
-  /**
    * Menyimpan konfigurasi visual chart saat ini sebagai setelan default permanen (terisolasi dari kunci global K3)
    */
   public async saveCurrentSettingsAsDefault(): Promise<boolean> {
@@ -5435,10 +5367,137 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   /**
-   * Mengambil instans workspace internal
+   * Mengambil konteks rendering sel aktif (cell, chart, renderer, coords, dan bars) tanpa mengekspos workspace internal
    */
-  public getWorkspace(): any {
-    return this.workspace;
+  public getActiveChartContext(): {
+    cell: any;
+    chart: any;
+    renderer: any;
+    coords: any;
+    bars: any[];
+  } {
+    const cell = this.getActiveCell();
+    const chart = (cell?.chart as any) ?? null;
+    const renderer = chart?.renderer?.renderer || chart?.renderer || null;
+    const coords = renderer?.coords || chart?.coords || null;
+    const bars = chart?.rawBars || renderer?.bars || [];
+    return { cell, chart, renderer, coords, bars };
+  }
+
+  /**
+   * Memasang konsumen internal (drawings, overlay skala harga, data window) ke workspace chart
+   * dan mengembalikan satu fungsi cleanup terpadu.
+   */
+  public attachWorkspaceConsumers(options: {
+    container: HTMLElement;
+    drawingController: {
+      attachWorkspace: (
+        ws: any,
+        getSymbol: () => string,
+        getTimeframe: () => string,
+        getProviderId: () => string,
+        getWorkspaceId: () => string
+      ) => () => void;
+    };
+    overlayController: { attachChart: (container: HTMLElement, ws: any) => () => void };
+    dataWindowService: { attachWorkspace: (ws: any, container: HTMLElement) => () => void };
+    getSymbol: () => string;
+    getTimeframe: () => string;
+    getProviderId: () => string;
+    getWorkspaceId: () => string;
+  }): () => void {
+    const ws = this.workspace;
+    if (!ws) return () => {};
+    const offDrawing = options.drawingController.attachWorkspace(
+      ws,
+      options.getSymbol,
+      options.getTimeframe,
+      options.getProviderId,
+      options.getWorkspaceId
+    );
+    const offOverlay = options.overlayController.attachChart(options.container, ws);
+    const offDataWindow = options.dataWindowService.attachWorkspace(ws, options.container);
+    return () => {
+      offDrawing?.();
+      offOverlay?.();
+      offDataWindow?.();
+    };
+  }
+
+  // ─── Kontrol Bar Replay Resmi di Balik Seam Controller ───
+
+  public getReplayState(): {
+    active: boolean;
+    playing: boolean;
+    cursorTime: number | null;
+    remaining: number;
+  } | null {
+    const s = this.workspace?.replay?.state;
+    if (!s) return null;
+    return {
+      active: Boolean(s.active),
+      playing: Boolean(s.playing),
+      cursorTime: s.cursorTime ?? null,
+      remaining: s.remaining ?? 0,
+    };
+  }
+
+  public getReplayBounds(): { first: number; last: number } | null {
+    return this.workspace?.replay?.bounds || null;
+  }
+
+  public async startReplay(fromTimestamp: number): Promise<boolean> {
+    const replay = this.workspace?.replay;
+    if (!replay || typeof replay.start !== 'function') return false;
+    await replay.start({ from: fromTimestamp });
+    return true;
+  }
+
+  public playReplay(speedMs: number): void {
+    this.workspace?.replay?.play?.(speedMs);
+  }
+
+  public pauseReplay(): void {
+    this.workspace?.replay?.pause?.();
+  }
+
+  public stepReplay(count = 1): boolean {
+    const replay = this.workspace?.replay;
+    if (!replay || typeof replay.step !== 'function') return false;
+    let stepped = false;
+    for (let i = 0; i < count; i++) {
+      if (!replay.step()) break;
+      stepped = true;
+    }
+    return stepped || count <= 0;
+  }
+
+  public stopReplay(): boolean {
+    const replay = this.workspace?.replay;
+    if (!replay?.state?.active || typeof replay.stop !== 'function') {
+      return false;
+    }
+    replay.stop();
+    return true;
+  }
+
+  public subscribeReplayEvents(handlers: {
+    onUpdate: () => void;
+    onEnd: (payload?: { reason?: string }) => void;
+  }): () => void {
+    const r = this.workspace?.replay;
+    if (!r || typeof r.on !== 'function') return () => {};
+    const unsubs: Array<() => void> = [];
+    const events = ['replay:start', 'replay:step', 'replay:play', 'replay:pause'] as const;
+    for (const evName of events) {
+      const off = r.on(evName, () => handlers.onUpdate());
+      if (typeof off === 'function') unsubs.push(off);
+    }
+    const offEnd = r.on('replay:end', (payload: any) => handlers.onEnd(payload));
+    if (typeof offEnd === 'function') unsubs.push(offEnd);
+    return () => {
+      for (const off of unsubs) off();
+    };
   }
 
   /**

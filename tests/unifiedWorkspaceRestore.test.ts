@@ -174,7 +174,7 @@ describe('Ticket #213: Unified 5-Step Cell & Workspace Restoration Pipeline', ()
   });
 
   describe('3. Multi-chart Cell Snapshot restore melalui unified 5-step pipeline', () => {
-    test('ChartSessionController.loadWorkspaceState memulihkan multi-cell dengan sanitasi rendererConfig dan paneLayout setelah studi selesai mount', async () => {
+    test('ChartSessionController.applyWorkspaceSnapshot via restoreWorkspaceChartAndPlans memulihkan multi-cell dengan sanitasi rendererConfig dan paneLayout setelah studi selesai mount', async () => {
       const cellEvents: Record<string, string[]> = { c1: [], c2: [] };
       const finalConfigs: Record<string, any> = {};
 
@@ -334,7 +334,16 @@ describe('Ticket #213: Unified 5-Step Cell & Workspace Restoration Pipeline', ()
         timestamp: Date.now(),
       };
 
-      await controller.loadWorkspaceState(multiCellWs);
+      controller.setLayout(multiCellWs.layout);
+      if (multiCellWs.syncConfig) {
+        controller.syncLayout(multiCellWs.syncConfig);
+      }
+      await restoreWorkspaceChartAndPlans({
+        workspace: multiCellWs,
+        chart: controller,
+        restoreCellDrawings: false,
+        resetPlansWhenEmpty: false,
+      });
 
       // Verifikasi sanitasi rendererConfig pada kedua sel (out-of-range/malformed dibuang, warna tema aktif tetap terjaga)
       assert.deepEqual(finalConfigs.c1?.margins, { bottom: 0.9 }, 'c1 margins.top out-of-range wajib dibuang, bottom valid bertahan');

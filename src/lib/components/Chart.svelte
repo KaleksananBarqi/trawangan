@@ -80,7 +80,7 @@
     providerId?: string; syncConfig?: MultiChartSyncConfig; showWatermark?: boolean;
     showCurrentPriceLine?: boolean; showPriceScaleCountdown?: boolean; showVolume?: boolean; showIndicatorPriceLabels?: boolean; showDrawingPriceLabels?: boolean;
     onActiveIndicatorsChange?: (indicators: ActiveIndicatorInfo[]) => void;
-    onActiveCellChange?: (cellInfo: { symbol: string; timeframe: Timeframe; providerId?: string }) => void;
+    onActiveCellChange?: (cellInfo: { symbol: string; timeframe: Timeframe; providerId?: string; persistProvider?: boolean }) => void;
     onPriceStyleChange?: (style: string) => void;
     onReplayStateChange?: (state: ReplayStateInfo) => void;
     onCutoffSelected?: (timestamp: number) => void; onCutoffCancelled?: () => void;
@@ -224,15 +224,13 @@
   let unsubController: (() => void) | null = null;
   let unsubDrawingState: (() => void) | null = null;
   let unsubDrawingDraft: (() => void) | null = null;
-  let unsubAttachWorkspace: (() => void) | null = null;
-  let unsubAttachOverlay: (() => void) | null = null;
-  let unsubAttachDataWindow: (() => void) | null = null;
+  let unsubWorkspaceConsumers: (() => void) | null = null;
   let unsubOverlay: (() => void) | null = null;
   let unsubTimelineMarks: (() => void) | null = null;
   let unsubFeedConnection: (() => void) | null = null;
   let unsubBrokerStatus: (() => void) | null = null;
   let lastTrackedMt5MarketState: string | null = null;
-  let unsubReplayEvents: Array<() => void> = [];
+  let unsubReplayEventsFn: (() => void) | null = null;
   let dblClickPaneCaptureTimer: ReturnType<typeof setTimeout> | null = null;
   let lastPointerClientY: number | null = null;
   let currentActiveDrawingTool = $state<DrawingToolType | null>(null);
@@ -384,8 +382,8 @@
         if (chart?.historyComplete) {
           void chart.historyComplete().then(() => {
             if (!replaySession.getSnapshot().active) return;
-            const ws = controller.getWorkspace();
-            if (!ws?.replay?.state?.active && savedCursor !== null) {
+            const replayState = controller.getReplayState();
+            if (!replayState?.active && savedCursor !== null) {
               void startReplay(savedCursor, true);
             } else {
               emitReplayState();
@@ -423,19 +421,17 @@
     isMounted = true;
     if (chartContainer) {
       controller.attach(chartContainer);
-      const ws = controller.getWorkspace();
-      if (ws) {
-        unsubAttachWorkspace = chartDrawingController.attachWorkspace(
-          ws,
-          () => symbol,
-          () => timeframe,
-          () => providerId,
-          () => workspaceId
-        );
-        unsubAttachOverlay = priceScaleOverlayController.attachChart(chartContainer, ws);
-        unsubAttachDataWindow = dataWindowService.attachWorkspace(ws, chartContainer);
-        attachReplayWorkspaceEvents(ws);
-      }
+      unsubWorkspaceConsumers = controller.attachWorkspaceConsumers({
+        container: chartContainer,
+        drawingController: chartDrawingController,
+        overlayController: priceScaleOverlayController,
+        dataWindowService,
+        getSymbol: () => symbol,
+        getTimeframe: () => timeframe,
+        getProviderId: () => providerId || 'binance',
+        getWorkspaceId: () => workspaceId || 'default_workspace',
+      });
+      attachReplayEvents();
       chartContainer.addEventListener('pointermove', handleCutoffPointerMove);
       chartContainer.addEventListener('mouseleave', handleCutoffPointerLeave);
       chartContainer.addEventListener('pointerdown', handleCutoffPointerDownCapture, true);
@@ -447,14 +443,10 @@
       start: async (targetTime: number) => startReplay(targetTime, false),
       seekTo: async (targetTime: number) => startReplay(targetTime, true),
       skipToEnd: async () => skipToEndReplay(),
-      play: (speedMs: number) => { controller.getWorkspace()?.replay?.play?.(speedMs); },
-      pause: () => { controller.getWorkspace()?.replay?.pause?.(); },
+      play: (speedMs: number) => { controller.playReplay(speedMs); },
+      pause: () => { controller.pauseReplay(); },
       step: (count = 1) => {
-        const replay = controller.getWorkspace()?.replay;
-        if (!replay) return;
-        for (let i = 0; i < count; i++) {
-          if (!replay.step()) break;
-        }
+        if (!controller.stepReplay(count)) return;
         emitReplayState();
       },
       stepBack: (count = 1) => stepBackReplay(count),
@@ -559,9 +551,9 @@
       dblClickPaneCaptureTimer = null;
     }
     unsubController?.(); unsubAlerts?.(); unsubDrawingDraft?.(); unsubDrawingState?.(); unsubOverlay?.(); unsubTimelineMarks?.(); unsubFeedConnection?.(); unsubBrokerStatus?.();
-    unsubAttachWorkspace?.(); unsubAttachOverlay?.(); unsubAttachDataWindow?.();
-    for (const off of unsubReplayEvents) off();
-    unsubReplayEvents = [];
+    unsubWorkspaceConsumers?.();
+    unsubReplayEventsFn?.();
+    unsubReplayEventsFn = null;
     if (chartContainer) {
       chartContainer.removeEventListener('pointermove', handleCutoffPointerMove);
       chartContainer.removeEventListener('mouseleave', handleCutoffPointerLeave);
@@ -573,14 +565,8 @@
     replaySession.bindDriver(null); sessionController = null; controller.destroy();
   });
 
-  function getActiveChartContext(): { ws: any; cell: any; chart: any; renderer: any; coords: any; bars: any[] } {
-    const ws = controller.getWorkspace();
-    const cell = ws?.active || controller.getAllCells()[0] || null;
-    const chart = (cell?.chart as any) ?? null;
-    const renderer = chart?.renderer?.renderer || chart?.renderer || null;
-    const coords = renderer?.coords || chart?.coords || null;
-    const bars = chart?.rawBars || renderer?.bars || [];
-    return { ws, cell, chart, renderer, coords, bars };
+  function getActiveChartContext(): { cell: any; chart: any; renderer: any; coords: any; bars: any[] } {
+    return controller.getActiveChartContext();
   }
 
   function formatCutlineDate(epochMs: number): string {
@@ -675,22 +661,14 @@
   }
 
   function readWorkspaceReplayState() {
-    const s = controller.getWorkspace()?.replay?.state;
-    if (!s) return null;
-    return {
-      active: Boolean(s.active),
-      playing: Boolean(s.playing),
-      cursorTime: s.cursorTime ?? null,
-      remaining: s.remaining ?? 0,
-    };
+    return controller.getReplayState();
   }
 
   function emitReplayState(ev?: { reason?: string }): void {
     if (isLoadingHistoricalContext) return;
-    const ws = controller.getWorkspace();
-    if (!ws?.replay) return;
-    const s = ws.replay.state;
-    const b = ws.replay.bounds;
+    const s = controller.getReplayState();
+    const b = controller.getReplayBounds();
+    if (!s && !b) return;
 
     if (ev?.reason === 'finished' || (isSkippingToEnd && ev?.reason === 'stopped')) {
       isSkippingToEnd = false;
@@ -713,28 +691,22 @@
     });
   }
 
-  function attachReplayWorkspaceEvents(ws: any): void {
-    for (const off of unsubReplayEvents) off();
-    unsubReplayEvents = [];
-    const r = ws?.replay;
-    if (!r || typeof r.on !== 'function') return;
-    const events = ['replay:start', 'replay:step', 'replay:play', 'replay:pause'] as const;
-    for (const evName of events) {
-      const off = r.on(evName, () => {
+  function attachReplayEvents(): void {
+    unsubReplayEventsFn?.();
+    unsubReplayEventsFn = controller.subscribeReplayEvents({
+      onUpdate: () => {
         emitReplayState();
         priceScaleOverlayController.scheduleUpdate();
-      });
-      if (typeof off === 'function') unsubReplayEvents.push(off);
-    }
-    const offEnd = r.on('replay:end', (payload: any) => {
-      emitReplayState(payload);
-      priceScaleOverlayController.scheduleUpdate();
+      },
+      onEnd: (payload) => {
+        emitReplayState(payload);
+        priceScaleOverlayController.scheduleUpdate();
+      },
     });
-    if (typeof offEnd === 'function') unsubReplayEvents.push(offEnd);
   }
 
   function getReplayBounds(): { first: number; last: number } | null {
-    return controller.getWorkspace()?.replay?.bounds || null;
+    return controller.getReplayBounds();
   }
 
   function focusCameraOnTimestamp(targetTime: number, endTime?: number): void {
@@ -816,8 +788,7 @@
   }
 
   async function startReplay(fromTimestamp?: number, isSeek = false): Promise<boolean> {
-    const ws = controller.getWorkspace();
-    if (!ws?.replay) return false;
+    if (!controller.getReplayState() && !controller.getReplayBounds()) return false;
     try {
       const targetTime = fromTimestamp ?? Date.now() - 3 * 3600 * 1000;
       const hasContext = await ensureHistoricalContext(targetTime);
@@ -833,7 +804,7 @@
       const maxCutoff = bars[bars.length - 2].time;
       const effectiveTarget = Math.min(Math.max(targetTime, bars[0].time), maxCutoff);
 
-      await ws.replay.start({ from: effectiveTarget });
+      if (!(await controller.startReplay(effectiveTarget))) return false;
       focusCameraOnTimestamp(effectiveTarget);
       emitReplayState();
       return true;
@@ -847,9 +818,8 @@
   }
 
   async function stepBackReplay(count = 1): Promise<void> {
-    const ws = controller.getWorkspace();
-    if (!ws?.replay) return;
-    const state = ws.replay.state;
+    const state = controller.getReplayState();
+    if (!state && !controller.getReplayBounds()) return;
     const cursor = state?.cursorTime;
     const { bars } = getActiveChartContext();
     if (bars.length === 0) return;
@@ -865,18 +835,18 @@
       targetTime = bars[prevIdx].time;
     }
 
-    await ws.replay.start({ from: targetTime });
+    await controller.startReplay(targetTime);
     emitReplayState();
     priceScaleOverlayController.scheduleUpdate();
   }
 
   async function skipToEndReplay(): Promise<boolean> {
-    const ws = controller.getWorkspace();
-    if (!ws?.replay) return false;
+    const state = controller.getReplayState();
+    if (!state && !controller.getReplayBounds()) return false;
     try {
-      if (ws.replay.state?.active) {
+      if (state?.active) {
         isSkippingToEnd = true;
-        ws.replay.stop();
+        controller.stopReplay();
       }
       const b = getReplayBounds();
       replaySession.notifyDriverState({
@@ -900,8 +870,7 @@
     cutlineX = null;
     cutlineY = null;
     snappedBarTime = null;
-    const ws = controller.getWorkspace();
-    if (ws?.replay?.state?.active) ws.replay.stop();
+    controller.stopReplay();
   }
 
   let cachedCandles = $state<Candle[]>([]);
@@ -1011,8 +980,7 @@
         const hostEl: HTMLElement | null = c?.host || c?.chart?.host || c?.container || null;
         return Boolean(hostEl && target && hostEl.contains(target));
       }) ||
-      controller.getWorkspace()?.active ||
-      allCells[0];
+      controller.getActiveCell();
 
     const hostEl: HTMLElement | null =
       (matchedCell as any)?.host ||
@@ -1088,7 +1056,7 @@
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    const cell = controller.getWorkspace()?.active || controller.getAllCells()[0];
+    const cell = controller.getActiveCell();
     const native = cell?.chart?.renderer?.renderer || cell?.chart?.renderer;
     const input = native?.input;
     const coords = typeof input?.deps?.getCoords === 'function' ? input.deps.getCoords() : native?.coords;
@@ -1167,7 +1135,7 @@
    * Membuka dialog pengaturan bawaan renderer Vela pada sel aktif.
    */
   export function openChartSettings(section: string = 'Symbol'): void {
-    const cell = controller.getWorkspace()?.active || controller.getAllCells()[0];
+    const cell = controller.getActiveCell();
     const r = cell?.chart?.renderer?.renderer || cell?.chart?.renderer;
     if (r?.openSettings) r.openSettings(section);
     else if (r?.openSettingsDialog) r.openSettingsDialog(section);
@@ -1495,7 +1463,7 @@
         </span>
       </div>
       <div class="warning-actions">
-        <button type="button" class="btn-switch-indodax" onclick={() => { marketFeed.setActiveProvider('indodax'); onActiveCellChange?.({ symbol: symbol.toUpperCase().endsWith('IDR') ? symbol : 'BTCIDR', timeframe, providerId: 'indodax' }); }}>{$tr('Ngalih menyang Indodax', 'Beralih ke Indodax', 'Switch to Indodax')}</button>
+        <button type="button" class="btn-switch-indodax" onclick={() => { onActiveCellChange?.({ symbol: symbol.toUpperCase().endsWith('IDR') ? symbol : 'BTCIDR', timeframe, providerId: 'indodax', persistProvider: true }); }}>{$tr('Ngalih menyang Indodax', 'Beralih ke Indodax', 'Switch to Indodax')}</button>
         <button type="button" class="btn-retry-feed" onclick={handleRetryFeedConnection}>{$tr('Coba Maneh', 'Coba Ulang', 'Retry')}</button>
         <button type="button" class="btn-dismiss-warning" title={$tr('Tutup', 'Tutup', 'Dismiss')} onclick={() => (isDismissedConnectionWarning = true)}><X size={14} /></button>
       </div>

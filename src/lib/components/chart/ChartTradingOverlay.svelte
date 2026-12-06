@@ -12,19 +12,15 @@
     type BrokerSessionState,
   } from '../../services/brokerSessionStore';
   import {
-    modifyManualBrokerPosition,
-    modifyPendingBrokerOrder,
-    cancelManualBrokerOrder,
-    closeManualBrokerPosition,
-    upsertBrokerPartialTpSl,
-    modifyBrokerPartialTpSlPrice,
-    cancelBrokerPartialTpSl,
-    localizeBrokerBridgeError,
     type BrokerOpenOrderItem,
     type BrokerPartialTpSlItem,
     type BrokerPositionItem,
     type BrokerProtectionRule,
   } from '../../services/brokerBridgeService';
+  import {
+    brokerActions,
+    resolveQuickBepPrice as computeQuickBepPrice,
+  } from '../../services/brokerActions';
   import {
     buildRiskSpecFromMt5Symbol,
     calculateLevelMetrics,
@@ -97,7 +93,7 @@
   let editingProtectionPos = $state<BrokerPositionItem | null>(null);
   let editingProtectionOrder = $state<BrokerOpenOrderItem | null>(null);
   let hoveredProtectionTicket = $state<string | null>(null);
-  let isApplying = $state(false);
+  let isApplying = $state(brokerActions.getIsMutating());
   let overlayError = $state<string | null>(null);
 
   const hoveredProtectionLines = $derived.by(() => {
@@ -224,8 +220,12 @@
       session = snap;
       reconcileOptimisticOverrides(snap);
     });
+    const unsubMutating = brokerActions.subscribe((mut) => {
+      isApplying = mut;
+    });
     return () => {
       unsub();
+      unsubMutating();
     };
   });
 
@@ -334,16 +334,7 @@
   }
 
   function resolveQuickBepPrice(pos: BrokerPositionItem): number {
-    const prot = getProtection(pos.id);
-    const offsetPts = prot?.bep_offset_pts ?? 0;
-    const symSpec = getMt5Spec(pos.symbol);
-    const point = symSpec?.point ?? 0;
-    if (offsetPts > 0 && point > 0) {
-      const raw = pos.side === 'LONG' ? pos.entry_price + offsetPts * point : pos.entry_price - offsetPts * point;
-      const digits = symSpec?.digits ?? 5;
-      return Number(raw.toFixed(digits));
-    }
-    return pos.entry_price;
+    return computeQuickBepPrice(pos, getProtection(pos.id), getMt5Spec(pos.symbol));
   }
 
   function priceY(price: number): number | null {
@@ -707,7 +698,6 @@
   }
 
   async function applyPositionSlTp(pos: BrokerPositionItem, nextSl?: number, nextTp?: number) {
-    isApplying = true;
     overlayError = null;
     if (nextSl !== undefined) {
       setOptimistic('pos-sl', pos.id, nextSl > 0 ? nextSl : null);
@@ -715,29 +705,25 @@
     if (nextTp !== undefined) {
       setOptimistic('pos-tp', pos.id, nextTp > 0 ? nextTp : null);
     }
-    try {
-      const sl = nextSl !== undefined ? nextSl : (pos.stop_loss ?? 0);
-      const tp = nextTp !== undefined ? nextTp : (pos.take_profit ?? 0);
-      const resp = await modifyManualBrokerPosition(session.selectedBroker, pos.symbol, pos.id, sl, tp);
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
+    const sl = nextSl !== undefined ? nextSl : (pos.stop_loss ?? 0);
+    const tp = nextTp !== undefined ? nextTp : (pos.take_profit ?? 0);
+    const res = await brokerActions.modifyPositionSlTp(pos, sl, tp, {
+      brokerId: session.selectedBroker,
+      errorPrefix: 'Gagal ubah SL/TP di chart',
+      onLog,
+    });
+    if (!res.ok) {
       if (nextSl !== undefined) clearOptimistic('pos-sl', pos.id);
       if (nextTp !== undefined) clearOptimistic('pos-tp', pos.id);
-      const msg = localizeBrokerBridgeError(err);
-      overlayError = msg;
-      onLog?.(`Gagal ubah SL/TP di chart: ${msg}`, 'warn');
-    } finally {
-      isApplying = false;
+      overlayError = res.message;
     }
   }
 
   async function applyMovePendingOrder(order: BrokerOpenOrderItem, nextPrice: number) {
-    isApplying = true;
     overlayError = null;
     setOptimistic('order', order.order_id, nextPrice);
-    try {
-      const resp = await modifyPendingBrokerOrder({
+    const res = await brokerActions.modifyPendingOrder(
+      {
         broker_id: session.selectedBroker,
         symbol: order.symbol,
         order_id: order.order_id,
@@ -747,16 +733,12 @@
         price: nextPrice,
         stop_loss: order.stop_loss ?? null,
         take_profit: order.take_profit ?? null,
-      });
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
+      },
+      { onLog }
+    );
+    if (!res.ok) {
       clearOptimistic('order', order.order_id);
-      const msg = localizeBrokerBridgeError(err);
-      overlayError = msg;
-      onLog?.(`Gagal geser pending order: ${msg}`, 'warn');
-    } finally {
-      isApplying = false;
+      overlayError = res.message;
     }
   }
 
@@ -769,10 +751,9 @@
     percentage: number;
     bepAfterHit: boolean;
   }) {
-    isApplying = true;
     overlayError = null;
-    try {
-      const resp = await upsertBrokerPartialTpSl({
+    const res = await brokerActions.upsertPartialTpSl(
+      {
         broker_id: session.selectedBroker,
         position_id: payload.pos.id,
         symbol: payload.pos.symbol,
@@ -783,16 +764,13 @@
         quantity: payload.quantity,
         percentage: payload.percentage,
         bep_after_hit: payload.bepAfterHit,
-      });
+      },
+      { onLog }
+    );
+    if (res.ok) {
       partialPopover = null;
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
-      const msg = localizeBrokerBridgeError(err);
-      overlayError = msg;
-      onLog?.(`Gagal simpan Partial ${payload.kind}: ${msg}`, 'warn');
-    } finally {
-      isApplying = false;
+    } else {
+      overlayError = res.message;
     }
   }
 
@@ -801,11 +779,10 @@
     level: BrokerPartialTpSlItem,
     nextPrice: number
   ) {
-    isApplying = true;
     overlayError = null;
     setOptimistic('partial', level.id, nextPrice);
-    try {
-      const resp = await modifyBrokerPartialTpSlPrice({
+    const res = await brokerActions.modifyPartialTpSlPrice(
+      {
         broker_id: session.selectedBroker,
         position_id: pos.id,
         symbol: pos.symbol,
@@ -816,38 +793,30 @@
         quantity: level.quantity,
         percentage: level.percentage,
         bep_after_hit: Boolean(level.bep_after_hit),
-      });
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
+      },
+      { onLog }
+    );
+    if (!res.ok) {
       clearOptimistic('partial', level.id);
-      const msg = localizeBrokerBridgeError(err);
-      overlayError = msg;
-      onLog?.(`Gagal geser Partial ${level.kind}: ${msg}`, 'warn');
-    } finally {
-      isApplying = false;
+      overlayError = res.message;
     }
   }
 
   async function applyCancelPartialLevel(level: BrokerPartialTpSlItem) {
-    isApplying = true;
     overlayError = null;
-    try {
-      const resp = await cancelBrokerPartialTpSl({
+    const res = await brokerActions.cancelPartialTpSl(
+      {
         broker_id: session.selectedBroker,
         position_id: level.position_id,
         symbol: level.symbol,
         level_id: level.id,
-      });
+      },
+      { onLog }
+    );
+    if (res.ok) {
       partialPopover = null;
-      onLog?.(resp.message, 'info');
-      await brokerSessionStore.refreshAccount(false);
-    } catch (err) {
-      const msg = localizeBrokerBridgeError(err);
-      overlayError = msg;
-      onLog?.(`Gagal hapus Partial ${level.kind}: ${msg}`, 'warn');
-    } finally {
-      isApplying = false;
+    } else {
+      overlayError = res.message;
     }
   }
 
@@ -872,36 +841,20 @@
     } else if (act.kind === 'order-move') {
       await applyMovePendingOrder(act.order, act.nextPrice);
     } else if (act.kind === 'pos-close') {
-      isApplying = true;
-      try {
-        const resp = await closeManualBrokerPosition(
-          session.selectedBroker,
-          act.pos.symbol,
-          act.pos.id,
-          act.pos.side,
-          act.pos.size
-        );
-        onLog?.(resp.message, 'success');
-        await brokerSessionStore.refreshAccount(false);
-      } catch (err) {
-        const msg = localizeBrokerBridgeError(err);
-        overlayError = msg;
-        onLog?.(`Gagal tutup posisi: ${msg}`, 'warn');
-      } finally {
-        isApplying = false;
+      const res = await brokerActions.closePosition(act.pos, 100, {
+        brokerId: session.selectedBroker,
+        onLog,
+      });
+      if (!res.ok) {
+        overlayError = res.message;
       }
     } else if (act.kind === 'order-cancel') {
-      isApplying = true;
-      try {
-        const msg = await cancelManualBrokerOrder(session.selectedBroker, act.order.symbol, act.order.order_id);
-        onLog?.(msg, 'info');
-        await brokerSessionStore.refreshAccount(false);
-      } catch (err) {
-        const msg = localizeBrokerBridgeError(err);
-        overlayError = msg;
-        onLog?.(`Gagal batalkan order: ${msg}`, 'warn');
-      } finally {
-        isApplying = false;
+      const res = await brokerActions.cancelOrder(act.order.symbol, act.order.order_id, {
+        brokerId: session.selectedBroker,
+        onLog,
+      });
+      if (!res.ok) {
+        overlayError = res.message;
       }
     }
   }

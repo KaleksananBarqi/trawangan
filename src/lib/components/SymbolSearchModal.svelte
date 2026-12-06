@@ -2,10 +2,15 @@
   import { tick } from 'svelte';
   import { Search, X, Check, Star, ArrowRight, CornerDownLeft, SlidersHorizontal } from '@lucide/svelte';
   import { marketFeed } from '../services/market';
-  import { getSearchResultKey } from '../services/market/symbolSearchService';
+  import {
+    executeLocalSymbolSearchPlan,
+    executeSymbolSearchPlan,
+    getSearchResultKey,
+    resolveCategorySearchPlan,
+    type SymbolSearchAssetCategory,
+  } from '../services/market/symbolSearchService';
   import { resolveInstrumentIdentity } from '../services/instrumentIdentity';
   import {
-    groupSearchResultsByAsset,
     resolvePrimaryVenue,
     getProviderShortBadge,
     getProviderIconUrl,
@@ -54,7 +59,7 @@
 
   const DEFAULT_VISIBLE_LIMIT = 60;
 
-  type AssetCategory = 'all' | 'crypto' | 'forex' | 'idx' | 'macro' | 'metals_indices';
+  type AssetCategory = SymbolSearchAssetCategory;
 
   const BUILTIN_EXCHANGES: Array<{ id: string; label: string; color: string }> = [
     { id: 'binance', label: 'Binance', color: '#f3ba2f' },
@@ -72,7 +77,7 @@
   let filterType = $state<SearchFilterType>('all');
   let assetCategory = $state<AssetCategory>('all');
   let selectedExchange = $state<string>('all');
-  let searchResults = $state<MarketSearchResult[]>([]);
+  let groupedAssets = $state<GroupedSearchAsset[]>([]);
   let visibleLimit = $state(DEFAULT_VISIBLE_LIMIT);
   let idxCatalogReady = $state(false);
   let selectedAssetIndex = $state(0);
@@ -86,9 +91,6 @@
   let failedExchangeIcons = $state<Record<string, boolean>>({});
   let searchRequestSeq = 0;
 
-  const groupedAssets = $derived<GroupedSearchAsset[]>(
-    groupSearchResultsByAsset(searchResults, activeProviderId)
-  );
   const visibleAssets = $derived(groupedAssets.slice(0, visibleLimit));
   const selectedAssetGroup = $derived<GroupedSearchAsset | undefined>(
     visibleAssets[selectedAssetIndex] ?? visibleAssets[0]
@@ -198,39 +200,6 @@
     return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 
-  function filterByAssetCategory(items: MarketSearchResult[]): MarketSearchResult[] {
-    if (assetCategory === 'crypto') {
-      return items.filter(
-        (r) =>
-          r.provider !== 'Yahoo Finance' &&
-          r.provider !== 'Macro Index' &&
-          r.provider !== 'Dukascopy Bank' &&
-          r.provider !== 'MetaTrader 5'
-      );
-    }
-    if (assetCategory === 'forex') {
-      return items.filter((r) => r.provider === 'Dukascopy Bank' || r.provider === 'MetaTrader 5');
-    }
-    if (assetCategory === 'macro') {
-      return items.filter((r) => r.provider === 'Macro Index' || isMacroIndexSymbol(r.symbol));
-    }
-    if (assetCategory === 'idx') {
-      return items.filter((r) => r.symbol.endsWith('.JK') || r.symbol === '^JKSE' || r.symbol === '^JKLQ45');
-    }
-    if (assetCategory === 'metals_indices') {
-      return items.filter(
-        (r) =>
-          r.symbol.includes('=F') ||
-          (r.symbol.startsWith('^') && r.symbol !== '^JKSE' && r.symbol !== '^JKLQ45') ||
-          r.symbol === 'QQQ' ||
-          r.symbol === 'SPY' ||
-          (r.provider === 'Dukascopy Bank' &&
-            (r.symbol === 'XAUUSD' || r.symbol === 'XAGUSD' || r.symbol === 'USOIL' || r.symbol === 'BRENT'))
-      );
-    }
-    return items;
-  }
-
   function selectCategory(cat: AssetCategory) {
     assetCategory = cat;
     focusPane = 'assets';
@@ -239,15 +208,7 @@
     if (cat !== 'all' && cat !== 'crypto') {
       filterType = 'all';
     }
-    if (cat === 'macro') {
-      selectedExchange = 'all';
-    } else if (cat === 'idx') {
-      selectedExchange = 'yahoo';
-    } else if (cat === 'forex' && selectedExchange !== 'dukascopy' && selectedExchange !== 'mt5') {
-      selectedExchange = 'all';
-    } else if (cat === 'crypto' && (selectedExchange === 'yahoo' || selectedExchange === 'dukascopy' || selectedExchange === 'mt5')) {
-      selectedExchange = 'all';
-    }
+    selectedExchange = resolveCategorySearchPlan(cat, selectedExchange).normalizedSelectedExchange;
   }
 
   function getExchangeColor(rawProvider: string): string {
@@ -277,85 +238,45 @@
       loadRecentSearches();
       marketFeed.getSavedProviders().then((res) => (availableProviders = res));
 
-      let effectiveExchange = selectedExchange;
-      let effectiveQuote: 'all' | 'IDR' | 'USDT' | 'BTC' | 'USD' = 'all';
-
-      if (assetCategory === 'idx') {
-        effectiveExchange = 'yahoo';
-        effectiveQuote = 'IDR';
-      } else if (assetCategory === 'forex') {
-        if (effectiveExchange !== 'dukascopy' && effectiveExchange !== 'mt5') {
-          effectiveExchange = 'all';
-        }
-      } else if (assetCategory === 'metals_indices') {
-        if (effectiveExchange !== 'yahoo' && effectiveExchange !== 'dukascopy') {
-          effectiveExchange = 'all';
-        }
-        effectiveQuote = 'USD';
-      } else if (assetCategory === 'macro') {
-        effectiveExchange = 'macro';
-      } else if (assetCategory === 'crypto') {
-        if (effectiveExchange === 'yahoo' || effectiveExchange === 'dukascopy' || effectiveExchange === 'macro' || effectiveExchange === 'mt5') {
-          effectiveExchange = 'all';
-        }
-      }
-
-      // Respon Instan (< 5ms) dari cache lokal / registry offline
-      const localResults = filterByAssetCategory(
-        marketFeed.searchLocalSymbols(query, {
-          filterType,
-          exchange: effectiveExchange as any,
-          quoteAsset: effectiveQuote,
-        })
-      );
-      if (localResults.length > 0 || assetCategory === 'macro') {
-        searchResults = localResults;
+      // Respon Instan (< 5ms) dari cache lokal / registry offline melalui SymbolSearchService
+      const localPlan = executeLocalSymbolSearchPlan(marketFeed, {
+        query,
+        category: assetCategory,
+        selectedExchange,
+        filterType,
+        activeProviderId,
+      });
+      if (localPlan.results.length > 0 || assetCategory === 'macro') {
+        groupedAssets = localPlan.grouped;
         selectedAssetIndex = 0;
         selectedVenueIndex = 0;
       }
 
-      marketFeed
-        .searchSymbols(query, {
-          filterType,
-          exchange: effectiveExchange as any,
-          quoteAsset: effectiveQuote,
-        })
-        .then((res) => {
-          if (reqSeq !== searchRequestSeq || !isOpen) return;
-          const list = filterByAssetCategory(res);
-          searchResults = list;
-          selectedAssetIndex = 0;
-          selectedVenueIndex = 0;
+      executeSymbolSearchPlan(marketFeed, {
+        query,
+        category: assetCategory,
+        selectedExchange,
+        filterType,
+        activeProviderId,
+      }).then((outcome) => {
+        if (reqSeq !== searchRequestSeq || !isOpen) return;
+        groupedAssets = outcome.grouped;
+        selectedAssetIndex = 0;
+        selectedVenueIndex = 0;
 
-          // Indeks makro hanya membaca cache in-memory agar modal pencarian tidak memicu request latar belakang
-          const macroCachedPatch: Record<string, { price: number; change24h: number }> = {};
-          for (const item of list) {
-            if (item.provider === 'Macro Index' || isMacroIndexSymbol(item.symbol)) {
-              const snap = marketFeed.getTickerSnapshot(item.symbol);
-              if (snap && snap.price > 0) {
-                macroCachedPatch[item.symbol] = snap;
-              }
-            }
-          }
-          if (Object.keys(macroCachedPatch).length > 0) {
-            liveTickerMap = { ...liveTickerMap, ...macroCachedPatch };
-          }
+        if (Object.keys(outcome.macroCachedTickers).length > 0) {
+          liveTickerMap = { ...liveTickerMap, ...outcome.macroCachedTickers };
+        }
 
-          // Ambil preview ticker 24h hanya untuk instrumen unik teratas (maks 20)
-          const groupedForTickers = groupSearchResultsByAsset(list, activeProviderId);
-          const nonMacroSymbols = groupedForTickers
-            .filter((g) => g.primaryProvider !== 'Macro Index' && !isMacroIndexSymbol(g.primarySymbol))
-            .slice(0, 20)
-            .map((g) => g.primarySymbol);
-          if (nonMacroSymbols.length > 0) {
-            marketFeed
-              .getWatchlistTickers(nonMacroSymbols)
-              .then((tickers) => {
-                liveTickerMap = { ...liveTickerMap, ...tickers };
-              })
-              .catch(() => {});
-          }
-        });
+        if (outcome.previewSymbols.length > 0) {
+          marketFeed
+            .getWatchlistTickers(outcome.previewSymbols)
+            .then((tickers) => {
+              liveTickerMap = { ...liveTickerMap, ...tickers };
+            })
+            .catch(() => {});
+        }
+      });
     }
   });
 
@@ -751,7 +672,7 @@
                 {@const isFocused = isSelected && focusPane === 'assets'}
                 {@const isWatchlisted = isGroupWatchlisted(group)}
                 {@const ticker = getGroupTicker(group)}
-                {@const isMacroGroup = group.primaryProvider === 'Macro Index' || isMacroIndexSymbol(group.primarySymbol)}
+                {@const isMacroGroup = normalizeProviderId(group.primaryProvider) === 'macro' || isMacroIndexSymbol(group.primarySymbol)}
 
                 <div
                   class="asset-row {isSelected ? 'selected' : ''} {isFocused ? 'highlighted' : ''}"

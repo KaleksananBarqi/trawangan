@@ -8,6 +8,11 @@ import {
   getCellMarketIdentity,
   attachDrawingSyncBoundaryGuard
 } from '../src/lib/services/chartSessionController';
+import {
+  buildWorkspaceSnapshotPayload,
+  executeWorkspaceLoadPipeline,
+  type WorkspacePlanPort,
+} from '../src/lib/services/workspaceLifecycle';
 
 function createMockChartCell(id: string, initialTf: string = '15m') {
   let indicatorsList: any[] = [];
@@ -328,7 +333,7 @@ describe('Multi-Chart Synchronization Engine Unit Tests (ChartSessionController 
     controller.destroy();
   });
 
-  test('6. Atomic Workspace State Snapshot & Restoration: saveWorkspaceState dan loadWorkspaceState memulihkan seluruh visual properties', async () => {
+  test('6. Atomic Workspace State Snapshot & Restoration: buildWorkspaceSnapshotPayload & executeWorkspaceLoadPipeline memulihkan seluruh visual properties', async () => {
     const mock0 = createMockChartCell('cell_0');
 
     const mockWs = {
@@ -359,8 +364,17 @@ describe('Multi-Chart Synchronization Engine Unit Tests (ChartSessionController 
     controller.setBarSpacing(14.5);
     await controller.addPineIndicator('pine', 'Stochastic Oscillator', { periodK: 14, periodD: 3, smoothK: 3 });
 
-    // Snapshot via controller
-    const saved = controller.saveWorkspaceState('Scalping Layout Pro');
+    // Snapshot via jalur produksi WorkspaceChartPort
+    const saved = buildWorkspaceSnapshotPayload({
+      name: 'Scalping Layout Pro',
+      symbol: controller.getSnapshot().symbol,
+      timeframe: controller.getSnapshot().timeframe,
+      layout: controller.getSnapshot().layout,
+      providerId: controller.getSnapshot().providerId,
+      showVolume: controller.getSnapshot().showVolume,
+      syncConfig: controller.getSnapshot().syncConfig,
+      chart: controller,
+    });
 
     assert.strictEqual(saved.name, 'Scalping Layout Pro');
     assert.strictEqual(saved.symbol, 'BTCUSDT');
@@ -373,7 +387,7 @@ describe('Multi-Chart Synchronization Engine Unit Tests (ChartSessionController 
     assert.strictEqual(saved.indicators.length, 1);
     assert.strictEqual(saved.indicators[0].title, 'Stochastic Oscillator');
 
-    // Pulihkan pada instans controller baru
+    // Pulihkan pada instans controller baru melalui pipeline produksi
     const newMock = createMockChartCell('new_cell');
     const newWs = {
       cells: () => [newMock.cell],
@@ -388,11 +402,33 @@ describe('Multi-Chart Synchronization Engine Unit Tests (ChartSessionController 
     });
     restoredController.attach({ nodeType: 1 } as any);
 
-    await restoredController.loadWorkspaceState({
-      ...saved,
-      id: 'ws_restored',
-      timestamp: Date.now()
-    } as SavedWorkspace);
+    const noopPlanPort: WorkspacePlanPort = {
+      setWorkspaceId: () => {},
+      clearAllPlans: () => {},
+      restorePlans: () => {},
+      getActivePlans: () => [],
+      isThesisCardsVisible: () => true,
+    };
+
+    await executeWorkspaceLoadPipeline({
+      workspace: {
+        ...saved,
+        id: 'ws_restored',
+        timestamp: Date.now()
+      } as SavedWorkspace,
+      chart: restoredController,
+      plan: noopPlanPort,
+      activeProviderId: 'binance',
+      onProviderChange: async () => {},
+      onSymbolChange: async (sym) => {
+        await restoredController.setSymbol(sym, (saved.timeframe as any) || '15m', saved.providerId || 'binance');
+      },
+      onTimeframeChange: () => {},
+      onLayoutChange: (l) => restoredController.setLayout(l),
+      onSyncConfigChange: (cfg) => restoredController.syncLayout(cfg),
+      onShowVolumeChange: (vol) => restoredController.setShowVolume(vol),
+      onSyncIndicators: () => {},
+    });
 
     const restoredSnap = restoredController.getSnapshot();
     assert.strictEqual(restoredSnap.symbol, 'BTCUSDT');

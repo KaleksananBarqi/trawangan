@@ -2,10 +2,6 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { Shield, X, Check, Trash2, AlertTriangle, BookOpen, RotateCcw } from '@lucide/svelte';
   import {
-    setMt5PositionProtection,
-    clearMt5PositionProtection,
-    localizeBrokerBridgeError,
-    parseManualNumericInput,
     isMt5EaOutdated,
     REQUIRED_MT5_EA_VERSION,
     type BrokerOpenOrderItem,
@@ -16,10 +12,15 @@
     brokerSessionStore,
     type BrokerSessionState,
   } from '../../services/brokerSessionStore';
+  import { brokerActions } from '../../services/brokerActions';
   import {
-    computeProtectionPreview,
-    validateProtectionRuleRMode,
-  } from '../../services/brokerProtectionHelper';
+    createProtectionDraftFromPreset,
+    createProtectionDraftFromRule,
+    previewProtectionDraft,
+    toMt5ProtectionUpsertPayload,
+    validateProtectionDraft,
+    type ProtectionDraftState,
+  } from '../../services/protectionDraft';
   import type { BrokerDefaultProtectionPreset } from '../../types/market';
   import {
     DEFAULT_BROKER_PROTECTION_PRESET,
@@ -68,16 +69,6 @@
     }
   }
 
-  onMount(() => {
-    const unsub = brokerSessionStore.subscribe((snap) => {
-      sessionSnap = snap;
-    });
-    return () => {
-      unsub();
-      clearOwnedPreview();
-    };
-  });
-
   onDestroy(() => {
     clearOwnedPreview();
   });
@@ -119,53 +110,30 @@
     return null;
   });
 
-  let bepEnabled = $state(false);
-  let bepMode = $state<'r' | 'price'>('r');
-  let bepTriggerR = $state('1.0');
-  let bepTriggerPrice = $state('');
-  let bepOffsetPts = $state('2');
+  let draft = $state<ProtectionDraftState>(createProtectionDraftFromPreset(undefined, { autoApply: false }));
 
-  let trailEnabled = $state(false);
-  let trailDistMode = $state<'r' | 'pts'>('r');
-  let trailDistR = $state('0.5');
-  let trailDistPts = $state('300');
-  let trailStepPts = $state('50');
-  let trailActMode = $state<'r' | 'pts'>('r');
-  let trailActR = $state('1.5');
-  let trailActPts = $state('0');
-
-  let partialEnabled = $state(false);
-  let partialPrice = $state('');
-  let partialPct = $state('50');
-  let bepAfterPartial = $state(true);
-
-  let isSaving = $state(false);
+  let isSaving = $state(brokerActions.getIsMutating());
   let errorMsg = $state<string | null>(null);
 
   let lastInitTicket = '';
 
   function applyDefaultPresetToModal(forceEnable: boolean) {
-    const p = resolvedPreset;
-    bepEnabled = forceEnable ? p.bepEnabled : false;
-    bepMode = p.bepMode === 'price' ? 'price' : 'r';
-    bepTriggerR = String(p.bepTriggerR);
-    bepTriggerPrice = '';
-    bepOffsetPts = String(p.bepOffsetPts);
-
-    trailEnabled = forceEnable ? p.trailEnabled : false;
-    trailDistMode = p.trailDistMode;
-    trailDistR = String(p.trailDistR);
-    trailDistPts = String(p.trailDistPts);
-    trailStepPts = String(p.trailStepPts);
-    trailActMode = p.trailActMode;
-    trailActR = String(p.trailActR);
-    trailActPts = String(p.trailActPts);
-
-    partialEnabled = forceEnable ? p.partialEnabled : false;
-    partialPrice = '';
-    partialPct = String(p.partialPct);
-    bepAfterPartial = p.bepAfterPartial;
+    draft = createProtectionDraftFromPreset(resolvedPreset, { autoApply: forceEnable });
   }
+
+  onMount(() => {
+    const unsub = brokerSessionStore.subscribe((snap) => {
+      sessionSnap = snap;
+    });
+    const unsubMut = brokerActions.subscribe((mut) => {
+      isSaving = mut;
+    });
+    return () => {
+      unsub();
+      unsubMut();
+      clearOwnedPreview();
+    };
+  });
 
   $effect(() => {
     const tId = activeTarget?.ticket ?? '';
@@ -177,46 +145,7 @@
       lastInitTicket = tId;
       diagnosticLogger.recordBreadcrumb('broker.protectionModal', `open ${activeTarget.kind}#${tId}`);
       if (existingRule) {
-        bepEnabled = existingRule.bep_enabled;
-        bepMode = existingRule.bep_trigger_price > 0 ? 'price' : 'r';
-        bepTriggerR = String(
-          existingRule.bep_trigger_r > 0 ? existingRule.bep_trigger_r : resolvedPreset.bepTriggerR
-        );
-        bepTriggerPrice =
-          existingRule.bep_trigger_price > 0 ? String(existingRule.bep_trigger_price) : '';
-        bepOffsetPts = String(existingRule.bep_offset_pts);
-
-        trailEnabled = existingRule.trail_enabled;
-        const hasExistingDistR = existingRule.trail_dist_r > 0;
-        const hasExistingDistPts = existingRule.trail_dist_pts > 0;
-        trailDistMode = hasExistingDistR || !hasExistingDistPts ? 'r' : 'pts';
-        trailDistR = String(
-          existingRule.trail_dist_r > 0 ? existingRule.trail_dist_r : resolvedPreset.trailDistR
-        );
-        trailDistPts = String(
-          existingRule.trail_dist_pts > 0
-            ? existingRule.trail_dist_pts
-            : resolvedPreset.trailDistPts
-        );
-        trailStepPts = String(
-          existingRule.trail_step_pts > 0
-            ? existingRule.trail_step_pts
-            : resolvedPreset.trailStepPts
-        );
-        const hasExistingActR = existingRule.trail_act_r > 0;
-        const hasExistingActPts = existingRule.trail_act_pts > 0;
-        trailActMode = hasExistingActR || !hasExistingActPts ? 'r' : 'pts';
-        trailActR = String(
-          existingRule.trail_act_r > 0 ? existingRule.trail_act_r : resolvedPreset.trailActR
-        );
-        trailActPts = String(existingRule.trail_act_pts);
-
-        partialEnabled = existingRule.partial_enabled;
-        partialPrice = existingRule.partial_price > 0 ? String(existingRule.partial_price) : '';
-        partialPct = String(
-          existingRule.partial_pct > 0 ? existingRule.partial_pct : resolvedPreset.partialPct
-        );
-        bepAfterPartial = existingRule.bep_after_partial;
+        draft = createProtectionDraftFromRule(existingRule, resolvedPreset);
       } else {
         applyDefaultPresetToModal(Boolean(effectiveAutoApply));
       }
@@ -228,18 +157,7 @@
 
   const rValidation = $derived.by(() => {
     if (!activeTarget) return { valid: true, usesRMode: false };
-    return validateProtectionRuleRMode({
-      bepEnabled,
-      bepMode,
-      bepTriggerR: parseManualNumericInput(bepTriggerR),
-      bepTriggerPrice: parseManualNumericInput(bepTriggerPrice),
-      trailEnabled,
-      trailDistMode,
-      trailDistR: parseManualNumericInput(trailDistR),
-      trailDistPts: parseManualNumericInput(trailDistPts),
-      trailActMode,
-      trailActR: parseManualNumericInput(trailActR),
-      trailActPts: parseManualNumericInput(trailActPts),
+    return validateProtectionDraft(draft, {
       entryPrice: activeTarget.entryPrice,
       stopLoss: activeTarget.stopLoss,
     });
@@ -248,31 +166,19 @@
   const livePreview = $derived.by(() => {
     if (!activeTarget) return null;
     const spec = sessionSnap.symbolSpecs[activeTarget.symbol];
-    return computeProtectionPreview({
+    return previewProtectionDraft(draft, {
       side: activeTarget.side,
       entryPrice: activeTarget.entryPrice,
       stopLoss: activeTarget.stopLoss,
       point: spec?.point ?? null,
       digits: spec?.digits ?? 5,
-      bepEnabled,
-      bepMode,
-      bepTriggerR: parseManualNumericInput(bepTriggerR),
-      bepTriggerPrice: parseManualNumericInput(bepTriggerPrice),
-      bepOffsetPts: parseManualNumericInput(bepOffsetPts),
-      trailEnabled,
-      trailDistMode,
-      trailDistR: parseManualNumericInput(trailDistR),
-      trailDistPts: parseManualNumericInput(trailDistPts),
-      trailActMode,
-      trailActR: parseManualNumericInput(trailActR),
-      trailActPts: parseManualNumericInput(trailActPts),
     });
   });
 
   // Sinkronkan garis referensi trigger BEP & Trailing ke ChartTradingOverlay saat modal terbuka
   $effect(() => {
     const target = activeTarget;
-    const isProtEnabled = bepEnabled || trailEnabled;
+    const isProtEnabled = draft.bepEnabled || draft.trailEnabled;
     const isValidR = rValidation.valid;
     const preview = livePreview;
 
@@ -322,56 +228,30 @@
       errorMsg = rValidation.reason ?? 'Stop Loss wajib diisi untuk mode R-Multiple.';
       return;
     }
-    isSaving = true;
     errorMsg = null;
-    try {
-      const initRisk =
-        activeTarget.stopLoss && activeTarget.stopLoss > 0
-          ? Math.abs(activeTarget.entryPrice - activeTarget.stopLoss)
-          : 0;
-
-      const resp = await setMt5PositionProtection({
-        ticket: activeTarget.ticket,
-        symbol: activeTarget.symbol,
-        bep_enabled: bepEnabled,
-        bep_trigger_r: bepMode === 'r' ? (parseManualNumericInput(bepTriggerR) ?? 1.0) : 0,
-        bep_trigger_price: bepMode === 'price' ? (parseManualNumericInput(bepTriggerPrice) ?? 0) : 0,
-        bep_offset_pts: parseManualNumericInput(bepOffsetPts) ?? 0,
-        initial_risk_price: initRisk,
-        trail_enabled: trailEnabled,
-        trail_dist_pts: trailDistMode === 'pts' ? (parseManualNumericInput(trailDistPts) ?? 0) : 0,
-        trail_step_pts: parseManualNumericInput(trailStepPts) ?? 10,
-        trail_act_pts: trailActMode === 'pts' ? (parseManualNumericInput(trailActPts) ?? 0) : 0,
-        trail_dist_r: trailDistMode === 'r' ? (parseManualNumericInput(trailDistR) ?? 0.5) : 0,
-        trail_act_r: trailActMode === 'r' ? (parseManualNumericInput(trailActR) ?? 0) : 0,
-        partial_enabled: partialEnabled,
-        partial_price: parseManualNumericInput(partialPrice) ?? 0,
-        partial_pct: parseManualNumericInput(partialPct) ?? 50,
-        bep_after_partial: bepAfterPartial,
-      });
-      onLog?.(resp.message, 'success');
-      await brokerSessionStore.refreshAccount(false);
+    const payload = toMt5ProtectionUpsertPayload(draft, {
+      ticket: activeTarget.ticket,
+      symbol: activeTarget.symbol,
+      entryPrice: activeTarget.entryPrice,
+      stopLoss: activeTarget.stopLoss,
+      fallbackPreset: resolvedPreset,
+    });
+    const res = await brokerActions.upsertProtection(payload, { onLog });
+    if (res.ok) {
       onClose();
-    } catch (err) {
-      errorMsg = localizeBrokerBridgeError(err);
-    } finally {
-      isSaving = false;
+    } else {
+      errorMsg = res.message;
     }
   }
 
   async function handleClear() {
     if (!activeTarget || isSaving) return;
-    isSaving = true;
     errorMsg = null;
-    try {
-      const resp = await clearMt5PositionProtection(activeTarget.ticket);
-      onLog?.(resp.message, 'info');
-      await brokerSessionStore.refreshAccount(false);
+    const res = await brokerActions.clearProtection(activeTarget.ticket, { onLog });
+    if (res.ok) {
       onClose();
-    } catch (err) {
-      errorMsg = localizeBrokerBridgeError(err);
-    } finally {
-      isSaving = false;
+    } else {
+      errorMsg = res.message;
     }
   }
 </script>
@@ -469,32 +349,32 @@
         <!-- Auto-BEP -->
         <div class="rule-card">
           <label class="rule-toggle">
-            <input type="checkbox" bind:checked={bepEnabled} />
+            <input type="checkbox" bind:checked={draft.bepEnabled} />
             <strong>Auto-BEP (Geser SL ke Entry + Offset)</strong>
           </label>
-          {#if bepEnabled}
+          {#if draft.bepEnabled}
             <div class="rule-grid mono-nums">
               <label>
                 <span>Pemicu</span>
-                <select bind:value={bepMode} class="inp">
+                <select bind:value={draft.bepMode} class="inp">
                   <option value="r">Target R-Multiple</option>
                   <option value="price">Target Harga</option>
                 </select>
               </label>
-              {#if bepMode === 'r'}
+              {#if draft.bepMode === 'r'}
                 <label>
                   <span>R-Multiple (mis. 1.0)</span>
-                  <input type="number" step="0.1" min="0.1" class="inp" bind:value={bepTriggerR} />
+                  <input type="number" step="0.1" min="0.1" class="inp" bind:value={draft.bepTriggerR} />
                 </label>
               {:else}
                 <label>
                   <span>Harga Pemicu</span>
-                  <input type="number" step="any" class="inp" bind:value={bepTriggerPrice} />
+                  <input type="number" step="any" class="inp" bind:value={draft.bepTriggerPrice} />
                 </label>
               {/if}
               <label>
                 <span>Offset (Points)</span>
-                <input type="number" step="1" class="inp" bind:value={bepOffsetPts} />
+                <input type="number" step="1" class="inp" bind:value={draft.bepOffsetPts} />
               </label>
             </div>
           {/if}
@@ -503,10 +383,10 @@
         <!-- Trailing Stop (Dukung Mode R & Points) -->
         <div class="rule-card">
           <label class="rule-toggle">
-            <input type="checkbox" bind:checked={trailEnabled} />
+            <input type="checkbox" bind:checked={draft.trailEnabled} />
             <strong>Trailing Stop (Mode R / Points)</strong>
           </label>
-          {#if trailEnabled}
+          {#if draft.trailEnabled}
             <div class="trail-rows mono-nums">
               <div class="trail-row">
                 <div class="field-hdr">
@@ -514,17 +394,17 @@
                   <div class="unit-switch">
                     <button
                       type="button"
-                      class="unit-btn {trailActMode === 'r' ? 'active' : ''}"
-                      onclick={() => (trailActMode = 'r')}
+                      class="unit-btn {draft.trailActMode === 'r' ? 'active' : ''}"
+                      onclick={() => (draft.trailActMode = 'r')}
                     >R</button>
                     <button
                       type="button"
-                      class="unit-btn {trailActMode === 'pts' ? 'active' : ''}"
-                      onclick={() => (trailActMode = 'pts')}
+                      class="unit-btn {draft.trailActMode === 'pts' ? 'active' : ''}"
+                      onclick={() => (draft.trailActMode = 'pts')}
                     >pts</button>
                   </div>
                 </div>
-                {#if trailActMode === 'r'}
+                {#if draft.trailActMode === 'r'}
                   <input
                     type="number"
                     step="0.1"
@@ -532,7 +412,7 @@
                     class="inp"
                     aria-label="Aktivasi Trailing (R-Multiple)"
                     placeholder="mis. 1.5 (0=auto)"
-                    bind:value={trailActR}
+                    bind:value={draft.trailActR}
                   />
                 {:else}
                   <input
@@ -542,7 +422,7 @@
                     class="inp"
                     aria-label="Aktivasi Trailing (Points)"
                     placeholder="0 = auto"
-                    bind:value={trailActPts}
+                    bind:value={draft.trailActPts}
                   />
                 {/if}
               </div>
@@ -553,17 +433,17 @@
                   <div class="unit-switch">
                     <button
                       type="button"
-                      class="unit-btn {trailDistMode === 'r' ? 'active' : ''}"
-                      onclick={() => (trailDistMode = 'r')}
+                      class="unit-btn {draft.trailDistMode === 'r' ? 'active' : ''}"
+                      onclick={() => (draft.trailDistMode = 'r')}
                     >R</button>
                     <button
                       type="button"
-                      class="unit-btn {trailDistMode === 'pts' ? 'active' : ''}"
-                      onclick={() => (trailDistMode = 'pts')}
+                      class="unit-btn {draft.trailDistMode === 'pts' ? 'active' : ''}"
+                      onclick={() => (draft.trailDistMode = 'pts')}
                     >pts</button>
                   </div>
                 </div>
-                {#if trailDistMode === 'r'}
+                {#if draft.trailDistMode === 'r'}
                   <input
                     type="number"
                     step="0.1"
@@ -571,7 +451,7 @@
                     class="inp"
                     aria-label="Jarak Trailing (R-Multiple)"
                     placeholder="mis. 0.5"
-                    bind:value={trailDistR}
+                    bind:value={draft.trailDistR}
                   />
                 {:else}
                   <input
@@ -581,14 +461,14 @@
                     class="inp"
                     aria-label="Jarak Trailing (Points)"
                     placeholder="300"
-                    bind:value={trailDistPts}
+                    bind:value={draft.trailDistPts}
                   />
                 {/if}
               </div>
 
               <label class="trail-row">
                 <span>Step Minimum (Points)</span>
-                <input type="number" step="5" min="1" class="inp" bind:value={trailStepPts} />
+                <input type="number" step="5" min="1" class="inp" bind:value={draft.trailStepPts} />
               </label>
             </div>
           {/if}
@@ -597,36 +477,36 @@
         <!-- Auto Partial TP1 -->
         <div class="rule-card">
           <label class="rule-toggle">
-            <input type="checkbox" bind:checked={partialEnabled} />
+            <input type="checkbox" bind:checked={draft.partialEnabled} />
             <strong>Auto Partial TP (1 Level)</strong>
           </label>
-          {#if partialEnabled}
+          {#if draft.partialEnabled}
             <div class="rule-grid mono-nums">
               <label>
                 <span>Harga TP1</span>
-                <input type="number" step="any" class="inp" bind:value={partialPrice} />
+                <input type="number" step="any" class="inp" bind:value={draft.partialPrice} />
               </label>
               <label>
                 <span>Tutup (% Lot)</span>
-                <input type="number" min="10" max="90" step="5" class="inp" bind:value={partialPct} />
+                <input type="number" min="10" max="90" step="5" class="inp" bind:value={draft.partialPct} />
               </label>
               <label class="inline-chk">
-                <input type="checkbox" bind:checked={bepAfterPartial} />
+                <input type="checkbox" bind:checked={draft.bepAfterPartial} />
                 <span>Auto-BEP setelah TP1</span>
               </label>
             </div>
           {/if}
         </div>
 
-        {#if livePreview && (bepEnabled || trailEnabled)}
+        {#if livePreview && (draft.bepEnabled || draft.trailEnabled)}
           <div class="preview-strip mono-nums">
             {#if livePreview.oneR}
               <span>1R = {livePreview.oneR.toFixed(5)}</span>
             {/if}
-            {#if bepEnabled && livePreview.bepTriggerPrice}
+            {#if draft.bepEnabled && livePreview.bepTriggerPrice}
               <span>BEP Trigger @ <strong>{livePreview.bepTriggerPrice}</strong></span>
             {/if}
-            {#if trailEnabled && livePreview.trailActPrice}
+            {#if draft.trailEnabled && livePreview.trailActPrice}
               <span>
                 Trail Aktif @ <strong>{livePreview.trailActPrice}</strong>
                 {livePreview.trailDistPtsApprox ? ` (jarak ≈${livePreview.trailDistPtsApprox}pt)` : ''}

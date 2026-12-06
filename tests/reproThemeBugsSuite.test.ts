@@ -3,23 +3,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { computeWorkspaceFingerprint } from '../src/lib/services/persistence/workspaceService';
+import { PersistenceService } from '../src/lib/services/persistence';
+import { InMemoryLocalStorageAdapter } from '../src/lib/services/persistence/inMemoryLocalStorageAdapter';
+import { WorkspaceSession } from '../src/lib/services/workspaceSession';
 import { resolveEffectiveThemePreset, resolveEffectiveChartThemePreset, resolveEffectiveThemeColors, THEME_PRESETS } from '../src/lib/constants/themes';
 import { generateVelaThemeTokens } from '../src/lib/utils/colorUtils';
 
 describe('Diagnosing Bugs Suite: Workspace Startup Crash, Chart Theme Decoupling & Light Mode Screen Bug', () => {
-  describe('Bug 2: Unhandled Promise Rejection on Workspace Auto-load at Startup', () => {
+  describe('Bug 2: Unhandled Promise Rejection on Workspace Auto-load at Startup (via WorkspaceSession)', () => {
     const pagePath = path.resolve(process.cwd(), 'src/routes/+page.svelte');
     const pageContent = fs.readFileSync(pagePath, 'utf8');
 
-    test('1. +page.svelte tidak memuat variabel undefined targetSym/targetTf/targetLayout/targetProvider di handleLoadWorkspace', () => {
-      const loadWorkspaceMatch = pageContent.match(/async function handleLoadWorkspace\s*\(w:[^)]*\)\s*\{([\s\S]*?)\n\s*function/);
-      assert.ok(loadWorkspaceMatch, 'handleLoadWorkspace harus ditemukan');
-      const body = loadWorkspaceMatch[1];
-
-      assert.doesNotMatch(body, /\btargetSym\b/, 'targetSym tidak boleh digunakan karena tidak terdefinisi');
-      assert.doesNotMatch(body, /\btargetTf\b/, 'targetTf tidak boleh digunakan karena tidak terdefinisi');
-      assert.doesNotMatch(body, /\btargetLayout\b/, 'targetLayout tidak boleh digunakan karena tidak terdefinisi');
-      assert.doesNotMatch(body, /\btargetProvider\b/, 'targetProvider tidak boleh digunakan karena tidak terdefinisi');
+    test('1. +page.svelte mendelegasikan startup & load workspace ke WorkspaceSession', () => {
+      assert.match(pageContent, /workspaceSession\.bootstrap\(/, '+page.svelte harus memanggil workspaceSession.bootstrap');
+      assert.match(pageContent, /workspaceSession\.loadWorkspace\(/, '+page.svelte harus memanggil workspaceSession.loadWorkspace');
     });
 
     test('2. computeWorkspaceFingerprint dapat dipanggil dengan properti dari objek SavedWorkspace w', () => {
@@ -47,29 +44,126 @@ describe('Diagnosing Bugs Suite: Workspace Startup Crash, Chart Theme Decoupling
       });
     });
 
-    test('3. handleLoadWorkspace pada startup dibungkus dengan catch handler agar tidak memicu unhandled rejection', () => {
-      assert.match(
-        pageContent,
-        /handleLoadWorkspace\((?:target|recoveredWs)\)\s*\.catch|\.catch\([^)]*handleLoadWorkspace/,
-        'Pemanggilan handleLoadWorkspace di startup wajib memiliki catch handler'
-      );
+    test('3. WorkspaceSession.bootstrap menangkap error auto-load tanpa unhandled promise rejection', async () => {
+      const persistence = new PersistenceService(new InMemoryLocalStorageAdapter({ memoryOnly: true }));
+      await persistence.bootstrap();
+      const saved = await persistence.saveWorkspace({
+        name: 'Startup Crash Test',
+        symbol: 'BTCUSDT',
+        timeframe: '15m',
+        layout: '1',
+        providerId: 'binance',
+        indicators: [],
+      });
+      await persistence.setLastActiveWorkspaceId(saved.id);
+
+      const logs: string[] = [];
+      const session = new WorkspaceSession({
+        persistence,
+        getChart: () => ({
+          captureWorkspaceSnapshot: () => ({ indicators: [] }),
+          applyWorkspaceSnapshot: async () => {
+            throw new Error('simulated WebGL mount failure');
+          },
+        }),
+        plan: {
+          setWorkspaceId: () => {},
+          clearAllPlans: () => {},
+          restorePlans: () => {},
+          getActivePlans: () => [],
+          isThesisCardsVisible: () => true,
+        },
+        readContext: () => ({
+          symbol: 'BTCUSDT',
+          timeframe: '15m',
+          layout: '1',
+          providerId: 'binance',
+        }),
+        onProviderChange: async () => {},
+        onSymbolChange: async () => {},
+        onTimeframeChange: () => {},
+        onLayoutChange: () => {},
+        onSyncIndicators: () => {},
+        onLog: (msg) => logs.push(msg),
+      });
+
+      await session.bootstrap({ initialDelayMs: 0 });
+      assert.equal(session.getState().isLoading, false);
+      assert.ok(logs.some((m) => m.includes('Gagal memuat workspace')));
+      session.dispose();
     });
 
-    test('4. handleLoadWorkspace menunggu (await) handleSymbolChange dan handleProviderChange sebelum menghitung computeWorkspaceFingerprint', () => {
-      const loadWorkspaceMatch = pageContent.match(/async function handleLoadWorkspace\s*\(w:[^)]*\)\s*\{([\s\S]*?)\n\s*function/);
-      assert.ok(loadWorkspaceMatch, 'handleLoadWorkspace harus ditemukan');
-      const body = loadWorkspaceMatch[1];
+    test('4. WorkspaceSession.loadWorkspace menunggu onProviderChange dan onSymbolChange sebelum menghitung fingerprint', async () => {
+      const persistence = new PersistenceService(new InMemoryLocalStorageAdapter({ memoryOnly: true }));
+      await persistence.bootstrap();
 
-      assert.match(
-        body,
-        /await\s+handleSymbolChange\s*\(\s*(?:sym\s*\|\|\s*)?w\.symbol(?:\s*,\s*w\.providerId)?\s*\)/,
-        'handleSymbolChange di handleLoadWorkspace wajib di-await agar activeProviderId diperbarui secara akurat'
-      );
-      assert.match(
-        body,
-        /await\s+handleProviderChange\s*\(\s*(?:pId\s*\|\|\s*)?w\.providerId\s*\)/,
-        'handleProviderChange di handleLoadWorkspace wajib di-await'
-      );
+      const ctx = {
+        symbol: 'BTCUSDT',
+        timeframe: '15m',
+        layout: '1',
+        providerId: 'binance',
+      };
+      const callOrder: string[] = [];
+
+      const session = new WorkspaceSession({
+        persistence,
+        getChart: () => ({
+          captureWorkspaceSnapshot: () => ({
+            symbol: ctx.symbol,
+            timeframe: ctx.timeframe,
+            layout: ctx.layout,
+            providerId: ctx.providerId,
+            indicators: [],
+          }),
+          applyWorkspaceSnapshot: async () => {
+            callOrder.push('applySnapshot');
+          },
+        }),
+        plan: {
+          setWorkspaceId: () => {},
+          clearAllPlans: () => {},
+          restorePlans: () => {},
+          getActivePlans: () => [],
+          isThesisCardsVisible: () => true,
+        },
+        readContext: () => ({ ...ctx }),
+        onProviderChange: async (pId) => {
+          await new Promise((r) => setTimeout(r, 5));
+          ctx.providerId = pId;
+          callOrder.push('providerDone');
+        },
+        onSymbolChange: async (sym) => {
+          await new Promise((r) => setTimeout(r, 5));
+          ctx.symbol = sym;
+          callOrder.push('symbolDone');
+        },
+        onTimeframeChange: (tf) => {
+          ctx.timeframe = String(tf);
+        },
+        onLayoutChange: (l) => {
+          ctx.layout = l;
+        },
+        onSyncIndicators: () => {},
+      });
+
+      const res = await session.loadWorkspace({
+        id: 'ws_await_order',
+        name: 'Order Check',
+        symbol: 'ETHUSDT',
+        timeframe: '1h',
+        layout: '1',
+        providerId: 'bybit',
+        indicators: [],
+        timestamp: Date.now(),
+      });
+
+      assert.equal(res?.success, true);
+      assert.ok(callOrder.indexOf('providerDone') >= 0);
+      assert.ok(callOrder.indexOf('symbolDone') > callOrder.indexOf('providerDone'));
+      assert.ok(callOrder.indexOf('applySnapshot') > callOrder.indexOf('symbolDone'));
+      assert.equal(ctx.providerId, 'bybit');
+      assert.equal(ctx.symbol, 'ETHUSDT');
+      session.dispose();
     });
   });
 
