@@ -1,7 +1,8 @@
 use super::*;
 use super::adapter::{
-    close_all_positions_with_adapter, prepare_adapter_from_conn, shared_http_client, BrokerAdapter,
-    BrokerCapabilities,
+    close_all_positions_with_adapter, modify_partial_tpsl_price_with_adapter,
+    modify_pending_order_with_adapter, prepare_adapter_from_conn, shared_http_client,
+    upsert_partial_tpsl_with_adapter, BrokerAdapter, BrokerCapabilities,
 };
 use super::binance::BinanceAdapter;
 use super::bitunix::{strip_bitunix_kind_suffix, BitunixAdapter};
@@ -3419,9 +3420,10 @@ async fn test_t282_sqlite_gate_and_error_paths_for_partial_tpsl_and_history() {
     assert!(adapter.get_partial_tpsl().await.unwrap().is_empty());
     assert!(adapter.get_trade_history(3).await.unwrap().is_empty());
 
-    // Validasi input angka <= 0 ditolak sebelum request HTTP
-    let invalid_upsert = adapter
-        .upsert_partial_tpsl(&UpsertPartialTpSlInput {
+    // Validasi input angka <= 0 ditolak terpusat sebelum request HTTP
+    let invalid_upsert = upsert_partial_tpsl_with_adapter(
+        &adapter,
+        &UpsertPartialTpSlInput {
             broker_id: "binance".to_string(),
             position_id: "BTCUSDT:LONG".to_string(),
             symbol: "BTCUSDT".to_string(),
@@ -3432,13 +3434,15 @@ async fn test_t282_sqlite_gate_and_error_paths_for_partial_tpsl_and_history() {
             quantity: 0.1,
             percentage: 25.0,
             bep_after_hit: false,
-        })
-        .await
-        .unwrap_err();
+        },
+    )
+    .await
+    .unwrap_err();
     assert!(invalid_upsert.contains("lebih besar dari 0"), "{}", invalid_upsert);
 
-    let invalid_mod = adapter
-        .modify_partial_tpsl_price(&ModifyPartialTpSlPriceInput {
+    let invalid_mod = modify_partial_tpsl_price_with_adapter(
+        &adapter,
+        &ModifyPartialTpSlPriceInput {
             broker_id: "binance".to_string(),
             position_id: "BTCUSDT:LONG".to_string(),
             symbol: "BTCUSDT".to_string(),
@@ -3449,9 +3453,10 @@ async fn test_t282_sqlite_gate_and_error_paths_for_partial_tpsl_and_history() {
             quantity: 0.1,
             percentage: 25.0,
             bep_after_hit: false,
-        })
-        .await
-        .unwrap_err();
+        },
+    )
+    .await
+    .unwrap_err();
     assert!(invalid_mod.contains("lebih besar dari 0"), "{}", invalid_mod);
 
     // Error API Binance pada upsert & cancel dipetakan eksplisit
@@ -4506,9 +4511,10 @@ async fn test_t281_binance_modify_pending_order_spot_and_futures_cancel_replace(
         fut_server.base_url(),
     );
 
-    // Validasi harga <= 0 ditolak
-    let bad_price_err = fut_adapter
-        .modify_pending_order(&ModifyPendingOrderInput {
+    // Validasi harga <= 0 ditolak terpusat sebelum memanggil adapter
+    let bad_price_err = modify_pending_order_with_adapter(
+        &fut_adapter,
+        &ModifyPendingOrderInput {
             broker_id: "binance".to_string(),
             symbol: "BTCUSDT".to_string(),
             order_id: "77001".to_string(),
@@ -4518,9 +4524,10 @@ async fn test_t281_binance_modify_pending_order_spot_and_futures_cancel_replace(
             price: 0.0,
             stop_loss: None,
             take_profit: None,
-        })
-        .await
-        .unwrap_err();
+        },
+    )
+    .await
+    .unwrap_err();
     assert!(bad_price_err.contains("lebih besar dari 0"), "{}", bad_price_err);
 
     let fut_res = fut_adapter
@@ -4592,7 +4599,7 @@ async fn test_t281_binance_modify_pending_order_spot_and_futures_cancel_replace(
     assert!(reqs_after[5].query.contains("stopPrice=87000"));
     assert!(!reqs_after[5].query.contains("timeInForce=GTC"));
 
-    // 3. Binance Spot memakai /api/v3/order tanpa order closePosition Futures
+    // 3. Binance Spot menolak SL/TP sebelum membatalkan order lama, lalu sukses tanpa SL/TP
     let spot_server = MockHttpServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
         ("DELETE", "/api/v3/order") => {
             MockHttpResponse::json("HTTP/1.1 200 OK", serde_json::json!({ "status": "CANCELED" }))
@@ -4615,7 +4622,7 @@ async fn test_t281_binance_modify_pending_order_spot_and_futures_cancel_replace(
         spot_server.base_url(),
         "http://127.0.0.1:9",
     );
-    let spot_res = spot_adapter
+    let spot_sl_err = spot_adapter
         .modify_pending_order(&ModifyPendingOrderInput {
             broker_id: "binance".to_string(),
             symbol: "ETHUSDT".to_string(),
@@ -4626,6 +4633,26 @@ async fn test_t281_binance_modify_pending_order_spot_and_futures_cancel_replace(
             price: 2900.0,
             stop_loss: Some(2700.0),
             take_profit: Some(3300.0),
+        })
+        .await
+        .unwrap_err();
+    assert!(spot_sl_err.contains("Spot"), "{}", spot_sl_err);
+    assert!(
+        spot_server.requests().is_empty(),
+        "Order lama Spot tidak boleh dibatalkan saat SL/TP ditolak"
+    );
+
+    let spot_res = spot_adapter
+        .modify_pending_order(&ModifyPendingOrderInput {
+            broker_id: "binance".to_string(),
+            symbol: "ETHUSDT".to_string(),
+            order_id: "sp-1".to_string(),
+            side: "BUY".to_string(),
+            order_type: "LIMIT".to_string(),
+            quantity: 1.5,
+            price: 2900.0,
+            stop_loss: None,
+            take_profit: None,
         })
         .await
         .unwrap();
@@ -4672,6 +4699,51 @@ async fn test_t281_binance_modify_pending_order_spot_and_futures_cancel_replace(
         .await
         .unwrap_err();
     assert!(del_err.contains("Gagal membatalkan order lama Binance"), "{}", del_err);
+
+    // 5. Binance Futures mempropagasikan error place_futures_close_tpsl jika pemasangan SL/TP gagal
+    let tpsl_err_server = MockHttpServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
+        ("DELETE", "/fapi/v1/order") => {
+            MockHttpResponse::json("HTTP/1.1 200 OK", serde_json::json!({ "status": "CANCELED" }))
+        }
+        ("POST", "/fapi/v1/order") if req.query.contains("closePosition=true") => {
+            MockHttpResponse::json(
+                "HTTP/1.1 400 Bad Request",
+                serde_json::json!({ "code": -2021, "msg": "SL would immediately trigger." }),
+            )
+        }
+        ("POST", "/fapi/v1/order") => {
+            MockHttpResponse::json("HTTP/1.1 200 OK", serde_json::json!({ "orderId": 77003 }))
+        }
+        _ => MockHttpResponse::json("HTTP/1.1 404 Not Found", serde_json::json!({})),
+    })
+    .await;
+    let tpsl_err_adapter = BinanceAdapter::with_base_urls(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "futures".to_string(),
+            api_key: "k-fut".to_string(),
+            api_secret_plain: "s-fut".to_string(),
+            endpoint_url: String::new(),
+            is_verified: true,
+        },
+        "http://127.0.0.1:9",
+        tpsl_err_server.base_url(),
+    );
+    let tpsl_err = tpsl_err_adapter
+        .modify_pending_order(&ModifyPendingOrderInput {
+            broker_id: "binance".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            order_id: "77001".to_string(),
+            side: "BUY".to_string(),
+            order_type: "LIMIT".to_string(),
+            quantity: 0.1,
+            price: 89000.0,
+            stop_loss: Some(88000.0),
+            take_profit: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(tpsl_err.contains("SL would immediately trigger"), "{}", tpsl_err);
 }
 
 #[tokio::test]
@@ -5422,4 +5494,149 @@ async fn test_t283_endpoint_defaults_save_hook_and_capabilities_alignment() {
             supports_trade_history: true,
         }
     );
+}
+
+#[tokio::test]
+async fn test_mt5_capabilities_reflect_loopback_vs_non_loopback() {
+    let client = shared_http_client().unwrap();
+    let mt5_state = Mt5BridgeState::new();
+    {
+        let mut g = mt5_state.cache.lock().unwrap();
+        g.partial_levels.push(BrokerPartialTpSlItem {
+            id: "pt-stale".to_string(),
+            position_id: "1".to_string(),
+            symbol: "EURUSD".to_string(),
+            kind: "TP".to_string(),
+            trigger_price: 1.12,
+            quantity: 0.1,
+            percentage: 50.0,
+            bep_after_hit: false,
+            status: "ACTIVE".to_string(),
+        });
+    }
+
+    let loopback = Mt5LoopbackAdapter::new(
+        client.clone(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok".to_string(),
+            endpoint_url: "http://127.0.0.1:15555".to_string(),
+            is_verified: true,
+        },
+        mt5_state.clone(),
+    );
+    assert_eq!(
+        loopback.capabilities(),
+        BrokerCapabilities {
+            supports_entry_sl_tp: true,
+            supports_close_position: true,
+            close_requires_volume: false,
+            supports_modify_position_tpsl: true,
+            supports_modify_pending_order: true,
+            supports_partial_tpsl: true,
+            supports_trade_history: true,
+        }
+    );
+
+    let expected_non_loopback_caps = BrokerCapabilities {
+        supports_entry_sl_tp: true,
+        supports_close_position: true,
+        close_requires_volume: false,
+        supports_modify_position_tpsl: true,
+        supports_modify_pending_order: false,
+        supports_partial_tpsl: false,
+        supports_trade_history: false,
+    };
+
+    let remote_url = Mt5LoopbackAdapter::new(
+        client.clone(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok".to_string(),
+            endpoint_url: "http://192.168.1.50:15555".to_string(),
+            is_verified: true,
+        },
+        mt5_state.clone(),
+    );
+    assert_eq!(remote_url.capabilities(), expected_non_loopback_caps);
+    assert!(remote_url.get_partial_tpsl().await.unwrap().is_empty());
+    assert!(remote_url.get_trade_history(7).await.unwrap().is_empty());
+
+    let http_only = Mt5LoopbackAdapter::with_http_endpoint_only(
+        client,
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok".to_string(),
+            endpoint_url: "http://127.0.0.1:15555".to_string(),
+            is_verified: true,
+        },
+        mt5_state,
+    );
+    assert_eq!(http_only.capabilities(), expected_non_loopback_caps);
+    assert!(http_only.get_partial_tpsl().await.unwrap().is_empty());
+    assert!(http_only.get_trade_history(7).await.unwrap().is_empty());
+}
+
+#[test]
+fn test_validate_manual_order_request_only_requires_price_for_limit() {
+    use super::adapter::validate_manual_order_request;
+
+    let limit_err = validate_manual_order_request(&ManualOrderRequest {
+        broker_id: "binance".to_string(),
+        symbol: "BTCUSDT".to_string(),
+        side: "buy".to_string(),
+        order_type: "limit".to_string(),
+        quantity: 0.1,
+        price: None,
+        stop_loss: None,
+        take_profit: None,
+        leverage: None,
+    })
+    .unwrap_err();
+    assert!(limit_err.contains("Harga LIMIT"), "{}", limit_err);
+
+    // STOP tanpa price diizinkan oleh validasi dasar (validasi STOP tetap spesifik di Mt5LoopbackAdapter)
+    let stop_ok = validate_manual_order_request(&ManualOrderRequest {
+        broker_id: "binance".to_string(),
+        symbol: "BTCUSDT".to_string(),
+        side: "buy".to_string(),
+        order_type: "stop".to_string(),
+        quantity: 0.1,
+        price: None,
+        stop_loss: None,
+        take_profit: None,
+        leverage: None,
+    })
+    .unwrap();
+    assert_eq!(stop_ok, ("BUY".to_string(), "STOP".to_string(), None));
+}
+
+#[test]
+fn test_modify_partial_tpsl_price_converts_into_upsert_input() {
+    let mod_input = ModifyPartialTpSlPriceInput {
+        broker_id: "bitunix".to_string(),
+        position_id: "pos-1".to_string(),
+        symbol: "BTCUSDT".to_string(),
+        side: "LONG".to_string(),
+        kind: "TP".to_string(),
+        level_id: "lvl-9".to_string(),
+        trigger_price: 99500.0,
+        quantity: 0.25,
+        percentage: 50.0,
+        bep_after_hit: true,
+    };
+    let upsert = UpsertPartialTpSlInput::from(&mod_input);
+    assert_eq!(upsert.broker_id, "bitunix");
+    assert_eq!(upsert.position_id, "pos-1");
+    assert_eq!(upsert.symbol, "BTCUSDT");
+    assert_eq!(upsert.side, "LONG");
+    assert_eq!(upsert.kind, "TP");
+    assert_eq!(upsert.level_id.as_deref(), Some("lvl-9"));
+    assert!((upsert.trigger_price - 99500.0).abs() < 1e-9);
+    assert!((upsert.quantity - 0.25).abs() < 1e-9);
+    assert!((upsert.percentage - 50.0).abs() < 1e-9);
+    assert!(upsert.bep_after_hit);
 }
