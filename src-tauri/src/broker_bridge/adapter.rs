@@ -7,7 +7,7 @@ use super::{
     http_client_10s, load_stored_broker, BrokerAccountSummary, BrokerOpenOrderItem,
     BrokerPartialTpSlItem, BrokerPositionItem, BrokerTradeHistoryItem, CancelPartialTpSlInput,
     CloseAllPositionReport, CloseAllResult, ManualOrderRequest, ManualOrderResponse,
-    ModifyPartialTpSlPriceInput, StoredBrokerRow, UpsertPartialTpSlInput,
+    ModifyPartialTpSlPriceInput, ModifyPendingOrderInput, StoredBrokerRow, UpsertPartialTpSlInput,
 };
 use crate::db::DbState;
 use rusqlite::Connection;
@@ -57,6 +57,17 @@ pub trait BrokerAdapter: Send + Sync {
         side: &'a str,
         volume: Option<f64>,
     ) -> BoxFuture<'a, Result<ManualOrderResponse, String>>;
+    fn modify_position_tpsl(
+        &self,
+        symbol: &str,
+        position_id: &str,
+        sl: Option<f64>,
+        tp: Option<f64>,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>>;
+    fn modify_pending_order(
+        &self,
+        input: &ModifyPendingOrderInput,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>>;
     fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>>;
     fn upsert_partial_tpsl<'a>(
         &'a self,
@@ -158,6 +169,31 @@ impl BrokerAdapter for ResolvedBrokerAdapter {
             Self::Binance(a) => a.close_position(symbol, position_id, side, volume),
             Self::Bitunix(a) => a.close_position(symbol, position_id, side, volume),
             Self::Mt5(a) => a.close_position(symbol, position_id, side, volume),
+        }
+    }
+
+    fn modify_position_tpsl(
+        &self,
+        symbol: &str,
+        position_id: &str,
+        sl: Option<f64>,
+        tp: Option<f64>,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        match self {
+            Self::Binance(a) => a.modify_position_tpsl(symbol, position_id, sl, tp),
+            Self::Bitunix(a) => a.modify_position_tpsl(symbol, position_id, sl, tp),
+            Self::Mt5(a) => a.modify_position_tpsl(symbol, position_id, sl, tp),
+        }
+    }
+
+    fn modify_pending_order(
+        &self,
+        input: &ModifyPendingOrderInput,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        match self {
+            Self::Binance(a) => a.modify_pending_order(input),
+            Self::Bitunix(a) => a.modify_pending_order(input),
+            Self::Mt5(a) => a.modify_pending_order(input),
         }
     }
 

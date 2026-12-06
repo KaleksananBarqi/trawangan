@@ -9,8 +9,8 @@ use super::{
     pick_json_f64, pick_json_string, BrokerAccountSummary, BrokerOpenOrderItem,
     BrokerPartialTpSlItem, BrokerPositionItem, BrokerProtectionRule, BrokerTradeHistoryItem,
     CancelPartialTpSlInput, ManualOrderRequest, ManualOrderResponse, ModifyPartialTpSlPriceInput,
-    Mt5CommandAck, Mt5MarketWatchSymbol, Mt5TickPayload, StoredBrokerRow, UpsertPartialTpSlInput,
-    NONCE_COUNTER,
+    ModifyPendingOrderInput, Mt5CommandAck, Mt5MarketWatchSymbol, Mt5TickPayload, StoredBrokerRow,
+    UpsertPartialTpSlInput, NONCE_COUNTER,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1489,6 +1489,91 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
                 order_id: position_id.to_string(),
                 message: format!("Posisi {} ditutup.", symbol.trim()),
             })
+        })
+    }
+
+    fn modify_position_tpsl(
+        &self,
+        symbol: &str,
+        position_id: &str,
+        sl: Option<f64>,
+        tp: Option<f64>,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        let sym = symbol.trim().to_string();
+        let pid = position_id.trim().to_string();
+        Box::pin(async move {
+            let next_sl = sl.filter(|v| *v > 0.0).unwrap_or(0.0);
+            let next_tp = tp.filter(|v| *v > 0.0).unwrap_or(0.0);
+            let payload = serde_json::json!({
+                "ticket": pid,
+                "symbol": sym,
+                "sl": next_sl,
+                "tp": next_tp,
+            });
+
+            if self.uses_loopback() {
+                let mut cmd = payload;
+                if let Some(obj) = cmd.as_object_mut() {
+                    obj.insert(
+                        "action".to_string(),
+                        serde_json::Value::String("MODIFY".to_string()),
+                    );
+                }
+                let ack = self.dispatch_loopback_cmd(cmd).await?;
+                let ticket = ack.ticket.unwrap_or(pid);
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: ticket.clone(),
+                    message: format!(
+                        "SL/TP posisi MT5 #{} ({}) diperbarui (SL: {}, TP: {}).",
+                        ticket, sym, next_sl, next_tp
+                    ),
+                });
+            }
+
+            let (status, body) = self
+                .post_http_endpoint("/modify", &payload, "Gagal menghubungi MT5 Bridge lokal")
+                .await?;
+            if !status.is_success() {
+                return Err(format!("Gagal memodifikasi SL/TP MT5: {}", body));
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: pid,
+                message: format!("SL/TP posisi {} diperbarui.", sym),
+            })
+        })
+    }
+
+    fn modify_pending_order(
+        &self,
+        input: &ModifyPendingOrderInput,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        let input = input.clone();
+        Box::pin(async move {
+            if input.price <= 0.0 {
+                return Err("Harga order baru wajib lebih besar dari 0.".to_string());
+            }
+            if self.uses_loopback() {
+                let next_sl = input.stop_loss.filter(|v| *v > 0.0).unwrap_or(0.0);
+                let next_tp = input.take_profit.filter(|v| *v > 0.0).unwrap_or(0.0);
+                let cmd = serde_json::json!({
+                    "action": "MODIFY_ORDER",
+                    "ticket": input.order_id.trim(),
+                    "symbol": input.symbol.trim(),
+                    "price": input.price,
+                    "sl": next_sl,
+                    "tp": next_tp,
+                });
+                let ack = self.dispatch_loopback_cmd(cmd).await?;
+                let ticket = ack.ticket.unwrap_or(input.order_id);
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: ticket.clone(),
+                    message: format!("Pending order MT5 #{} diperbarui @ {}.", ticket, input.price),
+                });
+            }
+            Err("Modify pending order membutuhkan Local MT5 Bridge.".to_string())
         })
     }
 

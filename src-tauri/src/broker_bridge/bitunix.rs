@@ -9,7 +9,7 @@ use super::{
     normalize_position_side, parse_leverage_opt, pick_json_f64, pick_json_string, sha256_hex,
     BrokerAccountSummary, BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem,
     BrokerTradeHistoryItem, CancelPartialTpSlInput, ManualOrderRequest, ManualOrderResponse,
-    ModifyPartialTpSlPriceInput, StoredBrokerRow, UpsertPartialTpSlInput,
+    ModifyPartialTpSlPriceInput, ModifyPendingOrderInput, StoredBrokerRow, UpsertPartialTpSlInput,
 };
 
 pub struct BitunixAdapter {
@@ -61,7 +61,11 @@ impl BitunixAdapter {
         .await
     }
 
-    async fn post_json(&self, path: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    async fn post_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         self.ensure_credentials()?;
         bitunix_post_json(
             &self.client,
@@ -353,6 +357,191 @@ impl BrokerAdapter for BitunixAdapter {
                 success: true,
                 order_id: oid,
                 message: format!("Posisi Bitunix {} ditutup ({} {}).", sym, close_vol, close_side),
+            })
+        })
+    }
+
+    fn modify_position_tpsl(
+        &self,
+        symbol: &str,
+        position_id: &str,
+        sl: Option<f64>,
+        tp: Option<f64>,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        let sym_raw = symbol.to_string();
+        let pid = position_id.trim().to_string();
+        Box::pin(async move {
+            self.ensure_credentials()?;
+            let sym = clean_exchange_symbol(&sym_raw);
+            let next_sl = sl.filter(|v| *v > 0.0).unwrap_or(0.0);
+            let next_tp = tp.filter(|v| *v > 0.0).unwrap_or(0.0);
+
+            if next_tp <= 0.0 && next_sl <= 0.0 {
+                // Batalkan order TPSL yang masih aktif untuk posisi ini di Bitunix
+                let tpsl_path = format!("/api/v1/futures/tpsl/get_pending_orders?symbol={}", sym);
+                let q_concat = format!("symbol{}", sym);
+                if let Ok(list_json) = self.get_json(&tpsl_path, &q_concat).await {
+                    let orders = list_json
+                        .get("data")
+                        .and_then(|d| d.get("orderList").or_else(|| Some(d)))
+                        .and_then(|v| v.as_array());
+                    if let Some(arr) = orders {
+                        for item in arr {
+                            let item_pid = pick_json_string(item, &["positionId"]);
+                            let oid = pick_json_string(item, &["id", "orderId"]);
+                            if !oid.is_empty() && (item_pid.is_empty() || item_pid == pid) {
+                                let cancel_body = serde_json::json!({
+                                    "symbol": sym,
+                                    "orderId": oid,
+                                });
+                                let _ = self
+                                    .post_json("/api/v1/futures/tpsl/cancel_order", &cancel_body)
+                                    .await;
+                            }
+                        }
+                    }
+                }
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: pid,
+                    message: format!("SL/TP posisi Bitunix {} dibatalkan.", sym),
+                });
+            }
+
+            let mut body = serde_json::json!({
+                "symbol": sym,
+                "positionId": pid,
+            });
+            if next_tp > 0.0 {
+                body["tpPrice"] = serde_json::Value::String(next_tp.to_string());
+                body["tpStopType"] = serde_json::Value::String("LAST_PRICE".to_string());
+            }
+            if next_sl > 0.0 {
+                body["slPrice"] = serde_json::Value::String(next_sl.to_string());
+                body["slStopType"] = serde_json::Value::String("LAST_PRICE".to_string());
+            }
+
+            let mod_res = self
+                .post_json("/api/v1/futures/tpsl/position/modify_order", &body)
+                .await;
+            let ok = matches!(
+                &mod_res,
+                Ok(v) if v.get("code").and_then(|c| c.as_i64()) == Some(0)
+            );
+            if !ok {
+                self.post_json_checked(
+                    "/api/v1/futures/tpsl/position/place_order",
+                    &body,
+                    "Gagal modify SL/TP Bitunix",
+                    "Bitunix TPSL Error",
+                )
+                .await?;
+            }
+
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: pid,
+                message: format!("SL/TP posisi Bitunix {} diperbarui.", sym),
+            })
+        })
+    }
+
+    fn modify_pending_order(
+        &self,
+        input: &ModifyPendingOrderInput,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        let input = input.clone();
+        Box::pin(async move {
+            if input.price <= 0.0 {
+                return Err("Harga order baru wajib lebih besar dari 0.".to_string());
+            }
+            self.ensure_credentials()?;
+            let sym = clean_exchange_symbol(&input.symbol);
+            let next_sl = input.stop_loss.filter(|v| *v > 0.0).unwrap_or(0.0);
+            let next_tp = input.take_profit.filter(|v| *v > 0.0).unwrap_or(0.0);
+
+            let mut body = serde_json::json!({
+                "orderId": input.order_id.trim(),
+                "symbol": sym,
+                "price": input.price.to_string(),
+                "qty": input.quantity.to_string(),
+            });
+            if next_tp > 0.0 {
+                body["tpPrice"] = serde_json::Value::String(next_tp.to_string());
+            }
+            if next_sl > 0.0 {
+                body["slPrice"] = serde_json::Value::String(next_sl.to_string());
+            }
+
+            let json = self
+                .post_json("/api/v1/futures/trade/modify_order", &body)
+                .await?;
+            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            if code == 0 {
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: input.order_id,
+                    message: format!("Pending order Bitunix {} diperbarui @ {}.", sym, input.price),
+                });
+            }
+
+            // Fallback cancel-replace jika modify_order Bitunix ditolak
+            let cancel_body = serde_json::json!({
+                "symbol": sym,
+                "orderList": [{ "orderId": input.order_id.trim() }],
+            });
+            let cancel_json = self
+                .post_json("/api/v1/futures/trade/cancel_orders", &cancel_body)
+                .await?;
+            let cancel_code = cancel_json
+                .get("code")
+                .and_then(|c| c.as_i64())
+                .unwrap_or(-1);
+            if cancel_code != 0 {
+                let msg = cancel_json
+                    .get("msg")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| json.get("msg").and_then(|v| v.as_str()))
+                    .unwrap_or("Gagal modify pending order Bitunix");
+                return Err(format!("Bitunix Modify Order Error: {}", msg));
+            }
+
+            let mut place_body = serde_json::json!({
+                "symbol": sym,
+                "qty": input.quantity.to_string(),
+                "price": input.price.to_string(),
+                "side": input.side.trim().to_uppercase(),
+                "tradeSide": "OPEN",
+                "orderType": "LIMIT",
+                "effect": "GTC",
+            });
+            if next_tp > 0.0 {
+                place_body["tpPrice"] = serde_json::Value::String(next_tp.to_string());
+            }
+            if next_sl > 0.0 {
+                place_body["slPrice"] = serde_json::Value::String(next_sl.to_string());
+            }
+            let place_json = self
+                .post_json_checked(
+                    "/api/v1/futures/trade/place_order",
+                    &place_body,
+                    "Gagal replace pending order Bitunix",
+                    "Bitunix Replace Order Error",
+                )
+                .await?;
+            let new_id = place_json
+                .get("data")
+                .and_then(|d| d.get("orderId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&input.order_id)
+                .to_string();
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: new_id.clone(),
+                message: format!(
+                    "Pending order Bitunix {} digeser via cancel-replace @ {} (ID: {}).",
+                    sym, input.price, new_id
+                ),
             })
         })
     }
