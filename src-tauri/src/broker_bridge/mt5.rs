@@ -2,16 +2,19 @@
 // Menyediakan listener HTTP loopback, antrean perintah EA + ACK oneshot, serta parser payload MT5.
 
 use super::adapter::{
-    validate_manual_order_request, BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities,
+    shared_http_client, validate_manual_order_request, BoxFuture, BrokerAccountState,
+    BrokerAdapter, BrokerCapabilities,
 };
 use super::{
-    normalize_order_side, normalize_position_side, parse_leverage_opt, pick_json_bool,
-    pick_json_f64, pick_json_string, BrokerAccountSummary, BrokerOpenOrderItem,
+    load_stored_broker, normalize_order_side, normalize_position_side, parse_leverage_opt,
+    pick_json_bool, pick_json_f64, pick_json_string, BrokerAccountSummary, BrokerOpenOrderItem,
     BrokerPartialTpSlItem, BrokerPositionItem, BrokerProtectionRule, BrokerTradeHistoryItem,
     CancelPartialTpSlInput, ManualOrderRequest, ManualOrderResponse, ModifyPartialTpSlPriceInput,
-    ModifyPendingOrderInput, Mt5CommandAck, Mt5MarketWatchSymbol, Mt5TickPayload, StoredBrokerRow,
-    UpsertPartialTpSlInput, NONCE_COUNTER,
+    ModifyPendingOrderInput, Mt5CommandAck, Mt5MarketWatchSymbol, Mt5TickPayload,
+    SetMt5ProtectionInput, StoredBrokerRow, UpsertPartialTpSlInput, NONCE_COUNTER,
 };
+use crate::db::DbState;
+use rusqlite::Connection;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +24,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 pub(crate) const DEFAULT_MT5_BRIDGE_PORT: u16 = 15555;
+pub(crate) const DEFAULT_MT5_LOOPBACK_ENDPOINT: &str = "http://127.0.0.1:15555";
 pub(crate) const MT5_HEARTBEAT_STALE_MS: i64 = 10_000;
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 const MAX_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -1140,6 +1144,79 @@ impl Mt5LoopbackAdapter {
         }
     }
 
+    /// Membentuk adapter MT5 dari konfigurasi SQLite dengan jaminan mode loopback sudah terverifikasi.
+    pub(crate) fn from_verified_loopback_conn(
+        conn: &Connection,
+        mt5_state: &Mt5BridgeState,
+    ) -> Result<Self, String> {
+        let cfg = load_stored_broker(conn, "mt5")?;
+        if !cfg.is_verified || !is_local_mt5_loopback(&cfg.endpoint_url) {
+            return Err("Local MT5 Bridge belum aktif/terverifikasi.".to_string());
+        }
+        let client = shared_http_client()?;
+        Ok(Self::new(client, cfg, mt5_state.clone()))
+    }
+
+    pub(crate) fn from_verified_loopback_db(
+        db: &DbState,
+        mt5_state: &Mt5BridgeState,
+    ) -> Result<Self, String> {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        Self::from_verified_loopback_conn(&conn, mt5_state)
+    }
+
+    pub(crate) fn start_loopback_if_applicable(
+        mt5_state: &Mt5BridgeState,
+        token: &str,
+        endpoint: &str,
+    ) {
+        if is_local_mt5_loopback(endpoint) {
+            ensure_mt5_loopback_listener(mt5_state, token, endpoint);
+        }
+    }
+
+    fn ensure_listener(&self) {
+        if self.uses_loopback() {
+            ensure_mt5_loopback_listener(
+                &self.mt5_state,
+                &self.cfg.api_secret_plain,
+                &self.cfg.endpoint_url,
+            );
+        }
+    }
+
+    /// Menyalakan loopback listener secara best-effort bila konfigurasi MT5 tersedia di SQLite.
+    fn ensure_listener_best_effort_from_conn(
+        conn: Option<&Connection>,
+        mt5_state: &Mt5BridgeState,
+    ) {
+        if let Some(c) = conn {
+            if let Ok(cfg) = load_stored_broker(c, "mt5") {
+                if is_local_mt5_loopback(&cfg.endpoint_url) {
+                    ensure_mt5_loopback_listener(
+                        mt5_state,
+                        &cfg.api_secret_plain,
+                        &cfg.endpoint_url,
+                    );
+                }
+            }
+        }
+    }
+
+    fn ensure_listener_best_effort_from_db(db: &DbState, mt5_state: &Mt5BridgeState) {
+        if let Ok(conn) = db.conn.lock() {
+            Self::ensure_listener_best_effort_from_conn(Some(&conn), mt5_state);
+        }
+    }
+
+    fn strip_mt5_prefix(raw: &str) -> &str {
+        let trimmed = raw.trim();
+        trimmed
+            .strip_prefix("mt5:")
+            .or_else(|| trimmed.strip_prefix("MT5:"))
+            .unwrap_or(trimmed)
+    }
+
     #[cfg(test)]
     pub fn with_http_endpoint_only(
         client: reqwest::Client,
@@ -1237,12 +1314,145 @@ impl Mt5LoopbackAdapter {
         &self,
         cmd: serde_json::Value,
     ) -> Result<Mt5CommandAck, String> {
-        ensure_mt5_loopback_listener(
-            &self.mt5_state,
-            &self.cfg.api_secret_plain,
-            &self.cfg.endpoint_url,
-        );
+        self.ensure_listener();
         dispatch_mt5_command_with_ack(&self.mt5_state.cache, cmd, 8_000).await
+    }
+
+    pub(crate) async fn set_position_protection(
+        &self,
+        input: &SetMt5ProtectionInput,
+    ) -> Result<ManualOrderResponse, String> {
+        let cmd = serde_json::json!({
+            "action": "SET_PROTECTION",
+            "ticket": input.ticket.trim(),
+            "symbol": input.symbol.trim(),
+            "bepEnabled": input.bep_enabled,
+            "bepTriggerR": input.bep_trigger_r,
+            "bepTriggerPrice": input.bep_trigger_price,
+            "bepOffsetPts": input.bep_offset_pts,
+            "initialRiskPrice": input.initial_risk_price,
+            "trailEnabled": input.trail_enabled,
+            "trailDistPts": input.trail_dist_pts,
+            "trailStepPts": input.trail_step_pts,
+            "trailActPts": input.trail_act_pts,
+            "trailDistR": input.trail_dist_r,
+            "trailActR": input.trail_act_r,
+            "partialEnabled": input.partial_enabled,
+            "partialPrice": input.partial_price,
+            "partialPct": input.partial_pct,
+            "bepAfterPartial": input.bep_after_partial,
+        });
+        let ack = self
+            .dispatch_required_loopback_cmd(cmd, "Local MT5 Bridge belum aktif/terverifikasi.")
+            .await?;
+        Ok(ManualOrderResponse {
+            success: true,
+            order_id: ack.ticket.unwrap_or_else(|| input.ticket.clone()),
+            message: if ack.message.is_empty() {
+                "Aturan proteksi EA MT5 diaktifkan.".to_string()
+            } else {
+                ack.message
+            },
+        })
+    }
+
+    pub(crate) async fn clear_position_protection(
+        &self,
+        ticket: &str,
+    ) -> Result<ManualOrderResponse, String> {
+        let cmd = serde_json::json!({
+            "action": "CLEAR_PROTECTION",
+            "ticket": ticket.trim(),
+        });
+        let ack = self
+            .dispatch_required_loopback_cmd(cmd, "Local MT5 Bridge belum aktif/terverifikasi.")
+            .await?;
+        Ok(ManualOrderResponse {
+            success: true,
+            order_id: ticket.to_string(),
+            message: if ack.message.is_empty() {
+                "Aturan proteksi EA MT5 dihapus.".to_string()
+            } else {
+                ack.message
+            },
+        })
+    }
+
+    pub(crate) fn list_protections(
+        mt5_state: &Mt5BridgeState,
+    ) -> Result<Vec<BrokerProtectionRule>, String> {
+        let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
+        Ok(guard.protections.clone())
+    }
+
+    pub(crate) fn list_symbols_from_conn(
+        conn: Option<&Connection>,
+        mt5_state: &Mt5BridgeState,
+    ) -> Result<Vec<Mt5MarketWatchSymbol>, String> {
+        Self::ensure_listener_best_effort_from_conn(conn, mt5_state);
+        let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
+        Ok(guard.symbols.clone())
+    }
+
+    pub(crate) fn list_symbols(
+        db: &DbState,
+        mt5_state: &Mt5BridgeState,
+    ) -> Result<Vec<Mt5MarketWatchSymbol>, String> {
+        let conn = db.conn.lock().ok();
+        Self::list_symbols_from_conn(conn.as_deref(), mt5_state)
+    }
+
+    async fn fetch_candles_cleaned(
+        mt5_state: &Mt5BridgeState,
+        symbol: &str,
+        timeframe: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<crate::db::Candle>, String> {
+        let clean_sym = Self::strip_mt5_prefix(symbol);
+        fetch_mt5_candles_from_cache(
+            &mt5_state.cache,
+            clean_sym,
+            timeframe,
+            limit.unwrap_or(500),
+            10_000,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn fetch_candles_from_conn(
+        conn: Option<&Connection>,
+        mt5_state: &Mt5BridgeState,
+        symbol: &str,
+        timeframe: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<crate::db::Candle>, String> {
+        Self::ensure_listener_best_effort_from_conn(conn, mt5_state);
+        Self::fetch_candles_cleaned(mt5_state, symbol, timeframe, limit).await
+    }
+
+    pub(crate) async fn fetch_candles(
+        db: &DbState,
+        mt5_state: &Mt5BridgeState,
+        symbol: &str,
+        timeframe: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<crate::db::Candle>, String> {
+        Self::ensure_listener_best_effort_from_db(db, mt5_state);
+        Self::fetch_candles_cleaned(mt5_state, symbol, timeframe, limit).await
+    }
+
+    pub(crate) fn update_watch_symbols(
+        mt5_state: &Mt5BridgeState,
+        symbols: Vec<String>,
+    ) -> Result<(), String> {
+        let mut guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
+        guard.watch_symbols = symbols
+            .into_iter()
+            .map(|s| Self::strip_mt5_prefix(&s).to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        Ok(())
     }
 
     async fn post_http_endpoint(
@@ -1283,11 +1493,7 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
         Box::pin(async move {
             if self.uses_loopback() {
                 let port = self.loopback_port();
-                ensure_mt5_loopback_listener(
-                    &self.mt5_state,
-                    &self.cfg.api_secret_plain,
-                    &self.cfg.endpoint_url,
-                );
+                self.ensure_listener();
                 wait_for_mt5_heartbeat(&self.mt5_state.cache, port, 2_500).await
             } else {
                 self.fetch_http_account_summary().await
@@ -1299,11 +1505,7 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
         Box::pin(async move {
             if self.uses_loopback() {
                 let port = self.loopback_port();
-                ensure_mt5_loopback_listener(
-                    &self.mt5_state,
-                    &self.cfg.api_secret_plain,
-                    &self.cfg.endpoint_url,
-                );
+                self.ensure_listener();
                 let guard = self.mt5_state.cache.lock().map_err(|e| e.to_string())?;
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 return resolve_mt5_account_snapshot(&guard, now_ms, port);
@@ -1698,11 +1900,7 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
         Box::pin(async move {
             let lookback_days = days.clamp(1, 90);
             if self.uses_loopback() {
-                ensure_mt5_loopback_listener(
-                    &self.mt5_state,
-                    &self.cfg.api_secret_plain,
-                    &self.cfg.endpoint_url,
-                );
+                self.ensure_listener();
                 return fetch_mt5_history_from_cache(&self.mt5_state.cache, lookback_days, 10_000)
                     .await;
             }

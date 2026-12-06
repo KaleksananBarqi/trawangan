@@ -768,10 +768,12 @@ pub(crate) fn bitunix_sign(
     sha256_hex(&format!("{}{}", digest_first, secret_key))
 }
 
+pub(crate) const DEFAULT_BITUNIX_BASE: &str = "https://fapi.bitunix.com";
+
 pub(crate) fn bitunix_base_url(endpoint_url: &str) -> &str {
     let trimmed = endpoint_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
-        "https://fapi.bitunix.com"
+        DEFAULT_BITUNIX_BASE
     } else {
         trimmed
     }
