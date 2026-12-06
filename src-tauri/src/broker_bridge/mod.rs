@@ -20,8 +20,10 @@ pub use mt5::{
 };
 
 use adapter::{
-    close_all_positions_with_adapter, default_broker_endpoint, prepare_bridge_on_credential_save,
-    prepare_unverified_adapter, prepare_verified_adapter, BrokerAdapter,
+    close_all_positions_with_adapter, default_broker_endpoint, modify_partial_tpsl_price_with_adapter,
+    modify_pending_order_with_adapter, prepare_bridge_on_credential_save,
+    prepare_unverified_adapter, prepare_verified_adapter, upsert_partial_tpsl_with_adapter,
+    BrokerAdapter,
 };
 use mt5::Mt5LoopbackAdapter;
 
@@ -847,11 +849,8 @@ pub async fn modify_pending_broker_order(
     mt5_state: State<'_, Mt5BridgeState>,
     input: ModifyPendingOrderInput,
 ) -> Result<ManualOrderResponse, String> {
-    if input.price <= 0.0 {
-        return Err("Harga order baru wajib lebih besar dari 0.".to_string());
-    }
     let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
-    adapter.modify_pending_order(&input).await
+    modify_pending_order_with_adapter(&adapter, &input).await
 }
 
 #[tauri::command]
@@ -924,11 +923,8 @@ pub async fn upsert_broker_partial_tpsl(
     mt5_state: State<'_, Mt5BridgeState>,
     input: UpsertPartialTpSlInput,
 ) -> Result<ManualOrderResponse, String> {
-    if input.trigger_price <= 0.0 || input.quantity <= 0.0 || input.percentage <= 0.0 {
-        return Err("Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string());
-    }
     let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
-    adapter.upsert_partial_tpsl(&input).await
+    upsert_partial_tpsl_with_adapter(&adapter, &input).await
 }
 
 #[tauri::command]
@@ -937,11 +933,8 @@ pub async fn modify_broker_partial_tpsl_price(
     mt5_state: State<'_, Mt5BridgeState>,
     input: ModifyPartialTpSlPriceInput,
 ) -> Result<ManualOrderResponse, String> {
-    if input.trigger_price <= 0.0 {
-        return Err("Harga target baru wajib lebih besar dari 0.".to_string());
-    }
     let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
-    adapter.modify_partial_tpsl_price(&input).await
+    modify_partial_tpsl_price_with_adapter(&adapter, &input).await
 }
 
 #[tauri::command]

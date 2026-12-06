@@ -96,10 +96,69 @@ pub(crate) fn validate_manual_order_request(
     let side = req.side.trim().to_uppercase();
     let order_type = req.order_type.trim().to_uppercase();
     let valid_price = req.price.filter(|p| p.is_finite() && *p > 0.0);
-    if (order_type == "LIMIT" || order_type == "STOP") && valid_price.is_none() {
-        return Err(format!("Harga {} wajib lebih besar dari 0.", order_type));
+    if order_type == "LIMIT" && valid_price.is_none() {
+        return Err("Harga LIMIT wajib lebih besar dari 0.".to_string());
     }
     Ok((side, order_type, valid_price))
+}
+
+/// Konversi bersama dari input modifikasi harga Partial TP/SL menjadi payload upsert dengan `level_id` terisi.
+impl From<&ModifyPartialTpSlPriceInput> for UpsertPartialTpSlInput {
+    fn from(input: &ModifyPartialTpSlPriceInput) -> Self {
+        Self {
+            broker_id: input.broker_id.clone(),
+            position_id: input.position_id.clone(),
+            symbol: input.symbol.clone(),
+            side: input.side.clone(),
+            kind: input.kind.clone(),
+            level_id: Some(input.level_id.clone()),
+            trigger_price: input.trigger_price,
+            quantity: input.quantity,
+            percentage: input.percentage,
+            bep_after_hit: input.bep_after_hit,
+        }
+    }
+}
+
+/// Memvalidasi harga order baru (`> 0.0`) terpusat sekali sebelum mendelegasikan ke adapter.
+pub(crate) async fn modify_pending_order_with_adapter<A: BrokerAdapter>(
+    adapter: &A,
+    input: &ModifyPendingOrderInput,
+) -> Result<ManualOrderResponse, String> {
+    if !input.price.is_finite() || input.price <= 0.0 {
+        return Err("Harga order baru wajib lebih besar dari 0.".to_string());
+    }
+    adapter.modify_pending_order(input).await
+}
+
+/// Memvalidasi angka input Partial TP/SL (`> 0.0`) terpusat sekali sebelum mendelegasikan ke adapter.
+pub(crate) async fn upsert_partial_tpsl_with_adapter<A: BrokerAdapter>(
+    adapter: &A,
+    input: &UpsertPartialTpSlInput,
+) -> Result<ManualOrderResponse, String> {
+    if !input.trigger_price.is_finite()
+        || input.trigger_price <= 0.0
+        || !input.quantity.is_finite()
+        || input.quantity <= 0.0
+        || !input.percentage.is_finite()
+        || input.percentage <= 0.0
+    {
+        return Err(
+            "Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string(),
+        );
+    }
+    adapter.upsert_partial_tpsl(input).await
+}
+
+/// Memvalidasi harga target baru Partial TP/SL (`> 0.0`) terpusat sekali sebelum mendelegasikan ke adapter.
+pub(crate) async fn modify_partial_tpsl_price_with_adapter<A: BrokerAdapter>(
+    adapter: &A,
+    input: &ModifyPartialTpSlPriceInput,
+) -> Result<ManualOrderResponse, String> {
+    if !input.trigger_price.is_finite() || input.trigger_price <= 0.0 {
+        return Err("Harga target baru wajib lebih besar dari 0.".to_string());
+    }
+    adapter.modify_partial_tpsl_price(input).await
 }
 
 /// Enum dispatch agar pemanggil di lapisan command Tauri tidak membutuhkan alokasi trait object.

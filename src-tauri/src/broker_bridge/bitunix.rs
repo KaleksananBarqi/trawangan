@@ -452,9 +452,6 @@ impl BrokerAdapter for BitunixAdapter {
     ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
         let input = input.clone();
         Box::pin(async move {
-            if input.price <= 0.0 {
-                return Err("Harga order baru wajib lebih besar dari 0.".to_string());
-            }
             self.ensure_credentials()?;
             let sym = clean_exchange_symbol(&input.symbol);
             let next_sl = input.stop_loss.filter(|v| *v > 0.0).unwrap_or(0.0);
@@ -570,9 +567,6 @@ impl BrokerAdapter for BitunixAdapter {
         input: &'a UpsertPartialTpSlInput,
     ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
         Box::pin(async move {
-            if input.trigger_price <= 0.0 || input.quantity <= 0.0 || input.percentage <= 0.0 {
-                return Err("Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string());
-            }
             self.ensure_credentials()?;
             let kind = if input.kind.trim().eq_ignore_ascii_case("SL") {
                 "SL"
@@ -657,21 +651,7 @@ impl BrokerAdapter for BitunixAdapter {
         input: &'a ModifyPartialTpSlPriceInput,
     ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
         Box::pin(async move {
-            if input.trigger_price <= 0.0 {
-                return Err("Harga target baru wajib lebih besar dari 0.".to_string());
-            }
-            let upsert_input = UpsertPartialTpSlInput {
-                broker_id: input.broker_id.clone(),
-                position_id: input.position_id.clone(),
-                symbol: input.symbol.clone(),
-                side: input.side.clone(),
-                kind: input.kind.clone(),
-                level_id: Some(input.level_id.clone()),
-                trigger_price: input.trigger_price,
-                quantity: input.quantity,
-                percentage: input.percentage,
-                bep_after_hit: input.bep_after_hit,
-            };
+            let upsert_input = UpsertPartialTpSlInput::from(input);
             self.upsert_partial_tpsl(&upsert_input).await
         })
     }

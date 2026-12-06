@@ -397,10 +397,7 @@ impl BrokerAdapter for BinanceAdapter {
                         continue;
                     }
                     open_orders.push(BrokerOpenOrderItem {
-                        order_id: o
-                            .get("orderId")
-                            .map(|v| v.to_string().trim_matches('"').to_string())
-                            .unwrap_or_default(),
+                        order_id: pick_json_string(&o, &["orderId"]),
                         symbol: sym,
                         side,
                         order_type: otype,
@@ -486,9 +483,8 @@ impl BrokerAdapter for BinanceAdapter {
                     .unwrap_or("Order ditolak Binance");
                 return Err(format!("Binance Order Error: {}", msg));
             }
-            let order_id = json
-                .get("orderId")
-                .map(|v| v.to_string().trim_matches('"').to_string())
+            let order_id = Some(pick_json_string(&json, &["orderId"]))
+                .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "OK".to_string());
 
             Ok(ManualOrderResponse {
@@ -556,9 +552,8 @@ impl BrokerAdapter for BinanceAdapter {
             let json = self
                 .signed_post_json("/fapi/v1/order", Some(&query), "Binance Close Error", "Close gagal")
                 .await?;
-            let oid = json
-                .get("orderId")
-                .map(|v| v.to_string().trim_matches('"').to_string())
+            let oid = Some(pick_json_string(&json, &["orderId"]))
+                .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| position_id.to_string());
             Ok(ManualOrderResponse {
                 success: true,
@@ -607,10 +602,7 @@ impl BrokerAdapter for BinanceAdapter {
                         && oside == close_side
                         && (otype == "STOP_MARKET" || otype == "TAKE_PROFIT_MARKET")
                     {
-                        let oid = o
-                            .get("orderId")
-                            .map(|v| v.to_string().trim_matches('"').to_string())
-                            .unwrap_or_default();
+                        let oid = pick_json_string(&o, &["orderId"]);
                         if !oid.is_empty() {
                             let del_query = format!("symbol={}&orderId={}", sym, oid);
                             let _ = self
@@ -651,9 +643,6 @@ impl BrokerAdapter for BinanceAdapter {
     ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
         let input = input.clone();
         Box::pin(async move {
-            if input.price <= 0.0 {
-                return Err("Harga order baru wajib lebih besar dari 0.".to_string());
-            }
             self.ensure_credentials()?;
             let sym = clean_exchange_symbol(&input.symbol);
             let path = if self.is_spot {
@@ -661,8 +650,15 @@ impl BrokerAdapter for BinanceAdapter {
             } else {
                 "/fapi/v1/order"
             };
-            let next_sl = input.stop_loss.filter(|v| *v > 0.0).unwrap_or(0.0);
-            let next_tp = input.take_profit.filter(|v| *v > 0.0).unwrap_or(0.0);
+            let next_sl = input.stop_loss.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+            let next_tp = input.take_profit.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+            // Tolak eksplisit sebelum membatalkan order lama agar Spot tidak menjatuhkan SL/TP diam-diam.
+            if self.is_spot && (next_sl > 0.0 || next_tp > 0.0) {
+                return Err(
+                    "Binance Spot tidak mendukung pemasangan SL/TP terlampir saat modifikasi pending order; kosongkan SL/TP atau gunakan Futures."
+                        .to_string(),
+                );
+            }
 
             let del_query = format!("symbol={}&orderId={}", sym, input.order_id.trim());
             let (del_status, del_body) = self
@@ -703,23 +699,20 @@ impl BrokerAdapter for BinanceAdapter {
                     .unwrap_or("Gagal pasang ulang order Binance");
                 return Err(format!("Binance Replace Error: {}", msg));
             }
-            let new_id = json
-                .get("orderId")
-                .map(|v| v.to_string().trim_matches('"').to_string())
+            let new_id = Some(pick_json_string(&json, &["orderId"]))
+                .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| input.order_id.clone());
 
-            // Teruskan SL/TP Futures secara best-effort karena order utama pengganti sudah terpasang.
+            // Propagasikan error SL/TP Futures agar kegagalan pemasangan proteksi tidak tersapu diam-diam.
             if !self.is_spot && (next_sl > 0.0 || next_tp > 0.0) {
-                let close_side = if side_upper == "BUY" { "SELL" } else { "BUY" };
+                let close_side = opposite_close_side(&side_upper);
                 if next_sl > 0.0 {
-                    let _ = self
-                        .place_futures_close_tpsl(&sym, close_side, "STOP_MARKET", next_sl)
-                        .await;
+                    self.place_futures_close_tpsl(&sym, close_side, "STOP_MARKET", next_sl)
+                        .await?;
                 }
                 if next_tp > 0.0 {
-                    let _ = self
-                        .place_futures_close_tpsl(&sym, close_side, "TAKE_PROFIT_MARKET", next_tp)
-                        .await;
+                    self.place_futures_close_tpsl(&sym, close_side, "TAKE_PROFIT_MARKET", next_tp)
+                        .await?;
                 }
             }
 
@@ -757,9 +750,6 @@ impl BrokerAdapter for BinanceAdapter {
             if !self.capabilities().supports_partial_tpsl {
                 return Err("Binance Spot tidak mendukung Partial TP/SL pada posisi terbuka.".to_string());
             }
-            if input.trigger_price <= 0.0 || input.quantity <= 0.0 || input.percentage <= 0.0 {
-                return Err("Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string());
-            }
             self.ensure_credentials()?;
             let kind = if input.kind.trim().eq_ignore_ascii_case("SL") {
                 "SL"
@@ -782,11 +772,7 @@ impl BrokerAdapter for BinanceAdapter {
                     .await;
             }
 
-            let close_side = if input.side.trim().eq_ignore_ascii_case("SHORT") {
-                "BUY"
-            } else {
-                "SELL"
-            };
+            let close_side = opposite_close_side(&input.side);
             let otype = if kind == "SL" {
                 "STOP_MARKET"
             } else {
@@ -811,10 +797,7 @@ impl BrokerAdapter for BinanceAdapter {
                     .unwrap_or("Gagal pasang Partial TP/SL Binance");
                 return Err(format!("Binance Partial TPSL Error: {}", msg));
             }
-            let new_id = json
-                .get("orderId")
-                .map(|v| v.to_string().trim_matches('"').to_string())
-                .unwrap_or_default();
+            let new_id = pick_json_string(&json, &["orderId"]);
             Ok(ManualOrderResponse {
                 success: true,
                 order_id: new_id,
@@ -834,21 +817,7 @@ impl BrokerAdapter for BinanceAdapter {
             if !self.capabilities().supports_partial_tpsl {
                 return Err("Binance Spot tidak mendukung Partial TP/SL pada posisi terbuka.".to_string());
             }
-            if input.trigger_price <= 0.0 {
-                return Err("Harga target baru wajib lebih besar dari 0.".to_string());
-            }
-            let upsert_input = UpsertPartialTpSlInput {
-                broker_id: input.broker_id.clone(),
-                position_id: input.position_id.clone(),
-                symbol: input.symbol.clone(),
-                side: input.side.clone(),
-                kind: input.kind.clone(),
-                level_id: Some(input.level_id.clone()),
-                trigger_price: input.trigger_price,
-                quantity: input.quantity,
-                percentage: input.percentage,
-                bep_after_hit: input.bep_after_hit,
-            };
+            let upsert_input = UpsertPartialTpSlInput::from(input);
             self.upsert_partial_tpsl(&upsert_input).await
         })
     }
@@ -987,10 +956,7 @@ pub fn parse_binance_partial_tpsl_orders(
         if qty <= 0.0 || stop_price <= 0.0 {
             continue;
         }
-        let oid = o
-            .get("orderId")
-            .map(|v| v.to_string().trim_matches('"').to_string())
-            .unwrap_or_default();
+        let oid = pick_json_string(o, &["orderId"]);
         if oid.is_empty() {
             continue;
         }

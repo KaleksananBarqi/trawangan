@@ -238,6 +238,43 @@ pub(crate) fn next_mt5_cmd_id(prefix: &str) -> String {
     format!("{}-{}-{}", prefix, ts, seq)
 }
 
+/// Mendaftarkan kanal `oneshot`, mengantrekan perintah ke `pending_commands`, dan membersihkan entri bila kanal terputus atau timeout.
+async fn enqueue_mt5_request_with_oneshot<T, F>(
+    cache: &Arc<Mutex<Mt5Cache>>,
+    cmd_id: &str,
+    cmd: serde_json::Value,
+    timeout_ms: u64,
+    select_map: F,
+    closed_err: &str,
+    timeout_err: String,
+) -> Result<T, String>
+where
+    F: Fn(&mut Mt5Cache) -> &mut HashMap<String, oneshot::Sender<T>>,
+{
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut guard = cache.lock().map_err(|e| e.to_string())?;
+        select_map(&mut guard).insert(cmd_id.to_string(), tx);
+        guard.pending_commands.push_back(cmd);
+    }
+
+    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), rx).await {
+        Ok(Ok(val)) => Ok(val),
+        Ok(Err(_)) => {
+            if let Ok(mut guard) = cache.lock() {
+                select_map(&mut guard).remove(cmd_id);
+            }
+            Err(closed_err.to_string())
+        }
+        Err(_) => {
+            if let Ok(mut guard) = cache.lock() {
+                select_map(&mut guard).remove(cmd_id);
+            }
+            Err(timeout_err)
+        }
+    }
+}
+
 /// Mengirim perintah ke antrean EA MT5 dan menunggu ACK asli melalui kanal `oneshot`.
 pub(crate) async fn dispatch_mt5_command_with_ack(
     cache: &Arc<Mutex<Mt5Cache>>,
@@ -249,33 +286,20 @@ pub(crate) async fn dispatch_mt5_command_with_ack(
         obj.insert("cmdId".to_string(), serde_json::Value::String(cmd_id.clone()));
         obj.insert("queueId".to_string(), serde_json::Value::String(cmd_id.clone()));
     }
-    let (tx, rx) = oneshot::channel();
-    {
-        let mut guard = cache.lock().map_err(|e| e.to_string())?;
-        guard.pending_acks.insert(cmd_id.clone(), tx);
-        guard.pending_commands.push_back(cmd);
-    }
-
-    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), rx).await {
-        Ok(Ok(ack)) => {
-            if ack.ok {
-                Ok(ack)
-            } else {
-                Err(format_mt5_ack_error(&ack))
-            }
-        }
-        Ok(Err(_)) => {
-            if let Ok(mut guard) = cache.lock() {
-                guard.pending_acks.remove(&cmd_id);
-            }
-            Err("Kanal konfirmasi MT5 terputus sebelum ACK diterima.".to_string())
-        }
-        Err(_) => {
-            if let Ok(mut guard) = cache.lock() {
-                guard.pending_acks.remove(&cmd_id);
-            }
-            Err("Timeout menunggu konfirmasi (ACK) dari EA TrawanganMT5Bridge.mq5. Pastikan terminal MT5 aktif dan Algo Trading menyala hijau.".to_string())
-        }
+    let ack = enqueue_mt5_request_with_oneshot(
+        cache,
+        &cmd_id,
+        cmd,
+        timeout_ms,
+        |g| &mut g.pending_acks,
+        "Kanal konfirmasi MT5 terputus sebelum ACK diterima.",
+        "Timeout menunggu konfirmasi (ACK) dari EA TrawanganMT5Bridge.mq5. Pastikan terminal MT5 aktif dan Algo Trading menyala hijau.".to_string(),
+    )
+    .await?;
+    if ack.ok {
+        Ok(ack)
+    } else {
+        Err(format_mt5_ack_error(&ack))
     }
 }
 
@@ -299,31 +323,19 @@ pub(crate) async fn fetch_mt5_candles_from_cache(
         "timeframe": timeframe.trim(),
         "count": limit.clamp(1, 5000),
     });
-    let (tx, rx) = oneshot::channel();
-    {
-        let mut guard = cache.lock().map_err(|e| e.to_string())?;
-        guard.pending_rates.insert(cmd_id.clone(), tx);
-        guard.pending_commands.push_back(cmd);
-    }
-
-    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), rx).await {
-        Ok(Ok(res)) => res,
-        Ok(Err(_)) => {
-            if let Ok(mut guard) = cache.lock() {
-                guard.pending_rates.remove(&cmd_id);
-            }
-            Err("Kanal data candle MT5 terputus.".to_string())
-        }
-        Err(_) => {
-            if let Ok(mut guard) = cache.lock() {
-                guard.pending_rates.remove(&cmd_id);
-            }
-            Err(format!(
-                "Timeout mengambil candle MT5 untuk {}. Pastikan EA TrawanganMT5Bridge aktif di chart MT5.",
-                clean_sym
-            ))
-        }
-    }
+    enqueue_mt5_request_with_oneshot(
+        cache,
+        &cmd_id,
+        cmd,
+        timeout_ms,
+        |g| &mut g.pending_rates,
+        "Kanal data candle MT5 terputus.",
+        format!(
+            "Timeout mengambil candle MT5 untuk {}. Pastikan EA TrawanganMT5Bridge aktif di chart MT5.",
+            clean_sym
+        ),
+    )
+    .await?
 }
 
 /// Meminta riwayat trade tertutup dari EA MT5 melalui antrean perintah `HISTORY`.
@@ -338,28 +350,16 @@ pub(crate) async fn fetch_mt5_history_from_cache(
         "cmdId": cmd_id,
         "days": days.clamp(1, 90),
     });
-    let (tx, rx) = oneshot::channel();
-    {
-        let mut guard = cache.lock().map_err(|e| e.to_string())?;
-        guard.pending_history.insert(cmd_id.clone(), tx);
-        guard.pending_commands.push_back(cmd);
-    }
-
-    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), rx).await {
-        Ok(Ok(res)) => res,
-        Ok(Err(_)) => {
-            if let Ok(mut guard) = cache.lock() {
-                guard.pending_history.remove(&cmd_id);
-            }
-            Err("Kanal riwayat trade MT5 terputus.".to_string())
-        }
-        Err(_) => {
-            if let Ok(mut guard) = cache.lock() {
-                guard.pending_history.remove(&cmd_id);
-            }
-            Err("Timeout mengambil riwayat trade MT5.".to_string())
-        }
-    }
+    enqueue_mt5_request_with_oneshot(
+        cache,
+        &cmd_id,
+        cmd,
+        timeout_ms,
+        |g| &mut g.pending_history,
+        "Kanal riwayat trade MT5 terputus.",
+        "Timeout mengambil riwayat trade MT5.".to_string(),
+    )
+    .await?
 }
 
 /// Perbandingan constant-time agar panjang prefiks token yang cocok tidak bocor lewat timing.
@@ -410,6 +410,15 @@ pub(crate) fn extract_mt5_ea_version(val: &serde_json::Value) -> Option<String> 
         .filter(|s| !s.is_empty())
 }
 
+fn parse_json_body(body: &str) -> Result<serde_json::Value, (&'static str, String)> {
+    serde_json::from_str::<serde_json::Value>(body.trim()).map_err(|_| {
+        (
+            "HTTP/1.1 400 Bad Request",
+            serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
+        )
+    })
+}
+
 /// Memproses satu request HTTP dari EA MT5 secara terpusat (dipakai oleh listener TCP dan unit test).
 pub(crate) fn process_mt5_http_request(
     cache_ref: &Arc<Mutex<Mt5Cache>>,
@@ -438,11 +447,9 @@ pub(crate) fn process_mt5_http_request(
 
     match route_path {
         "/mt5-sync" => {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
-                return (
-                    "HTTP/1.1 400 Bad Request",
-                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
-                );
+            let val = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
             };
             let mut guard = cache_ref.lock().unwrap_or_else(|e| e.into_inner());
             guard.last_seen_ms = chrono::Utc::now().timestamp_millis();
@@ -495,11 +502,9 @@ pub(crate) fn process_mt5_http_request(
             ("HTTP/1.1 200 OK", next_cmd.to_string())
         }
         "/mt5-ack" => {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
-                return (
-                    "HTTP/1.1 400 Bad Request",
-                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
-                );
+            let val = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
             };
             let cmd_id = pick_json_string(&val, &["cmdId", "queueId", "cmd_id"]);
             if cmd_id.is_empty() {
@@ -535,11 +540,9 @@ pub(crate) fn process_mt5_http_request(
             ("HTTP/1.1 200 OK", serde_json::json!({ "ok": true }).to_string())
         }
         "/mt5-symbols" => {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
-                return (
-                    "HTTP/1.1 400 Bad Request",
-                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
-                );
+            let val = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
             };
             let now_ms = chrono::Utc::now().timestamp_millis();
             let normalize_epoch_ms = |v: Option<i64>| -> Option<i64> {
@@ -626,11 +629,9 @@ pub(crate) fn process_mt5_http_request(
             )
         }
         "/mt5-rates" => {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
-                return (
-                    "HTTP/1.1 400 Bad Request",
-                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
-                );
+            let val = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
             };
             let cmd_id = pick_json_string(&val, &["cmdId", "queueId", "cmd_id"]);
             if cmd_id.is_empty() {
@@ -689,11 +690,9 @@ pub(crate) fn process_mt5_http_request(
             ("HTTP/1.1 200 OK", serde_json::json!({ "ok": true }).to_string())
         }
         "/mt5-ticks" => {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
-                return (
-                    "HTTP/1.1 400 Bad Request",
-                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
-                );
+            let val = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
             };
             let now_ms = chrono::Utc::now().timestamp_millis();
             let mut ticks = Vec::new();
@@ -755,11 +754,9 @@ pub(crate) fn process_mt5_http_request(
             )
         }
         "/mt5-history" => {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
-                return (
-                    "HTTP/1.1 400 Bad Request",
-                    serde_json::json!({ "error": "Invalid JSON payload" }).to_string(),
-                );
+            let val = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
             };
             let cmd_id = pick_json_string(&val, &["cmdId", "queueId", "cmd_id"]);
             if cmd_id.is_empty() {
@@ -1478,14 +1475,16 @@ impl Mt5LoopbackAdapter {
 
 impl BrokerAdapter for Mt5LoopbackAdapter {
     fn capabilities(&self) -> BrokerCapabilities {
+        // Operasi antrean EA (modify pending, partial TP/SL, riwayat) hanya tersedia pada mode loopback.
+        let loopback = self.uses_loopback();
         BrokerCapabilities {
             supports_entry_sl_tp: true,
             supports_close_position: true,
             close_requires_volume: false,
             supports_modify_position_tpsl: true,
-            supports_modify_pending_order: true,
-            supports_partial_tpsl: true,
-            supports_trade_history: true,
+            supports_modify_pending_order: loopback,
+            supports_partial_tpsl: loopback,
+            supports_trade_history: loopback,
         }
     }
 
@@ -1543,6 +1542,9 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
     ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
         Box::pin(async move {
             let (side, order_type, valid_price) = validate_manual_order_request(req)?;
+            if order_type == "STOP" && valid_price.is_none() {
+                return Err("Harga STOP wajib lebih besar dari 0.".to_string());
+            }
             let clean_sym = req.symbol.trim();
             let mut payload = serde_json::json!({
                 "symbol": clean_sym,
@@ -1753,9 +1755,6 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
     ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
         let input = input.clone();
         Box::pin(async move {
-            if input.price <= 0.0 {
-                return Err("Harga order baru wajib lebih besar dari 0.".to_string());
-            }
             if self.uses_loopback() {
                 let next_sl = input.stop_loss.filter(|v| *v > 0.0).unwrap_or(0.0);
                 let next_tp = input.take_profit.filter(|v| *v > 0.0).unwrap_or(0.0);
@@ -1781,6 +1780,9 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
 
     fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>> {
         Box::pin(async move {
+            if !self.capabilities().supports_partial_tpsl {
+                return Ok(Vec::new());
+            }
             let guard = self.mt5_state.cache.lock().map_err(|e| e.to_string())?;
             Ok(guard.partial_levels.clone())
         })
@@ -1791,9 +1793,6 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
         input: &'a UpsertPartialTpSlInput,
     ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
         Box::pin(async move {
-            if input.trigger_price <= 0.0 || input.quantity <= 0.0 || input.percentage <= 0.0 {
-                return Err("Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string());
-            }
             let kind = if input.kind.trim().eq_ignore_ascii_case("SL") {
                 "SL"
             } else {
@@ -1841,9 +1840,6 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
         input: &'a ModifyPartialTpSlPriceInput,
     ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
         Box::pin(async move {
-            if input.trigger_price <= 0.0 {
-                return Err("Harga target baru wajib lebih besar dari 0.".to_string());
-            }
             let cmd = serde_json::json!({
                 "action": "MODIFY_PARTIAL_LEVEL",
                 "ticket": input.position_id.trim(),
