@@ -4988,3 +4988,438 @@ async fn test_t281_modify_lifecycle_via_verified_gate() {
         .unwrap();
     assert_eq!(ord_res.order_id, "88002");
 }
+
+#[tokio::test]
+async fn test_t283_mt5_protection_commands_via_adapter_and_verified_gate() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_broker_table(&conn).unwrap();
+    let mt5_state = Mt5BridgeState::new();
+
+    // 1. Belum ada config MT5 -> ditolak
+    let err_missing = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &mt5_state)
+        .err()
+        .unwrap();
+    assert!(err_missing.contains("belum dikonfigurasi"), "{}", err_missing);
+
+    // 2. Belum terverifikasi -> ditolak dengan pesan gate loopback MT5
+    let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let free_port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let loopback_url = format!("http://127.0.0.1:{}", free_port);
+
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('mt5', 'cfd', '', ?1, ?2, 0, 1)",
+        rusqlite::params![seal_secret("tok-prot"), loopback_url],
+    )
+    .unwrap();
+    let err_unverified = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &mt5_state)
+        .err()
+        .unwrap();
+    assert!(
+        err_unverified.contains("Local MT5 Bridge belum aktif/terverifikasi"),
+        "{}",
+        err_unverified
+    );
+
+    // 3. Terverifikasi tapi non-loopback -> ditolak
+    conn.execute(
+        "UPDATE broker_credentials SET is_verified = 1, endpoint_url = 'https://remote-mt5.example.com' WHERE broker_id = 'mt5'",
+        [],
+    )
+    .unwrap();
+    let err_remote = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &mt5_state)
+        .err()
+        .unwrap();
+    assert!(
+        err_remote.contains("Local MT5 Bridge belum aktif/terverifikasi"),
+        "{}",
+        err_remote
+    );
+
+    // 4. Terverifikasi & loopback -> set_position_protection & clear_position_protection kirim command EA
+    conn.execute(
+        "UPDATE broker_credentials SET endpoint_url = ?1 WHERE broker_id = 'mt5'",
+        rusqlite::params![loopback_url],
+    )
+    .unwrap();
+    let adapter = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &mt5_state).unwrap();
+
+    let cache_set = Arc::clone(&mt5_state.cache);
+    let ea_set = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let (st, sync_resp) = call_mt5(
+            &cache_set,
+            None,
+            "POST",
+            "/mt5-sync",
+            "tok-prot",
+            r#"{"currency":"USD","server":"Exness","balance":1000,"equity":1000,"freeMargin":900,"positions":[],"orders":[]}"#,
+        );
+        assert_eq!(st, "HTTP/1.1 200 OK");
+        let cmd: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+        assert_eq!(cmd["action"], "SET_PROTECTION");
+        assert_eq!(cmd["ticket"], "30001");
+        assert_eq!(cmd["symbol"], "XAUUSD");
+        assert_eq!(cmd["bepEnabled"], true);
+        assert_eq!(cmd["trailEnabled"], true);
+        assert_eq!(cmd["partialEnabled"], true);
+
+        let ack = serde_json::json!({
+            "cmdId": cmd["cmdId"],
+            "ok": true,
+            "ticket": "30001",
+            "retcode": 0,
+            "message": ""
+        })
+        .to_string();
+        let (ack_st, _) = call_mt5(&cache_set, None, "POST", "/mt5-ack", "tok-prot", &ack);
+        assert_eq!(ack_st, "HTTP/1.1 200 OK");
+    });
+
+    let set_res = adapter
+        .set_position_protection(&SetMt5ProtectionInput {
+            ticket: " 30001 ".to_string(),
+            symbol: " XAUUSD ".to_string(),
+            bep_enabled: true,
+            bep_trigger_r: 1.5,
+            bep_trigger_price: 2655.0,
+            bep_offset_pts: 10.0,
+            initial_risk_price: 5.0,
+            trail_enabled: true,
+            trail_dist_pts: 25.0,
+            trail_step_pts: 5.0,
+            trail_act_pts: 15.0,
+            trail_dist_r: 0.5,
+            trail_act_r: 1.0,
+            partial_enabled: true,
+            partial_price: 2670.0,
+            partial_pct: 50.0,
+            bep_after_partial: true,
+        })
+        .await
+        .unwrap();
+    ea_set.await.unwrap();
+    assert!(set_res.success);
+    assert_eq!(set_res.order_id, "30001");
+    assert_eq!(set_res.message, "Aturan proteksi EA MT5 diaktifkan.");
+
+    let cache_clr = Arc::clone(&mt5_state.cache);
+    let ea_clr = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let (st, sync_resp) = call_mt5(
+            &cache_clr,
+            None,
+            "POST",
+            "/mt5-sync",
+            "tok-prot",
+            r#"{"currency":"USD","server":"Exness","balance":1000,"equity":1000,"freeMargin":900,"positions":[],"orders":[]}"#,
+        );
+        assert_eq!(st, "HTTP/1.1 200 OK");
+        let cmd: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+        assert_eq!(cmd["action"], "CLEAR_PROTECTION");
+        assert_eq!(cmd["ticket"], "30001");
+
+        let ack = serde_json::json!({
+            "cmdId": cmd["cmdId"],
+            "ok": true,
+            "ticket": "30001",
+            "retcode": 0,
+            "message": "Proteksi dibersihkan EA"
+        })
+        .to_string();
+        let (ack_st, _) = call_mt5(&cache_clr, None, "POST", "/mt5-ack", "tok-prot", &ack);
+        assert_eq!(ack_st, "HTTP/1.1 200 OK");
+    });
+
+    let clr_res = adapter.clear_position_protection(" 30001 ").await.unwrap();
+    ea_clr.await.unwrap();
+    assert!(clr_res.success);
+    assert_eq!(clr_res.order_id, " 30001 ");
+    assert_eq!(clr_res.message, "Proteksi dibersihkan EA");
+}
+
+#[tokio::test]
+async fn test_t283_mt5_market_data_and_watch_symbols_via_adapter() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_broker_table(&conn).unwrap();
+    let mt5_state = Mt5BridgeState::new();
+
+    // 1. Sebelum ada config MT5 di DB, list_symbols_from_conn tetap aman (best-effort)
+    {
+        let mut g = mt5_state.cache.lock().unwrap();
+        g.protections.push(BrokerProtectionRule {
+            ticket: "40001".to_string(),
+            symbol: "EURUSD".to_string(),
+            bep_enabled: true,
+            bep_trigger_r: 1.0,
+            bep_trigger_price: 1.1,
+            bep_offset_pts: 5.0,
+            initial_risk_price: 0.005,
+            bep_done: false,
+            trail_enabled: false,
+            trail_dist_pts: 0.0,
+            trail_step_pts: 0.0,
+            trail_act_pts: 0.0,
+            trail_dist_r: 0.0,
+            trail_act_r: 0.0,
+            is_pending_armed: false,
+            partial_enabled: false,
+            partial_price: 0.0,
+            partial_pct: 0.0,
+            bep_after_partial: false,
+            partial_done: false,
+        });
+        g.symbols.push(Mt5MarketWatchSymbol {
+            symbol: "EURUSD".to_string(),
+            description: "Euro vs US Dollar".to_string(),
+            digits: 5,
+            point: 0.00001,
+            tick_size: 0.00001,
+            bid: 1.095,
+            ask: 1.0952,
+            spread: 20,
+            updated_at_ms: 1000,
+            contract_size: 100000.0,
+            tick_value: 1.0,
+            volume_min: 0.01,
+            volume_step: 0.01,
+            volume_max: 100.0,
+            trade_mode: None,
+            market_status: None,
+            next_open_ms: None,
+            next_close_ms: None,
+            last_tick_time_ms: None,
+            server_time_ms: None,
+        });
+    }
+    let protections = Mt5LoopbackAdapter::list_protections(&mt5_state).unwrap();
+    assert_eq!(protections.len(), 1);
+    assert_eq!(protections[0].ticket, "40001");
+
+    let symbols_no_cfg = Mt5LoopbackAdapter::list_symbols_from_conn(Some(&conn), &mt5_state).unwrap();
+    assert_eq!(symbols_no_cfg.len(), 1);
+    assert_eq!(symbols_no_cfg[0].symbol, "EURUSD");
+
+    // 2. update_watch_symbols membersihkan prefix mt5:/MT5: dan item kosong
+    Mt5LoopbackAdapter::update_watch_symbols(
+        &mt5_state,
+        vec![
+            " mt5:EURUSD ".to_string(),
+            "MT5:XAUUSD".to_string(),
+            "   ".to_string(),
+            "mt5:".to_string(),
+        ],
+    )
+    .unwrap();
+    {
+        let g = mt5_state.cache.lock().unwrap();
+        assert_eq!(g.watch_symbols.len(), 2);
+        assert!(g.watch_symbols.contains("EURUSD"));
+        assert!(g.watch_symbols.contains("XAUUSD"));
+    }
+
+    // 3. Dengan config loopback MT5 di DB, fetch_candles_from_conn menyalakan listener best-effort & membersihkan prefix
+    let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let free_port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let loopback_url = format!("http://127.0.0.1:{}", free_port);
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('mt5', 'cfd', '', ?1, ?2, 1, 1)",
+        rusqlite::params![seal_secret("tok-candles"), loopback_url],
+    )
+    .unwrap();
+
+    // list_symbols_from_conn sinkronkan token ke cache via ensure_mt5_loopback_listener
+    let symbols_with_cfg = Mt5LoopbackAdapter::list_symbols_from_conn(Some(&conn), &mt5_state).unwrap();
+    assert_eq!(symbols_with_cfg.len(), 1);
+    assert_eq!(mt5_state.cache.lock().unwrap().expected_token, "tok-candles");
+
+    let cache_clone = Arc::clone(&mt5_state.cache);
+    let ea_task = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let (st, sync_resp) = call_mt5(
+            &cache_clone,
+            None,
+            "POST",
+            "/mt5-sync",
+            "tok-candles",
+            r#"{"currency":"USD","server":"Exness","balance":1000,"equity":1000,"freeMargin":900,"positions":[],"orders":[]}"#,
+        );
+        assert_eq!(st, "HTTP/1.1 200 OK");
+        let cmd: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+        assert_eq!(cmd["action"], "RATES");
+        assert_eq!(cmd["symbol"], "EURUSD");
+        assert_eq!(cmd["timeframe"], "15m");
+        assert_eq!(cmd["count"], 100);
+
+        let rates_body = serde_json::json!({
+            "cmdId": cmd["cmdId"],
+            "bars": [
+                { "time": 1700000000, "open": 1.09, "high": 1.095, "low": 1.089, "close": 1.094, "volume": 120.0 }
+            ]
+        })
+        .to_string();
+        let (rst, _) = call_mt5(&cache_clone, None, "POST", "/mt5-rates", "tok-candles", &rates_body);
+        assert_eq!(rst, "HTTP/1.1 200 OK");
+    });
+
+    let candles = Mt5LoopbackAdapter::fetch_candles_from_conn(
+        Some(&conn),
+        &mt5_state,
+        " MT5:EURUSD ",
+        "15m",
+        Some(100),
+    )
+    .await
+    .unwrap();
+    ea_task.await.unwrap();
+    assert_eq!(candles.len(), 1);
+    assert!((candles[0].close - 1.094).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn test_t283_endpoint_defaults_save_hook_and_capabilities_alignment() {
+    use super::adapter::default_broker_endpoint;
+
+    // 1. Default endpoint bersumber dari masing-masing modul adapter
+    assert_eq!(default_broker_endpoint("mt5"), "http://127.0.0.1:15555");
+    assert_eq!(default_broker_endpoint("bitunix"), "https://fapi.bitunix.com");
+    assert_eq!(default_broker_endpoint("binance"), "https://fapi.binance.com");
+
+    // 2. save_broker_credentials_with_conn mengisi default endpoint dan mengaktifkan listener MT5
+    let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let free_port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let mt5_loopback_url = format!("http://127.0.0.1:{}", free_port);
+
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_broker_table(&conn).unwrap();
+    let mt5_state = Mt5BridgeState::new();
+
+    let saved_bx = save_broker_credentials_with_conn(
+        &conn,
+        &mt5_state,
+        SaveBrokerCredentialsInput {
+            broker_id: "bitunix".to_string(),
+            market_mode: "futures".to_string(),
+            api_key: "bx-key-1234".to_string(),
+            api_secret: "bx-sec-5678".to_string(),
+            endpoint_url: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(saved_bx.endpoint_url, "https://fapi.bitunix.com");
+    assert!(!saved_bx.is_verified);
+
+    let saved_mt5 = save_broker_credentials_with_conn(
+        &conn,
+        &mt5_state,
+        SaveBrokerCredentialsInput {
+            broker_id: "mt5".to_string(),
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret: "tok-saved-283".to_string(),
+            endpoint_url: Some(mt5_loopback_url.clone()),
+        },
+    )
+    .unwrap();
+    assert_eq!(saved_mt5.endpoint_url, mt5_loopback_url);
+    assert_eq!(mt5_state.cache.lock().unwrap().expected_token, "tok-saved-283");
+
+    // 3. Audit keselarasan BrokerCapabilities keempat profil adapter
+    let client = shared_http_client().unwrap();
+    let spot = BinanceAdapter::new(
+        client.clone(),
+        StoredBrokerRow {
+            market_mode: "spot".to_string(),
+            api_key: "k".to_string(),
+            api_secret_plain: "s".to_string(),
+            endpoint_url: default_broker_endpoint("binance").to_string(),
+            is_verified: true,
+        },
+    );
+    assert_eq!(
+        spot.capabilities(),
+        BrokerCapabilities {
+            supports_entry_sl_tp: false,
+            supports_close_position: false,
+            close_requires_volume: false,
+            supports_modify_position_tpsl: false,
+            supports_modify_pending_order: true,
+            supports_partial_tpsl: false,
+            supports_trade_history: false,
+        }
+    );
+
+    let futures = BinanceAdapter::new(
+        client.clone(),
+        StoredBrokerRow {
+            market_mode: "futures".to_string(),
+            api_key: "k".to_string(),
+            api_secret_plain: "s".to_string(),
+            endpoint_url: default_broker_endpoint("binance").to_string(),
+            is_verified: true,
+        },
+    );
+    assert_eq!(
+        futures.capabilities(),
+        BrokerCapabilities {
+            supports_entry_sl_tp: false,
+            supports_close_position: true,
+            close_requires_volume: true,
+            supports_modify_position_tpsl: true,
+            supports_modify_pending_order: true,
+            supports_partial_tpsl: true,
+            supports_trade_history: true,
+        }
+    );
+
+    let bitunix = BitunixAdapter::new(
+        client.clone(),
+        StoredBrokerRow {
+            market_mode: "futures".to_string(),
+            api_key: "k".to_string(),
+            api_secret_plain: "s".to_string(),
+            endpoint_url: default_broker_endpoint("bitunix").to_string(),
+            is_verified: true,
+        },
+    );
+    assert_eq!(
+        bitunix.capabilities(),
+        BrokerCapabilities {
+            supports_entry_sl_tp: true,
+            supports_close_position: true,
+            close_requires_volume: true,
+            supports_modify_position_tpsl: true,
+            supports_modify_pending_order: true,
+            supports_partial_tpsl: true,
+            supports_trade_history: true,
+        }
+    );
+
+    let mt5 = Mt5LoopbackAdapter::new(
+        client,
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok".to_string(),
+            endpoint_url: default_broker_endpoint("mt5").to_string(),
+            is_verified: true,
+        },
+        mt5_state,
+    );
+    assert_eq!(
+        mt5.capabilities(),
+        BrokerCapabilities {
+            supports_entry_sl_tp: true,
+            supports_close_position: true,
+            close_requires_volume: false,
+            supports_modify_position_tpsl: true,
+            supports_modify_pending_order: true,
+            supports_partial_tpsl: true,
+            supports_trade_history: true,
+        }
+    );
+}

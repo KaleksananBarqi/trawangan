@@ -20,13 +20,10 @@ pub use mt5::{
 };
 
 use adapter::{
-    close_all_positions_with_adapter, prepare_unverified_adapter, prepare_verified_adapter,
-    BrokerAdapter,
+    close_all_positions_with_adapter, default_broker_endpoint, prepare_bridge_on_credential_save,
+    prepare_unverified_adapter, prepare_verified_adapter, BrokerAdapter,
 };
-use mt5::{
-    dispatch_mt5_command_with_ack, ensure_mt5_loopback_listener, fetch_mt5_candles_from_cache,
-    is_local_mt5_loopback,
-};
+use mt5::Mt5LoopbackAdapter;
 
 use crate::db::DbState;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -654,16 +651,12 @@ pub fn list_broker_configs(db: State<'_, DbState>) -> Result<Vec<BrokerConfigPub
     Ok(out)
 }
 
-#[tauri::command]
-pub fn save_broker_credentials(
-    app: AppHandle,
-    db: State<'_, DbState>,
-    mt5_state: State<'_, Mt5BridgeState>,
+pub(crate) fn save_broker_credentials_with_conn(
+    conn: &Connection,
+    mt5_state: &Mt5BridgeState,
     input: SaveBrokerCredentialsInput,
 ) -> Result<BrokerConfigPublic, String> {
-    mt5_state.set_app_handle(app);
-    let conn = db.conn.lock().map_err(|e| e.to_string())?;
-    ensure_broker_table(&conn).map_err(|e| e.to_string())?;
+    ensure_broker_table(conn).map_err(|e| e.to_string())?;
 
     let existing_secret_enc: Option<String> = conn
         .query_row(
@@ -693,11 +686,7 @@ pub fn save_broker_credentials(
         seal_secret(input.api_secret.trim())
     };
 
-    let default_endpoint = match input.broker_id.as_str() {
-        "mt5" => "http://127.0.0.1:15555",
-        "bitunix" => "https://fapi.bitunix.com",
-        _ => "https://fapi.binance.com",
-    };
+    let default_endpoint = default_broker_endpoint(input.broker_id.as_str());
     let endpoint = input
         .endpoint_url
         .as_deref()
@@ -706,18 +695,17 @@ pub fn save_broker_credentials(
         .unwrap_or(default_endpoint)
         .to_string();
 
+    let plain_secret = if input.api_secret.trim().is_empty() {
+        existing_secret_enc
+            .as_deref()
+            .map(open_secret)
+            .unwrap_or_default()
+    } else {
+        input.api_secret.trim().to_string()
+    };
+    prepare_bridge_on_credential_save(&input.broker_id, mt5_state, &plain_secret, &endpoint);
+
     let now = chrono::Utc::now().timestamp_millis();
-    if input.broker_id == "mt5" && is_local_mt5_loopback(&endpoint) {
-        let plain_token = if input.api_secret.trim().is_empty() {
-            existing_secret_enc
-                .as_deref()
-                .map(open_secret)
-                .unwrap_or_default()
-        } else {
-            input.api_secret.trim().to_string()
-        };
-        ensure_mt5_loopback_listener(mt5_state.inner(), &plain_token, &endpoint);
-    }
     conn.execute(
         "INSERT OR REPLACE INTO broker_credentials
          (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
@@ -742,6 +730,18 @@ pub fn save_broker_credentials(
         is_verified: false,
         updated_at: now,
     })
+}
+
+#[tauri::command]
+pub fn save_broker_credentials(
+    app: AppHandle,
+    db: State<'_, DbState>,
+    mt5_state: State<'_, Mt5BridgeState>,
+    input: SaveBrokerCredentialsInput,
+) -> Result<BrokerConfigPublic, String> {
+    mt5_state.set_app_handle(app);
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    save_broker_credentials_with_conn(&conn, mt5_state.inner(), input)
 }
 
 #[tauri::command]
@@ -860,44 +860,8 @@ pub async fn set_mt5_position_protection(
     mt5_state: State<'_, Mt5BridgeState>,
     input: SetMt5ProtectionInput,
 ) -> Result<ManualOrderResponse, String> {
-    let cfg = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        load_stored_broker(&conn, "mt5")?
-    };
-    if !cfg.is_verified || !is_local_mt5_loopback(&cfg.endpoint_url) {
-        return Err("Local MT5 Bridge belum aktif/terverifikasi.".to_string());
-    }
-    ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-    let cmd = serde_json::json!({
-        "action": "SET_PROTECTION",
-        "ticket": input.ticket.trim(),
-        "symbol": input.symbol.trim(),
-        "bepEnabled": input.bep_enabled,
-        "bepTriggerR": input.bep_trigger_r,
-        "bepTriggerPrice": input.bep_trigger_price,
-        "bepOffsetPts": input.bep_offset_pts,
-        "initialRiskPrice": input.initial_risk_price,
-        "trailEnabled": input.trail_enabled,
-        "trailDistPts": input.trail_dist_pts,
-        "trailStepPts": input.trail_step_pts,
-        "trailActPts": input.trail_act_pts,
-        "trailDistR": input.trail_dist_r,
-        "trailActR": input.trail_act_r,
-        "partialEnabled": input.partial_enabled,
-        "partialPrice": input.partial_price,
-        "partialPct": input.partial_pct,
-        "bepAfterPartial": input.bep_after_partial,
-    });
-    let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
-    Ok(ManualOrderResponse {
-        success: true,
-        order_id: ack.ticket.unwrap_or(input.ticket),
-        message: if ack.message.is_empty() {
-            "Aturan proteksi EA MT5 diaktifkan.".to_string()
-        } else {
-            ack.message
-        },
-    })
+    let adapter = Mt5LoopbackAdapter::from_verified_loopback_db(db.inner(), mt5_state.inner())?;
+    adapter.set_position_protection(&input).await
 }
 
 #[tauri::command]
@@ -906,36 +870,15 @@ pub async fn clear_mt5_position_protection(
     mt5_state: State<'_, Mt5BridgeState>,
     ticket: String,
 ) -> Result<ManualOrderResponse, String> {
-    let cfg = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        load_stored_broker(&conn, "mt5")?
-    };
-    if !cfg.is_verified || !is_local_mt5_loopback(&cfg.endpoint_url) {
-        return Err("Local MT5 Bridge belum aktif/terverifikasi.".to_string());
-    }
-    ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-    let cmd = serde_json::json!({
-        "action": "CLEAR_PROTECTION",
-        "ticket": ticket.trim(),
-    });
-    let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
-    Ok(ManualOrderResponse {
-        success: true,
-        order_id: ticket,
-        message: if ack.message.is_empty() {
-            "Aturan proteksi EA MT5 dihapus.".to_string()
-        } else {
-            ack.message
-        },
-    })
+    let adapter = Mt5LoopbackAdapter::from_verified_loopback_db(db.inner(), mt5_state.inner())?;
+    adapter.clear_position_protection(&ticket).await
 }
 
 #[tauri::command]
 pub fn get_mt5_protections(
     mt5_state: State<'_, Mt5BridgeState>,
 ) -> Result<Vec<BrokerProtectionRule>, String> {
-    let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
-    Ok(guard.protections.clone())
+    Mt5LoopbackAdapter::list_protections(mt5_state.inner())
 }
 
 pub(crate) fn format_clean_num(val: f64) -> String {
@@ -946,13 +889,6 @@ pub(crate) fn format_clean_num(val: f64) -> String {
     } else {
         trimmed.to_string()
     }
-}
-
-pub(crate) fn http_client_10s() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())
 }
 
 pub fn align_qty_to_step(raw_qty: f64, step_size: f64, min_qty: f64) -> f64 {
@@ -1048,19 +984,7 @@ pub fn get_mt5_symbols(
     mt5_state: State<'_, Mt5BridgeState>,
 ) -> Result<Vec<Mt5MarketWatchSymbol>, String> {
     mt5_state.set_app_handle(app);
-    if let Ok(conn) = db.conn.lock() {
-        if let Ok(cfg) = load_stored_broker(&conn, "mt5") {
-            if is_local_mt5_loopback(&cfg.endpoint_url) {
-                ensure_mt5_loopback_listener(
-                    mt5_state.inner(),
-                    &cfg.api_secret_plain,
-                    &cfg.endpoint_url,
-                );
-            }
-        }
-    }
-    let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
-    Ok(guard.symbols.clone())
+    Mt5LoopbackAdapter::list_symbols(db.inner(), mt5_state.inner())
 }
 
 #[tauri::command]
@@ -1073,26 +997,8 @@ pub async fn fetch_mt5_candles(
     limit: Option<usize>,
 ) -> Result<Vec<crate::db::Candle>, String> {
     mt5_state.set_app_handle(app);
-    if let Ok(conn) = db.conn.lock() {
-        if let Ok(cfg) = load_stored_broker(&conn, "mt5") {
-            if is_local_mt5_loopback(&cfg.endpoint_url) {
-                ensure_mt5_loopback_listener(
-                    mt5_state.inner(),
-                    &cfg.api_secret_plain,
-                    &cfg.endpoint_url,
-                );
-            }
-        }
-    }
-    let clean_sym = symbol.trim().strip_prefix("mt5:").or_else(|| symbol.trim().strip_prefix("MT5:")).unwrap_or(symbol.trim());
-    fetch_mt5_candles_from_cache(
-        &mt5_state.cache,
-        clean_sym,
-        &timeframe,
-        limit.unwrap_or(500),
-        10_000,
-    )
-    .await
+    Mt5LoopbackAdapter::fetch_candles(db.inner(), mt5_state.inner(), &symbol, &timeframe, limit)
+        .await
 }
 
 #[tauri::command]
@@ -1102,19 +1008,6 @@ pub fn set_mt5_watch_symbols(
     symbols: Vec<String>,
 ) -> Result<(), String> {
     mt5_state.set_app_handle(app);
-    let mut guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
-    guard.watch_symbols = symbols
-        .into_iter()
-        .map(|s| {
-            let trimmed = s.trim();
-            trimmed
-                .strip_prefix("mt5:")
-                .or_else(|| trimmed.strip_prefix("MT5:"))
-                .unwrap_or(trimmed)
-                .to_string()
-        })
-        .filter(|s| !s.is_empty())
-        .collect();
-    Ok(())
+    Mt5LoopbackAdapter::update_watch_symbols(mt5_state.inner(), symbols)
 }
 

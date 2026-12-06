@@ -1,13 +1,13 @@
 // Seam internal BrokerAdapter, profil kapabilitas BrokerCapabilities, serta gerbang prasyarat terpusat.
 
-use super::binance::BinanceAdapter;
-use super::bitunix::BitunixAdapter;
-use super::mt5::{Mt5BridgeState, Mt5LoopbackAdapter};
+use super::binance::{BinanceAdapter, DEFAULT_BINANCE_FUTURES_BASE};
+use super::bitunix::{BitunixAdapter, DEFAULT_BITUNIX_BASE};
+use super::mt5::{Mt5BridgeState, Mt5LoopbackAdapter, DEFAULT_MT5_LOOPBACK_ENDPOINT};
 use super::{
-    http_client_10s, load_stored_broker, BrokerAccountSummary, BrokerOpenOrderItem,
-    BrokerPartialTpSlItem, BrokerPositionItem, BrokerTradeHistoryItem, CancelPartialTpSlInput,
-    CloseAllPositionReport, CloseAllResult, ManualOrderRequest, ManualOrderResponse,
-    ModifyPartialTpSlPriceInput, ModifyPendingOrderInput, StoredBrokerRow, UpsertPartialTpSlInput,
+    load_stored_broker, BrokerAccountSummary, BrokerOpenOrderItem, BrokerPartialTpSlItem,
+    BrokerPositionItem, BrokerTradeHistoryItem, CancelPartialTpSlInput, CloseAllPositionReport,
+    CloseAllResult, ManualOrderRequest, ManualOrderResponse, ModifyPartialTpSlPriceInput,
+    ModifyPendingOrderInput, StoredBrokerRow, UpsertPartialTpSlInput,
 };
 use crate::db::DbState;
 use rusqlite::Connection;
@@ -24,7 +24,6 @@ pub(crate) type BrokerAccountState = (
 );
 
 /// Deklarasi kemampuan tiap adapter broker agar perintah Tauri tidak menebak perilaku via `match broker_id`.
-#[allow(dead_code)] // Akan dikonsumsi oleh command eksekusi Wave 2 (#279–#282).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrokerCapabilities {
     pub supports_entry_sl_tp: bool,
@@ -345,9 +344,33 @@ pub(crate) async fn close_all_positions_with_adapter<A: BrokerAdapter>(
     })
 }
 
-/// Menyediakan `reqwest::Client` bersama tanpa duplikasi `Client::builder()` di perintah Tauri.
+/// Menyediakan `reqwest::Client` bersama dengan timeout 10 detik tanpa duplikasi builder di perintah Tauri.
 pub(crate) fn shared_http_client() -> Result<reqwest::Client, String> {
-    http_client_10s()
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Mengembalikan endpoint bawaan untuk konfigurasi DB berdasarkan definisi masing-masing adapter.
+pub(crate) fn default_broker_endpoint(broker_id: &str) -> &'static str {
+    match broker_id {
+        "mt5" => DEFAULT_MT5_LOOPBACK_ENDPOINT,
+        "bitunix" => DEFAULT_BITUNIX_BASE,
+        _ => DEFAULT_BINANCE_FUTURES_BASE,
+    }
+}
+
+/// Hook persiapan bridge lokal ketika kredensial broker disimpan (mis. listener loopback MT5).
+pub(crate) fn prepare_bridge_on_credential_save(
+    broker_id: &str,
+    mt5_state: &Mt5BridgeState,
+    plain_secret: &str,
+    endpoint: &str,
+) {
+    if broker_id == "mt5" {
+        Mt5LoopbackAdapter::start_loopback_if_applicable(mt5_state, plain_secret, endpoint);
+    }
 }
 
 pub(crate) fn resolve_broker_adapter(

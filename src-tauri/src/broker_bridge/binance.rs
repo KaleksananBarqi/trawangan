@@ -13,7 +13,7 @@ use super::{
 };
 
 const DEFAULT_BINANCE_SPOT_BASE: &str = "https://api.binance.com";
-const DEFAULT_BINANCE_FUTURES_BASE: &str = "https://fapi.binance.com";
+pub(crate) const DEFAULT_BINANCE_FUTURES_BASE: &str = "https://fapi.binance.com";
 
 pub struct BinanceAdapter {
     client: reqwest::Client,
