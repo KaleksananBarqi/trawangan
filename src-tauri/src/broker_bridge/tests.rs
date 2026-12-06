@@ -1,0 +1,1806 @@
+use super::*;
+use super::adapter::{prepare_adapter_from_conn, shared_http_client, BrokerAdapter, BrokerCapabilities};
+use super::binance::BinanceAdapter;
+use super::bitunix::{strip_bitunix_kind_suffix, BitunixAdapter};
+use super::mt5::{
+    constant_time_eq, dispatch_mt5_command_with_ack, fetch_mt5_candles_from_cache,
+    fetch_mt5_history_from_cache, is_local_mt5_loopback, process_mt5_http_request,
+    resolve_mt5_account_snapshot, wait_for_mt5_heartbeat, Mt5Cache, Mt5LoopbackAdapter,
+};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
+
+/// Helper tes: request sah EA MT5 (tanpa header Origin).
+fn call_mt5(
+    cache: &Arc<Mutex<Mt5Cache>>,
+    app: Option<&AppHandle>,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: &str,
+) -> (&'static str, String) {
+    process_mt5_http_request(cache, app, method, path, token, "", body)
+}
+
+#[test]
+fn test_slice1_dynamic_loopback_port_parsing_and_guard() {
+    assert_eq!(
+        parse_local_mt5_loopback(""),
+        Some(("127.0.0.1".to_string(), 15555))
+    );
+    assert_eq!(
+        parse_local_mt5_loopback("http://127.0.0.1:16555"),
+        Some(("127.0.0.1".to_string(), 16555))
+    );
+    assert_eq!(
+        parse_local_mt5_loopback("http://localhost:17001/"),
+        Some(("127.0.0.1".to_string(), 17001))
+    );
+    assert_eq!(
+        parse_local_mt5_loopback("http://127.0.0.1"),
+        Some(("127.0.0.1".to_string(), 15555))
+    );
+    assert_eq!(parse_local_mt5_loopback("http://192.168.1.50:15555"), None);
+    assert_eq!(parse_local_mt5_loopback("https://example.com:15555"), None);
+
+    assert!(is_local_mt5_loopback("http://127.0.0.1:16555"));
+    assert!(is_local_mt5_loopback("http://localhost:17001"));
+    assert!(!is_local_mt5_loopback("http://10.0.0.2:15555"));
+}
+
+#[tokio::test]
+async fn test_slice2_http_parser_reads_split_headers_and_full_content_length_body() {
+    let large_payload = format!(
+        "{{\"pad\":\"{}\",\"balance\":12500.5}}",
+        "A".repeat(45_000)
+    );
+    let raw_req = format!(
+        "POST /mt5-sync HTTP/1.1\r\nHost: 127.0.0.1:16555\r\nx-trawangan-token: secret-123\r\ncontent-length: {}\r\n\r\n{}",
+        large_payload.len(),
+        large_payload
+    );
+
+    let (mut client, mut server) = tokio::io::duplex(4096);
+    let write_task = tokio::spawn(async move {
+        let bytes = raw_req.as_bytes();
+        // Kirim header terpecah dan body dalam banyak chunk kecil (< 32KB dan > 32KB total)
+        for chunk in bytes.chunks(19) {
+            client.write_all(chunk).await.unwrap();
+            tokio::task::yield_now().await;
+        }
+        client.shutdown().await.unwrap();
+    });
+
+    let parsed = read_http_request(&mut server)
+        .await
+        .expect("Harus berhasil membaca body > 32KB");
+    write_task.await.unwrap();
+
+    assert_eq!(parsed.method, "POST");
+    assert_eq!(parsed.path, "/mt5-sync");
+    assert_eq!(parsed.token, "secret-123");
+    assert_eq!(parsed.body, large_payload);
+}
+
+#[tokio::test]
+async fn test_slice2_http_parser_rejects_oversized_content_length() {
+    let raw_req = format!(
+        "POST /mt5-rates HTTP/1.1\r\nContent-Length: {}\r\n\r\n{{}}",
+        9 * 1024 * 1024
+    );
+    let (mut client, mut server) = tokio::io::duplex(1024);
+    client.write_all(raw_req.as_bytes()).await.unwrap();
+    let err = read_http_request(&mut server).await.unwrap_err();
+    assert_eq!(err.status_code, 413);
+}
+
+#[test]
+fn test_slice3_json_alignment_canonical_and_legacy_aliases() {
+    let positions_val = serde_json::json!([
+        {
+            "ticket": 987654321u64,
+            "symbol": "XAUUSDm",
+            "side": "BUY",
+            "volume": 0.15,
+            "priceOpen": 2650.25,
+            "priceCurrent": 2654.80,
+            "profit": 68.25,
+            "sl": 2642.0,
+            "tp": 2670.0,
+            "leverage": "200x"
+        },
+        {
+            "id": "legacy-2",
+            "symbol": "EURUSD",
+            "side": "SHORT",
+            "size": 0.5,
+            "entryPrice": 1.0850,
+            "markPrice": 1.0830,
+            "unrealizedPnl": 100.0,
+            "leverage": 100
+        }
+    ]);
+    let parsed_pos = parse_mt5_positions(positions_val.as_array().unwrap());
+    assert_eq!(parsed_pos.len(), 2);
+    assert_eq!(parsed_pos[0].id, "987654321");
+    assert_eq!(parsed_pos[0].symbol, "XAUUSDm");
+    assert_eq!(parsed_pos[0].side, "LONG");
+    assert!((parsed_pos[0].size - 0.15).abs() < 1e-9);
+    assert!((parsed_pos[0].entry_price - 2650.25).abs() < 1e-9);
+    assert_eq!(parsed_pos[0].current_price, Some(2654.80));
+    assert!((parsed_pos[0].unrealized_pnl - 68.25).abs() < 1e-9);
+    assert_eq!(parsed_pos[0].stop_loss, Some(2642.0));
+    assert_eq!(parsed_pos[0].take_profit, Some(2670.0));
+    assert_eq!(parsed_pos[0].leverage, Some(200));
+
+    assert_eq!(parsed_pos[1].id, "legacy-2");
+    assert_eq!(parsed_pos[1].side, "SHORT");
+    assert!((parsed_pos[1].size - 0.5).abs() < 1e-9);
+    assert!((parsed_pos[1].entry_price - 1.0850).abs() < 1e-9);
+    assert_eq!(parsed_pos[1].current_price, Some(1.0830));
+    assert!((parsed_pos[1].unrealized_pnl - 100.0).abs() < 1e-9);
+    assert_eq!(parsed_pos[1].leverage, Some(100));
+
+    let orders_val = serde_json::json!([
+        {
+            "ticket": 112233u64,
+            "symbol": "XAUUSDm",
+            "side": "SELL",
+            "type": "STOP",
+            "price": 2640.0,
+            "volume": 0.1,
+            "sl": 2650.0,
+            "tp": 2620.0
+        },
+        {
+            "orderId": "ord-legacy",
+            "symbol": "GBPUSD",
+            "side": "LONG",
+            "orderType": "LIMIT",
+            "price": 1.2500,
+            "quantity": 0.25
+        }
+    ]);
+    let parsed_ord = parse_mt5_orders(orders_val.as_array().unwrap());
+    assert_eq!(parsed_ord.len(), 2);
+    assert_eq!(parsed_ord[0].order_id, "112233");
+    assert_eq!(parsed_ord[0].side, "SELL");
+    assert_eq!(parsed_ord[0].order_type, "STOP");
+    assert!((parsed_ord[0].quantity - 0.1).abs() < 1e-9);
+    assert_eq!(parsed_ord[0].stop_loss, Some(2650.0));
+    assert_eq!(parsed_ord[0].take_profit, Some(2620.0));
+
+    assert_eq!(parsed_ord[1].order_id, "ord-legacy");
+    assert_eq!(parsed_ord[1].side, "BUY");
+    assert_eq!(parsed_ord[1].order_type, "LIMIT");
+    assert!((parsed_ord[1].quantity - 0.25).abs() < 1e-9);
+}
+
+#[test]
+fn test_slice3_heartbeat_staleness_guard() {
+    let mut cache = Mt5Cache::default();
+    cache.last_seen_ms = 100_000;
+    cache.summary = Some(BrokerAccountSummary {
+        broker_id: "mt5".to_string(),
+        connected: true,
+        currency: "USD".to_string(),
+        balance: 5000.0,
+        equity: 5120.0,
+        available_margin: 4800.0,
+        server_info: "Exness-MT5Real".to_string(),
+        ea_version: Some("2.12".to_string()),
+    });
+
+    let (fresh, _, _) = resolve_mt5_account_snapshot(&cache, 108_000, 16555).unwrap();
+    assert!(fresh.connected, "Heartbeat <= 10s harus tetap connected=true");
+
+    let (stale, _, _) = resolve_mt5_account_snapshot(&cache, 110_001, 16555).unwrap();
+    assert!(
+        !stale.connected,
+        "Heartbeat > 10s harus otomatis menjadi connected=false"
+    );
+
+    let empty_cache = Mt5Cache::default();
+    let err = resolve_mt5_account_snapshot(&empty_cache, 110_001, 16555).unwrap_err();
+    assert!(
+        err.contains("16555"),
+        "Pesan error harus memakai port dinamis, bukan 15555: {}",
+        err
+    );
+}
+
+#[tokio::test]
+async fn test_slice4_ack_channel_success_error_and_timeout() {
+    let cache = Arc::new(Mutex::new(Mt5Cache {
+        expected_token: "tok-1".to_string(),
+        ..Default::default()
+    }));
+
+    // 1. Sukses ACK melalui POST /mt5-ack
+    let cache_clone = Arc::clone(&cache);
+    let ack_future = dispatch_mt5_command_with_ack(
+        &cache,
+        serde_json::json!({ "action": "ORDER", "symbol": "XAUUSDm", "side": "BUY" }),
+        2000,
+    );
+    let sim_ea = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        let (status, sync_resp) = call_mt5(
+            &cache_clone,
+            None,
+            "POST",
+            "/mt5-sync",
+            "tok-1",
+            r#"{"currency":"USD","server":"Exness","balance":1000,"equity":1000,"freeMargin":900,"positions":[],"orders":[]}"#,
+        );
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let sync_val: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+        let cmd_id = sync_val["cmdId"].as_str().unwrap().to_string();
+
+        let ack_body = serde_json::json!({
+            "cmdId": cmd_id,
+            "ok": true,
+            "ticket": "55443322",
+            "retcode": 10009,
+            "message": "Request executed"
+        })
+        .to_string();
+        let (ack_status, _) = call_mt5(
+            &cache_clone,
+            None,
+            "POST",
+            "/mt5-ack",
+            "tok-1",
+            &ack_body,
+        );
+        assert_eq!(ack_status, "HTTP/1.1 200 OK");
+    });
+
+    let ack = ack_future.await.expect("ACK sukses harus diterima");
+    sim_ea.await.unwrap();
+    assert!(ack.ok);
+    assert_eq!(ack.ticket.as_deref(), Some("55443322"));
+    assert_eq!(ack.retcode, Some(10009));
+
+    // 2. Pesan error asli MT5
+    let cache_err = Arc::clone(&cache);
+    let err_future = dispatch_mt5_command_with_ack(
+        &cache,
+        serde_json::json!({ "action": "ORDER", "symbol": "XAUUSDm", "side": "BUY" }),
+        2000,
+    );
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        let (_, sync_resp) = call_mt5(
+            &cache_err,
+            None,
+            "POST",
+            "/mt5-sync",
+            "tok-1",
+            r#"{"balance":1000,"equity":1000,"freeMargin":900}"#,
+        );
+        let cmd_id = serde_json::from_str::<serde_json::Value>(&sync_resp).unwrap()["cmdId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let ack_body = serde_json::json!({
+            "cmdId": cmd_id,
+            "ok": false,
+            "retcode": 10018,
+            "message": "Market closed"
+        })
+        .to_string();
+        call_mt5(&cache_err, None, "POST", "/mt5-ack", "tok-1", &ack_body);
+    });
+
+    let err_msg = err_future.await.unwrap_err();
+    assert!(
+        err_msg.contains("10018"),
+        "Harus memuat retcode asli MT5: {}",
+        err_msg
+    );
+    assert!(
+        err_msg.contains("Market closed"),
+        "Harus memuat pesan error asli MT5: {}",
+        err_msg
+    );
+
+    // 3. Timeout membersihkan pending_acks
+    let timeout_err = dispatch_mt5_command_with_ack(
+        &cache,
+        serde_json::json!({ "action": "CANCEL", "ticket": "123" }),
+        40,
+    )
+    .await
+    .unwrap_err();
+    assert!(timeout_err.to_lowercase().contains("timeout"));
+    assert!(cache.lock().unwrap().pending_acks.is_empty());
+}
+
+#[tokio::test]
+async fn test_slice4_mt5_symbols_rates_ticks_and_watch_symbols_endpoints() {
+    let cache = Arc::new(Mutex::new(Mt5Cache {
+        expected_token: "tok-2".to_string(),
+        ..Default::default()
+    }));
+
+    // 1. MarketWatch symbol sync mempertahankan huruf kecil 'm' pada XAUUSDm
+    let sym_payload = serde_json::json!({
+        "symbols": [
+            {
+                "symbol": "XAUUSDm",
+                "description": "Gold vs US Dollar (Micro)",
+                "digits": 2,
+                "point": 0.01,
+                "tickSize": 0.01,
+                "bid": 2651.25,
+                "ask": 2651.55
+            }
+        ]
+    })
+    .to_string();
+    let (st_sym, _) = call_mt5(&cache, None, "POST", "/mt5-symbols", "tok-2", &sym_payload);
+    assert_eq!(st_sym, "HTTP/1.1 200 OK");
+    let syms = cache.lock().unwrap().symbols.clone();
+    assert_eq!(syms.len(), 1);
+    assert_eq!(syms[0].symbol, "XAUUSDm");
+    assert_eq!(syms[0].digits, 2);
+
+    // 2. watchSymbols dikembalikan pada /mt5-sync
+    cache
+        .lock()
+        .unwrap()
+        .watch_symbols
+        .insert("XAUUSDm".to_string());
+    let (_, sync_resp) = call_mt5(
+        &cache,
+        None,
+        "POST",
+        "/mt5-sync",
+        "tok-2",
+        r#"{"balance":1000,"equity":1000,"freeMargin":900}"#,
+    );
+    let sync_val: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+    assert_eq!(sync_val["watchSymbols"][0], "XAUUSDm");
+
+    // 3. Historical OHLCV via RATES -> POST /mt5-rates
+    let cache_rates = Arc::clone(&cache);
+    let rates_future = fetch_mt5_candles_from_cache(&cache, "XAUUSDm", "15m", 2, 2000);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        let (_, sync_resp) = call_mt5(
+            &cache_rates,
+            None,
+            "POST",
+            "/mt5-sync",
+            "tok-2",
+            r#"{"balance":1000,"equity":1000,"freeMargin":900}"#,
+        );
+        let sync_val: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+        assert_eq!(sync_val["action"], "RATES");
+        assert_eq!(sync_val["symbol"], "XAUUSDm");
+        let cmd_id = sync_val["cmdId"].as_str().unwrap();
+        let rates_payload = serde_json::json!({
+            "cmdId": cmd_id,
+            "ok": true,
+            "bars": [
+                { "time": 1700000000000i64, "open": 2650.0, "high": 2652.0, "low": 2649.5, "close": 2651.0, "volume": 120.0 },
+                { "time": 1700000900000i64, "open": 2651.0, "high": 2653.0, "low": 2650.5, "close": 2652.5, "volume": 95.0 }
+            ]
+        })
+        .to_string();
+        let (st_r, _) = call_mt5(
+            &cache_rates,
+            None,
+            "POST",
+            "/mt5-rates",
+            "tok-2",
+            &rates_payload,
+        );
+        assert_eq!(st_r, "HTTP/1.1 200 OK");
+    });
+
+    let candles = rates_future
+        .await
+        .expect("Candle historis MT5 harus berhasil");
+    assert_eq!(candles.len(), 2);
+    assert!((candles[1].close - 2652.5).abs() < 1e-9);
+
+    // 4. POST /mt5-ticks memperbarui bid/ask simbol dan mempertahankan case XAUUSDm
+    let tick_payload = serde_json::json!({
+        "ticks": [
+            { "symbol": "XAUUSDm", "timeMs": 1700000905000i64, "bid": 2655.10, "ask": 2655.40, "last": 2655.10, "volume": 3.0 }
+        ]
+    })
+    .to_string();
+    let (st_t, _) = call_mt5(&cache, None, "POST", "/mt5-ticks", "tok-2", &tick_payload);
+    assert_eq!(st_t, "HTTP/1.1 200 OK");
+    let updated = cache.lock().unwrap().symbols[0].clone();
+    assert!((updated.bid - 2655.10).abs() < 1e-9);
+    assert!((updated.ask - 2655.40).abs() < 1e-9);
+}
+
+fn auth_cache(token: &str) -> Arc<Mutex<Mt5Cache>> {
+    Arc::new(Mutex::new(Mt5Cache {
+        expected_token: token.to_string(),
+        ..Default::default()
+    }))
+}
+
+#[test]
+fn test_auth_fail_closed_empty_token_rejects_all_mutation_endpoints() {
+    let cache = auth_cache("");
+    for path in [
+        "/mt5-sync",
+        "/mt5-ack",
+        "/mt5-symbols",
+        "/mt5-rates",
+        "/mt5-ticks",
+    ] {
+        let (st, _) = call_mt5(&cache, None, "POST", path, "", "{}");
+        assert_eq!(
+            st, "HTTP/1.1 401 Unauthorized",
+            "{} harus ditolak saat token kosong",
+            path
+        );
+        let (st2, _) = call_mt5(&cache, None, "POST", path, "apa-saja", "{}");
+        assert_eq!(st2, "HTTP/1.1 401 Unauthorized");
+    }
+    assert!(cache.lock().unwrap().summary.is_none());
+}
+
+#[test]
+fn test_auth_wrong_token_rejected_and_correct_token_passes() {
+    let cache = auth_cache("rahasia-1");
+    let (bad, _) = call_mt5(
+        &cache,
+        None,
+        "POST",
+        "/mt5-sync",
+        "rahasia-2",
+        r#"{"balance":1}"#,
+    );
+    assert_eq!(bad, "HTTP/1.1 401 Unauthorized");
+    let (prefix, _) = call_mt5(
+        &cache,
+        None,
+        "POST",
+        "/mt5-sync",
+        "rahasia",
+        r#"{"balance":1}"#,
+    );
+    assert_eq!(prefix, "HTTP/1.1 401 Unauthorized");
+    let (ok, _) = call_mt5(
+        &cache,
+        None,
+        "POST",
+        "/mt5-sync",
+        "rahasia-1",
+        r#"{"balance":1}"#,
+    );
+    assert_eq!(ok, "HTTP/1.1 200 OK");
+}
+
+#[test]
+fn test_auth_browser_origin_rejected_even_with_valid_token() {
+    let cache = auth_cache("rahasia-1");
+    let (st, body) = process_mt5_http_request(
+        &cache,
+        None,
+        "POST",
+        "/mt5-sync",
+        "rahasia-1",
+        "https://evil.example",
+        r#"{"balance":1}"#,
+    );
+    assert_eq!(st, "HTTP/1.1 403 Forbidden");
+    assert!(body.contains("origin"));
+    assert!(cache.lock().unwrap().summary.is_none());
+}
+
+#[tokio::test]
+async fn test_http_parser_captures_origin_header() {
+    let raw = "POST /mt5-sync HTTP/1.1\r\nOrigin: http://evil.example\r\nContent-Length: 2\r\n\r\n{}";
+    let (mut client, mut server) = tokio::io::duplex(1024);
+    client.write_all(raw.as_bytes()).await.unwrap();
+    let parsed = read_http_request(&mut server).await.unwrap();
+    assert_eq!(parsed.origin, "http://evil.example");
+}
+
+#[test]
+fn test_constant_time_eq_semantics() {
+    assert!(constant_time_eq(b"abc", b"abc"));
+    assert!(!constant_time_eq(b"abc", b"abd"));
+    assert!(!constant_time_eq(b"abc", b"abcd"));
+    assert!(!constant_time_eq(b"", b"a"));
+}
+
+/// Kontrak #237: payload `/mt5-sync` persis seperti keluaran StringFormat EA, lalu CLOSE parsial sampai ke EA.
+#[test]
+fn test_contract_ea_sync_payload_and_partial_close_command_reach_ea() {
+    let cache = auth_cache("tok-c");
+    let ea_body = r#"{"currency":"USD","server":"Exness","balance":1000.00,"equity":1010.50,"freeMargin":900.00,
+      "positions":[{"ticket":987654321,"symbol":"XAUUSDm","side":"SHORT","volume":0.2000,"priceOpen":2650.250000,"priceCurrent":2640.000000,"profit":20.50,"sl":2660.000000,"tp":0.000000,"leverage":200}],
+      "orders":[{"ticket":112233,"symbol":"EURUSD","side":"BUY","type":"LIMIT","price":1.085000,"volume":0.1000,"sl":0.000000,"tp":1.100000}]}"#;
+    let (st, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-c", ea_body);
+    assert_eq!(st, "HTTP/1.1 200 OK");
+    {
+        let g = cache.lock().unwrap();
+        assert_eq!(g.positions[0].id, "987654321");
+        assert_eq!(g.positions[0].side, "SHORT");
+        assert!((g.positions[0].size - 0.2).abs() < 1e-9);
+        assert!((g.positions[0].unrealized_pnl - 20.5).abs() < 1e-9);
+        assert_eq!(g.positions[0].stop_loss, Some(2660.0));
+        assert_eq!(
+            g.positions[0].take_profit, None,
+            "tp 0 berarti tidak diset"
+        );
+        assert_eq!(g.orders[0].order_id, "112233");
+        assert_eq!(g.orders[0].order_type, "LIMIT");
+        assert_eq!(g.orders[0].side, "BUY");
+        assert_eq!(g.orders[0].take_profit, Some(1.1));
+    }
+
+    // Perintah CLOSE parsial yang diantre harus terkirim ke EA dengan ticket string + volume parsial.
+    cache
+        .lock()
+        .unwrap()
+        .pending_commands
+        .push_back(serde_json::json!({
+            "action": "CLOSE", "ticket": "987654321", "symbol": "XAUUSDm", "volume": 0.05, "cmdId": "c-1"
+        }));
+    let (_, resp) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-c", r#"{"balance":1}"#);
+    // EA mendeteksi aksi lewat pencarian substring ini.
+    assert!(resp.contains("\"action\":\"CLOSE\""), "resp: {}", resp);
+    let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
+    assert_eq!(v["ticket"], "987654321");
+    assert!((v["volume"].as_f64().unwrap() - 0.05).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn test_wait_for_mt5_heartbeat_waits_for_sync_and_times_out_when_missing() {
+    let cache = auth_cache("tok-wait");
+    let cache_bg = Arc::clone(&cache);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        let (st, _) = call_mt5(
+            &cache_bg,
+            None,
+            "POST",
+            "/mt5-sync",
+            "tok-wait",
+            r#"{"currency":"USD","server":"Headway-Demo","balance":1000,"equity":1000,"freeMargin":950}"#,
+        );
+        assert_eq!(st, "HTTP/1.1 200 OK");
+    });
+
+    let summary = wait_for_mt5_heartbeat(&cache, 15555, 800)
+        .await
+        .expect("Harus menerima heartbeat yang masuk dalam jendela tunggu");
+    assert_eq!(summary.server_info, "Headway-Demo");
+
+    let empty_cache = auth_cache("tok-empty");
+    let err = wait_for_mt5_heartbeat(&empty_cache, 16666, 80)
+        .await
+        .unwrap_err();
+    assert!(
+        err.contains("16666"),
+        "Pesan error harus memuat port dinamis: {}",
+        err
+    );
+}
+
+#[tokio::test]
+async fn test_contract_specs_protections_and_history_endpoints() {
+    let cache = auth_cache("tok-v21");
+
+    // 1. /mt5-symbols menerima contractSize, tickValue, volumeMin, volumeStep, volumeMax
+    let sym_body = r#"{"symbols":[{"symbol":"XAUUSD","description":"Gold","digits":2,"point":0.01,"tickSize":0.01,"bid":3680.0,"ask":3680.25,"spread":25,"contractSize":100.0,"tickValue":1.0,"volumeMin":0.01,"volumeStep":0.01,"volumeMax":50.0}]}"#;
+    let (st, _) = call_mt5(&cache, None, "POST", "/mt5-symbols", "tok-v21", sym_body);
+    assert_eq!(st, "HTTP/1.1 200 OK");
+    {
+        let g = cache.lock().unwrap();
+        assert!((g.symbols[0].contract_size - 100.0).abs() < 1e-6);
+        assert!((g.symbols[0].tick_value - 1.0).abs() < 1e-6);
+        assert!((g.symbols[0].volume_step - 0.01).abs() < 1e-6);
+    }
+
+    // 2. /mt5-sync memparsing protections array
+    let sync_body = r#"{"currency":"USD","server":"Headway-Demo","balance":10000,"equity":10015,"freeMargin":9900,"positions":[],"orders":[],"protections":[{"ticket":"777","symbol":"XAUUSD","bepEnabled":true,"bepTriggerR":1.0,"bepOffsetPts":2,"bepDone":false,"trailEnabled":true,"trailDistPts":30,"trailStepPts":10,"partialEnabled":true,"partialPrice":3690.0,"partialPct":50,"bepAfterPartial":true,"partialDone":false}]}"#;
+    let (st_sync, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-v21", sync_body);
+    assert_eq!(st_sync, "HTTP/1.1 200 OK");
+    {
+        let g = cache.lock().unwrap();
+        assert_eq!(g.protections.len(), 1);
+        assert_eq!(g.protections[0].ticket, "777");
+        assert!(g.protections[0].bep_enabled);
+        assert!(g.protections[0].trail_enabled);
+        assert!(g.protections[0].partial_enabled);
+        assert!((g.protections[0].partial_pct - 50.0).abs() < 1e-6);
+    }
+
+    // 3. fetch_mt5_history_from_cache -> /mt5-sync (HISTORY) -> /mt5-history
+    let cache_bg = Arc::clone(&cache);
+    let hist_fut = fetch_mt5_history_from_cache(&cache, 7, 2000);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        let (_, resp) = call_mt5(
+            &cache_bg,
+            None,
+            "POST",
+            "/mt5-sync",
+            "tok-v21",
+            r#"{"balance":10000}"#,
+        );
+        let v: serde_json::Value = serde_json::from_str(&resp).unwrap();
+        assert_eq!(v["action"], "HISTORY");
+        let cmd_id = v["cmdId"].as_str().unwrap();
+        let hbody = serde_json::json!({
+            "cmdId": cmd_id,
+            "ok": true,
+            "trades": [{
+                "ticket": "9001",
+                "symbol": "XAUUSD",
+                "side": "LONG",
+                "volume": 0.05,
+                "entryPrice": 3670.0,
+                "exitPrice": 3682.0,
+                "profit": 60.0,
+                "timeMs": 1796280000000i64
+            }]
+        })
+        .to_string();
+        call_mt5(&cache_bg, None, "POST", "/mt5-history", "tok-v21", &hbody);
+    });
+    let history = hist_fut.await.expect("Riwayat MT5 harus diterima");
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].symbol, "XAUUSD");
+    assert!((history[0].realized_pnl - 60.0).abs() < 1e-6);
+}
+
+#[test]
+fn test_v211_market_status_and_multi_partial_tpsl_parsers() {
+    let cache = auth_cache("tok-v211");
+    let sym_body = r#"{"serverTimeSec":1796450000,"symbols":[
+        {"symbol":"XAUUSD","description":"Gold","digits":2,"point":0.01,"tickSize":0.01,"bid":3680.0,"ask":3680.25,"spread":25,"tradeMode":4,"marketStatus":"CLOSED","nextOpenEpochSec":1796510000,"lastTickTimeSec":1796449000},
+        {"symbol":"BTCUSD","description":"Bitcoin","digits":2,"point":0.01,"tickSize":0.01,"bid":95000.0,"ask":95010.0,"spread":10,"tradeMode":4,"marketStatus":"OPEN"}
+    ]}"#;
+    let (st_sym, _) = call_mt5(&cache, None, "POST", "/mt5-symbols", "tok-v211", sym_body);
+    assert_eq!(st_sym, "HTTP/1.1 200 OK");
+    {
+        let g = cache.lock().unwrap();
+        assert_eq!(g.symbols.len(), 2);
+        assert_eq!(g.symbols[0].market_status.as_deref(), Some("CLOSED"));
+        assert_eq!(g.symbols[0].trade_mode, Some(4));
+        assert_eq!(g.symbols[0].next_open_ms, Some(1796510000 * 1000));
+        assert_eq!(g.symbols[0].server_time_ms, Some(1796450000 * 1000));
+        assert_eq!(g.symbols[1].market_status.as_deref(), Some("OPEN"));
+    }
+
+    let sync_body = r#"{"currency":"USD","server":"Exness","balance":10000,"equity":10000,"freeMargin":9900,"positions":[],"orders":[],
+        "partialLevels":[
+            {"id":"pt-1","positionId":"777","symbol":"XAUUSD","kind":"TP","triggerPrice":3700.0,"quantity":0.05,"percentage":50.0,"bepAfterHit":true,"status":"ACTIVE"},
+            {"id":"pt-2","positionId":"777","symbol":"XAUUSD","kind":"SL","triggerPrice":3660.0,"quantity":0.05,"percentage":50.0,"bepAfterHit":false,"status":"ACTIVE"}
+        ]}"#;
+    let (st_sync, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-v211", sync_body);
+    assert_eq!(st_sync, "HTTP/1.1 200 OK");
+    {
+        let g = cache.lock().unwrap();
+        assert_eq!(g.partial_levels.len(), 2);
+        assert_eq!(g.partial_levels[0].kind, "TP");
+        assert!(g.partial_levels[0].bep_after_hit);
+        assert_eq!(g.partial_levels[1].kind, "SL");
+    }
+
+    // Binance Futures partial parser (memfilter reduceOnly=true & closePosition=false)
+    let binance_pos = vec![BrokerPositionItem {
+        id: "BTCUSDT:LONG".to_string(),
+        symbol: "BTCUSDT".to_string(),
+        side: "LONG".to_string(),
+        size: 0.4,
+        entry_price: 90000.0,
+        unrealized_pnl: 0.0,
+        leverage: None,
+        current_price: None,
+        stop_loss: None,
+        take_profit: None,
+    }];
+    let binance_orders = vec![
+        serde_json::json!({ "orderId": 101, "symbol": "BTCUSDT", "side": "SELL", "type": "TAKE_PROFIT_MARKET", "stopPrice": "95000", "origQty": "0.1", "reduceOnly": true, "closePosition": false }),
+        serde_json::json!({ "orderId": 102, "symbol": "BTCUSDT", "side": "SELL", "type": "STOP_MARKET", "stopPrice": "88000", "origQty": "0", "reduceOnly": true, "closePosition": true }),
+    ];
+    let b_partials = parse_binance_partial_tpsl_orders(&binance_orders, &binance_pos);
+    assert_eq!(b_partials.len(), 1);
+    assert_eq!(b_partials[0].id, "101");
+    assert_eq!(b_partials[0].kind, "TP");
+    assert!((b_partials[0].percentage - 25.0).abs() < 1e-6);
+
+    // Bitunix partial parser
+    let bitunix_pos = vec![BrokerPositionItem {
+        id: "pos-bx-1".to_string(),
+        symbol: "ETHUSDT".to_string(),
+        side: "LONG".to_string(),
+        size: 2.0,
+        entry_price: 3000.0,
+        unrealized_pnl: 0.0,
+        leverage: None,
+        current_price: None,
+        stop_loss: None,
+        take_profit: None,
+    }];
+    let bitunix_tpsl = vec![
+        serde_json::json!({ "id": "bx-1", "positionId": "pos-bx-1", "symbol": "ETHUSDT", "type": "TPSL", "tpPrice": "3300", "tpQty": "1.0" }),
+        serde_json::json!({ "id": "bx-both", "positionId": "pos-bx-1", "symbol": "ETHUSDT", "type": "TPSL", "tpPrice": "3400", "tpQty": "0.5", "slPrice": "2700", "slQty": "0.5" }),
+        serde_json::json!({ "id": "bx-full", "positionId": "pos-bx-1", "symbol": "ETHUSDT", "type": "POSITION_TPSL", "slPrice": "2800" }),
+    ];
+    let bx_partials = parse_bitunix_partial_tpsl_orders(&bitunix_tpsl, &bitunix_pos);
+    assert_eq!(bx_partials.len(), 3);
+    assert_eq!(bx_partials[0].id, "bx-1");
+    assert_eq!(bx_partials[1].id, "bx-both:TP");
+    assert_eq!(bx_partials[2].id, "bx-both:SL");
+    assert_eq!(strip_bitunix_kind_suffix("bx-both:TP"), "bx-both");
+    assert!((align_qty_to_step(0.129, 0.01, 0.01) - 0.12).abs() < 1e-9);
+    assert!((bx_partials[0].percentage - 50.0).abs() < 1e-6);
+}
+
+#[test]
+fn test_mt5_v212_ea_version_and_trailing_r_armed_sync() {
+    let cache = Arc::new(Mutex::new(Mt5Cache {
+        expected_token: "tok-v212".to_string(),
+        ..Default::default()
+    }));
+    let sync_body = serde_json::json!({
+        "eaVersion": "2.12",
+        "currency": "USD",
+        "server": "Exness-MT5Trial",
+        "balance": 2000.0,
+        "equity": 2000.0,
+        "freeMargin": 1900.0,
+        "positions": [],
+        "orders": [
+            { "ticket": 7711, "symbol": "XAUUSD", "side": "BUY", "type": "LIMIT", "price": 2650.0, "volume": 0.1, "sl": 2640.0, "tp": 2680.0 }
+        ],
+        "protections": [
+            {
+                "ticket": "7711",
+                "symbol": "XAUUSD",
+                "bepEnabled": true,
+                "bepTriggerR": 1.0,
+                "bepTriggerPrice": 0.0,
+                "bepOffsetPts": 2.0,
+                "initialRiskPrice": 10.0,
+                "bepDone": false,
+                "trailEnabled": true,
+                "trailDistPts": 0.0,
+                "trailStepPts": 50.0,
+                "trailActPts": 0.0,
+                "trailDistR": 0.5,
+                "trailActR": 1.5,
+                "isPendingArmed": true,
+                "partialEnabled": false,
+                "partialPrice": 0.0,
+                "partialPct": 50.0,
+                "bepAfterPartial": true,
+                "partialDone": false
+            }
+        ]
+    })
+    .to_string();
+
+    let (status, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-v212", &sync_body);
+    assert_eq!(status, "HTTP/1.1 200 OK");
+    let g = cache.lock().unwrap();
+    assert_eq!(
+        g.summary.as_ref().and_then(|s| s.ea_version.as_deref()),
+        Some("2.12")
+    );
+    assert_eq!(g.protections.len(), 1);
+    assert!((g.protections[0].trail_dist_r - 0.5).abs() < 1e-6);
+    assert!((g.protections[0].trail_act_r - 1.5).abs() < 1e-6);
+    assert!(g.protections[0].is_pending_armed);
+}
+
+#[test]
+fn test_t278_gate_validates_verification_and_resolves_capability_profiles() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_broker_table(&conn).unwrap();
+    let mt5_state = Mt5BridgeState::new();
+
+    // 1. Belum dikonfigurasi -> Err
+    let err_missing = prepare_adapter_from_conn(&conn, &mt5_state, "binance", true)
+        .err()
+        .expect("Broker kosong harus ditolak");
+    assert!(err_missing.contains("belum dikonfigurasi"), "{}", err_missing);
+
+    // 2. Tersimpan tapi belum terverifikasi -> ditolak oleh verified gate, diizinkan unverified gate
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params!["binance", "spot", "k-spot", seal_secret("s-spot"), "https://fapi.binance.com", 0i64, 1i64],
+    )
+    .unwrap();
+
+    let err_unverified = prepare_adapter_from_conn(&conn, &mt5_state, "binance", true)
+        .err()
+        .expect("Broker belum terverifikasi harus ditolak verified gate");
+    assert!(err_unverified.contains("belum terverifikasi"), "{}", err_unverified);
+
+    let spot_adapter = prepare_adapter_from_conn(&conn, &mt5_state, "binance", false)
+        .expect("Unverified gate harus mengizinkan proses verifikasi");
+    assert_eq!(
+        spot_adapter.capabilities(),
+        BrokerCapabilities {
+            supports_entry_sl_tp: false,
+            supports_close_position: false,
+            close_requires_volume: false,
+            supports_modify_position_tpsl: false,
+            supports_modify_pending_order: true,
+            supports_partial_tpsl: false,
+            supports_trade_history: false,
+        }
+    );
+
+    // 3. Binance Futures terverifikasi
+    conn.execute(
+        "UPDATE broker_credentials SET market_mode = 'futures', is_verified = 1 WHERE broker_id = 'binance'",
+        [],
+    )
+    .unwrap();
+    let fut_adapter = prepare_adapter_from_conn(&conn, &mt5_state, "binance", true).unwrap();
+    assert_eq!(
+        fut_adapter.capabilities(),
+        BrokerCapabilities {
+            supports_entry_sl_tp: false,
+            supports_close_position: true,
+            close_requires_volume: true,
+            supports_modify_position_tpsl: true,
+            supports_modify_pending_order: true,
+            supports_partial_tpsl: true,
+            supports_trade_history: true,
+        }
+    );
+
+    // 4. Bitunix terverifikasi
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('bitunix', 'futures', 'k-bx', ?1, 'https://fapi.bitunix.com', 1, 1)",
+        rusqlite::params![seal_secret("s-bx")],
+    )
+    .unwrap();
+    let bx_adapter = prepare_adapter_from_conn(&conn, &mt5_state, "bitunix", true).unwrap();
+    assert_eq!(
+        bx_adapter.capabilities(),
+        BrokerCapabilities {
+            supports_entry_sl_tp: true,
+            supports_close_position: true,
+            close_requires_volume: true,
+            supports_modify_position_tpsl: true,
+            supports_modify_pending_order: true,
+            supports_partial_tpsl: true,
+            supports_trade_history: true,
+        }
+    );
+
+    // 5. MT5 terverifikasi
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('mt5', 'cfd', '', ?1, 'http://127.0.0.1:15555', 1, 1)",
+        rusqlite::params![seal_secret("tok-mt5")],
+    )
+    .unwrap();
+    let mt5_adapter = prepare_adapter_from_conn(&conn, &mt5_state, "mt5", true).unwrap();
+    assert_eq!(
+        mt5_adapter.capabilities(),
+        BrokerCapabilities {
+            supports_entry_sl_tp: true,
+            supports_close_position: true,
+            close_requires_volume: false,
+            supports_modify_position_tpsl: true,
+            supports_modify_pending_order: true,
+            supports_partial_tpsl: true,
+            supports_trade_history: true,
+        }
+    );
+
+    // 6. Broker tidak dikenal
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('unknown_x', 'futures', 'a', 'b', '', 1, 1)",
+        [],
+    )
+    .unwrap();
+    let err_unknown = prepare_adapter_from_conn(&conn, &mt5_state, "unknown_x", true)
+        .err()
+        .expect("Broker tidak dikenal harus ditolak");
+    assert!(err_unknown.contains("tidak dikenal"), "{}", err_unknown);
+}
+
+#[derive(Debug, Clone)]
+struct RecordedHttpRequest {
+    method: String,
+    path: String,
+    query: String,
+    headers: HashMap<String, String>,
+    body: String,
+}
+
+struct MockHttpResponse {
+    status_line: &'static str,
+    body: String,
+}
+
+impl MockHttpResponse {
+    fn json(status_line: &'static str, body: serde_json::Value) -> Self {
+        Self {
+            status_line,
+            body: body.to_string(),
+        }
+    }
+}
+
+/// Server HTTP tiruan lokal berbasis `TcpListener::bind("127.0.0.1:0")` dan `read_http_request`.
+struct MockHttpServer {
+    addr: std::net::SocketAddr,
+    recorded: Arc<Mutex<Vec<RecordedHttpRequest>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl MockHttpServer {
+    async fn start<F>(handler: F) -> Self
+    where
+        F: Fn(&RecordedHttpRequest) -> MockHttpResponse + Send + Sync + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let recorded_ref = Arc::clone(&recorded);
+        let handler = Arc::new(handler);
+
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let rec = Arc::clone(&recorded_ref);
+                let h = Arc::clone(&handler);
+                tokio::spawn(async move {
+                    let parsed = match read_http_request(&mut socket).await {
+                        Ok(r) => r,
+                        Err(_) => return,
+                    };
+                    let (path_only, query_only) = match parsed.path.split_once('?') {
+                        Some((p, q)) => (p.to_string(), q.to_string()),
+                        None => (parsed.path.clone(), String::new()),
+                    };
+                    let req_rec = RecordedHttpRequest {
+                        method: parsed.method,
+                        path: path_only,
+                        query: query_only,
+                        headers: parsed.headers,
+                        body: parsed.body,
+                    };
+                    rec.lock().unwrap().push(req_rec.clone());
+                    let resp = h(&req_rec);
+                    let raw_resp = format!(
+                        "{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        resp.status_line,
+                        resp.body.len(),
+                        resp.body
+                    );
+                    let _ = socket.write_all(raw_resp.as_bytes()).await;
+                });
+            }
+        });
+
+        Self {
+            addr,
+            recorded,
+            task,
+        }
+    }
+
+    fn base_url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    fn requests(&self) -> Vec<RecordedHttpRequest> {
+        self.recorded.lock().unwrap().clone()
+    }
+}
+
+impl Drop for MockHttpServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn verify_binance_hmac_query(query: &str, secret: &str) {
+    let (unsigned, sig) = query
+        .rsplit_once("&signature=")
+        .expect("Query Binance harus diakhiri &signature=...");
+    let expected = hmac_sha256_hex(secret, unsigned);
+    assert_eq!(sig, expected, "HMAC-SHA256 signature Binance harus valid");
+}
+
+#[tokio::test]
+async fn test_t278_binance_spot_verify_and_account_state_with_hmac_signature() {
+    let server = MockHttpServer::start(|req| {
+        if req.path == "/api/v3/account" {
+            MockHttpResponse::json(
+                "HTTP/1.1 200 OK",
+                serde_json::json!({
+                    "balances": [
+                        { "asset": "BTC", "free": "0.5", "locked": "0.1" },
+                        { "asset": "USDT", "free": "1200.50", "locked": "300.25" }
+                    ]
+                }),
+            )
+        } else {
+            MockHttpResponse::json(
+                "HTTP/1.1 404 Not Found",
+                serde_json::json!({ "msg": "unexpected path" }),
+            )
+        }
+    })
+    .await;
+
+    let cfg = StoredBrokerRow {
+        market_mode: "spot".to_string(),
+        api_key: "spot-key".to_string(),
+        api_secret_plain: "spot-secret".to_string(),
+        endpoint_url: String::new(),
+        is_verified: true,
+    };
+    let adapter = BinanceAdapter::with_base_urls(
+        shared_http_client().unwrap(),
+        cfg,
+        server.base_url(),
+        "http://127.0.0.1:9",
+    );
+
+    let summary = adapter.verify_connection().await.unwrap();
+    assert_eq!(summary.broker_id, "binance");
+    assert!(summary.connected);
+    assert_eq!(summary.currency, "USDT");
+    assert!((summary.balance - 1500.75).abs() < 1e-9);
+    assert!((summary.equity - 1500.75).abs() < 1e-9);
+    assert!((summary.available_margin - 1200.50).abs() < 1e-9);
+    assert_eq!(summary.server_info, "Binance Spot REST");
+
+    let (state_summary, positions, orders) = adapter.get_account_state().await.unwrap();
+    assert!((state_summary.balance - 1500.75).abs() < 1e-9);
+    assert!(positions.is_empty());
+    assert!(orders.is_empty());
+
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 2);
+    for r in &reqs {
+        assert_eq!(r.method, "GET");
+        assert_eq!(r.path, "/api/v3/account");
+        assert_eq!(
+            r.headers.get("x-mbx-apikey").map(String::as_str),
+            Some("spot-key")
+        );
+        verify_binance_hmac_query(&r.query, "spot-secret");
+    }
+
+    // Error API Binance Spot dipetakan eksplisit
+    let err_server = MockHttpServer::start(|_| {
+        MockHttpResponse::json(
+            "HTTP/1.1 401 Unauthorized",
+            serde_json::json!({ "code": -2015, "msg": "Invalid API-key" }),
+        )
+    })
+    .await;
+    let err_adapter = BinanceAdapter::with_base_urls(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "spot".to_string(),
+            api_key: "bad-key".to_string(),
+            api_secret_plain: "bad-sec".to_string(),
+            endpoint_url: String::new(),
+            is_verified: false,
+        },
+        err_server.base_url(),
+        "http://127.0.0.1:9",
+    );
+    let err = err_adapter.verify_connection().await.unwrap_err();
+    assert!(err.contains("Invalid API-key"), "{}", err);
+}
+
+#[tokio::test]
+async fn test_t278_binance_futures_verify_and_account_state_maps_positions_tpsl_and_orders() {
+    let server = MockHttpServer::start(|req| match req.path.as_str() {
+        "/fapi/v2/account" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "totalWalletBalance": "5000.0",
+                "totalMarginBalance": "5125.5",
+                "availableBalance": "4800.25"
+            }),
+        ),
+        "/fapi/v2/positionRisk" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!([
+                {
+                    "symbol": "BTCUSDT",
+                    "positionAmt": "0.25",
+                    "entryPrice": "90000.0",
+                    "unRealizedProfit": "125.5",
+                    "leverage": "20"
+                },
+                {
+                    "symbol": "ETHUSDT",
+                    "positionAmt": "0",
+                    "entryPrice": "0",
+                    "unRealizedProfit": "0",
+                    "leverage": "10"
+                }
+            ]),
+        ),
+        "/fapi/v1/openOrders" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!([
+                {
+                    "orderId": 1001,
+                    "symbol": "BTCUSDT",
+                    "side": "SELL",
+                    "type": "STOP_MARKET",
+                    "stopPrice": "88000",
+                    "price": "0",
+                    "origQty": "0",
+                    "closePosition": true,
+                    "reduceOnly": true
+                },
+                {
+                    "orderId": 1002,
+                    "symbol": "BTCUSDT",
+                    "side": "SELL",
+                    "type": "TAKE_PROFIT_MARKET",
+                    "stopPrice": "95000",
+                    "price": "0",
+                    "origQty": "0",
+                    "closePosition": true,
+                    "reduceOnly": true
+                },
+                {
+                    "orderId": 1003,
+                    "symbol": "BTCUSDT",
+                    "side": "SELL",
+                    "type": "TAKE_PROFIT_MARKET",
+                    "stopPrice": "93000",
+                    "price": "0",
+                    "origQty": "0.1",
+                    "closePosition": false,
+                    "reduceOnly": true
+                },
+                {
+                    "orderId": 1004,
+                    "symbol": "SOLUSDT",
+                    "side": "BUY",
+                    "type": "LIMIT",
+                    "price": "150.5",
+                    "stopPrice": "0",
+                    "origQty": "2.5",
+                    "closePosition": false,
+                    "reduceOnly": false
+                }
+            ]),
+        ),
+        _ => MockHttpResponse::json(
+            "HTTP/1.1 404 Not Found",
+            serde_json::json!({ "msg": "unexpected path" }),
+        ),
+    })
+    .await;
+
+    let cfg = StoredBrokerRow {
+        market_mode: "futures".to_string(),
+        api_key: "fut-key".to_string(),
+        api_secret_plain: "fut-secret".to_string(),
+        endpoint_url: String::new(),
+        is_verified: true,
+    };
+    let adapter = BinanceAdapter::with_base_urls(
+        shared_http_client().unwrap(),
+        cfg,
+        "http://127.0.0.1:9",
+        server.base_url(),
+    );
+
+    let summary = adapter.verify_connection().await.unwrap();
+    assert_eq!(summary.server_info, "Binance USDⓈ-M Futures");
+    assert!((summary.balance - 5000.0).abs() < 1e-9);
+    assert!((summary.equity - 5125.5).abs() < 1e-9);
+    assert!((summary.available_margin - 4800.25).abs() < 1e-9);
+
+    let (state_summary, positions, open_orders) = adapter.get_account_state().await.unwrap();
+    assert!((state_summary.equity - 5125.5).abs() < 1e-9);
+
+    assert_eq!(positions.len(), 1);
+    assert_eq!(positions[0].id, "BTCUSDT:LONG");
+    assert_eq!(positions[0].side, "LONG");
+    assert!((positions[0].size - 0.25).abs() < 1e-9);
+    assert_eq!(positions[0].leverage, Some(20));
+    assert_eq!(positions[0].stop_loss, Some(88000.0));
+    assert_eq!(positions[0].take_profit, Some(95000.0));
+
+    assert_eq!(open_orders.len(), 1);
+    assert_eq!(open_orders[0].order_id, "1004");
+    assert_eq!(open_orders[0].symbol, "SOLUSDT");
+    assert!((open_orders[0].price - 150.5).abs() < 1e-9);
+    assert!((open_orders[0].quantity - 2.5).abs() < 1e-9);
+
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 4);
+    for r in &reqs {
+        assert_eq!(r.method, "GET");
+        assert_eq!(
+            r.headers.get("x-mbx-apikey").map(String::as_str),
+            Some("fut-key")
+        );
+        verify_binance_hmac_query(&r.query, "fut-secret");
+    }
+}
+
+fn verify_bitunix_sha256_headers(req: &RecordedHttpRequest, expected_api_key: &str, secret: &str) {
+    assert_eq!(
+        req.headers.get("api-key").map(String::as_str),
+        Some(expected_api_key)
+    );
+    let nonce = req.headers.get("nonce").expect("header nonce wajib ada");
+    let ts = req
+        .headers
+        .get("timestamp")
+        .expect("header timestamp wajib ada");
+    let sign = req.headers.get("sign").expect("header sign wajib ada");
+
+    // Bitunix OpenAPI: parameter query diurutkan alfabetis dan digabung `key + value` tanpa `&`/`=`
+    let mut pairs: Vec<(&str, &str)> = req
+        .query
+        .split('&')
+        .filter(|s| !s.is_empty())
+        .filter_map(|kv| kv.split_once('='))
+        .collect();
+    pairs.sort_by(|a, b| a.0.cmp(b.0));
+    let query_concat: String = pairs.into_iter().map(|(k, v)| format!("{}{}", k, v)).collect();
+
+    let first_digest = sha256_hex(&format!(
+        "{}{}{}{}{}",
+        nonce, ts, expected_api_key, query_concat, req.body
+    ));
+    let expected_sign = sha256_hex(&format!("{}{}", first_digest, secret));
+    assert_eq!(sign, &expected_sign, "Signature Bitunix harus cocok");
+}
+
+#[tokio::test]
+async fn test_t278_bitunix_verify_and_account_state_with_sha256_signature() {
+    let server = MockHttpServer::start(|req| match req.path.as_str() {
+        "/api/v1/futures/account" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "code": 0,
+                "data": {
+                    "available": "2400.5",
+                    "margin": "600.25",
+                    "crossUnrealizedPNL": "120.75"
+                }
+            }),
+        ),
+        "/api/v1/futures/position/get_pending_positions" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "code": 0,
+                "data": [
+                    {
+                        "positionId": "pos-1",
+                        "symbol": "BTCUSDT",
+                        "side": "SELL",
+                        "qty": "0.5",
+                        "avgOpenPrice": "92000",
+                        "unrealizedPNL": "-45.5",
+                        "leverage": "10x",
+                        "markPrice": "92091",
+                        "slPrice": "93500",
+                        "tpPrice": "89000"
+                    },
+                    {
+                        "positionId": "pos-zero",
+                        "symbol": "ETHUSDT",
+                        "side": "BUY",
+                        "qty": "0"
+                    }
+                ]
+            }),
+        ),
+        "/api/v1/futures/trade/get_pending_orders" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "code": 0,
+                "data": {
+                    "orderList": [
+                        {
+                            "orderId": "ord-99",
+                            "symbol": "SOLUSDT",
+                            "side": "BUY",
+                            "orderType": "LIMIT",
+                            "price": "140.5",
+                            "qty": "3.0",
+                            "slPrice": "135.0",
+                            "tpPrice": "160.0"
+                        }
+                    ]
+                }
+            }),
+        ),
+        _ => MockHttpResponse::json(
+            "HTTP/1.1 404 Not Found",
+            serde_json::json!({ "code": -1, "msg": "unexpected path" }),
+        ),
+    })
+    .await;
+
+    let cfg = StoredBrokerRow {
+        market_mode: "futures".to_string(),
+        api_key: "bx-key".to_string(),
+        api_secret_plain: "bx-secret".to_string(),
+        endpoint_url: server.base_url(),
+        is_verified: true,
+    };
+    let adapter = BitunixAdapter::with_base_url(shared_http_client().unwrap(), cfg, server.base_url());
+
+    let summary = adapter.verify_connection().await.unwrap();
+    assert_eq!(summary.broker_id, "bitunix");
+    assert!((summary.balance - 3000.75).abs() < 1e-9);
+    assert!((summary.equity - 3121.5).abs() < 1e-9);
+    assert!((summary.available_margin - 2400.5).abs() < 1e-9);
+    assert_eq!(summary.server_info, "Bitunix Perpetual OpenAPI");
+
+    let (state_summary, positions, orders) = adapter.get_account_state().await.unwrap();
+    assert!((state_summary.equity - 3121.5).abs() < 1e-9);
+    assert_eq!(positions.len(), 1);
+    assert_eq!(positions[0].id, "pos-1");
+    assert_eq!(positions[0].side, "SHORT");
+    assert!((positions[0].size - 0.5).abs() < 1e-9);
+    assert_eq!(positions[0].leverage, Some(10));
+    assert_eq!(positions[0].stop_loss, Some(93500.0));
+    assert_eq!(positions[0].take_profit, Some(89000.0));
+
+    assert_eq!(orders.len(), 1);
+    assert_eq!(orders[0].order_id, "ord-99");
+    assert_eq!(orders[0].symbol, "SOLUSDT");
+    assert_eq!(orders[0].side, "BUY");
+    assert_eq!(orders[0].order_type, "LIMIT");
+    assert!((orders[0].price - 140.5).abs() < 1e-9);
+    assert!((orders[0].quantity - 3.0).abs() < 1e-9);
+    assert_eq!(orders[0].stop_loss, Some(135.0));
+    assert_eq!(orders[0].take_profit, Some(160.0));
+
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 4);
+    for r in &reqs {
+        verify_bitunix_sha256_headers(r, "bx-key", "bx-secret");
+    }
+
+    // Error code Bitunix non-zero dipetakan eksplisit
+    let err_server = MockHttpServer::start(|_| {
+        MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "code": 10002, "msg": "Invalid signature" }),
+        )
+    })
+    .await;
+    let err_adapter = BitunixAdapter::with_base_url(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "futures".to_string(),
+            api_key: "bx-key".to_string(),
+            api_secret_plain: "wrong".to_string(),
+            endpoint_url: err_server.base_url(),
+            is_verified: false,
+        },
+        err_server.base_url(),
+    );
+    let err = err_adapter.verify_connection().await.unwrap_err();
+    assert!(err.contains("Invalid signature"), "{}", err);
+}
+
+#[tokio::test]
+async fn test_t278_mt5_adapter_loopback_and_http_fallback_account_state() {
+    // 1. Jalur Loopback: listener lokal + /mt5-sync nyata melalui TCP loopback
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    let endpoint = format!("http://127.0.0.1:{}", port);
+    let mt5_state = Mt5BridgeState::new();
+    let cfg_loop = StoredBrokerRow {
+        market_mode: "cfd".to_string(),
+        api_key: String::new(),
+        api_secret_plain: "tok-loop".to_string(),
+        endpoint_url: endpoint.clone(),
+        is_verified: true,
+    };
+    let loop_adapter =
+        Mt5LoopbackAdapter::new(shared_http_client().unwrap(), cfg_loop, mt5_state.clone());
+
+    let sync_url = format!("{}/mt5-sync", endpoint);
+    let sync_client = shared_http_client().unwrap();
+    let ea_task = tokio::spawn(async move {
+        let payload = serde_json::json!({
+            "eaVersion": "2.12",
+            "currency": "USD",
+            "server": "Exness-MT5Trial",
+            "balance": 5000.0,
+            "equity": 5075.0,
+            "freeMargin": 4900.0,
+            "positions": [
+                {
+                    "ticket": 10001,
+                    "symbol": "XAUUSDm",
+                    "side": "BUY",
+                    "volume": 0.1,
+                    "priceOpen": 2650.0,
+                    "priceCurrent": 2657.5,
+                    "profit": 75.0,
+                    "sl": 2640.0,
+                    "tp": 2680.0
+                }
+            ],
+            "orders": [
+                {
+                    "ticket": 20002,
+                    "symbol": "EURUSD",
+                    "side": "SELL",
+                    "type": "LIMIT",
+                    "price": 1.095,
+                    "volume": 0.2
+                }
+            ]
+        });
+        // Tunggu listener loopback siap bind
+        for _ in 0..20 {
+            if let Ok(resp) = sync_client
+                .post(&sync_url)
+                .header("X-Trawangan-Token", "tok-loop")
+                .json(&payload)
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    return;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("EA simulasi gagal mengirim /mt5-sync ke listener loopback");
+    });
+
+    let summary = loop_adapter.verify_connection().await.unwrap();
+    ea_task.await.unwrap();
+    assert_eq!(summary.broker_id, "mt5");
+    assert_eq!(summary.ea_version.as_deref(), Some("2.12"));
+    assert!((summary.balance - 5000.0).abs() < 1e-9);
+
+    let (state_summary, positions, orders) = loop_adapter.get_account_state().await.unwrap();
+    assert!(state_summary.connected);
+    assert_eq!(positions.len(), 1);
+    assert_eq!(positions[0].id, "10001");
+    assert_eq!(orders.len(), 1);
+    assert_eq!(orders[0].order_id, "20002");
+
+    // 2. Jalur fallback HTTP non-loopback (/account & /positions)
+    let server = MockHttpServer::start(|req| match req.path.as_str() {
+        "/account" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "currency": "USD",
+                "balance": 3000.0,
+                "equity": 3050.0,
+                "freeMargin": 2800.0,
+                "server": "Remote-MT5",
+                "eaVersion": "2.12"
+            }),
+        ),
+        "/positions" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "positions": [
+                    { "ticket": 301, "symbol": "GBPUSD", "side": "SELL", "volume": 0.2, "priceOpen": 1.27, "profit": 50.0 }
+                ],
+                "orders": [
+                    { "ticket": 401, "symbol": "USDJPY", "side": "BUY", "type": "STOP", "price": 152.0, "volume": 0.1 }
+                ]
+            }),
+        ),
+        _ => MockHttpResponse::json(
+            "HTTP/1.1 404 Not Found",
+            serde_json::json!({ "error": "not found" }),
+        ),
+    })
+    .await;
+
+    let http_adapter = Mt5LoopbackAdapter::with_http_endpoint_only(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok-http".to_string(),
+            endpoint_url: server.base_url(),
+            is_verified: true,
+        },
+        mt5_state,
+    );
+
+    let http_summary = http_adapter.verify_connection().await.unwrap();
+    assert_eq!(http_summary.server_info, "Remote-MT5");
+    let (_, http_pos, http_ord) = http_adapter.get_account_state().await.unwrap();
+    assert_eq!(http_pos.len(), 1);
+    assert_eq!(http_pos[0].id, "301");
+    assert_eq!(http_ord.len(), 1);
+    assert_eq!(http_ord[0].order_id, "401");
+
+    for r in &server.requests() {
+        assert_eq!(
+            r.headers.get("x-trawangan-token").map(String::as_str),
+            Some("tok-http")
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_t278_verify_and_get_state_flow_with_sqlite_gate() {
+    let server = MockHttpServer::start(|req| match req.path.as_str() {
+        "/api/v3/account" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "balances": [{ "asset": "USDT", "free": "750.0", "locked": "50.0" }]
+            }),
+        ),
+        _ => MockHttpResponse::json("HTTP/1.1 404 Not Found", serde_json::json!({})),
+    })
+    .await;
+
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_broker_table(&conn).unwrap();
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('binance', 'spot', 'k1', ?1, ?2, 0, 1)",
+        rusqlite::params![seal_secret("s1"), server.base_url()],
+    )
+    .unwrap();
+
+    let mt5_state = Mt5BridgeState::new();
+    assert!(prepare_adapter_from_conn(&conn, &mt5_state, "binance", true).is_err());
+
+    let unverified = prepare_adapter_from_conn(&conn, &mt5_state, "binance", false).unwrap();
+    let summary = unverified.verify_connection().await.unwrap();
+    assert!((summary.balance - 800.0).abs() < 1e-9);
+
+    mark_broker_verified(&conn, "binance").unwrap();
+
+    let verified = prepare_adapter_from_conn(&conn, &mt5_state, "binance", true).unwrap();
+    let (acc, pos, ord) = verified.get_account_state().await.unwrap();
+    assert!((acc.balance - 800.0).abs() < 1e-9);
+    assert!(pos.is_empty());
+    assert!(ord.is_empty());
+}
+
+#[tokio::test]
+async fn test_t278_mt5_adapter_loopback_and_http_fallback() {
+    // 1. Jalur Loopback in-process: pilih port bebas terlebih dahulu agar tidak bentrok port 15555
+    let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let free_port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    let mt5_state = Mt5BridgeState::new();
+    let sync_body = serde_json::json!({
+        "eaVersion": "2.12",
+        "currency": "USD",
+        "server": "Exness-MT5Real",
+        "balance": 12500.0,
+        "equity": 12650.5,
+        "freeMargin": 11900.0,
+        "positions": [
+            { "ticket": 7001, "symbol": "XAUUSDm", "side": "BUY", "volume": 0.2, "priceOpen": 2650.0, "priceCurrent": 2655.0, "profit": 100.0, "sl": 2640.0, "tp": 2680.0 }
+        ],
+        "orders": [
+            { "ticket": 7002, "symbol": "EURUSD", "side": "SELL", "type": "LIMIT", "price": 1.0950, "volume": 0.1 }
+        ]
+    })
+    .to_string();
+    {
+        let mut g = mt5_state.cache.lock().unwrap();
+        g.expected_token = "tok-loop".to_string();
+    }
+    let (st, _) = call_mt5(
+        &mt5_state.cache,
+        None,
+        "POST",
+        "/mt5-sync",
+        "tok-loop",
+        &sync_body,
+    );
+    assert_eq!(st, "HTTP/1.1 200 OK");
+
+    let loopback_adapter = Mt5LoopbackAdapter::new(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok-loop".to_string(),
+            endpoint_url: format!("http://127.0.0.1:{}", free_port),
+            is_verified: true,
+        },
+        mt5_state.clone(),
+    );
+
+    let summary = loopback_adapter.verify_connection().await.unwrap();
+    assert_eq!(summary.broker_id, "mt5");
+    assert_eq!(summary.server_info, "Exness-MT5Real");
+    assert_eq!(summary.ea_version.as_deref(), Some("2.12"));
+
+    let (state_summary, positions, orders) = loopback_adapter.get_account_state().await.unwrap();
+    assert!((state_summary.equity - 12650.5).abs() < 1e-9);
+    assert_eq!(positions.len(), 1);
+    assert_eq!(positions[0].id, "7001");
+    assert_eq!(orders.len(), 1);
+    assert_eq!(orders[0].order_id, "7002");
+
+    // 2. Jalur non-loopback HTTP fallback (memakai 127.0.0.2 agar tidak dianggap loopback EA lokal)
+    let listener = TcpListener::bind("127.0.0.2:0").await.unwrap();
+    let http_addr = listener.local_addr().unwrap();
+    let http_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let Ok(req) = read_http_request(&mut socket).await else {
+                    return;
+                };
+                assert_eq!(req.token, "tok-remote");
+                let body = match req.path.as_str() {
+                    "/account" => serde_json::json!({
+                        "currency": "EUR",
+                        "balance": 3000.0,
+                        "equity": 3050.0,
+                        "freeMargin": 2900.0,
+                        "server": "Remote-MT5",
+                        "eaVersion": "2.12"
+                    })
+                    .to_string(),
+                    "/positions" => serde_json::json!({
+                        "positions": [
+                            { "ticket": 8801, "symbol": "GBPUSD", "side": "SELL", "volume": 0.3, "priceOpen": 1.26, "profit": 50.0 }
+                        ],
+                        "orders": []
+                    })
+                    .to_string(),
+                    _ => "{}".to_string(),
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let remote_adapter = Mt5LoopbackAdapter::new(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok-remote".to_string(),
+            endpoint_url: format!("http://{}", http_addr),
+            is_verified: true,
+        },
+        Mt5BridgeState::new(),
+    );
+    let remote_summary = remote_adapter.verify_connection().await.unwrap();
+    assert_eq!(remote_summary.currency, "EUR");
+    assert_eq!(remote_summary.server_info, "Remote-MT5");
+    let (_, remote_pos, remote_ord) = remote_adapter.get_account_state().await.unwrap();
+    assert_eq!(remote_pos.len(), 1);
+    assert_eq!(remote_pos[0].id, "8801");
+    assert!(remote_ord.is_empty());
+    http_task.abort();
+}
+
+#[tokio::test]
+async fn test_t278_verify_then_account_state_lifecycle_via_gate() {
+    let server = MockHttpServer::start(|req| match req.path.as_str() {
+        "/fapi/v2/account" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "totalWalletBalance": "1000.0",
+                "totalMarginBalance": "1000.0",
+                "availableBalance": "1000.0"
+            }),
+        ),
+        "/fapi/v2/positionRisk" => MockHttpResponse::json("HTTP/1.1 200 OK", serde_json::json!([])),
+        "/fapi/v1/openOrders" => MockHttpResponse::json("HTTP/1.1 200 OK", serde_json::json!([])),
+        _ => MockHttpResponse::json("HTTP/1.1 404 Not Found", serde_json::json!({})),
+    })
+    .await;
+
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_broker_table(&conn).unwrap();
+    let mt5_state = Mt5BridgeState::new();
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES (?1, 'futures', ?2, ?3, ?4, 0, 1)",
+        rusqlite::params!["binance", "k-life", seal_secret("s-life"), server.base_url()],
+    )
+    .unwrap();
+
+    // Sebelum verifikasi: verified gate menolak
+    assert!(prepare_adapter_from_conn(&conn, &mt5_state, "binance", true).is_err());
+
+    // Alur verifikasi: unverified gate -> verify_connection -> mark_broker_verified
+    let unverified = prepare_adapter_from_conn(&conn, &mt5_state, "binance", false).unwrap();
+    let summary = unverified.verify_connection().await.unwrap();
+    assert_eq!(summary.broker_id, "binance");
+    mark_broker_verified(&conn, "binance").unwrap();
+
+    // Setelah verifikasi: verified gate mengizinkan get_account_state
+    let verified = prepare_adapter_from_conn(&conn, &mt5_state, "binance", true).unwrap();
+    let (state_summary, state_summary_pos, state_summary_ord) = verified.get_account_state().await.unwrap();
+    assert!((state_summary.balance - 1000.0).abs() < 1e-9);
+    assert!(state_summary_pos.is_empty());
+    assert!(state_summary_ord.is_empty());
+}
+
+#[tokio::test]
+async fn test_t278_mt5_adapter_error_paths_and_sqlite_gate_flow() {
+    // 1. Loopback belum menerima heartbeat -> get_account_state menolak dengan pesan port yang jelas
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let free_port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_broker_table(&conn).unwrap();
+    let mt5_state = Mt5BridgeState::new();
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('mt5', 'cfd', '', ?1, ?2, 1, 1)",
+        rusqlite::params![seal_secret("tok-empty"), format!("http://127.0.0.1:{}", free_port)],
+    )
+    .unwrap();
+
+    let adapter = prepare_adapter_from_conn(&conn, &mt5_state, "mt5", true).unwrap();
+    let missing_err = adapter.get_account_state().await.unwrap_err();
+    assert!(
+        missing_err.contains("Belum ada heartbeat") && missing_err.contains(&free_port.to_string()),
+        "{}",
+        missing_err
+    );
+
+    // 2. HTTP fallback 401 -> memetakan pesan error MT5 Bridge secara eksplisit
+    let err_server = MockHttpServer::start(|_| {
+        MockHttpResponse::json(
+            "HTTP/1.1 401 Unauthorized",
+            serde_json::json!({ "error": "Token MT5 tidak valid" }),
+        )
+    })
+    .await;
+
+    let http_err_adapter = Mt5LoopbackAdapter::with_http_endpoint_only(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "wrong-token".to_string(),
+            endpoint_url: err_server.base_url(),
+            is_verified: false,
+        },
+        Mt5BridgeState::new(),
+    );
+    let err = http_err_adapter.verify_connection().await.unwrap_err();
+    assert!(err.contains("MT5 Bridge Error: Token MT5 tidak valid"), "{}", err);
+}
