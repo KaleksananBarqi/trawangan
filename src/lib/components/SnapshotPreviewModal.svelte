@@ -17,7 +17,14 @@
     Folder,
     ShieldCheck,
     Columns2,
-    EyeOff
+    EyeOff,
+    Monitor,
+    Smartphone,
+    Crop,
+    Maximize2,
+    RotateCcw,
+    FileText,
+    Move
   } from '@lucide/svelte';
   import {
     THEME_PRESETS,
@@ -25,7 +32,14 @@
     resolveEffectiveThemePreset,
     resolveEffectiveChartThemePreset
   } from '../constants/themes';
-  import type { AppSettings, SnapshotScaleMultiplier, SnapshotThesisLayout } from '../types/market';
+  import type {
+    AppSettings,
+    SnapshotScaleMultiplier,
+    SnapshotThesisLayout,
+    SnapshotOrientation,
+    SnapshotMobileAspect,
+    SnapshotMobileCropMode
+  } from '../types/market';
   import { chartDrawingController, isSameSymbol } from '../services/chartDrawingController';
   import type { ParsedTradingPlan } from '../services/planParserService';
   import {
@@ -39,8 +53,16 @@
     preloadAvatarImage,
     loadOfficialLogo,
     resolveSecurityWatermarkText,
+    resolveMobileSnapshotCropInfo,
+    resolveLiveChartSnapshotGeometry,
+    isManualCropAdjusted,
+    DEFAULT_MOBILE_CROP_TRANSFORM,
     type SnapshotOptions,
-    type SnapshotMetadata
+    type SnapshotMetadata,
+    type SnapshotChartGeometry,
+    type MobileCropTransform,
+    type CompositeDimensions,
+    type ComputedCropResult
   } from '../services/chartSnapshotService';
   import { tr } from '../i18n';
   import { formatMultiChartLayoutLabel } from '../utils/workspaceLayoutMeta';
@@ -54,6 +76,7 @@
     currentLayout?: string;
     appSettings: AppSettings;
     getScreenshotCanvas: (scope: 'active' | 'all', thesisLayout?: SnapshotThesisLayout) => HTMLCanvasElement | null;
+    getChartGeometry?: (planId?: string) => SnapshotChartGeometry | null;
     onUpdateSettings?: (newSettings: Partial<AppSettings>) => void | Promise<void>;
     onClose: () => void;
     onLog?: (message: string, type?: 'info' | 'success' | 'warn') => void;
@@ -70,6 +93,7 @@
     currentLayout = '1',
     appSettings,
     getScreenshotCanvas,
+    getChartGeometry,
     onUpdateSettings,
     onClose,
     onLog,
@@ -86,13 +110,24 @@
   let scaleMultiplier = $state<SnapshotScaleMultiplier>(2);
   let thesisLayout = $state<SnapshotThesisLayout>('side-panel');
 
+  // State Khusus Mobile Share Mode (Portrait)
+  let orientation = $state<SnapshotOrientation>('desktop');
+  let mobileAspect = $state<SnapshotMobileAspect>('adaptive');
+  let mobileCropMode = $state<SnapshotMobileCropMode>('auto-plan');
+  let mobileShowThesis = $state(true);
+  let selectedPlanId = $state<string | null>(null);
+  let cropTransform = $state<MobileCropTransform>({ ...DEFAULT_MOBILE_CROP_TRANSFORM });
+  let offScreenFallback = $state(false);
+  let isDraggingCrop = $state(false);
+
   // Perhitungan Rencana Trading & Status Tesis (#132, #135)
   let effectivePlans = $derived.by(() => {
     if (activePlans !== undefined) {
-      if (snapshotScope === 'all') return activePlans;
+      if (snapshotScope === 'all' && orientation === 'desktop') return activePlans;
       return activePlans.filter((p) => !p.symbol || isSameSymbol(p.symbol, activeSymbol));
     }
-    return chartDrawingController?.getActivePlans?.(snapshotScope === 'all' ? undefined : activeSymbol) || [];
+    const filterSym = snapshotScope === 'all' && orientation === 'desktop' ? undefined : activeSymbol;
+    return chartDrawingController?.getActivePlans?.(filterSym) || [];
   });
 
   let effectiveShowThesis = $derived(
@@ -102,6 +137,8 @@
   );
 
   let hasActivePlans = $derived(effectivePlans.length > 0 && effectiveShowThesis);
+  let isMobileCropInteractive = $derived(orientation === 'mobile' && mobileCropMode === 'auto-plan');
+  let hasManualCropTransform = $derived(isManualCropAdjusted(cropTransform));
 
   // State Zoom & Snapshot Frozen Data (Mencegah re-render dari WebSocket ticker)
   let zoomLevel = $state(1);
@@ -110,6 +147,18 @@
 
   // Cache kanvas sumber grafik saat modal dibuka untuk mencegah re-evaluasi WebGL sinkron (non-reaktif untuk efisiensi Svelte 5)
   let cachedSourceCanvas: HTMLCanvasElement | null = null;
+  let cachedGeometry: SnapshotChartGeometry | null = null;
+  let lastCropDim: CompositeDimensions | null = null;
+  let lastCropResult: ComputedCropResult | null = null;
+  let previewImgEl = $state<HTMLImageElement | null>(null);
+
+  // State drag & throttle internal (non-reaktif)
+  let dragStartClientX = 0;
+  let dragStartClientY = 0;
+  let dragStartPanX = 0;
+  let dragStartPanY = 0;
+  let dragRafId: number | null = null;
+  let zoomSettleTimer: any = null;
 
   // State Pratinjau
   let previewUrl = $state<string>('');
@@ -136,6 +185,26 @@
     }
   }
 
+  function getSelectedPlan() {
+    if (effectivePlans.length === 0) return null;
+    return effectivePlans.find((p) => p.id === selectedPlanId) ?? effectivePlans[0] ?? null;
+  }
+
+  function captureSourceForCurrentMode() {
+    if (orientation === 'mobile') {
+      cachedSourceCanvas = getScreenshotCanvas('active', 'hidden');
+      const plan = getSelectedPlan();
+      cachedGeometry = getChartGeometry?.(plan?.id) ?? resolveLiveChartSnapshotGeometry(plan);
+    } else {
+      cachedSourceCanvas = getScreenshotCanvas(snapshotScope, thesisLayout);
+      cachedGeometry = null;
+    }
+  }
+
+  function resetMobileCropTransform() {
+    cropTransform = { ...DEFAULT_MOBILE_CROP_TRANSFORM };
+  }
+
   // Inisialisasi snapshot saat modal dibuka dengan guard dan untrack
   // Mencegah cyclic reactive dependency dan WebSocket price flood
   $effect(() => {
@@ -152,9 +221,16 @@
         snapshotScope = appSettings.snapshotScope ?? 'active';
         scaleMultiplier = appSettings.snapshotScaleMultiplier ?? 2;
         thesisLayout = appSettings.snapshotThesisLayout ?? 'side-panel';
+        orientation = appSettings.snapshotOrientation ?? 'desktop';
+        mobileAspect = appSettings.snapshotMobileAspect ?? 'adaptive';
+        mobileCropMode = appSettings.snapshotMobileCropMode ?? 'auto-plan';
+        mobileShowThesis = appSettings.snapshotMobileShowThesis ?? true;
+        selectedPlanId = effectivePlans[0]?.id ?? null;
+        resetMobileCropTransform();
+        offScreenFallback = false;
 
-        // Tangkap kanvas sumber sekali saja saat modal dibuka
-        cachedSourceCanvas = getScreenshotCanvas(snapshotScope, thesisLayout);
+        // Tangkap kanvas sumber & geometri chart sekali saja saat modal dibuka
+        captureSourceForCurrentMode();
         renderPreview();
       });
     } else if (!isOpen && wasOpen) {
@@ -164,8 +240,20 @@
           clearTimeout(copyTimer);
           copyTimer = null;
         }
+        if (dragRafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(dragRafId);
+          dragRafId = null;
+        }
+        if (zoomSettleTimer) {
+          clearTimeout(zoomSettleTimer);
+          zoomSettleTimer = null;
+        }
+        isDraggingCrop = false;
         copied = false;
         cachedSourceCanvas = null;
+        cachedGeometry = null;
+        lastCropDim = null;
+        lastCropResult = null;
         revokePreviewUrl();
         previewUrl = '';
       });
@@ -174,6 +262,10 @@
 
   onDestroy(() => {
     if (copyTimer) clearTimeout(copyTimer);
+    if (dragRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(dragRafId);
+    }
+    if (zoomSettleTimer) clearTimeout(zoomSettleTimer);
     revokePreviewUrl();
   });
 
@@ -215,6 +307,10 @@
       snapshotScope: snapshotScope,
       snapshotScaleMultiplier: scaleMultiplier,
       snapshotThesisLayout: thesisLayout,
+      snapshotOrientation: orientation,
+      snapshotMobileAspect: mobileAspect,
+      snapshotMobileCropMode: mobileCropMode,
+      snapshotMobileShowThesis: mobileShowThesis,
       securityWatermark: {
         ...(appSettings.securityWatermark || { text: '', opacity: 0.10, showOnLiveCanvas: false }),
         enabled: includeWatermark,
@@ -243,17 +339,9 @@
     return resolveThemeConfig(effectiveChartPreset, appSettings.savedUserThemes);
   }
 
-  /**
-   * Menghasilkan kanvas komposit snapshot berdasarkan konfigurasi aktif
-   */
-  function generateCurrentComposite(): HTMLCanvasElement | null {
-    if (!cachedSourceCanvas) {
-      cachedSourceCanvas = getScreenshotCanvas(snapshotScope, thesisLayout);
-    }
-    const sourceCanvas = cachedSourceCanvas;
-    if (!sourceCanvas) return null;
-
-    const isMulti = snapshotScope === 'all';
+  function buildCurrentSnapshotOptions(overrideScale?: SnapshotScaleMultiplier): SnapshotOptions {
+    const isMobile = orientation === 'mobile';
+    const isMulti = !isMobile && snapshotScope === 'all';
     const layoutLabel = formatMultiChartLayoutLabel(currentLayout);
 
     const metadata: SnapshotMetadata = isMulti ? {
@@ -278,12 +366,14 @@
 
     const activeTheme = getEffectiveChartThemeConfig();
     const backgroundColor = activeTheme?.chart?.background || activeTheme?.tokens?.bgDarkest || '#0F0F0F';
+    // Di mode Mobile, Trade Plan aktif selalu tersedia untuk blok Thesis meskipun Floating Card di live chart disembunyikan
+    const activePlan = isMobile
+      ? getSelectedPlan()
+      : (hasActivePlans && effectivePlans.length > 0 ? effectivePlans[0] : null);
 
-    const activePlan = hasActivePlans && effectivePlans.length > 0 ? effectivePlans[0] : null;
-
-    const options: SnapshotOptions = {
+    return {
       mode: includeFrame ? 'branded' : 'clean',
-      scaleMultiplier: scaleMultiplier,
+      scaleMultiplier: overrideScale ?? scaleMultiplier,
       backgroundColor,
       customBackground: appSettings.customChartBackground,
       includePrice,
@@ -294,32 +384,69 @@
         ...(appSettings.securityWatermark || { text: '', opacity: 0.10, showOnLiveCanvas: false }),
         enabled: includeWatermark,
       },
-      thesisLayout: hasActivePlans ? thesisLayout : 'hidden',
-      activePlans: hasActivePlans ? effectivePlans : [],
+      thesisLayout: isMobile ? 'hidden' : (hasActivePlans ? thesisLayout : 'hidden'),
+      activePlans: isMobile
+        ? (activePlan ? [activePlan] : [])
+        : (hasActivePlans ? effectivePlans : []),
       tradingPlan: activePlan,
       themeConfig: activeTheme,
+      ...(isMobile ? {
+        orientation: 'mobile' as const,
+        mobileAspect,
+        mobileCropMode,
+        mobileShowThesis: Boolean(activePlan && mobileShowThesis),
+        chartGeometry: cachedGeometry,
+        mobileCropTransform: cropTransform,
+      } : {}),
     };
+  }
+
+  /**
+   * Menghasilkan kanvas komposit snapshot berdasarkan konfigurasi aktif
+   */
+  function generateCurrentComposite(overrideScale?: SnapshotScaleMultiplier): HTMLCanvasElement | null {
+    if (!cachedSourceCanvas) {
+      captureSourceForCurrentMode();
+    }
+    const sourceCanvas = cachedSourceCanvas;
+    if (!sourceCanvas) return null;
+
+    const options = buildCurrentSnapshotOptions(overrideScale);
+    if (options.orientation === 'mobile') {
+      const cropInfo = resolveMobileSnapshotCropInfo(sourceCanvas.width, sourceCanvas.height, options);
+      lastCropDim = cropInfo.dim;
+      lastCropResult = cropInfo.cropResult;
+      offScreenFallback = cropInfo.cropResult.offScreenFallback;
+    } else {
+      lastCropDim = null;
+      lastCropResult = null;
+      offScreenFallback = false;
+    }
 
     return compositeSnapshot(sourceCanvas, options);
   }
 
   /**
-   * Me-render ulang gambar pratinjau snapshot secara reaktif dan asinkron
+   * Me-render ulang gambar pratinjau snapshot secara reaktif dan asinkron.
+   * Saat `fastPreview` true (drag/zoom crop aktif), menggunakan skala 1x tanpa spinner agar responsif 60 FPS.
    */
-  async function renderPreview() {
-    isRendering = true;
+  async function renderPreview(fastPreview = false) {
+    if (!fastPreview) {
+      isRendering = true;
+    }
     renderError = null;
 
-    if (appSettings.userProfile?.avatarDataUrl) {
-      await preloadAvatarImage(appSettings.userProfile.avatarDataUrl).catch(() => {});
+    if (!fastPreview) {
+      if (appSettings.userProfile?.avatarDataUrl) {
+        await preloadAvatarImage(appSettings.userProfile.avatarDataUrl).catch(() => {});
+      }
+      await loadOfficialLogo().catch(() => {});
+      // Beri jeda tick mikro agar loader spinner ter-render responsif di thread UI
+      await new Promise((resolve) => setTimeout(resolve, 16));
     }
-    await loadOfficialLogo().catch(() => {});
-
-    // Beri jeda tick mikro agar loader spinner ter-render responsif di thread UI
-    await new Promise((resolve) => setTimeout(resolve, 16));
 
     try {
-      const composite = generateCurrentComposite();
+      const composite = generateCurrentComposite(fastPreview ? 1 : undefined);
       if (!composite) {
         renderError = 'Kanvas grafik belum siap atau tidak ditemukan.';
         revokePreviewUrl();
@@ -327,10 +454,12 @@
         return;
       }
 
-      previewDimensions = {
-        width: composite.width,
-        height: composite.height,
-      };
+      if (!fastPreview) {
+        previewDimensions = {
+          width: composite.width,
+          height: composite.height,
+        };
+      }
 
       if (typeof composite.toBlob === 'function') {
         composite.toBlob((blob) => {
@@ -352,7 +481,9 @@
     } catch (err: any) {
       renderError = err?.message || 'Gagal me-render pratinjau snapshot.';
     } finally {
-      isRendering = false;
+      if (!fastPreview) {
+        isRendering = false;
+      }
     }
   }
 
@@ -368,23 +499,166 @@
   function getEstimatedPixelDimensions(mult: SnapshotScaleMultiplier): string {
     const sourceW = cachedSourceCanvas?.width || (typeof window !== 'undefined' ? window.innerWidth : 1920);
     const sourceH = cachedSourceCanvas?.height || (typeof window !== 'undefined' ? Math.round(window.innerHeight * 0.75) : 1080);
-    const activeTheme = getEffectiveChartThemeConfig();
-    const activePlan = hasActivePlans && effectivePlans.length > 0 ? effectivePlans[0] : null;
-
-    const dim = calculateCompositeDimensions(sourceW, sourceH, {
-      mode: includeFrame ? 'branded' : 'clean',
-      scaleMultiplier: mult,
-      metadata: {
-        symbol: activeSymbol,
-        timeframe: activeTimeframe,
-        providerId: activeProviderId,
-      },
-      thesisLayout: hasActivePlans ? thesisLayout : 'hidden',
-      activePlans: hasActivePlans ? effectivePlans : [],
-      tradingPlan: activePlan,
-      themeConfig: activeTheme,
-    });
+    const dim = calculateCompositeDimensions(sourceW, sourceH, buildCurrentSnapshotOptions(mult));
     return `${mult}x · ${dim.width} × ${dim.height} px`;
+  }
+
+  // Handler Orientasi (Desktop vs Mobile Portrait)
+  async function handleOrientationChange(nextOrientation: SnapshotOrientation) {
+    if (orientation === nextOrientation || isRendering) return;
+    orientation = nextOrientation;
+    if (nextOrientation === 'mobile') {
+      selectedPlanId = effectivePlans[0]?.id ?? null;
+      resetMobileCropTransform();
+    }
+    captureSourceForCurrentMode();
+    persistChanges();
+    await renderPreview();
+  }
+
+  async function handleMobileAspectChange(aspect: SnapshotMobileAspect) {
+    if (mobileAspect === aspect || isRendering) return;
+    mobileAspect = aspect;
+    persistChanges();
+    await renderPreview();
+  }
+
+  async function handleMobileCropModeChange(mode: SnapshotMobileCropMode) {
+    if (mobileCropMode === mode || isRendering) return;
+    mobileCropMode = mode;
+    if (mode === 'auto-plan') {
+      resetMobileCropTransform();
+    }
+    persistChanges();
+    await renderPreview();
+  }
+
+  function toggleMobileThesis(e: Event) {
+    mobileShowThesis = (e.target as HTMLInputElement).checked;
+    persistChanges();
+    renderPreview();
+  }
+
+  async function handleSelectedPlanChange(e: Event) {
+    const nextId = (e.target as HTMLSelectElement).value || null;
+    selectedPlanId = nextId;
+    resetMobileCropTransform();
+    captureSourceForCurrentMode();
+    await renderPreview();
+  }
+
+  function handleResetCropToAuto() {
+    if (!hasManualCropTransform) return;
+    resetMobileCropTransform();
+    renderPreview();
+  }
+
+  function adjustCropZoom(delta: number) {
+    if (!isMobileCropInteractive) return;
+    const nextZoom = Math.min(3, Math.max(0.5, Math.round((cropTransform.zoom + delta) * 100) / 100));
+    cropTransform = { ...cropTransform, zoom: nextZoom };
+    renderPreview(true);
+    if (zoomSettleTimer) clearTimeout(zoomSettleTimer);
+    zoomSettleTimer = setTimeout(() => {
+      renderPreview(false);
+    }, 150);
+  }
+
+  function isClientPointInsideChartBox(clientX: number, clientY: number): boolean {
+    if (!previewImgEl || !lastCropDim || lastCropDim.width <= 0 || lastCropDim.height <= 0) {
+      return isMobileCropInteractive;
+    }
+    const rect = previewImgEl.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+
+    const leftRatio = lastCropDim.chartX / lastCropDim.width;
+    const rightRatio = (lastCropDim.chartX + lastCropDim.chartWidth) / lastCropDim.width;
+    const topRatio = lastCropDim.chartY / lastCropDim.height;
+    const bottomRatio = (lastCropDim.chartY + lastCropDim.chartHeight) / lastCropDim.height;
+
+    const relX = (clientX - rect.left) / rect.width;
+    const relY = (clientY - rect.top) / rect.height;
+    return relX >= leftRatio && relX <= rightRatio && relY >= topRatio && relY <= bottomRatio;
+  }
+
+  function handleCropPointerDown(e: PointerEvent) {
+    if (!isMobileCropInteractive || e.button !== 0) return;
+    if (!isClientPointInsideChartBox(e.clientX, e.clientY)) return;
+    isDraggingCrop = true;
+    dragStartClientX = e.clientX;
+    dragStartClientY = e.clientY;
+    dragStartPanX = cropTransform.panX;
+    dragStartPanY = cropTransform.panY;
+    try {
+      (e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId);
+    } catch {}
+  }
+
+  function handleCropPointerMove(e: PointerEvent) {
+    if (!isDraggingCrop || !isMobileCropInteractive) return;
+    const dx = e.clientX - dragStartClientX;
+    const dy = e.clientY - dragStartClientY;
+
+    const rect = previewImgEl?.getBoundingClientRect();
+    const chartRatioW = lastCropDim && lastCropDim.width > 0 ? lastCropDim.chartWidth / lastCropDim.width : 1;
+    const displayedChartW = Math.max(80, (rect?.width || 320) * chartRatioW);
+    const cropSrcW = lastCropResult?.cropW || cachedSourceCanvas?.width || 1280;
+    const scaleX = lastCropResult?.scaleX || 1;
+    const panPerDisplayPx = (cropSrcW / displayedChartW) / scaleX;
+
+    // Geser ke kanan memunculkan candle di sisi kiri (berlawanan arah jendela crop)
+    const rawPanX = Math.round(dragStartPanX - dx * panPerDisplayPx);
+    const rawPanY = Math.round(dragStartPanY - dy * panPerDisplayPx);
+
+    if (cachedSourceCanvas) {
+      const clampedInfo = resolveMobileSnapshotCropInfo(cachedSourceCanvas.width, cachedSourceCanvas.height, {
+        ...buildCurrentSnapshotOptions(1),
+        mobileCropTransform: { panX: rawPanX, panY: rawPanY, zoom: cropTransform.zoom },
+      });
+      const clampedX = clampedInfo.cropResult.appliedPanX;
+      const clampedY = clampedInfo.cropResult.appliedPanY;
+      cropTransform = { ...cropTransform, panX: clampedX, panY: clampedY };
+
+      // Cegah dead zone di tepi: sinkronkan jangkar drag bila pan ter-clamp batas plot
+      if (clampedX !== rawPanX) {
+        dragStartClientX = e.clientX;
+        dragStartPanX = clampedX;
+      }
+      if (clampedY !== rawPanY) {
+        dragStartClientY = e.clientY;
+        dragStartPanY = clampedY;
+      }
+    } else {
+      cropTransform = { ...cropTransform, panX: rawPanX, panY: rawPanY };
+    }
+
+    if (dragRafId === null && typeof requestAnimationFrame === 'function') {
+      dragRafId = requestAnimationFrame(() => {
+        dragRafId = null;
+        renderPreview(true);
+      });
+    }
+  }
+
+  function handleCropPointerUp(e: PointerEvent) {
+    if (!isDraggingCrop) return;
+    isDraggingCrop = false;
+    try {
+      (e.currentTarget as HTMLElement)?.releasePointerCapture?.(e.pointerId);
+    } catch {}
+    if (dragRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(dragRafId);
+      dragRafId = null;
+    }
+    renderPreview(false);
+  }
+
+  function handleCropWheel(e: WheelEvent) {
+    if (!isMobileCropInteractive) return;
+    if (!isClientPointInsideChartBox(e.clientX, e.clientY)) return;
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.12 : -0.12;
+    adjustCropZoom(step);
   }
 
   // Ganti Opsi Tata Letak Tesis (#132, #135)
@@ -523,7 +797,7 @@
           <div class="header-titles">
             <h3 id="snapshot-modal-title">{$tr('Preview Jepretan Snapshot Chart', 'Pratinjau Snapshot Grafik', 'Chart Snapshot Preview')}</h3>
             <span class="header-subtitle mono-nums">
-              {#if snapshotScope === 'all'}
+              {#if orientation === 'desktop' && snapshotScope === 'all'}
                 MULTI-CHART GRID · LAYOUT {currentLayout.toUpperCase()} · {activeProviderId.toUpperCase()}
               {:else}
                 {activeSymbol} · {activeTimeframe} · {activeProviderId.toUpperCase()}
@@ -579,6 +853,59 @@
             </button>
           </div>
 
+          <!-- Toolbar Kontrol Crop Interaktif (Khusus Mobile Auto-Crop) -->
+          {#if isMobileCropInteractive}
+            <div class="mobile-crop-toolbar">
+              <span class="crop-hint">
+                <Move size={12} />
+                <span>{$tr('Geser area chart kanggo ngatur crop', 'Geser area chart untuk atur crop', 'Drag chart area to adjust crop')}</span>
+              </span>
+              <div class="crop-zoom-controls">
+                <button
+                  type="button"
+                  class="zoom-btn"
+                  title={$tr('Cilikno Crop (-)', 'Perkecil Crop (-)', 'Zoom Out Crop (-)')}
+                  aria-label={$tr('Cilikno Crop', 'Perkecil Crop', 'Zoom Out Crop')}
+                  disabled={cropTransform.zoom <= 0.5}
+                  onclick={() => adjustCropZoom(-0.2)}
+                >
+                  <Minus size={12} />
+                </button>
+                <span class="crop-zoom-readout mono-nums">{cropTransform.zoom.toFixed(1)}x</span>
+                <button
+                  type="button"
+                  class="zoom-btn"
+                  title={$tr('Gedhekno Crop (+)', 'Perbesar Crop (+)', 'Zoom In Crop (+)')}
+                  aria-label={$tr('Gedhekno Crop', 'Perbesar Crop', 'Zoom In Crop')}
+                  disabled={cropTransform.zoom >= 3}
+                  onclick={() => adjustCropZoom(0.2)}
+                >
+                  <Plus size={12} />
+                </button>
+                <button
+                  type="button"
+                  class="crop-reset-btn"
+                  title={$tr('Balekno nang posisi Auto-Crop Trade Plan', 'Kembalikan ke posisi Auto-Crop Trade Plan', 'Reset to Auto-Crop Trade Plan')}
+                  disabled={!hasManualCropTransform}
+                  onclick={handleResetCropToAuto}
+                >
+                  <RotateCcw size={11} />
+                  <span>{$tr('Reset Auto', 'Reset Auto', 'Reset Auto')}</span>
+                </button>
+              </div>
+            </div>
+          {/if}
+
+          {#if isMobileCropInteractive && offScreenFallback}
+            <div class="crop-offscreen-banner" role="status">
+              {$tr(
+                'Trade Plan nang njaba area chart saiki. Atur crop manual utawa geser chart.',
+                'Trade Plan di luar area chart saat ini. Atur crop manual atau geser chart.',
+                'Trade Plan is outside the current chart view. Adjust crop manually or pan the chart.'
+              )}
+            </div>
+          {/if}
+
           {#if isRendering}
             <div class="preview-loading">
               <span class="loading-spinner"></span>
@@ -593,13 +920,20 @@
           {:else if previewUrl}
             <div class="preview-viewport">
               <div
-                class="preview-image-box"
+                class="preview-image-box {isMobileCropInteractive ? 'crop-interactive' : ''} {isDraggingCrop ? 'is-dragging' : ''}"
                 style="transform: scale({zoomLevel}); transform-origin: center center;"
+                onpointerdown={handleCropPointerDown}
+                onpointermove={handleCropPointerMove}
+                onpointerup={handleCropPointerUp}
+                onpointercancel={handleCropPointerUp}
+                onwheel={handleCropWheel}
               >
                 <img
+                  bind:this={previewImgEl}
                   src={previewUrl}
                   alt="Pratinjau Snapshot Grafik"
-                  class="preview-img"
+                  class="preview-img {orientation === 'mobile' ? 'is-mobile-portrait' : ''}"
+                  draggable="false"
                 />
               </div>
             </div>
@@ -616,6 +950,148 @@
 
         <!-- Sidebar Kontrol Opsi (Kanan) -->
         <div class="controls-sidebar">
+          <!-- Pilihan Orientasi: Desktop (Landscape) vs Mobile (Portrait) -->
+          <div class="sidebar-section">
+            <span class="section-title">{$tr('ORIENTASI SHARE', 'ORIENTASI SHARE', 'SHARE ORIENTATION')}</span>
+            <div class="mode-toggle-group">
+              <button
+                type="button"
+                class="mode-btn {orientation === 'desktop' ? 'active' : ''}"
+                onclick={() => handleOrientationChange('desktop')}
+                disabled={isRendering || isExporting}
+              >
+                <div class="mode-btn-content">
+                  <Monitor size={13} />
+                  <span class="btn-title">{$tr('Desktop', 'Desktop', 'Desktop')}</span>
+                </div>
+                <span class="btn-desc">{$tr('Landscape & Side Panel', 'Landscape & Side Panel', 'Landscape & Side Panel')}</span>
+              </button>
+
+              <button
+                type="button"
+                class="mode-btn {orientation === 'mobile' ? 'active' : ''}"
+                onclick={() => handleOrientationChange('mobile')}
+                disabled={isRendering || isExporting}
+              >
+                <div class="mode-btn-content">
+                  <Smartphone size={13} class="icon-sparkle" />
+                  <span class="btn-title">{$tr('Mobile (HP)', 'Mobile (HP)', 'Mobile (Phone)')}</span>
+                </div>
+                <span class="btn-desc">{$tr('Portrait kanggo grup/sosmed', 'Portrait untuk grup/sosmed', 'Portrait for group & social')}</span>
+              </button>
+            </div>
+          </div>
+
+          {#if orientation === 'mobile'}
+            <!-- Rasio Kartu Mobile: Adaptif Full vs Kunci 9:16 -->
+            <div class="sidebar-section">
+              <span class="section-title">{$tr('RASIO KARTU MOBILE', 'RASIO KARTU MOBILE', 'MOBILE CARD RATIO')}</span>
+              <div class="mode-toggle-group">
+                <button
+                  type="button"
+                  class="mode-btn {mobileAspect === 'adaptive' ? 'active' : ''}"
+                  onclick={() => handleMobileAspectChange('adaptive')}
+                  disabled={isRendering || isExporting}
+                >
+                  <div class="mode-btn-content">
+                    <Maximize2 size={13} class="icon-sparkle" />
+                    <span class="btn-title">{$tr('Adaptif (Full)', 'Adaptif (Full)', 'Adaptive (Full)')}</span>
+                  </div>
+                  <span class="btn-desc">{$tr('Tesis tampil lengkap mudhun', 'Tesis tampil penuh ke bawah', 'Full thesis expands downward')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="mode-btn {mobileAspect === 'story-9-16' ? 'active' : ''}"
+                  onclick={() => handleMobileAspectChange('story-9-16')}
+                  disabled={isRendering || isExporting}
+                >
+                  <div class="mode-btn-content">
+                    <Smartphone size={13} />
+                    <span class="btn-title">{$tr('Kunci 9:16', 'Kunci 9:16', 'Lock 9:16')}</span>
+                  </div>
+                  <span class="btn-desc">{$tr('Story 1080×1920 (Ringkes)', 'Story 1080×1920 (Ringkas)', 'Story 1080×1920 (Compact)')}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Mode Potongan Chart: Auto-Crop Trade Plan vs Full Chart -->
+            <div class="sidebar-section">
+              <span class="section-title">{$tr('POTONGAN CHART', 'POTONGAN CHART', 'CHART CROP')}</span>
+              <div class="mode-toggle-group">
+                <button
+                  type="button"
+                  class="mode-btn {mobileCropMode === 'auto-plan' ? 'active' : ''}"
+                  onclick={() => handleMobileCropModeChange('auto-plan')}
+                  disabled={isRendering || isExporting}
+                >
+                  <div class="mode-btn-content">
+                    <Crop size={13} class="icon-sparkle" />
+                    <span class="btn-title">{$tr('Auto-Crop Plan', 'Auto-Crop Plan', 'Auto-Crop Plan')}</span>
+                  </div>
+                  <span class="btn-desc">{$tr('Fokus Trade Plan & iso digeser', 'Fokus Trade Plan & bisa digeser', 'Focus Trade Plan & draggable')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="mode-btn {mobileCropMode === 'full-chart' ? 'active' : ''}"
+                  onclick={() => handleMobileCropModeChange('full-chart')}
+                  disabled={isRendering || isExporting}
+                >
+                  <div class="mode-btn-content">
+                    <ImageIcon size={13} />
+                    <span class="btn-title">{$tr('Full Chart', 'Full Chart', 'Full Chart')}</span>
+                  </div>
+                  <span class="btn-desc">{$tr('Tampilno kabeh chart aktif', 'Tampilkan seluruh chart aktif', 'Show entire active chart')}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Selector Cepat Jika >1 Trade Plan Aktif -->
+            {#if effectivePlans.length > 1}
+              <div class="sidebar-section">
+                <label for="mobile-plan-selector" class="section-title">
+                  {$tr(`PILIH TRADE PLAN (${effectivePlans.length})`, `PILIH TRADE PLAN (${effectivePlans.length})`, `SELECT TRADE PLAN (${effectivePlans.length})`)}
+                </label>
+                <select
+                  id="mobile-plan-selector"
+                  aria-label={$tr('Pilih Trade Plan untuk snapshot mobile', 'Pilih Trade Plan untuk snapshot mobile', 'Select Trade Plan for mobile snapshot')}
+                  class="plan-selector-input mono-nums"
+                  value={selectedPlanId ?? effectivePlans[0]?.id ?? ''}
+                  onchange={handleSelectedPlanChange}
+                  disabled={isRendering || isExporting}
+                >
+                  {#each effectivePlans as plan, idx (plan.id || idx)}
+                    <option value={plan.id}>
+                      #{idx + 1} · {(plan.bias || 'bullish').toUpperCase()} · Entry {plan.entry} · {plan.targets?.length || 0} TP
+                    </option>
+                  {/each}
+                </select>
+              </div>
+            {/if}
+
+            <!-- Toggle Sederhana Tampilkan Thesis Trade (independen dari status Floating Card) -->
+            {#if effectivePlans.length > 0}
+              <div class="sidebar-section">
+                <span class="section-title">{$tr('THESIS TRADE', 'THESIS TRADE', 'TRADE THESIS')}</span>
+                <div class="toggles-list">
+                  <label class="toggle-row">
+                    <div class="toggle-label-wrap">
+                      <FileText size={13} class="toggle-icon text-brand-cyan" />
+                      <span class="toggle-label">{$tr('Tampilno Thesis Trade', 'Tampilkan Thesis Trade', 'Show Trade Thesis')}</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      class="custom-switch"
+                      checked={mobileShowThesis}
+                      onchange={toggleMobileThesis}
+                    />
+                  </label>
+                </div>
+              </div>
+            {/if}
+          {/if}
+
           <!-- Pilihan Multiplier Skala Resolusi (#125) -->
           <div class="sidebar-section">
             <span class="section-title">RESOLUSI EKSPOR (SCALE MULTIPLIER)</span>
@@ -670,8 +1146,8 @@
             </div>
           </div>
 
-          <!-- Pilihan Tata Letak Tesis (#132, #135) -->
-          {#if hasActivePlans}
+          <!-- Pilihan Tata Letak Tesis (#132, #135, khusus mode Desktop) -->
+          {#if orientation === 'desktop' && hasActivePlans}
             <div class="sidebar-section">
               <span class="section-title">{$tr('POSISI KARTU TESIS', 'TATA LETAK TESIS', 'THESIS CARD LAYOUT')}</span>
               <div class="mode-toggle-group">
@@ -717,8 +1193,8 @@
             </div>
           {/if}
 
-          <!-- Pilihan Multi-Chart Scope (tampil jika layout bukan single 1) -->
-          {#if currentLayout !== '1'}
+          <!-- Pilihan Multi-Chart Scope (tampil jika layout bukan single 1 dan orientasi Desktop) -->
+          {#if orientation === 'desktop' && currentLayout !== '1'}
             <div class="sidebar-section">
               <span class="section-title">CAKUPAN GRAFIK (SCOPE)</span>
               <div class="scope-toggle-group">
@@ -1559,5 +2035,113 @@
   .btn-download:hover {
     background: #ff80bf;
     box-shadow: 0 0 12px rgba(255, 105, 180, 0.35);
+  }
+
+  /* Kontrol Crop Interaktif & Gaya Khusus Mobile Share Mode (Adaptif Tema & R-10) */
+  .mobile-crop-toolbar {
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--bg-elevated, #1e1e1e);
+    border: 1px solid var(--border-hairline, #222222);
+    border-radius: 6px;
+    padding: 4px 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  }
+
+  .crop-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--text-muted, #a3a3a3);
+    user-select: none;
+  }
+
+  .crop-zoom-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-left: 1px solid var(--border-hairline, #222222);
+    padding-left: 8px;
+  }
+
+  .crop-zoom-readout {
+    font-size: 10.5px;
+    color: var(--text-primary, #f7f7f7);
+    min-width: 28px;
+    text-align: center;
+  }
+
+  .crop-reset-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bg-hover, #262626);
+    border: 1px solid var(--brand-primary, #ff69b4);
+    color: var(--brand-primary, #ff69b4);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 3px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+    margin-left: 4px;
+    transition: all 0.12s ease;
+  }
+
+  .crop-reset-btn:hover:not(:disabled) {
+    background: var(--brand-primary, #ff69b4);
+    color: var(--on-brand-primary, #0f0f0f);
+  }
+
+  .crop-reset-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .crop-offscreen-banner {
+    margin-bottom: 8px;
+    padding: 5px 10px;
+    border-radius: 5px;
+    background: var(--bg-elevated, #1e1e1e);
+    border: 1px solid var(--border-hairline, #222222);
+    color: var(--text-primary, #f7f7f7);
+    font-size: 11px;
+    text-align: center;
+  }
+
+  .preview-image-box.crop-interactive {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .preview-image-box.crop-interactive.is-dragging {
+    cursor: grabbing;
+  }
+
+  .preview-img.is-mobile-portrait {
+    max-height: 510px;
+    width: auto;
+  }
+
+  .plan-selector-input {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--bg-container, #141414);
+    border: 1px solid var(--border-hairline, #222222);
+    color: var(--text-primary, #f7f7f7);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+
+  .plan-selector-input:focus-visible {
+    outline: 2px solid var(--brand-primary, #ff69b4);
+    outline-offset: 2px;
   }
 </style>

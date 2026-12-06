@@ -374,6 +374,32 @@ export class PriceScaleOverlayController {
   }
 
   /**
+   * Mengembalikan dimensi kontainer sel chart aktif saat ini secara read-only.
+   * Pada mode Multi-Chart Grid, memprioritaskan dimensi elemen plot sel aktif
+   * agar rasio sumbu dan skala cocok 1:1 dengan tangkapan kanvas sel aktif.
+   */
+  getContainerSize(): { width: number; height: number } | null {
+    if (!this.chartContainer) return null;
+    try {
+      const activeChart = this.workspace?.active?.chart as any;
+      const plotEl = activeChart ? this.getPlotElement(activeChart) : null;
+      if (plotEl && typeof plotEl.getBoundingClientRect === 'function') {
+        const rect = plotEl.getBoundingClientRect();
+        if (rect && rect.width > 0 && rect.height > 0) {
+          return {
+            width: Math.round(rect.width),
+            height: Math.round(rect.height)
+          };
+        }
+      }
+    } catch (_) {}
+    return {
+      width: this.chartContainer.clientWidth || 0,
+      height: this.chartContainer.clientHeight || 0
+    };
+  }
+
+  /**
    * Mengambil geometri area plot aktif (tanpa sumbu harga kanan & tanpa sumbu waktu bawah)
    * relatif terhadap container overlay (.chart-wrapper).
    */

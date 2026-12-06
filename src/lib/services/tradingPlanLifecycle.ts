@@ -1192,6 +1192,14 @@ export class TradingPlanLifecycle {
     return Array.from(this.activePlans.values());
   }
 
+  /**
+   * Dapatkan daftar ID drawing yang terikat dengan planId tertentu (read-only)
+   */
+  getPlanDrawingIds(planId: string): string[] {
+    if (!planId) return [];
+    return Array.from(this.planDrawingIds.get(planId) || []);
+  }
+
   isThesisCardsVisible(): boolean {
     return this.showThesisCards;
   }

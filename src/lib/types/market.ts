@@ -509,11 +509,35 @@ export interface AppSettings {
   snapshotDirectory?: string;
   snapshotScaleMultiplier?: SnapshotScaleMultiplier;
   snapshotThesisLayout?: SnapshotThesisLayout;
+  // Preferensi Mobile Share Mode
+  snapshotOrientation?: SnapshotOrientation;
+  snapshotMobileAspect?: SnapshotMobileAspect;
+  snapshotMobileCropMode?: SnapshotMobileCropMode;
+  snapshotMobileShowThesis?: boolean;
   // Trader Profile & Attribution Settings (#126)
   userProfile?: UserProfileConfig;
   // Security Watermark Anti-Theft Settings (#127)
   securityWatermark?: SecurityWatermarkConfig;
 }
+
+/**
+ * Orientasi keluaran snapshot grafik (Desktop Landscape vs Mobile Portrait).
+ */
+export type SnapshotOrientation = 'desktop' | 'mobile';
+
+/**
+ * Mode rasio kartu pada Mobile Share Mode:
+ * - 'adaptive': Lebar tetap 540px logis dengan tinggi blok tesis memanjang otomatis (full teks)
+ * - 'story-9-16': Tinggi terkunci 9:16 (540x960 logis) dengan penyederhanaan otomatis jika tesis terlalu panjang
+ */
+export type SnapshotMobileAspect = 'adaptive' | 'story-9-16';
+
+/**
+ * Mode pemotongan area chart pada Mobile Share Mode:
+ * - 'auto-plan': Otomatis memotong di sekitar Trade Plan aktif (dapat digeser/zoom manual)
+ * - 'full-chart': Menampilkan seluruh lebar chart aktif tanpa pemotongan
+ */
+export type SnapshotMobileCropMode = 'auto-plan' | 'full-chart';
 
 /**
  * Tata letak tampilan rencana trading (Trading Plan Thesis) pada hasil ekspor tangkapan layar (#132, #133)

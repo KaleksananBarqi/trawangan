@@ -2691,6 +2691,13 @@ export class ChartDrawingController {
   }
 
   /**
+   * Dapatkan daftar ID drawing yang terikat dengan planId tertentu (read-only)
+   */
+  getPlanDrawingIds(planId: string): string[] {
+    return this.planLifecycle.getPlanDrawingIds(planId);
+  }
+
+  /**
    * Status visibilitas Thesis Cards
    */
   isThesisCardsVisible(): boolean {

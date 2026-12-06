@@ -159,6 +159,8 @@ export interface BuildThesisModelOptions {
   variant?: ThesisOverlayVariant;
   themeConfig?: ThemeConfig;
   formatPrice?: (price: number | null | undefined) => string;
+  /** Mode ringkas khusus Story 9:16: hanya Header, Entry, SL, TP, dan Trade Thesis */
+  compactEssential?: boolean;
 }
 
 export interface ThesisCanvasLayoutOptions extends BuildThesisModelOptions {
@@ -171,6 +173,8 @@ export interface ThesisCanvasLayoutOptions extends BuildThesisModelOptions {
   width?: number;
   /** Tinggi minimum kartu/panel */
   height?: number;
+  /** Batas maksimum tinggi kartu/panel dalam satuan logis/kanvas yang sama dengan `height` */
+  maxHeight?: number;
   scaleX?: number;
   scaleY?: number;
   /**
@@ -636,6 +640,7 @@ export function buildThesisPresentationModel(
   options?: BuildThesisModelOptions
 ): ThesisPresentationModel {
   const variant = options?.variant ?? 'floating-card';
+  const compactEssential = Boolean(options?.compactEssential);
   const isBearish = plan.bias === 'bearish';
   const bias = isBearish ? 'bearish' : 'bullish';
   const palette = deriveThesisSurfacePalette(options?.themeConfig, bias, variant);
@@ -700,16 +705,18 @@ export function buildThesisPresentationModel(
     }
   }
 
-  const tfMatches = Array.from(
-    new Set(
-      (plan.reasons?.entry || '').match(
-        /\b(?:1m|3m|5m|15m|30m|45m|1h|2h|4h|1d|daily|weekly|m5|m15|h1|h4)\b/gi
-      ) || []
-    )
-  ).map((tf) => `TF ${tf.toUpperCase()}`);
+  const tfMatches = compactEssential
+    ? []
+    : Array.from(
+        new Set(
+          (plan.reasons?.entry || '').match(
+            /\b(?:1m|3m|5m|15m|30m|45m|1h|2h|4h|1d|daily|weekly|m5|m15|h1|h4)\b/gi
+          ) || []
+        )
+      ).map((tf) => `TF ${tf.toUpperCase()}`);
 
   const contextZones: ThesisPresentationModel['entrySection']['contextZones'] = [];
-  if (Array.isArray(plan.contextZones) && plan.contextZones.length > 0) {
+  if (!compactEssential && Array.isArray(plan.contextZones) && plan.contextZones.length > 0) {
     for (const zone of plan.contextZones) {
       const pol = zone.polarity || inferZonePolarity(zone.label);
       const polarity: PolarityTone =
@@ -724,15 +731,16 @@ export function buildThesisPresentationModel(
     }
   }
 
-  const entryReasonSegments = tokenizeEpistemicText(plan.reasons?.entry);
-  const slReasonSegments = tokenizeEpistemicText(plan.reasons?.stopLoss);
+  const entryReasonSegments = compactEssential ? [] : tokenizeEpistemicText(plan.reasons?.entry);
+  const slReasonSegments = compactEssential ? [] : tokenizeEpistemicText(plan.reasons?.stopLoss);
 
-  const invalidationBox = plan.conclusion?.invalidationScenario
-    ? {
-        badgeLabel: 'SKENARIO BATAL' as const,
-        segments: tokenizeEpistemicText(plan.conclusion.invalidationScenario)
-      }
-    : undefined;
+  const invalidationBox =
+    !compactEssential && plan.conclusion?.invalidationScenario
+      ? {
+          badgeLabel: 'SKENARIO BATAL' as const,
+          segments: tokenizeEpistemicText(plan.conclusion.invalidationScenario)
+        }
+      : undefined;
 
   const targetItems: ThesisPresentationModel['targetsSection']['items'] = [];
   const rawTargets = Array.isArray(plan.targets) ? plan.targets : [];
@@ -766,13 +774,15 @@ export function buildThesisPresentationModel(
       colonBadge,
       formattedPrice,
       rBadge,
-      reasonSegments: tokenizeEpistemicText(rawReason)
+      reasonSegments: compactEssential ? [] : tokenizeEpistemicText(rawReason)
     });
   }
 
   let riskFooter: ThesisPresentationModel['riskFooter'];
-  const probNotesSegments = tokenizeEpistemicText(plan.conclusion?.probabilityNotes);
-  if (plan.riskAmount || probNotesSegments.length > 0) {
+  const probNotesSegments = compactEssential
+    ? []
+    : tokenizeEpistemicText(plan.conclusion?.probabilityNotes);
+  if (!compactEssential && (plan.riskAmount || probNotesSegments.length > 0)) {
     const formattedRiskAmount = plan.riskAmount ? fmt(plan.riskAmount) : undefined;
     const riskPercentText =
       typeof plan.riskPercent === 'number' && !isNaN(plan.riskPercent)
@@ -796,7 +806,7 @@ export function buildThesisPresentationModel(
   const tradeThesisSegments = rawThesisText ? tokenizeEpistemicText(rawThesisText) : undefined;
 
   let confluenceSection: ThesisPresentationModel['confluenceSection'];
-  if (Array.isArray(plan.confluenceItems) && plan.confluenceItems.length > 0) {
+  if (!compactEssential && Array.isArray(plan.confluenceItems) && plan.confluenceItems.length > 0) {
     confluenceSection = {
       title: 'KONFLUENSI',
       scoreText: confluenceBadge?.shortText,
@@ -863,9 +873,10 @@ function measureEpistemicBlock(
   startY: number,
   maxWidth: number,
   lineHeight: number,
-  scale: number
+  scale: number,
+  maxLines?: number
 ): MeasuredEpistemicBlock {
-  if (!text) return { lines: [], height: 0 };
+  if (!text || (typeof maxLines === 'number' && maxLines <= 0)) return { lines: [], height: 0 };
   const clean = text.replace(/<[^>]+>/g, '').replace(/\*\*/g, '').replace(/_/g, '').trim();
   if (!clean) return { lines: [], height: 0 };
 
@@ -971,6 +982,56 @@ function measureEpistemicBlock(
     currentY += lineHeight;
   }
 
+  if (typeof maxLines === 'number' && lines.length > maxLines) {
+    const truncated = lines.slice(0, maxLines);
+    const lastLine = truncated[truncated.length - 1];
+    if (lastLine && lastLine.tokens.length > 0) {
+      const ellipsisW = measureW('…', bodyFont, 6);
+      const ellipsisGap = Math.round(2 * scale);
+      const lineLimitX = startX + maxWidth;
+
+      // Pastikan token '…' selalu muat di dalam `startX + maxWidth`
+      while (lastLine.tokens.length > 1) {
+        const lastToken = lastLine.tokens[lastLine.tokens.length - 1];
+        if (lastToken.x + lastToken.w + ellipsisGap + ellipsisW <= lineLimitX) {
+          break;
+        }
+        lastLine.tokens.pop();
+      }
+
+      const lastToken = lastLine.tokens[lastLine.tokens.length - 1];
+      if (lastToken) {
+        if (
+          lastToken.kind === 'word' &&
+          lastToken.x + lastToken.w + ellipsisGap + ellipsisW > lineLimitX
+        ) {
+          let trimmed = lastToken.text;
+          while (trimmed.length > 1) {
+            trimmed = trimmed.slice(0, -1);
+            const tw = measureW(trimmed, bodyFont, 5.5);
+            if (lastToken.x + tw + ellipsisGap + ellipsisW <= lineLimitX) {
+              lastToken.text = trimmed;
+              lastToken.w = tw;
+              break;
+            }
+          }
+        }
+        lastLine.tokens.push({
+          kind: 'punct',
+          text: '…',
+          x: Math.min(lastToken.x + lastToken.w + ellipsisGap, lineLimitX - ellipsisW),
+          y: lastLine.y,
+          w: ellipsisW,
+          h: lineHeight
+        });
+      }
+    }
+    return {
+      lines: truncated,
+      height: truncated.length * lineHeight
+    };
+  }
+
   return {
     lines,
     height: currentY - initialY
@@ -986,7 +1047,16 @@ export function measureThesisOverlayLayout(
   plan: ParsedTradingPlan | null | undefined,
   options?: ThesisCanvasLayoutOptions
 ): MeasuredThesisLayout {
+  return measureThesisOverlayLayoutInternal(plan, options, undefined);
+}
+
+function measureThesisOverlayLayoutInternal(
+  plan: ParsedTradingPlan | null | undefined,
+  options: ThesisCanvasLayoutOptions | undefined,
+  maxTradeThesisLines: number | undefined
+): MeasuredThesisLayout {
   const variant = options?.variant ?? 'floating-card';
+  const compactEssential = Boolean(options?.compactEssential);
   const scaleX = options?.scaleX ?? 1;
   const scaleY = options?.scaleY ?? scaleX;
   const coordsAreScaled = options?.coordsAreScaled ?? variant === 'side-panel';
@@ -995,6 +1065,7 @@ export function measureThesisOverlayLayout(
   const rawY = options?.y ?? (variant === 'side-panel' ? 0 : 56);
   const rawW = options?.width ?? (variant === 'side-panel' ? 380 : 340);
   const rawMinH = options?.height;
+  const rawMaxH = options?.maxHeight;
 
   const boxX = coordsAreScaled ? Math.round(rawX) : Math.round(rawX * scaleX);
   const boxY = coordsAreScaled ? Math.round(rawY) : Math.round(rawY * scaleY);
@@ -1004,6 +1075,12 @@ export function measureThesisOverlayLayout(
       ? coordsAreScaled
         ? Math.round(rawMinH)
         : Math.round(rawMinH * scaleY)
+      : undefined;
+  const maxBoxH =
+    typeof rawMaxH === 'number' && rawMaxH > 0
+      ? coordsAreScaled
+        ? Math.round(rawMaxH)
+        : Math.round(rawMaxH * scaleY)
       : undefined;
 
   const emptyPlan: ParsedTradingPlan = plan || {
@@ -1021,7 +1098,8 @@ export function measureThesisOverlayLayout(
   const model = buildThesisPresentationModel(emptyPlan, {
     variant,
     themeConfig: options?.themeConfig,
-    formatPrice: options?.formatPrice
+    formatPrice: options?.formatPrice,
+    compactEssential
   });
   const palette = model.palette;
   const measureCtx = options?.measureCtx;
@@ -1248,8 +1326,9 @@ export function measureThesisOverlayLayout(
 
   // --- TRADE THESIS BANNER ---
   let tradeThesisBox: MeasuredThesisLayout['tradeThesisBox'];
-  if (model.tradeThesisText) {
-    const thesisLineH = Math.round((isSidePanel ? 14 : 13) * scaleY);
+  const maxThesisLines = maxTradeThesisLines;
+  const thesisLineH = Math.round((isSidePanel ? 14 : 13) * scaleY);
+  if (model.tradeThesisText && (maxThesisLines === undefined || maxThesisLines > 0)) {
     const innerPadX = Math.round((isSidePanel ? 8 : 7) * scaleX);
     const contentBlock = measureEpistemicBlock(
       measureCtx,
@@ -1258,32 +1337,35 @@ export function measureThesisOverlayLayout(
       currentY + Math.round((isSidePanel ? 25 : 22) * scaleY),
       contentW - innerPadX * 2,
       thesisLineH,
-      scaleY
+      scaleY,
+      maxThesisLines
     );
-    const thesisBoxH = contentBlock.height + Math.round((isSidePanel ? 24 : 21) * scaleY);
-    const thesisBadgeFont = `bold ${Math.round((isSidePanel ? 8 : 7.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
-    const thesisBadgeW =
-      measureTextW('TRADE THESIS', thesisBadgeFont, 5.5 * scaleX) + Math.round(8 * scaleX);
-    const thesisBadgeH = Math.round((isSidePanel ? 13 : 12) * scaleY);
+    if (contentBlock.lines.length > 0) {
+      const thesisBoxH = contentBlock.height + Math.round((isSidePanel ? 24 : 21) * scaleY);
+      const thesisBadgeFont = `bold ${Math.round((isSidePanel ? 8 : 7.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
+      const thesisBadgeW =
+        measureTextW('TRADE THESIS', thesisBadgeFont, 5.5 * scaleX) + Math.round(8 * scaleX);
+      const thesisBadgeH = Math.round((isSidePanel ? 13 : 12) * scaleY);
 
-    tradeThesisBox = {
-      x: contentLeft,
-      y: currentY,
-      w: contentW,
-      h: thesisBoxH,
-      badgeBox: {
-        x: contentLeft + innerPadX,
-        y: currentY + Math.round(5 * scaleY),
-        w: thesisBadgeW,
-        h: thesisBadgeH,
-        text: 'TRADE THESIS',
-        font: thesisBadgeFont,
-        textX: contentLeft + innerPadX + Math.round(4 * scaleX),
-        textY: currentY + Math.round(5 * scaleY) + thesisBadgeH / 2
-      },
-      contentBlock
-    };
-    currentY += thesisBoxH + Math.round(10 * scaleY);
+      tradeThesisBox = {
+        x: contentLeft,
+        y: currentY,
+        w: contentW,
+        h: thesisBoxH,
+        badgeBox: {
+          x: contentLeft + innerPadX,
+          y: currentY + Math.round(5 * scaleY),
+          w: thesisBadgeW,
+          h: thesisBadgeH,
+          text: 'TRADE THESIS',
+          font: thesisBadgeFont,
+          textX: contentLeft + innerPadX + Math.round(4 * scaleX),
+          textY: currentY + Math.round(5 * scaleY) + thesisBadgeH / 2
+        },
+        contentBlock
+      };
+      currentY += thesisBoxH + Math.round(10 * scaleY);
+    }
   }
 
   // --- SEKSI 1: KATALIS ENTRY / BLENDED ENTRY ---
@@ -1389,7 +1471,7 @@ export function measureThesisOverlayLayout(
 
   // 1c. Alasan Entry dengan Lencana Epistemik ([FAKTA], [INFERENSI], [SPEKULASI])
   let entryReasonBlock: MeasuredEpistemicBlock | undefined;
-  if (plan.reasons?.entry) {
+  if (!compactEssential && plan.reasons?.entry) {
     entryReasonBlock = measureEpistemicBlock(
       measureCtx,
       plan.reasons.entry,
@@ -1431,7 +1513,7 @@ export function measureThesisOverlayLayout(
   currentY += Math.round(14 * scaleY);
 
   let slReasonBlock: MeasuredEpistemicBlock | undefined;
-  if (plan.reasons?.stopLoss) {
+  if (!compactEssential && plan.reasons?.stopLoss) {
     slReasonBlock = measureEpistemicBlock(
       measureCtx,
       plan.reasons.stopLoss,
@@ -1445,7 +1527,7 @@ export function measureThesisOverlayLayout(
   }
 
   let invalidationBoxLayout: MeasuredThesisLayout['invalidationBlock']['invalidationBox'];
-  if (plan.conclusion?.invalidationScenario) {
+  if (!compactEssential && plan.conclusion?.invalidationScenario) {
     const invText = plan.conclusion.invalidationScenario;
     const invLineH = Math.round((isSidePanel ? 14 : 13) * scaleY);
     const innerPadX = Math.round((isSidePanel ? 8 : 6) * scaleX);
@@ -1511,7 +1593,7 @@ export function measureThesisOverlayLayout(
       const innerPadX = Math.round((isSidePanel ? 8 : 6) * scaleX);
 
       let reasonBlock: MeasuredEpistemicBlock | undefined;
-      if (rawReason) {
+      if (!compactEssential && rawReason) {
         reasonBlock = measureEpistemicBlock(
           measureCtx,
           rawReason,
@@ -1740,8 +1822,27 @@ export function measureThesisOverlayLayout(
 
   const bottomPad = Math.round((isSidePanel ? 14 : 10) * scaleY);
   const calculatedH = currentY - boxY + bottomPad;
-  const finalBoxH =
+
+  // Jika batas tinggi maxBoxH terlampaui pada mode ringkas, hitung ulang dengan memotong baris Trade Thesis
+  if (
+    maxBoxH !== undefined &&
+    calculatedH > maxBoxH &&
+    maxTradeThesisLines === undefined &&
+    tradeThesisBox
+  ) {
+    const excessH = calculatedH - maxBoxH;
+    const availableContentH = Math.max(0, tradeThesisBox.contentBlock.height - excessH);
+    const allowedLines = Math.max(0, Math.floor(availableContentH / Math.max(1, thesisLineH)));
+    if (allowedLines < tradeThesisBox.contentBlock.lines.length) {
+      return measureThesisOverlayLayoutInternal(plan, options, allowedLines);
+    }
+  }
+
+  let finalBoxH =
     typeof minBoxH === 'number' && minBoxH > calculatedH ? minBoxH : calculatedH;
+  if (maxBoxH !== undefined && finalBoxH > maxBoxH) {
+    finalBoxH = maxBoxH;
+  }
 
   return {
     variant,
@@ -1878,6 +1979,10 @@ export function drawMeasuredThesisLayout(
     : palette.surfaceBorder;
   ctx.lineWidth = Math.max(1, Math.round((isSidePanel ? 1 : 1.5) * scaleX));
   ctx.stroke();
+
+  if (typeof ctx.clip === 'function') {
+    ctx.clip();
+  }
 
   // 2. Header Banner & Grip Dots (khusus floating-card)
   if (!isSidePanel) {

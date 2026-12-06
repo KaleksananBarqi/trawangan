@@ -137,6 +137,10 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   snapshotDirectory: '',
   snapshotScaleMultiplier: 2,
   snapshotThesisLayout: 'side-panel',
+  snapshotOrientation: 'desktop',
+  snapshotMobileAspect: 'adaptive',
+  snapshotMobileCropMode: 'auto-plan',
+  snapshotMobileShowThesis: true,
   // Trader Profile & Attribution Settings (#126)
   userProfile: {
     username: '',
@@ -363,6 +367,22 @@ export function resolveAppSettings(saved?: Partial<AppSettings> | null): AppSett
       saved.snapshotThesisLayout === 'hidden'
         ? saved.snapshotThesisLayout
         : (DEFAULT_APP_SETTINGS.snapshotThesisLayout ?? 'side-panel'),
+    snapshotOrientation:
+      saved.snapshotOrientation === 'desktop' || saved.snapshotOrientation === 'mobile'
+        ? saved.snapshotOrientation
+        : (DEFAULT_APP_SETTINGS.snapshotOrientation ?? 'desktop'),
+    snapshotMobileAspect:
+      saved.snapshotMobileAspect === 'adaptive' || saved.snapshotMobileAspect === 'story-9-16'
+        ? saved.snapshotMobileAspect
+        : (DEFAULT_APP_SETTINGS.snapshotMobileAspect ?? 'adaptive'),
+    snapshotMobileCropMode:
+      saved.snapshotMobileCropMode === 'auto-plan' || saved.snapshotMobileCropMode === 'full-chart'
+        ? saved.snapshotMobileCropMode
+        : (DEFAULT_APP_SETTINGS.snapshotMobileCropMode ?? 'auto-plan'),
+    snapshotMobileShowThesis:
+      typeof saved.snapshotMobileShowThesis === 'boolean'
+        ? saved.snapshotMobileShowThesis
+        : (DEFAULT_APP_SETTINGS.snapshotMobileShowThesis ?? true),
     userProfile,
     customChartBackground: {
       mode:

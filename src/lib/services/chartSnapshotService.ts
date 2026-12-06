@@ -7,6 +7,9 @@ import { formatPriceLabel, type PriceScaleBadge } from './priceScaleLabelService
 import { THEME_PRESETS, type ThemeConfig } from '../constants/themes';
 import type {
   SnapshotScaleMultiplier,
+  SnapshotOrientation,
+  SnapshotMobileAspect,
+  SnapshotMobileCropMode,
   UserProfileConfig,
   CustomChartBackgroundConfig,
   SecurityWatermarkConfig,
@@ -17,24 +20,65 @@ import { isDarkColor } from '../utils/colorUtils';
 import { formatMultiChartLayoutLabel } from '../utils/workspaceLayoutMeta';
 import {
   measureThesisOverlayLayout,
+  drawMeasuredThesisLayout,
   renderThesisOverlayOnCanvas
 } from './thesisOverlayEngine';
+import {
+  computeMobileCropRect,
+  drawCroppedChartWithAxes,
+  resolveDestPlotMetrics,
+  resolveSourceAxisPixels,
+  isManualCropAdjusted,
+  DEFAULT_MOBILE_CROP_TRANSFORM,
+  type SnapshotChartGeometry,
+  type MobileCropTransform,
+  type ComputedCropResult
+} from './mobileSnapshotCrop';
 
 export type { PriceScaleBadge };
 
 export type {
   SnapshotScaleMultiplier,
+  SnapshotOrientation,
+  SnapshotMobileAspect,
+  SnapshotMobileCropMode,
   UserProfileConfig,
   CustomChartBackgroundConfig,
   SecurityWatermarkConfig,
   SnapshotThesisLayout
 } from '../types/market';
 
+export type {
+  SnapshotChartGeometry,
+  MobileCropTransform,
+  ComputedCropResult
+} from './mobileSnapshotCrop';
+
+export {
+  computeMobileCropRect,
+  resolveDestPlotMetrics,
+  resolveSourceAxisPixels,
+  isManualCropAdjusted,
+  resolveLiveChartSnapshotGeometry,
+  extractLiveChartSnapshotGeometry,
+  DEFAULT_MOBILE_CROP_TRANSFORM
+} from './mobileSnapshotCrop';
+
 /**
  * Lebar logis default dan jarak pemisah untuk panel samping rencana trading (#132, #133)
  */
 export const SNAPSHOT_SIDE_PANEL_WIDTH = 380;
 export const SNAPSHOT_SIDE_PANEL_GAP = 16;
+
+/**
+ * Konstanta dimensi logis Mobile Share Mode (Portrait):
+ * Basis lebar 540px menghasilkan 1080px pada skala default 2x (1080x1920 pada mode Story 9:16).
+ */
+export const SNAPSHOT_MOBILE_LOGICAL_WIDTH = 540;
+export const SNAPSHOT_MOBILE_STORY_HEIGHT = 960;
+export const SNAPSHOT_MOBILE_PADDING = 16;
+export const SNAPSHOT_MOBILE_BLOCK_GAP = 12;
+export const SNAPSHOT_MOBILE_ATTRIBUTION_HEIGHT = 68;
 
 export type SnapshotScope = 'active' | 'all';
 export type SnapshotMode = 'branded' | 'clean';
@@ -75,6 +119,13 @@ export interface SnapshotOptions {
   sidePanelWidth?: number;
   sidePanelGap?: number;
   themeConfig?: ThemeConfig;
+  // Opsi Mobile Share Mode (Portrait)
+  orientation?: SnapshotOrientation;
+  mobileAspect?: SnapshotMobileAspect;
+  mobileCropMode?: SnapshotMobileCropMode;
+  mobileShowThesis?: boolean;
+  chartGeometry?: SnapshotChartGeometry | null;
+  mobileCropTransform?: Partial<MobileCropTransform> | null;
 }
 
 export interface CompositeDimensions {
@@ -537,7 +588,8 @@ export function resolveEffectiveScale(options: SnapshotOptions): number {
  */
 export function calculateThesisPanelHeight(
   plan: ParsedTradingPlan | null | undefined,
-  panelWidth: number = SNAPSHOT_SIDE_PANEL_WIDTH
+  panelWidth: number = SNAPSHOT_SIDE_PANEL_WIDTH,
+  themeConfig?: ThemeConfig
 ): number {
   if (!plan) return 0;
   const layout = measureThesisOverlayLayout(plan, {
@@ -547,14 +599,15 @@ export function calculateThesisPanelHeight(
     width: panelWidth,
     scaleX: 1,
     scaleY: 1,
-    coordsAreScaled: true
+    coordsAreScaled: true,
+    themeConfig
   });
   return Math.ceil(layout.outerBox.h);
 }
 
 /**
  * Menghitung dimensi presisi untuk komposit snapshot kartu maupun ekspor clean.
- * Mendukung tata letak berdampingan (Side-by-Side) dengan panel samping mandiri 380px (#132, #133).
+ * Mendukung orientasi Desktop (Landscape + Side Panel) maupun Mobile Share Mode (Portrait 3-Blok).
  */
 export function calculateCompositeDimensions(
   sourceWidth: number,
@@ -565,15 +618,74 @@ export function calculateCompositeDimensions(
   const scale = resolveEffectiveScale(options);
   const padding = options.padding ?? 24;
 
-  // Evaluasi apakah tata letak side-panel aktif dan memiliki rencana trading aktif.
-  // Sesuai kesepakatan Spec #132 / Q10, activePlans[0] berfungsi sebagai rencana trading aktif utama
-  // (primary active trading plan) untuk panel samping jika terdapat beberapa rencana aktif.
-  const isSidePanel = options.thesisLayout === 'side-panel';
+  // Evaluasi rencana trading aktif utama (activePlans[0])
   const activePlan =
     options.tradingPlan ??
     options.plan ??
     (Array.isArray(options.activePlans) && options.activePlans.length > 0 ? options.activePlans[0] : null);
   const hasActivePlan = Boolean(activePlan);
+
+  // Mode Orientasi Mobile / Portrait (540px basis logis -> 1080px di 2x)
+  if (options.orientation === 'mobile') {
+    const isClean = mode === 'clean';
+    const pad = isClean ? 0 : SNAPSHOT_MOBILE_PADDING;
+    const gap = SNAPSHOT_MOBILE_BLOCK_GAP;
+    const contentW = SNAPSHOT_MOBILE_LOGICAL_WIDTH - pad * 2;
+    const hasThesis = Boolean(options.mobileShowThesis !== false && hasActivePlan);
+    const attrH = isClean ? 0 : SNAPSHOT_MOBILE_ATTRIBUTION_HEIGHT;
+    const mobileAspect = options.mobileAspect ?? 'adaptive';
+
+    let chartH: number;
+    let thesisH: number;
+    let totalH: number;
+
+    if (mobileAspect === 'story-9-16') {
+      totalH = SNAPSHOT_MOBILE_STORY_HEIGHT;
+      const usableH = totalH - pad * 2 - (isClean ? 0 : gap + attrH);
+      if (hasThesis) {
+        chartH = Math.round(totalH * 0.55);
+        thesisH = Math.max(120, usableH - chartH - gap);
+      } else {
+        chartH = usableH;
+        thesisH = 0;
+      }
+    } else {
+      // Mode Adaptif: kotak chart 4:5 (portrait), blok tesis memanjang penuh tanpa kepotong
+      chartH = Math.round(contentW * 1.25);
+      thesisH = hasThesis ? calculateThesisPanelHeight(activePlan, contentW, options.themeConfig) : 0;
+      totalH = pad + chartH + (hasThesis ? gap + thesisH : 0) + (isClean ? 0 : gap + attrH) + pad;
+    }
+
+    const chartY = pad;
+    const panelY = hasThesis ? chartY + chartH + gap : 0;
+    const attrY = hasThesis ? panelY + thesisH + gap : chartY + chartH + gap;
+
+    return {
+      width: Math.round(SNAPSHOT_MOBILE_LOGICAL_WIDTH * scale),
+      height: Math.round(totalH * scale),
+      chartX: Math.round(pad * scale),
+      chartY: Math.round(chartY * scale),
+      chartWidth: Math.round(contentW * scale),
+      chartHeight: Math.round(chartH * scale),
+      ...(hasThesis
+        ? {
+            panelX: Math.round(pad * scale),
+            panelY: Math.round(panelY * scale),
+            panelWidth: Math.round(contentW * scale),
+            panelHeight: Math.round(thesisH * scale),
+            panelGap: Math.round(gap * scale)
+          }
+        : {}),
+      attributionY: isClean ? 0 : Math.round(attrY * scale),
+      attributionHeight: Math.round(attrH * scale),
+      attributionWidth: isClean ? 0 : Math.round(contentW * scale)
+    };
+  }
+
+  // Evaluasi apakah tata letak side-panel aktif dan memiliki rencana trading aktif.
+  // Sesuai kesepakatan Spec #132 / Q10, activePlans[0] berfungsi sebagai rencana trading aktif utama
+  // (primary active trading plan) untuk panel samping jika terdapat beberapa rencana aktif.
+  const isSidePanel = options.thesisLayout === 'side-panel';
 
   if (isSidePanel && hasActivePlan) {
     const panelWidthLogical = options.sidePanelWidth ?? SNAPSHOT_SIDE_PANEL_WIDTH;
@@ -1024,6 +1136,388 @@ export function drawSecurityWatermark(
 }
 
 /**
+ * Memotong teks agar tidak melewati `maxWidth` dengan akhiran elipsis `…`.
+ */
+function truncateCanvasText(
+  ctx: any,
+  text: string,
+  maxWidth: number,
+  fallbackCharPx: number
+): string {
+  if (!text) return '';
+  const measure = (s: string) =>
+    ctx && typeof ctx.measureText === 'function' ? ctx.measureText(s).width : s.length * fallbackCharPx;
+  if (maxWidth <= 0) return '';
+  if (measure(text) <= maxWidth) return text;
+  const ellipsis = '…';
+  let end = text.length;
+  while (end > 1 && measure(text.slice(0, end) + ellipsis) > maxWidth) {
+    end--;
+  }
+  return text.slice(0, Math.max(1, end)) + ellipsis;
+}
+
+/**
+ * Menghitung dimensi & area crop efektif untuk Mobile Share Mode.
+ * Diekspor agar UI pratinjau dapat mengetahui status `offScreenFallback` tanpa duplikasi rumus.
+ */
+export function resolveMobileSnapshotCropInfo(
+  sourceWidth: number,
+  sourceHeight: number,
+  options: SnapshotOptions
+): { dim: CompositeDimensions; cropResult: ComputedCropResult } {
+  const safeOptions: SnapshotOptions = { ...options, orientation: 'mobile' };
+  const scale = resolveEffectiveScale(safeOptions);
+  const dim = calculateCompositeDimensions(sourceWidth, sourceHeight, safeOptions);
+  const cropMode = safeOptions.mobileCropMode ?? 'auto-plan';
+
+  const geom = safeOptions.chartGeometry;
+  const { srcPriceAxisW, srcTimeAxisH } = resolveSourceAxisPixels(sourceWidth, sourceHeight, geom);
+
+  const { targetPlotAspect } = resolveDestPlotMetrics(
+    dim.chartWidth,
+    dim.chartHeight,
+    srcPriceAxisW,
+    srcTimeAxisH,
+    scale
+  );
+
+  const cropResult = computeMobileCropRect(
+    sourceWidth,
+    sourceHeight,
+    targetPlotAspect,
+    cropMode,
+    geom,
+    safeOptions.mobileCropTransform
+  );
+
+  return { dim, cropResult };
+}
+
+/**
+ * Merender Attribution Bar versi 2 baris compact khusus Mobile Share Mode (lebar 540px logis).
+ * - Baris 1: Kiri [Logo + trawangan] · Kanan [Simbol · TF · Harga Terakhir]
+ * - Baris 2: Kiri [Avatar + Nama/Handle Profil] · Kanan [Timestamp WIB]
+ */
+function drawMobileAttributionBar(
+  ctx: any,
+  dim: CompositeDimensions,
+  options: SnapshotOptions,
+  scale: number,
+  attrColors: AttributionBarColors
+): void {
+  const activeTheme = options.themeConfig || THEME_PRESETS.signature;
+  const barX = dim.chartX;
+  const barY = dim.attributionY;
+  const barW = dim.attributionWidth ?? dim.chartWidth;
+  const barH = dim.attributionHeight;
+  if (barW <= 0 || barH <= 0) return;
+
+  // Permukaan tonal tipis (Neo-Quant Tonal Shell) tanpa border berat
+  ctx.save();
+  drawRoundedRect(ctx, barX, barY, barW, barH, 8 * scale);
+  ctx.fillStyle = activeTheme.tokens.bgContainer || (attrColors.isDark ? '#141414' : '#E2E2DC');
+  ctx.fill();
+  ctx.lineWidth = Math.max(1, Math.round(1 * scale));
+  ctx.strokeStyle = attrColors.chartBorder;
+  ctx.stroke();
+  ctx.restore();
+
+  const padX = Math.round(12 * scale);
+  const leftEdge = barX + padX;
+  const rightEdge = barX + barW - padX;
+  const row1Y = barY + Math.round(barH * 0.32);
+  const row2Y = barY + Math.round(barH * 0.70);
+  const meta = options.metadata;
+
+  // --- BARIS 1: KIRI [Logo + trawangan] | KANAN [Simbol · TF · Harga] ---
+  ctx.save();
+  ctx.textBaseline = 'middle';
+
+  const logoSize = Math.round(18 * scale);
+  const logoY = Math.round(row1Y - logoSize / 2);
+  const logoImg = options.logoImage || cachedLogoImage;
+  if (logoImg) {
+    try {
+      ctx.drawImage(logoImg, leftEdge, logoY, logoSize, logoSize);
+    } catch {
+      drawLogoFallbackBadge(ctx, leftEdge, logoY, logoSize, scale);
+    }
+  } else {
+    drawLogoFallbackBadge(ctx, leftEdge, logoY, logoSize, scale);
+  }
+
+  const brandX = leftEdge + logoSize + Math.round(7 * scale);
+  ctx.font = `800 ${Math.round(13 * scale)}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+  ctx.fillStyle = attrColors.textPrimary;
+  ctx.textAlign = 'left';
+  ctx.fillText('trawangan', brandX, row1Y);
+  const brandW = ctx.measureText ? ctx.measureText('trawangan').width : 68 * scale;
+
+  // Sisi kanan baris 1: Simbol · TF (dan Harga Terakhir bila aktif)
+  const right1MaxW = Math.max(80 * scale, rightEdge - (brandX + brandW + Math.round(12 * scale)));
+  const isMultiScope = meta.scope === 'all' || meta.symbol.toUpperCase() === 'MULTI-CHART GRID';
+  const showPrice = options.includePrice !== false && meta.lastPrice != null && !isMultiScope;
+  const priceText = showPrice ? formatSnapshotPrice(meta.lastPrice, undefined, meta.symbol) : '';
+  const symTfText = isMultiScope
+    ? `MULTI · ${meta.timeframe}`
+    : `${meta.symbol.toUpperCase()} · ${meta.timeframe}`;
+
+  let r1CursorX = rightEdge;
+  if (showPrice && priceText) {
+    ctx.font = `700 ${Math.round(12 * scale)}px "JetBrains Mono", monospace, sans-serif`;
+    ctx.fillStyle = attrColors.textPrimary;
+    ctx.textAlign = 'right';
+    ctx.fillText(priceText, r1CursorX, row1Y);
+    const pw = ctx.measureText ? ctx.measureText(priceText).width : priceText.length * 7 * scale;
+    r1CursorX -= pw + Math.round(6 * scale);
+
+    ctx.font = `400 ${Math.round(11 * scale)}px sans-serif`;
+    ctx.fillStyle = attrColors.dotSeparator;
+    ctx.fillText('·', r1CursorX, row1Y);
+    r1CursorX -= Math.round(10 * scale);
+  }
+
+  const symMaxW = Math.max(40 * scale, right1MaxW - (rightEdge - r1CursorX));
+  ctx.font = `600 ${Math.round(11 * scale)}px "JetBrains Mono", monospace, sans-serif`;
+  ctx.fillStyle = attrColors.textSecondary;
+  ctx.textAlign = 'right';
+  const safeSymTf = truncateCanvasText(ctx, symTfText, symMaxW, 6.5 * scale);
+  ctx.fillText(safeSymTf, r1CursorX, row1Y);
+  ctx.restore();
+
+  // --- BARIS 2: KIRI [Avatar + Nama/Handle] | KANAN [Timestamp WIB] ---
+  ctx.save();
+  ctx.textBaseline = 'middle';
+
+  let row2RightStartX = rightEdge;
+  if (options.includeTimestamp !== false) {
+    const timestampText = formatSnapshotTimestamp(meta.timestamp, meta.timezone);
+    ctx.font = `400 ${Math.round(10 * scale)}px "JetBrains Mono", monospace, sans-serif`;
+    ctx.fillStyle = attrColors.textTimestamp;
+    ctx.textAlign = 'right';
+    ctx.fillText(timestampText, rightEdge, row2Y);
+    const tw = ctx.measureText ? ctx.measureText(timestampText).width : 110 * scale;
+    row2RightStartX = rightEdge - tw - Math.round(12 * scale);
+  }
+
+  const profile = options.userProfile;
+  const username = profile?.username?.trim() || '';
+  const rawHandle = profile?.handle?.trim() || '';
+  const avatarDataUrl = profile?.avatarDataUrl;
+  const hasPersonalIdentity = Boolean(username || rawHandle || avatarDataUrl);
+
+  let left2X = leftEdge;
+  if (hasPersonalIdentity) {
+    const avatarSize = Math.round(18 * scale);
+    const avatarRadius = avatarSize / 2;
+    const avatarCenterX = left2X + avatarRadius;
+    const avatarImg = options.avatarImage || getCachedAvatar(avatarDataUrl);
+
+    if (avatarImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(avatarCenterX, row2Y, avatarRadius, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.clip();
+      try {
+        ctx.drawImage(
+          avatarImg,
+          left2X,
+          Math.round(row2Y - avatarRadius),
+          avatarSize,
+          avatarSize
+        );
+      } catch {
+        renderAvatarInitialBadge(ctx, avatarCenterX, row2Y, avatarRadius, username || rawHandle || 'T', scale);
+      }
+      ctx.restore();
+    } else {
+      renderAvatarInitialBadge(ctx, avatarCenterX, row2Y, avatarRadius, username || rawHandle || 'T', scale);
+    }
+
+    left2X += avatarSize + Math.round(7 * scale);
+
+    const formattedHandle = rawHandle ? (rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`) : '';
+    const identityLabel = username && formattedHandle
+      ? `${username} · ${formattedHandle}`
+      : username || formattedHandle || 'Trader';
+
+    const maxIdentityW = Math.max(40 * scale, row2RightStartX - left2X);
+    ctx.font = `600 ${Math.round(11 * scale)}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = attrColors.textPrimary;
+    ctx.textAlign = 'left';
+    const safeIdentity = truncateCanvasText(ctx, identityLabel, maxIdentityW, 6.2 * scale);
+    ctx.fillText(safeIdentity, left2X, row2Y);
+  } else {
+    const providerLabel = `${meta.providerId.toUpperCase()} · kaleksananbarqi.github.io/trawangan`;
+    const maxFallbackW = Math.max(40 * scale, row2RightStartX - left2X);
+    ctx.font = `400 ${Math.round(10.5 * scale)}px "JetBrains Mono", monospace, sans-serif`;
+    ctx.fillStyle = attrColors.textUrl;
+    ctx.textAlign = 'left';
+    const safeFallback = truncateCanvasText(ctx, providerLabel, maxFallbackW, 6 * scale);
+    ctx.fillText(safeFallback, left2X, row2Y);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Merender komposit snapshot khusus Mobile Share Mode (Portrait 3-Blok: Chart -> Thesis -> Attribution).
+ */
+function compositeMobileSnapshot(
+  ctx: any,
+  canvas: any,
+  sourceCanvasOrImage: any,
+  sourceWidth: number,
+  sourceHeight: number,
+  dim: CompositeDimensions,
+  options: SnapshotOptions,
+  scale: number,
+  mode: SnapshotMode,
+  activePlan: (ParsedTradingPlan & { id?: string }) | null,
+  effectiveChartBg: string
+): any {
+  const activeTheme = options.themeConfig || THEME_PRESETS.signature;
+  const themeTokens = activeTheme.tokens;
+  const customBg = options.customBackground;
+  const isCustomSolid = customBg?.mode === 'solid' && Boolean(customBg.solidColor);
+  const isCustomGradient =
+    customBg?.mode === 'gradient' && Boolean(customBg.gradientTop || customBg.gradientBottom);
+
+  const isClean = mode === 'clean';
+  const frameBg = options.backgroundColor || themeTokens.bgDarkest || '#0F0F0F';
+  const attrColors = resolveAttributionBarColors(frameBg, options.themeConfig);
+
+  // 1. Latar Luar Shell (Neo-Quant Tonal Shell)
+  ctx.save();
+  if (!isClean) {
+    drawRoundedRect(ctx, 0, 0, dim.width, dim.height, 12 * scale);
+    ctx.fillStyle = frameBg;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, Math.round(1 * scale));
+    ctx.strokeStyle = attrColors.outerBorder;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = frameBg;
+    ctx.fillRect(0, 0, dim.width, dim.height);
+  }
+  ctx.restore();
+
+  // 2. Blok 1: Potongan Chart (Auto-Crop Trade Plan / Full Chart) + Sumbu Harga & Waktu
+  const { cropResult } = resolveMobileSnapshotCropInfo(sourceWidth, sourceHeight, options);
+  ctx.save();
+  drawRoundedRect(ctx, dim.chartX, dim.chartY, dim.chartWidth, dim.chartHeight, isClean ? 0 : 8 * scale);
+  if (isCustomSolid) {
+    ctx.fillStyle = customBg!.solidColor!;
+  } else if (isCustomGradient) {
+    const chartGrad = ctx.createLinearGradient(0, dim.chartY, 0, dim.chartY + dim.chartHeight);
+    chartGrad.addColorStop(0, customBg!.gradientTop || '#0F0F0F');
+    chartGrad.addColorStop(1, customBg!.gradientBottom || '#181A20');
+    ctx.fillStyle = chartGrad;
+  } else {
+    ctx.fillStyle = frameBg;
+  }
+  ctx.fill();
+  if (typeof ctx.clip === 'function') {
+    ctx.clip();
+  }
+
+  drawCroppedChartWithAxes(
+    ctx,
+    sourceCanvasOrImage,
+    {
+      x: dim.chartX,
+      y: dim.chartY,
+      width: dim.chartWidth,
+      height: dim.chartHeight
+    },
+    cropResult,
+    scale,
+    attrColors.chartBorder
+  );
+
+  // Tanda Air Keamanan terklip khusus ke area chart
+  drawSecurityWatermark(ctx, dim, options.watermark, options.userProfile, scale, effectiveChartBg);
+  ctx.restore();
+
+  if (!isClean) {
+    ctx.save();
+    drawRoundedRect(ctx, dim.chartX, dim.chartY, dim.chartWidth, dim.chartHeight, 8 * scale);
+    ctx.lineWidth = Math.max(1, Math.round(1 * scale));
+    ctx.strokeStyle = attrColors.chartBorder;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 3. Blok 2: Thesis Trade (Adaptif penuh vs 9:16 ringkas otomatis memakai measureCtx aktual)
+  const showMobileThesis = options.mobileShowThesis !== false && Boolean(activePlan);
+  if (
+    showMobileThesis &&
+    activePlan &&
+    dim.panelX !== undefined &&
+    dim.panelY !== undefined &&
+    dim.panelWidth !== undefined &&
+    dim.panelHeight !== undefined
+  ) {
+    const isStoryMode = options.mobileAspect === 'story-9-16';
+    if (isStoryMode) {
+      const fullLayout = measureThesisOverlayLayout(activePlan, {
+        variant: 'side-panel',
+        x: dim.panelX,
+        y: dim.panelY,
+        width: dim.panelWidth,
+        scaleX: scale,
+        scaleY: scale,
+        coordsAreScaled: true,
+        themeConfig: options.themeConfig,
+        measureCtx: ctx
+      });
+
+      if (fullLayout.outerBox.h <= dim.panelHeight) {
+        drawMeasuredThesisLayout(ctx, {
+          ...fullLayout,
+          outerBox: { ...fullLayout.outerBox, h: dim.panelHeight }
+        });
+      } else {
+        renderThesisOverlayOnCanvas(ctx, activePlan, {
+          variant: 'side-panel',
+          x: dim.panelX,
+          y: dim.panelY,
+          width: dim.panelWidth,
+          height: dim.panelHeight,
+          maxHeight: dim.panelHeight,
+          compactEssential: true,
+          scaleX: scale,
+          scaleY: scale,
+          coordsAreScaled: true,
+          themeConfig: options.themeConfig,
+          measureCtx: ctx
+        });
+      }
+    } else {
+      renderDedicatedThesisSidePanel(
+        ctx,
+        activePlan,
+        dim.panelX,
+        dim.panelY,
+        dim.panelWidth,
+        dim.panelHeight,
+        scale,
+        options.themeConfig
+      );
+    }
+  }
+
+  // 4. Blok 3: Attribution Bar 2 Baris Compact (hanya pada mode Branded)
+  if (!isClean) {
+    drawMobileAttributionBar(ctx, dim, options, scale, attrColors);
+  }
+
+  return canvas;
+}
+
+/**
  * Merender grafik sumber ke dalam kanvas komposit dengan bingkai kartu dan Attribution Bar
  */
 export function compositeSnapshot(
@@ -1079,6 +1573,22 @@ export function compositeSnapshot(
     : isCustomGradient
       ? (customBg!.gradientTop || '#0F0F0F')
       : (options.backgroundColor || themeTokens.bgDarkest || '#0F0F0F');
+
+  if (options.orientation === 'mobile') {
+    return compositeMobileSnapshot(
+      ctx,
+      canvas,
+      sourceCanvasOrImage,
+      sourceWidth,
+      sourceHeight,
+      dim,
+      options,
+      scale,
+      mode,
+      activePlan,
+      effectiveChartBg
+    );
+  }
 
   if (mode === 'clean') {
     if (isCustomSolid) {
