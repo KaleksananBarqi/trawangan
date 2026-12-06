@@ -46,6 +46,7 @@ impl BinanceAdapter {
         }
     }
 
+    #[cfg(test)]
     pub fn with_base_urls(
         client: reqwest::Client,
         cfg: StoredBrokerRow,

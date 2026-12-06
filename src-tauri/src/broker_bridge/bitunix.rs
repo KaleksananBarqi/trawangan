@@ -23,6 +23,7 @@ impl BitunixAdapter {
         }
     }
 
+    #[cfg(test)]
     pub fn with_base_url(
         client: reqwest::Client,
         cfg: StoredBrokerRow,

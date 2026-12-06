@@ -22,6 +22,7 @@ pub(crate) type BrokerAccountState = (
 );
 
 /// Deklarasi kemampuan tiap adapter broker agar perintah Tauri tidak menebak perilaku via `match broker_id`.
+#[allow(dead_code)] // Akan dikonsumsi oleh command eksekusi Wave 2 (#279–#282).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrokerCapabilities {
     pub supports_entry_sl_tp: bool,
@@ -35,6 +36,7 @@ pub struct BrokerCapabilities {
 
 /// Kontrak internal seragam untuk seluruh konektor broker (Binance, Bitunix, dan Local MT5 Bridge).
 pub trait BrokerAdapter: Send + Sync {
+    #[allow(dead_code)]
     fn capabilities(&self) -> BrokerCapabilities;
     fn verify_connection(&self) -> BoxFuture<'_, Result<BrokerAccountSummary, String>>;
     fn get_account_state(&self) -> BoxFuture<'_, Result<BrokerAccountState, String>>;

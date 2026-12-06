@@ -19,16 +19,15 @@ pub use mt5::{
     parse_mt5_protections, read_http_request, HttpReadError, Mt5BridgeState, ParsedHttpRequest,
 };
 
+use adapter::{prepare_unverified_adapter, prepare_verified_adapter, BrokerAdapter};
 use binance::{align_binance_futures_qty, place_binance_futures_close_tpsl};
 use bitunix::{
     bitunix_base_url, bitunix_get_json, bitunix_post_json, bitunix_sign,
     strip_bitunix_kind_suffix,
 };
 use mt5::{
-    dispatch_mt5_command_with_ack, ensure_mt5_loopback_listener, extract_mt5_ea_version,
-    fetch_mt5_candles_from_cache, fetch_mt5_history_from_cache, is_local_mt5_loopback,
-    next_mt5_cmd_id, resolve_mt5_account_snapshot, wait_for_mt5_heartbeat,
-    DEFAULT_MT5_BRIDGE_PORT,
+    dispatch_mt5_command_with_ack, ensure_mt5_loopback_listener, fetch_mt5_candles_from_cache,
+    fetch_mt5_history_from_cache, is_local_mt5_loopback, next_mt5_cmd_id,
 };
 
 use crate::db::DbState;
@@ -602,6 +601,16 @@ pub(crate) fn load_stored_broker(conn: &Connection, broker_id: &str) -> Result<S
     .map_err(|_| format!("Kredensial untuk broker '{}' belum dikonfigurasi.", broker_id))
 }
 
+pub(crate) fn mark_broker_verified(conn: &Connection, broker_id: &str) -> Result<(), String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    conn.execute(
+        "UPDATE broker_credentials SET is_verified = 1, updated_at = ?1 WHERE broker_id = ?2",
+        params![now, broker_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub(crate) fn clean_exchange_symbol(raw: &str) -> String {
     raw.split(':')
         .next_back()
@@ -749,218 +758,6 @@ pub fn delete_broker_credentials(db: State<'_, DbState>, broker_id: String) -> R
     Ok(())
 }
 
-async fn fetch_account_summary_internal(
-    broker_id: &str,
-    cfg: &StoredBrokerRow,
-) -> Result<BrokerAccountSummary, String> {
-    let client = http_client_10s()?;
-
-    match broker_id {
-        "binance" => {
-            if cfg.api_key.is_empty() || cfg.api_secret_plain.is_empty() {
-                return Err("API Key dan Secret Binance wajib diisi.".to_string());
-            }
-            let ts = chrono::Utc::now().timestamp_millis();
-            let query = format!("timestamp={}&recvWindow=5000", ts);
-            let sig = hmac_sha256_hex(&cfg.api_secret_plain, &query);
-            let is_spot = cfg.market_mode == "spot";
-            let base = if is_spot {
-                "https://api.binance.com"
-            } else {
-                "https://fapi.binance.com"
-            };
-            let path = if is_spot {
-                "/api/v3/account"
-            } else {
-                "/fapi/v2/account"
-            };
-            let url = format!("{}{}?{}&signature={}", base, path, query, sig);
-            let resp = client
-                .get(&url)
-                .header("X-MBX-APIKEY", &cfg.api_key)
-                .send()
-                .await
-                .map_err(|e| format!("Gagal menghubungi Binance: {}", e))?;
-
-            let status = resp.status();
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            if !status.is_success() {
-                let msg = json
-                    .get("msg")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Koneksi Binance ditolak");
-                return Err(format!("Binance API Error: {}", msg));
-            }
-
-            if is_spot {
-                let mut usdt_free = 0.0;
-                let mut usdt_locked = 0.0;
-                if let Some(arr) = json.get("balances").and_then(|v| v.as_array()) {
-                    for b in arr {
-                        if b.get("asset").and_then(|a| a.as_str()) == Some("USDT") {
-                            usdt_free = b
-                                .get("free")
-                                .and_then(|v| v.as_str())
-                                .and_then(|s| s.parse::<f64>().ok())
-                                .unwrap_or(0.0);
-                            usdt_locked = b
-                                .get("locked")
-                                .and_then(|v| v.as_str())
-                                .and_then(|s| s.parse::<f64>().ok())
-                                .unwrap_or(0.0);
-                        }
-                    }
-                }
-                Ok(BrokerAccountSummary {
-                    broker_id: "binance".to_string(),
-                    connected: true,
-                    currency: "USDT".to_string(),
-                    balance: usdt_free + usdt_locked,
-                    equity: usdt_free + usdt_locked,
-                    available_margin: usdt_free,
-                    server_info: "Binance Spot REST".to_string(),
-                    ea_version: None,
-                })
-            } else {
-                let wallet: f64 = json
-                    .get("totalWalletBalance")
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0.0);
-                let margin_bal: f64 = json
-                    .get("totalMarginBalance")
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(wallet);
-                let avail: f64 = json
-                    .get("availableBalance")
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(wallet);
-                Ok(BrokerAccountSummary {
-                    broker_id: "binance".to_string(),
-                    connected: true,
-                    currency: "USDT".to_string(),
-                    balance: wallet,
-                    equity: margin_bal,
-                    available_margin: avail,
-                    server_info: "Binance USDⓈ-M Futures".to_string(),
-                    ea_version: None,
-                })
-            }
-        }
-        "bitunix" => {
-            if cfg.api_key.is_empty() || cfg.api_secret_plain.is_empty() {
-                return Err("API Key dan Secret Bitunix wajib diisi.".to_string());
-            }
-            let ts = chrono::Utc::now().timestamp_millis().to_string();
-            let nonce = format!("trw{}", ts);
-            let query_concat = "marginCoinUSDT";
-            let sign = bitunix_sign(&nonce, &ts, &cfg.api_key, query_concat, "", &cfg.api_secret_plain);
-            let base = if cfg.endpoint_url.is_empty() {
-                "https://fapi.bitunix.com"
-            } else {
-                cfg.endpoint_url.trim_end_matches('/')
-            };
-            let url = format!("{}/api/v1/futures/account?marginCoin=USDT", base);
-            let resp = client
-                .get(&url)
-                .header("api-key", &cfg.api_key)
-                .header("nonce", &nonce)
-                .header("timestamp", &ts)
-                .header("sign", &sign)
-                .header("Content-Type", "application/json")
-                .send()
-                .await
-                .map_err(|e| format!("Gagal menghubungi Bitunix: {}", e))?;
-
-            let status = resp.status();
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
-            if !status.is_success() || code != 0 {
-                let msg = json
-                    .get("msg")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Otentikasi Bitunix gagal");
-                return Err(format!("Bitunix API Error: {}", msg));
-            }
-            let data = json.get("data").cloned().unwrap_or(serde_json::Value::Null);
-            let avail = data
-                .get("available")
-                .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
-                .unwrap_or(0.0);
-            let margin = data
-                .get("margin")
-                .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
-                .unwrap_or(0.0);
-            let pnl = data
-                .get("crossUnrealizedPNL")
-                .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
-                .unwrap_or(0.0);
-
-            Ok(BrokerAccountSummary {
-                broker_id: "bitunix".to_string(),
-                connected: true,
-                currency: "USDT".to_string(),
-                balance: avail + margin,
-                equity: avail + margin + pnl,
-                available_margin: avail,
-                server_info: "Bitunix Perpetual OpenAPI".to_string(),
-                ea_version: None,
-            })
-        }
-        "mt5" => {
-            let base = cfg.endpoint_url.trim().trim_end_matches('/');
-            let url = format!("{}/account", base);
-            let resp = client
-                .get(&url)
-                .header("X-Trawangan-Token", &cfg.api_secret_plain)
-                .send()
-                .await
-                .map_err(|e| {
-                    format!(
-                        "Tidak dapat terhubung ke Local MT5 Bridge di {} ({}). Pastikan terminal MetaTrader 5 dan EA TrawanganMT5Bridge sedang aktif.",
-                        base, e
-                    )
-                })?;
-
-            let status = resp.status();
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            if !status.is_success() {
-                let msg = json
-                    .get("error")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Token MT5 lokal tidak cocok");
-                return Err(format!("MT5 Bridge Error: {}", msg));
-            }
-            let ea_ver = extract_mt5_ea_version(&json);
-            Ok(BrokerAccountSummary {
-                broker_id: "mt5".to_string(),
-                connected: true,
-                currency: json
-                    .get("currency")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("USD")
-                    .to_string(),
-                balance: json.get("balance").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                equity: json.get("equity").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                available_margin: json
-                    .get("freeMargin")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0),
-                server_info: json
-                    .get("server")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("MT5 Local EA Bridge")
-                    .to_string(),
-                ea_version: ea_ver,
-            })
-        }
-        _ => Err(format!("Broker '{}' tidak dikenal.", broker_id)),
-    }
-}
-
-
 #[tauri::command]
 pub async fn verify_broker_connection(
     app: AppHandle,
@@ -969,29 +766,12 @@ pub async fn verify_broker_connection(
     broker_id: String,
 ) -> Result<BrokerAccountSummary, String> {
     mt5_state.set_app_handle(app);
-    let cfg = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        load_stored_broker(&conn, &broker_id)?
-    };
-
-    let summary = if broker_id == "mt5" && is_local_mt5_loopback(&cfg.endpoint_url) {
-        let port = parse_local_mt5_loopback(&cfg.endpoint_url)
-            .map(|(_, p)| p)
-            .unwrap_or(DEFAULT_MT5_BRIDGE_PORT);
-        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-        wait_for_mt5_heartbeat(&mt5_state.cache, port, 2_500).await?
-    } else {
-        fetch_account_summary_internal(&broker_id, &cfg).await?
-    };
+    let adapter = prepare_unverified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    let summary = adapter.verify_connection().await?;
 
     {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        let now = chrono::Utc::now().timestamp_millis();
-        conn.execute(
-            "UPDATE broker_credentials SET is_verified = 1, updated_at = ?1 WHERE broker_id = ?2",
-            params![now, broker_id],
-        )
-        .map_err(|e| e.to_string())?;
+        mark_broker_verified(&conn, &broker_id)?;
     }
 
     Ok(summary)
@@ -1005,227 +785,8 @@ pub async fn get_broker_account_state(
     broker_id: String,
 ) -> Result<(BrokerAccountSummary, Vec<BrokerPositionItem>, Vec<BrokerOpenOrderItem>), String> {
     mt5_state.set_app_handle(app);
-    let cfg = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        load_stored_broker(&conn, &broker_id)?
-    };
-    if !cfg.is_verified {
-        return Err("Broker belum terverifikasi. Jalankan 'Tes Koneksi & Verifikasi' di Pengaturan terlebih dahulu.".to_string());
-    }
-
-    if broker_id == "mt5" && is_local_mt5_loopback(&cfg.endpoint_url) {
-        let port = parse_local_mt5_loopback(&cfg.endpoint_url)
-            .map(|(_, p)| p)
-            .unwrap_or(DEFAULT_MT5_BRIDGE_PORT);
-        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-        let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        return resolve_mt5_account_snapshot(&guard, now_ms, port);
-    }
-
-    let summary = fetch_account_summary_internal(&broker_id, &cfg).await?;
-    let mut positions = Vec::new();
-    let mut open_orders = Vec::new();
-
-    let client = http_client_10s()?;
-
-    if broker_id == "binance" && cfg.market_mode != "spot" {
-        let ts = chrono::Utc::now().timestamp_millis();
-        let q = format!("timestamp={}&recvWindow=5000", ts);
-        let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
-        if let Ok(resp) = client
-            .get(format!("https://fapi.binance.com/fapi/v2/positionRisk?{}&signature={}", q, sig))
-            .header("X-MBX-APIKEY", &cfg.api_key)
-            .send()
-            .await
-        {
-            if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
-                for item in arr {
-                    let amt: f64 = item
-                        .get("positionAmt")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0.0);
-                    if amt.abs() > 0.0 {
-                        let sym = item
-                            .get("symbol")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let entry: f64 = item
-                            .get("entryPrice")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(0.0);
-                        let pnl: f64 = item
-                            .get("unRealizedProfit")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(0.0);
-                        let lev: Option<u32> = item
-                            .get("leverage")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse().ok());
-                        positions.push(BrokerPositionItem {
-                            id: format!("{}:{}", sym, if amt > 0.0 { "LONG" } else { "SHORT" }),
-                            symbol: sym,
-                            side: if amt > 0.0 { "LONG".to_string() } else { "SHORT".to_string() },
-                            size: amt.abs(),
-                            entry_price: entry,
-                            unrealized_pnl: pnl,
-                            leverage: lev,
-                            current_price: None,
-                            stop_loss: None,
-                            take_profit: None,
-                        });
-                    }
-                }
-            }
-        }
-
-        let ts2 = chrono::Utc::now().timestamp_millis();
-        let q2 = format!("timestamp={}&recvWindow=5000", ts2);
-        let sig2 = hmac_sha256_hex(&cfg.api_secret_plain, &q2);
-        if let Ok(resp) = client
-            .get(format!("https://fapi.binance.com/fapi/v1/openOrders?{}&signature={}", q2, sig2))
-            .header("X-MBX-APIKEY", &cfg.api_key)
-            .send()
-            .await
-        {
-            if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
-                for o in arr {
-                    let otype = o.get("type").and_then(|v| v.as_str()).unwrap_or("LIMIT").to_string();
-                    let side = o.get("side").and_then(|v| v.as_str()).unwrap_or("BUY").to_string();
-                    let sym = o.get("symbol").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let price_val = o
-                        .get("price")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse::<f64>().ok())
-                        .filter(|p| *p > 0.0)
-                        .or_else(|| {
-                            o.get("stopPrice")
-                                .and_then(|v| v.as_str())
-                                .and_then(|s| s.parse::<f64>().ok())
-                                .filter(|p| *p > 0.0)
-                        })
-                        .unwrap_or(0.0);
-                    let close_pos = o.get("closePosition").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let reduce_only = o.get("reduceOnly").and_then(|v| v.as_bool()).unwrap_or(false);
-                    if close_pos && (otype == "STOP_MARKET" || otype == "TAKE_PROFIT_MARKET") && price_val > 0.0 {
-                        let target_pos_side = if side == "SELL" { "LONG" } else { "SHORT" };
-                        for p in &mut positions {
-                            if p.symbol == sym && p.side == target_pos_side {
-                                if otype == "STOP_MARKET" {
-                                    p.stop_loss = Some(price_val);
-                                } else {
-                                    p.take_profit = Some(price_val);
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    // Order reduceOnly non-closePosition (STOP_MARKET / TAKE_PROFIT_MARKET) dikelola sebagai Partial TP/SL
-                    if reduce_only && !close_pos && (otype == "STOP_MARKET" || otype == "TAKE_PROFIT_MARKET") {
-                        continue;
-                    }
-                    open_orders.push(BrokerOpenOrderItem {
-                        order_id: o
-                            .get("orderId")
-                            .map(|v| v.to_string().trim_matches('"').to_string())
-                            .unwrap_or_default(),
-                        symbol: sym,
-                        side,
-                        order_type: otype,
-                        price: price_val,
-                        quantity: o
-                            .get("origQty")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(0.0),
-                        stop_loss: None,
-                        take_profit: None,
-                    });
-                }
-            }
-        }
-    } else if broker_id == "bitunix" {
-        let base = if cfg.endpoint_url.trim().is_empty() {
-            "https://fapi.bitunix.com"
-        } else {
-            cfg.endpoint_url.trim().trim_end_matches('/')
-        };
-        if let Ok(json) = bitunix_get_json(&client, base, "/api/v1/futures/position/get_pending_positions", "", &cfg.api_key, &cfg.api_secret_plain).await {
-            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
-                for item in arr {
-                    let qty = pick_json_f64(item, &["qty", "positionQty"]).unwrap_or(0.0);
-                    if qty.abs() <= 0.0 {
-                        continue;
-                    }
-                    let sym = pick_json_string(item, &["symbol"]);
-                    let side = normalize_position_side(&pick_json_string(item, &["side"]));
-                    let pid = pick_json_string(item, &["positionId", "id"]);
-                    positions.push(BrokerPositionItem {
-                        id: if pid.is_empty() { format!("{}:{}", sym, side) } else { pid },
-                        symbol: sym,
-                        side,
-                        size: qty.abs(),
-                        entry_price: pick_json_f64(item, &["avgOpenPrice", "entryPrice"]).unwrap_or(0.0),
-                        unrealized_pnl: pick_json_f64(item, &["unrealizedPNL", "unrealizedPnl"]).unwrap_or(0.0),
-                        leverage: parse_leverage_opt(item),
-                        current_price: pick_json_f64(item, &["markPrice", "lastPrice"]),
-                        stop_loss: pick_json_f64(item, &["slPrice"]).filter(|v| *v > 0.0),
-                        take_profit: pick_json_f64(item, &["tpPrice"]).filter(|v| *v > 0.0),
-                    });
-                }
-            }
-        }
-        if let Ok(json) = bitunix_get_json(&client, base, "/api/v1/futures/trade/get_pending_orders", "", &cfg.api_key, &cfg.api_secret_plain).await {
-            let list = json
-                .get("data")
-                .and_then(|d| d.get("orderList").or_else(|| Some(d)))
-                .and_then(|v| v.as_array());
-            if let Some(arr) = list {
-                for o in arr {
-                    open_orders.push(BrokerOpenOrderItem {
-                        order_id: pick_json_string(o, &["orderId", "id"]),
-                        symbol: pick_json_string(o, &["symbol"]),
-                        side: normalize_order_side(&pick_json_string(o, &["side"])),
-                        order_type: {
-                            let ot = pick_json_string(o, &["orderType", "type"]);
-                            if ot.is_empty() { "LIMIT".to_string() } else { ot.to_ascii_uppercase() }
-                        },
-                        price: pick_json_f64(o, &["price"]).unwrap_or(0.0),
-                        quantity: pick_json_f64(o, &["qty", "origQty"]).unwrap_or(0.0),
-                        stop_loss: pick_json_f64(o, &["slPrice"]).filter(|v| *v > 0.0),
-                        take_profit: pick_json_f64(o, &["tpPrice"]).filter(|v| *v > 0.0),
-                    });
-                }
-            }
-        }
-    } else if broker_id == "mt5" {
-        let base = if cfg.endpoint_url.trim().is_empty() {
-            "http://127.0.0.1:15555"
-        } else {
-            cfg.endpoint_url.trim().trim_end_matches('/')
-        };
-        if let Ok(resp) = client
-            .get(format!("{}/positions", base))
-            .header("X-Trawangan-Token", &cfg.api_secret_plain)
-            .send()
-            .await
-        {
-            if let Ok(json) = resp.json::<serde_json::Value>().await {
-                if let Some(arr) = json.get("positions").and_then(|v| v.as_array()) {
-                    positions = parse_mt5_positions(arr);
-                }
-                if let Some(arr) = json.get("orders").and_then(|v| v.as_array()) {
-                    open_orders = parse_mt5_orders(arr);
-                }
-            }
-        }
-    }
-
-    Ok((summary, positions, open_orders))
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    adapter.get_account_state().await
 }
 
 #[tauri::command]

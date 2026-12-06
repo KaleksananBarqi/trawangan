@@ -1579,7 +1579,7 @@ async fn test_t278_verify_and_get_state_flow_with_sqlite_gate() {
     let summary = unverified.verify_connection().await.unwrap();
     assert!((summary.balance - 800.0).abs() < 1e-9);
 
-    mark_broker_verified_in_conn(&conn, "binance").unwrap();
+    mark_broker_verified(&conn, "binance").unwrap();
 
     let verified = prepare_adapter_from_conn(&conn, &mt5_state, "binance", true).unwrap();
     let (acc, pos, ord) = verified.get_account_state().await.unwrap();
@@ -1750,8 +1750,57 @@ async fn test_t278_verify_then_account_state_lifecycle_via_gate() {
 
     // Setelah verifikasi: verified gate mengizinkan get_account_state
     let verified = prepare_adapter_from_conn(&conn, &mt5_state, "binance", true).unwrap();
-    let (state_summary, positions, orders) = verified.get_account_state().await.unwrap();
+    let (state_summary, state_summary_pos, state_summary_ord) = verified.get_account_state().await.unwrap();
     assert!((state_summary.balance - 1000.0).abs() < 1e-9);
-    assert!(positions.is_empty());
-    assert!(orders.is_empty());
+    assert!(state_summary_pos.is_empty());
+    assert!(state_summary_ord.is_empty());
+}
+
+#[tokio::test]
+async fn test_t278_mt5_adapter_error_paths_and_sqlite_gate_flow() {
+    // 1. Loopback belum menerima heartbeat -> get_account_state menolak dengan pesan port yang jelas
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let free_port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_broker_table(&conn).unwrap();
+    let mt5_state = Mt5BridgeState::new();
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('mt5', 'cfd', '', ?1, ?2, 1, 1)",
+        rusqlite::params![seal_secret("tok-empty"), format!("http://127.0.0.1:{}", free_port)],
+    )
+    .unwrap();
+
+    let adapter = prepare_adapter_from_conn(&conn, &mt5_state, "mt5", true).unwrap();
+    let missing_err = adapter.get_account_state().await.unwrap_err();
+    assert!(
+        missing_err.contains("Belum ada heartbeat") && missing_err.contains(&free_port.to_string()),
+        "{}",
+        missing_err
+    );
+
+    // 2. HTTP fallback 401 -> memetakan pesan error MT5 Bridge secara eksplisit
+    let err_server = MockHttpServer::start(|_| {
+        MockHttpResponse::json(
+            "HTTP/1.1 401 Unauthorized",
+            serde_json::json!({ "error": "Token MT5 tidak valid" }),
+        )
+    })
+    .await;
+
+    let http_err_adapter = Mt5LoopbackAdapter::with_http_endpoint_only(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "wrong-token".to_string(),
+            endpoint_url: err_server.base_url(),
+            is_verified: false,
+        },
+        Mt5BridgeState::new(),
+    );
+    let err = http_err_adapter.verify_connection().await.unwrap_err();
+    assert!(err.contains("MT5 Bridge Error: Token MT5 tidak valid"), "{}", err);
 }

@@ -1122,6 +1122,8 @@ pub struct Mt5LoopbackAdapter {
     client: reqwest::Client,
     cfg: StoredBrokerRow,
     mt5_state: Mt5BridgeState,
+    // Dipakai pengujian agar endpoint loopback MockHttpServer tetap menguji jalur HTTP fallback.
+    force_http_only: bool,
 }
 
 impl Mt5LoopbackAdapter {
@@ -1130,7 +1132,90 @@ impl Mt5LoopbackAdapter {
             client,
             cfg,
             mt5_state,
+            force_http_only: false,
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_http_endpoint_only(
+        client: reqwest::Client,
+        cfg: StoredBrokerRow,
+        mt5_state: Mt5BridgeState,
+    ) -> Self {
+        Self {
+            client,
+            cfg,
+            mt5_state,
+            force_http_only: true,
+        }
+    }
+
+    fn uses_loopback(&self) -> bool {
+        !self.force_http_only && is_local_mt5_loopback(&self.cfg.endpoint_url)
+    }
+
+    fn loopback_port(&self) -> u16 {
+        parse_local_mt5_loopback(&self.cfg.endpoint_url)
+            .map(|(_, p)| p)
+            .unwrap_or(DEFAULT_MT5_BRIDGE_PORT)
+    }
+
+    fn http_base_url(&self) -> String {
+        let trimmed = self.cfg.endpoint_url.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            format!("http://127.0.0.1:{}", DEFAULT_MT5_BRIDGE_PORT)
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    async fn fetch_http_account_summary(&self) -> Result<BrokerAccountSummary, String> {
+        let base = self.http_base_url();
+        let url = format!("{}/account", base);
+        let resp = self
+            .client
+            .get(&url)
+            .header("X-Trawangan-Token", &self.cfg.api_secret_plain)
+            .send()
+            .await
+            .map_err(|e| {
+                format!(
+                    "Tidak dapat terhubung ke Local MT5 Bridge di {} ({}). Pastikan terminal MetaTrader 5 dan EA TrawanganMT5Bridge sedang aktif.",
+                    base, e
+                )
+            })?;
+
+        let status = resp.status();
+        let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            let msg = json
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Token MT5 lokal tidak cocok");
+            return Err(format!("MT5 Bridge Error: {}", msg));
+        }
+        let ea_ver = extract_mt5_ea_version(&json);
+        Ok(BrokerAccountSummary {
+            broker_id: "mt5".to_string(),
+            connected: true,
+            currency: json
+                .get("currency")
+                .and_then(|v| v.as_str())
+                .unwrap_or("USD")
+                .to_string(),
+            balance: json.get("balance").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            equity: json.get("equity").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            available_margin: json
+                .get("freeMargin")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0),
+            server_info: json
+                .get("server")
+                .and_then(|v| v.as_str())
+                .unwrap_or("MT5 Local EA Bridge")
+                .to_string(),
+            ea_version: ea_ver,
+        })
     }
 }
 
@@ -1148,10 +1233,58 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
     }
 
     fn verify_connection(&self) -> BoxFuture<'_, Result<BrokerAccountSummary, String>> {
-        Box::pin(async { Err("Mt5LoopbackAdapter::verify_connection belum diimplementasikan.".to_string()) })
+        Box::pin(async move {
+            if self.uses_loopback() {
+                let port = self.loopback_port();
+                ensure_mt5_loopback_listener(
+                    &self.mt5_state,
+                    &self.cfg.api_secret_plain,
+                    &self.cfg.endpoint_url,
+                );
+                wait_for_mt5_heartbeat(&self.mt5_state.cache, port, 2_500).await
+            } else {
+                self.fetch_http_account_summary().await
+            }
+        })
     }
 
     fn get_account_state(&self) -> BoxFuture<'_, Result<BrokerAccountState, String>> {
-        Box::pin(async { Err("Mt5LoopbackAdapter::get_account_state belum diimplementasikan.".to_string()) })
+        Box::pin(async move {
+            if self.uses_loopback() {
+                let port = self.loopback_port();
+                ensure_mt5_loopback_listener(
+                    &self.mt5_state,
+                    &self.cfg.api_secret_plain,
+                    &self.cfg.endpoint_url,
+                );
+                let guard = self.mt5_state.cache.lock().map_err(|e| e.to_string())?;
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                return resolve_mt5_account_snapshot(&guard, now_ms, port);
+            }
+
+            let summary = self.fetch_http_account_summary().await?;
+            let mut positions = Vec::new();
+            let mut open_orders = Vec::new();
+            let base = self.http_base_url();
+            if let Ok(resp) = self
+                .client
+                .get(format!("{}/positions", base))
+                .header("X-Trawangan-Token", &self.cfg.api_secret_plain)
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        if let Some(arr) = json.get("positions").and_then(|v| v.as_array()) {
+                            positions = parse_mt5_positions(arr);
+                        }
+                        if let Some(arr) = json.get("orders").and_then(|v| v.as_array()) {
+                            open_orders = parse_mt5_orders(arr);
+                        }
+                    }
+                }
+            }
+            Ok((summary, positions, open_orders))
+        })
     }
 }
