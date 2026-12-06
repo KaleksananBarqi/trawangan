@@ -1,7 +1,8 @@
 // Helper & adapter untuk konektor Binance (Spot & USDⓈ-M Futures) via HMAC-SHA256.
 
 use super::adapter::{
-    validate_manual_order_request, BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities,
+    opposite_close_side, unsupported_close_position_error, validate_manual_order_request, BoxFuture,
+    BrokerAccountState, BrokerAdapter, BrokerCapabilities,
 };
 use super::{
     align_qty_to_step, clean_exchange_symbol, compute_partial_pct, format_clean_num,
@@ -111,19 +112,46 @@ impl BinanceAdapter {
         Ok((status, body))
     }
 
-    async fn signed_get_json(&self, path: &str, extra_query: Option<&str>) -> Result<serde_json::Value, String> {
-        let (status, body) = self
-            .signed_request_raw(reqwest::Method::GET, path, extra_query)
-            .await?;
+    async fn signed_request_json(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        extra_query: Option<&str>,
+        err_prefix: &str,
+        fallback_msg: &str,
+    ) -> Result<serde_json::Value, String> {
+        let (status, body) = self.signed_request_raw(method, path, extra_query).await?;
         let json: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         if !status.is_success() {
             let msg = json
                 .get("msg")
                 .and_then(|v| v.as_str())
-                .unwrap_or("Koneksi Binance ditolak");
-            return Err(format!("Binance API Error: {}", msg));
+                .unwrap_or(fallback_msg);
+            return Err(format!("{}: {}", err_prefix, msg));
         }
         Ok(json)
+    }
+
+    async fn signed_get_json(&self, path: &str, extra_query: Option<&str>) -> Result<serde_json::Value, String> {
+        self.signed_request_json(
+            reqwest::Method::GET,
+            path,
+            extra_query,
+            "Binance API Error",
+            "Koneksi Binance ditolak",
+        )
+        .await
+    }
+
+    async fn signed_post_json(
+        &self,
+        path: &str,
+        extra_query: Option<&str>,
+        err_prefix: &str,
+        fallback_msg: &str,
+    ) -> Result<serde_json::Value, String> {
+        self.signed_request_json(reqwest::Method::POST, path, extra_query, err_prefix, fallback_msg)
+            .await
     }
 
     async fn fetch_futures_positions(&self) -> Vec<BrokerPositionItem> {
@@ -474,6 +502,44 @@ impl BrokerAdapter for BinanceAdapter {
                 return Err(format!("Gagal membatalkan order Binance: {}", msg));
             }
             Ok(format!("Order #{} dibatalkan.", order_id))
+        })
+    }
+
+    fn close_position<'a>(
+        &'a self,
+        symbol: &'a str,
+        position_id: &'a str,
+        side: &'a str,
+        volume: Option<f64>,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            // Tolak eksplisit sebelum membuat query agar mode Spot tidak pernah jatuh ke error generik.
+            if !self.capabilities().supports_close_position {
+                return Err(unsupported_close_position_error("mode Binance Spot"));
+            }
+            let close_vol = volume.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+            if close_vol <= 0.0 {
+                return Err("Volume penutupan posisi wajib lebih besar dari 0.".to_string());
+            }
+
+            let sym = clean_exchange_symbol(symbol);
+            let close_side = opposite_close_side(side);
+            let query = format!(
+                "symbol={}&side={}&type=MARKET&quantity={}&reduceOnly=true",
+                sym, close_side, close_vol
+            );
+            let json = self
+                .signed_post_json("/fapi/v1/order", Some(&query), "Binance Close Error", "Close gagal")
+                .await?;
+            let oid = json
+                .get("orderId")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or_else(|| position_id.to_string());
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: oid,
+                message: format!("Posisi {} ditutup ({} {}).", sym, close_vol, close_side),
+            })
         })
     }
 

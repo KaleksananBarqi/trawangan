@@ -19,7 +19,10 @@ pub use mt5::{
     parse_mt5_protections, read_http_request, HttpReadError, Mt5BridgeState, ParsedHttpRequest,
 };
 
-use adapter::{prepare_unverified_adapter, prepare_verified_adapter, BrokerAdapter};
+use adapter::{
+    close_all_positions_with_adapter, prepare_unverified_adapter, prepare_verified_adapter,
+    BrokerAdapter,
+};
 use binance::place_binance_futures_close_tpsl;
 use bitunix::{bitunix_base_url, bitunix_get_json, bitunix_post_json};
 use mt5::{
@@ -818,161 +821,10 @@ pub async fn close_manual_broker_position(
     side: String,
     volume: Option<f64>,
 ) -> Result<ManualOrderResponse, String> {
-    let cfg = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        load_stored_broker(&conn, &broker_id)?
-    };
-    if !cfg.is_verified {
-        return Err("Broker belum terverifikasi.".to_string());
-    }
-    let close_vol = volume.filter(|v| *v > 0.0).unwrap_or(0.0);
-
-    match broker_id.as_str() {
-        "mt5" => {
-            if is_local_mt5_loopback(&cfg.endpoint_url) {
-                ensure_mt5_loopback_listener(
-                    mt5_state.inner(),
-                    &cfg.api_secret_plain,
-                    &cfg.endpoint_url,
-                );
-                let cmd = serde_json::json!({
-                    "action": "CLOSE",
-                    "ticket": position_id.trim(),
-                    "symbol": symbol.trim(),
-                    "volume": close_vol,
-                });
-                let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
-                let ticket = ack.ticket.unwrap_or_else(|| position_id.clone());
-                return Ok(ManualOrderResponse {
-                    success: true,
-                    order_id: ticket.clone(),
-                    message: if close_vol > 0.0 {
-                        format!(
-                            "Posisi MT5 #{} ({}) ditutup parsial {} Lot.",
-                            ticket,
-                            symbol.trim(),
-                            close_vol
-                        )
-                    } else {
-                        format!("Posisi MT5 #{} ({}) ditutup penuh.", ticket, symbol.trim())
-                    },
-                });
-            }
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-                .map_err(|e| e.to_string())?;
-            let base = cfg.endpoint_url.trim().trim_end_matches('/');
-            let resp = client
-                .post(format!("{}/close", base))
-                .header("X-Trawangan-Token", &cfg.api_secret_plain)
-                .json(&serde_json::json!({
-                    "ticket": position_id.trim(),
-                    "symbol": symbol.trim(),
-                    "volume": close_vol,
-                }))
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            if !resp.status().is_success() {
-                let txt = resp.text().await.unwrap_or_default();
-                return Err(format!("Gagal menutup posisi MT5: {}", txt));
-            }
-            Ok(ManualOrderResponse {
-                success: true,
-                order_id: position_id,
-                message: format!("Posisi {} ditutup.", symbol.trim()),
-            })
-        }
-        "binance" if cfg.market_mode != "spot" => {
-            if close_vol <= 0.0 {
-                return Err("Volume penutupan posisi wajib lebih besar dari 0.".to_string());
-            }
-            let sym = clean_exchange_symbol(&symbol);
-            let close_side = if side.trim().eq_ignore_ascii_case("LONG")
-                || side.trim().eq_ignore_ascii_case("BUY")
-            {
-                "SELL"
-            } else {
-                "BUY"
-            };
-            let ts = chrono::Utc::now().timestamp_millis();
-            let q = format!(
-                "symbol={}&side={}&type=MARKET&quantity={}&reduceOnly=true&timestamp={}&recvWindow=5000",
-                sym, close_side, close_vol, ts
-            );
-            let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-                .map_err(|e| e.to_string())?;
-            let resp = client
-                .post(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q, sig))
-                .header("X-MBX-APIKEY", &cfg.api_key)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            let status = resp.status();
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            if !status.is_success() {
-                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Close gagal");
-                return Err(format!("Binance Close Error: {}", msg));
-            }
-            let oid = json
-                .get("orderId")
-                .map(|v| v.to_string().trim_matches('"').to_string())
-                .unwrap_or(position_id);
-            Ok(ManualOrderResponse {
-                success: true,
-                order_id: oid,
-                message: format!("Posisi {} ditutup ({} {}).", sym, close_vol, close_side),
-            })
-        }
-        "bitunix" => {
-            if close_vol <= 0.0 {
-                return Err("Volume penutupan posisi Bitunix wajib lebih besar dari 0.".to_string());
-            }
-            let sym = clean_exchange_symbol(&symbol);
-            let close_side = if side.trim().eq_ignore_ascii_case("LONG")
-                || side.trim().eq_ignore_ascii_case("BUY")
-            {
-                "SELL"
-            } else {
-                "BUY"
-            };
-            let base = bitunix_base_url(&cfg.endpoint_url);
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-                .map_err(|e| e.to_string())?;
-            let body = serde_json::json!({
-                "symbol": sym,
-                "side": close_side,
-                "tradeSide": "CLOSE",
-                "orderType": "MARKET",
-                "qty": close_vol.to_string(),
-                "positionId": position_id.trim(),
-            });
-            let json = bitunix_post_json(&client, base, "/api/v1/futures/trade/place_order", &body, &cfg.api_key, &cfg.api_secret_plain).await?;
-            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
-            if code != 0 {
-                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal menutup posisi Bitunix");
-                return Err(format!("Bitunix Close Error: {}", msg));
-            }
-            let oid = json
-                .get("data")
-                .and_then(|d| d.get("orderId"))
-                .and_then(|v| v.as_str())
-                .unwrap_or(&position_id)
-                .to_string();
-            Ok(ManualOrderResponse {
-                success: true,
-                order_id: oid,
-                message: format!("Posisi Bitunix {} ditutup ({} {}).", sym, close_vol, close_side),
-            })
-        }
-        _ => Err("Penutupan posisi satu-klik untuk broker ini belum didukung; gunakan order berlawanan atau terminal broker.".to_string()),
-    }
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    adapter
+        .close_position(&symbol, &position_id, &side, volume)
+        .await
 }
 
 #[tauri::command]
@@ -1597,73 +1449,9 @@ pub async fn close_all_broker_positions(
     mt5_state: State<'_, Mt5BridgeState>,
     broker_id: String,
 ) -> Result<CloseAllResult, String> {
-    let (_, positions, _) =
-        get_broker_account_state(app, db.clone(), mt5_state.clone(), broker_id.clone()).await?;
-    let total = positions.len();
-    if total == 0 {
-        return Ok(CloseAllResult {
-            success: true,
-            total: 0,
-            closed: 0,
-            failed: 0,
-            reports: Vec::new(),
-            message: "Tidak ada posisi terbuka untuk ditutup.".to_string(),
-        });
-    }
-
-    let mut closed = 0usize;
-    let mut failed = 0usize;
-    let mut reports = Vec::with_capacity(total);
-    for pos in positions {
-        let vol = if broker_id == "mt5" { None } else { Some(pos.size) };
-        match close_manual_broker_position(
-            db.clone(),
-            mt5_state.clone(),
-            broker_id.clone(),
-            pos.symbol.clone(),
-            pos.id.clone(),
-            pos.side.clone(),
-            vol,
-        )
-        .await
-        {
-            Ok(resp) => {
-                closed += 1;
-                reports.push(CloseAllPositionReport {
-                    position_id: pos.id,
-                    symbol: pos.symbol,
-                    ok: true,
-                    message: resp.message,
-                });
-            }
-            Err(e) => {
-                failed += 1;
-                reports.push(CloseAllPositionReport {
-                    position_id: pos.id,
-                    symbol: pos.symbol,
-                    ok: false,
-                    message: e,
-                });
-            }
-        }
-    }
-
-    let message = if failed == 0 {
-        format!("Seluruh {} posisi berhasil ditutup.", closed)
-    } else if closed > 0 {
-        format!("{} dari {} posisi ditutup ({} gagal).", closed, total, failed)
-    } else {
-        format!("Gagal menutup {} posisi.", failed)
-    };
-
-    Ok(CloseAllResult {
-        success: failed == 0,
-        total,
-        closed,
-        failed,
-        reports,
-        message,
-    })
+    mt5_state.set_app_handle(app);
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    close_all_positions_with_adapter(&adapter).await
 }
 
 #[tauri::command]

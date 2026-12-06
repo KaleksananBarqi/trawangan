@@ -1,7 +1,8 @@
 // Helper & adapter untuk konektor Bitunix Perpetual OpenAPI via penandatanganan SHA256.
 
 use super::adapter::{
-    validate_manual_order_request, BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities,
+    opposite_close_side, unsupported_close_position_error, validate_manual_order_request, BoxFuture,
+    BrokerAccountState, BrokerAdapter, BrokerCapabilities,
 };
 use super::{
     clean_exchange_symbol, compute_partial_pct, format_clean_num, normalize_order_side,
@@ -303,6 +304,56 @@ impl BrokerAdapter for BitunixAdapter {
             )
             .await?;
             Ok(format!("Order Bitunix #{} dibatalkan.", order_id))
+        })
+    }
+
+    fn close_position<'a>(
+        &'a self,
+        symbol: &'a str,
+        position_id: &'a str,
+        side: &'a str,
+        volume: Option<f64>,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            if !self.capabilities().supports_close_position {
+                return Err(unsupported_close_position_error("Bitunix"));
+            }
+            let close_vol = volume.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+            if close_vol <= 0.0 {
+                return Err(
+                    "Volume penutupan posisi Bitunix wajib lebih besar dari 0.".to_string(),
+                );
+            }
+
+            let sym = clean_exchange_symbol(symbol);
+            let close_side = opposite_close_side(side);
+            let body = serde_json::json!({
+                "symbol": sym,
+                "side": close_side,
+                "tradeSide": "CLOSE",
+                "orderType": "MARKET",
+                "qty": close_vol.to_string(),
+                "positionId": position_id.trim(),
+            });
+            let json = self
+                .post_json_checked(
+                    "/api/v1/futures/trade/place_order",
+                    &body,
+                    "Gagal menutup posisi Bitunix",
+                    "Bitunix Close Error",
+                )
+                .await?;
+            let oid = json
+                .get("data")
+                .and_then(|d| d.get("orderId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(position_id)
+                .to_string();
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: oid,
+                message: format!("Posisi Bitunix {} ditutup ({} {}).", sym, close_vol, close_side),
+            })
         })
     }
 

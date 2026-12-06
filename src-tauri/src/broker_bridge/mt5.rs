@@ -1436,6 +1436,62 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
         })
     }
 
+    fn close_position<'a>(
+        &'a self,
+        symbol: &'a str,
+        position_id: &'a str,
+        _side: &'a str,
+        volume: Option<f64>,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            let close_vol = volume.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+            if self.uses_loopback() {
+                let cmd = serde_json::json!({
+                    "action": "CLOSE",
+                    "ticket": position_id.trim(),
+                    "symbol": symbol.trim(),
+                    "volume": close_vol,
+                });
+                let ack = self.dispatch_loopback_cmd(cmd).await?;
+                let ticket = ack.ticket.unwrap_or_else(|| position_id.to_string());
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: ticket.clone(),
+                    message: if close_vol > 0.0 {
+                        format!(
+                            "Posisi MT5 #{} ({}) ditutup parsial {} Lot.",
+                            ticket,
+                            symbol.trim(),
+                            close_vol
+                        )
+                    } else {
+                        format!("Posisi MT5 #{} ({}) ditutup penuh.", ticket, symbol.trim())
+                    },
+                });
+            }
+
+            let (status, body) = self
+                .post_http_endpoint(
+                    "/close",
+                    &serde_json::json!({
+                        "ticket": position_id.trim(),
+                        "symbol": symbol.trim(),
+                        "volume": close_vol,
+                    }),
+                    "Gagal menghubungi MT5 Bridge lokal",
+                )
+                .await?;
+            if !status.is_success() {
+                return Err(format!("Gagal menutup posisi MT5: {}", body));
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: position_id.to_string(),
+                message: format!("Posisi {} ditutup.", symbol.trim()),
+            })
+        })
+    }
+
     fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>> {
         Box::pin(async move {
             let guard = self.mt5_state.cache.lock().map_err(|e| e.to_string())?;
