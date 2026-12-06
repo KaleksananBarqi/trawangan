@@ -2,8 +2,9 @@
 
 use super::adapter::{BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities};
 use super::{
-    align_qty_to_step, compute_partial_pct, hmac_sha256_hex, BrokerAccountSummary,
-    BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem, StoredBrokerRow,
+    align_qty_to_step, clean_exchange_symbol, compute_partial_pct, hmac_sha256_hex,
+    BrokerAccountSummary, BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem,
+    ManualOrderResponse, ModifyPendingOrderInput, StoredBrokerRow,
 };
 
 const DEFAULT_BINANCE_SPOT_BASE: &str = "https://api.binance.com";
@@ -78,7 +79,12 @@ impl BinanceAdapter {
         Ok(())
     }
 
-    async fn signed_get_json(&self, path: &str, extra_query: Option<&str>) -> Result<serde_json::Value, String> {
+    async fn signed_request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        extra_query: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
         self.ensure_credentials()?;
         let ts = chrono::Utc::now().timestamp_millis();
         let query = match extra_query {
@@ -89,13 +95,18 @@ impl BinanceAdapter {
         };
         let sig = hmac_sha256_hex(&self.cfg.api_secret_plain, &query);
         let url = format!("{}{}?{}&signature={}", self.active_base_url(), path, query, sig);
-        let resp = self
-            .client
-            .get(&url)
+        self.client
+            .request(method, &url)
             .header("X-MBX-APIKEY", &self.cfg.api_key)
             .send()
             .await
-            .map_err(|e| format!("Gagal menghubungi Binance: {}", e))?;
+            .map_err(|e| format!("Gagal menghubungi Binance: {}", e))
+    }
+
+    async fn signed_get_json(&self, path: &str, extra_query: Option<&str>) -> Result<serde_json::Value, String> {
+        let resp = self
+            .signed_request(reqwest::Method::GET, path, extra_query)
+            .await?;
 
         let status = resp.status();
         let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
@@ -107,6 +118,32 @@ impl BinanceAdapter {
             return Err(format!("Binance API Error: {}", msg));
         }
         Ok(json)
+    }
+
+    async fn place_futures_close_tpsl(
+        &self,
+        sym: &str,
+        close_side: &str,
+        order_type: &str,
+        stop_price: f64,
+    ) -> Result<(), String> {
+        let q = format!(
+            "symbol={}&side={}&type={}&stopPrice={}&closePosition=true&workingType=MARK_PRICE",
+            sym, close_side, order_type, stop_price
+        );
+        let resp = self
+            .signed_request(reqwest::Method::POST, "/fapi/v1/order", Some(&q))
+            .await?;
+        let status = resp.status();
+        let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            let msg = json
+                .get("msg")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Gagal memasang SL/TP Binance");
+            return Err(format!("Binance TPSL Error: {}", msg));
+        }
+        Ok(())
     }
 
     async fn fetch_account_summary(&self) -> Result<BrokerAccountSummary, String> {
@@ -345,6 +382,173 @@ impl BrokerAdapter for BinanceAdapter {
             Ok((summary, positions, open_orders))
         })
     }
+
+    fn modify_position_tpsl(
+        &self,
+        symbol: &str,
+        position_id: &str,
+        sl: Option<f64>,
+        tp: Option<f64>,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        let sym_raw = symbol.to_string();
+        let pid = position_id.to_string();
+        Box::pin(async move {
+            if !self.capabilities().supports_modify_position_tpsl {
+                return Err(
+                    "Binance Spot tidak mendukung SL/TP terpasang pada posisi; gunakan pending order atau Futures."
+                        .to_string(),
+                );
+            }
+            self.ensure_credentials()?;
+            let sym = clean_exchange_symbol(&sym_raw);
+            let close_side = if pid.to_ascii_uppercase().ends_with(":SHORT") {
+                "BUY"
+            } else {
+                "SELL"
+            };
+            let next_sl = sl.filter(|v| *v > 0.0).unwrap_or(0.0);
+            let next_tp = tp.filter(|v| *v > 0.0).unwrap_or(0.0);
+
+            // Batalkan order STOP_MARKET / TAKE_PROFIT_MARKET closePosition lama untuk simbol & sisi tutup terkait.
+            let open_query = format!("symbol={}", sym);
+            if let Ok(serde_json::Value::Array(arr)) =
+                self.signed_get_json("/fapi/v1/openOrders", Some(&open_query)).await
+            {
+                for o in arr {
+                    let otype = o.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    let oside = o.get("side").and_then(|v| v.as_str()).unwrap_or("");
+                    let close_pos = o.get("closePosition").and_then(|v| v.as_bool()).unwrap_or(false);
+                    if close_pos
+                        && oside == close_side
+                        && (otype == "STOP_MARKET" || otype == "TAKE_PROFIT_MARKET")
+                    {
+                        let oid = o
+                            .get("orderId")
+                            .map(|v| v.to_string().trim_matches('"').to_string())
+                            .unwrap_or_default();
+                        if !oid.is_empty() {
+                            let del_query = format!("symbol={}&orderId={}", sym, oid);
+                            let _ = self
+                                .signed_request(
+                                    reqwest::Method::DELETE,
+                                    "/fapi/v1/order",
+                                    Some(&del_query),
+                                )
+                                .await;
+                        }
+                    }
+                }
+            }
+
+            if next_sl > 0.0 {
+                self.place_futures_close_tpsl(&sym, close_side, "STOP_MARKET", next_sl)
+                    .await?;
+            }
+            if next_tp > 0.0 {
+                self.place_futures_close_tpsl(&sym, close_side, "TAKE_PROFIT_MARKET", next_tp)
+                    .await?;
+            }
+
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: pid,
+                message: format!(
+                    "SL/TP posisi Binance {} diperbarui (SL: {}, TP: {}).",
+                    sym, next_sl, next_tp
+                ),
+            })
+        })
+    }
+
+    fn modify_pending_order(
+        &self,
+        input: &ModifyPendingOrderInput,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        let input = input.clone();
+        Box::pin(async move {
+            if input.price <= 0.0 {
+                return Err("Harga order baru wajib lebih besar dari 0.".to_string());
+            }
+            self.ensure_credentials()?;
+            let sym = clean_exchange_symbol(&input.symbol);
+            let path = if self.is_spot {
+                "/api/v3/order"
+            } else {
+                "/fapi/v1/order"
+            };
+            let next_sl = input.stop_loss.filter(|v| *v > 0.0).unwrap_or(0.0);
+            let next_tp = input.take_profit.filter(|v| *v > 0.0).unwrap_or(0.0);
+
+            let del_query = format!("symbol={}&orderId={}", sym, input.order_id.trim());
+            let del_resp = self
+                .signed_request(reqwest::Method::DELETE, path, Some(&del_query))
+                .await?;
+            if !del_resp.status().is_success() {
+                let txt = del_resp.text().await.unwrap_or_default();
+                return Err(format!("Gagal membatalkan order lama Binance: {}", txt));
+            }
+
+            let otype_upper = input.order_type.trim().to_uppercase();
+            let side_upper = input.side.trim().to_uppercase();
+            let mut params_new = vec![
+                format!("symbol={}", sym),
+                format!("side={}", side_upper),
+                format!("type={}", otype_upper),
+                format!("quantity={}", input.quantity),
+            ];
+            if otype_upper == "STOP_MARKET" || otype_upper == "TAKE_PROFIT_MARKET" {
+                params_new.push(format!("stopPrice={}", input.price));
+            } else if otype_upper == "STOP" || otype_upper == "TAKE_PROFIT" {
+                params_new.push("timeInForce=GTC".to_string());
+                params_new.push(format!("stopPrice={}", input.price));
+                params_new.push(format!("price={}", input.price));
+            } else {
+                params_new.push("timeInForce=GTC".to_string());
+                params_new.push(format!("price={}", input.price));
+            }
+            let new_query = params_new.join("&");
+            let new_resp = self
+                .signed_request(reqwest::Method::POST, path, Some(&new_query))
+                .await?;
+            let status = new_resp.status();
+            let json: serde_json::Value = new_resp.json().await.map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                let msg = json
+                    .get("msg")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Gagal pasang ulang order Binance");
+                return Err(format!("Binance Replace Error: {}", msg));
+            }
+            let new_id = json
+                .get("orderId")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or_else(|| input.order_id.clone());
+
+            // Teruskan SL/TP untuk Binance Futures agar tidak hilang saat cancel-replace
+            if !self.is_spot && (next_sl > 0.0 || next_tp > 0.0) {
+                let close_side = if side_upper == "BUY" { "SELL" } else { "BUY" };
+                if next_sl > 0.0 {
+                    let _ = self
+                        .place_futures_close_tpsl(&sym, close_side, "STOP_MARKET", next_sl)
+                        .await;
+                }
+                if next_tp > 0.0 {
+                    let _ = self
+                        .place_futures_close_tpsl(&sym, close_side, "TAKE_PROFIT_MARKET", next_tp)
+                        .await;
+                }
+            }
+
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: new_id.clone(),
+                message: format!(
+                    "Pending order Binance {} digeser ke {} (ID baru: {}).",
+                    sym, input.price, new_id
+                ),
+            })
+        })
+    }
 }
 
 pub fn parse_binance_partial_tpsl_orders(
@@ -405,38 +609,6 @@ pub fn parse_binance_partial_tpsl_orders(
         });
     }
     out
-}
-
-pub(crate) async fn place_binance_futures_close_tpsl(
-    client: &reqwest::Client,
-    cfg: &StoredBrokerRow,
-    sym: &str,
-    close_side: &str,
-    order_type: &str,
-    stop_price: f64,
-) -> Result<(), String> {
-    let ts = chrono::Utc::now().timestamp_millis();
-    let q = format!(
-        "symbol={}&side={}&type={}&stopPrice={}&closePosition=true&workingType=MARK_PRICE&timestamp={}&recvWindow=5000",
-        sym, close_side, order_type, stop_price, ts
-    );
-    let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
-    let resp = client
-        .post(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q, sig))
-        .header("X-MBX-APIKEY", &cfg.api_key)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let status = resp.status();
-    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    if !status.is_success() {
-        let msg = json
-            .get("msg")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Gagal memasang SL/TP Binance");
-        return Err(format!("Binance TPSL Error: {}", msg));
-    }
-    Ok(())
 }
 
 pub(crate) async fn align_binance_futures_qty(

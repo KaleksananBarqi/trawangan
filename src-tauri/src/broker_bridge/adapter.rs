@@ -5,7 +5,7 @@ use super::bitunix::BitunixAdapter;
 use super::mt5::{Mt5BridgeState, Mt5LoopbackAdapter};
 use super::{
     http_client_10s, load_stored_broker, BrokerAccountSummary, BrokerOpenOrderItem,
-    BrokerPositionItem, StoredBrokerRow,
+    BrokerPositionItem, ManualOrderResponse, ModifyPendingOrderInput, StoredBrokerRow,
 };
 use crate::db::DbState;
 use rusqlite::Connection;
@@ -40,6 +40,17 @@ pub trait BrokerAdapter: Send + Sync {
     fn capabilities(&self) -> BrokerCapabilities;
     fn verify_connection(&self) -> BoxFuture<'_, Result<BrokerAccountSummary, String>>;
     fn get_account_state(&self) -> BoxFuture<'_, Result<BrokerAccountState, String>>;
+    fn modify_position_tpsl(
+        &self,
+        symbol: &str,
+        position_id: &str,
+        sl: Option<f64>,
+        tp: Option<f64>,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>>;
+    fn modify_pending_order(
+        &self,
+        input: &ModifyPendingOrderInput,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>>;
 }
 
 /// Enum dispatch agar pemanggil di lapisan command Tauri tidak membutuhkan alokasi trait object.
@@ -71,6 +82,31 @@ impl BrokerAdapter for ResolvedBrokerAdapter {
             Self::Binance(a) => a.get_account_state(),
             Self::Bitunix(a) => a.get_account_state(),
             Self::Mt5(a) => a.get_account_state(),
+        }
+    }
+
+    fn modify_position_tpsl(
+        &self,
+        symbol: &str,
+        position_id: &str,
+        sl: Option<f64>,
+        tp: Option<f64>,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        match self {
+            Self::Binance(a) => a.modify_position_tpsl(symbol, position_id, sl, tp),
+            Self::Bitunix(a) => a.modify_position_tpsl(symbol, position_id, sl, tp),
+            Self::Mt5(a) => a.modify_position_tpsl(symbol, position_id, sl, tp),
+        }
+    }
+
+    fn modify_pending_order(
+        &self,
+        input: &ModifyPendingOrderInput,
+    ) -> BoxFuture<'_, Result<ManualOrderResponse, String>> {
+        match self {
+            Self::Binance(a) => a.modify_pending_order(input),
+            Self::Bitunix(a) => a.modify_pending_order(input),
+            Self::Mt5(a) => a.modify_pending_order(input),
         }
     }
 }
