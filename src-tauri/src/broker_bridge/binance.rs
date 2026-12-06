@@ -1,11 +1,14 @@
 // Helper & adapter untuk konektor Binance (Spot & USDⓈ-M Futures) via HMAC-SHA256.
 
-use super::adapter::{BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities};
+use super::adapter::{
+    validate_manual_order_request, BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities,
+};
 use super::{
     align_qty_to_step, clean_exchange_symbol, compute_partial_pct, format_clean_num,
     hmac_sha256_hex, pick_json_f64, pick_json_string, BrokerAccountSummary, BrokerOpenOrderItem,
     BrokerPartialTpSlItem, BrokerPositionItem, BrokerTradeHistoryItem, CancelPartialTpSlInput,
-    ManualOrderResponse, ModifyPartialTpSlPriceInput, StoredBrokerRow, UpsertPartialTpSlInput,
+    ManualOrderRequest, ManualOrderResponse, ModifyPartialTpSlPriceInput, StoredBrokerRow,
+    UpsertPartialTpSlInput,
 };
 
 const DEFAULT_BINANCE_SPOT_BASE: &str = "https://api.binance.com";
@@ -83,7 +86,6 @@ impl BinanceAdapter {
     async fn signed_request_raw(
         &self,
         method: reqwest::Method,
-        base_url: &str,
         path: &str,
         extra_query: Option<&str>,
     ) -> Result<(reqwest::StatusCode, String), String> {
@@ -96,7 +98,7 @@ impl BinanceAdapter {
             _ => format!("timestamp={}&recvWindow=5000", ts),
         };
         let sig = hmac_sha256_hex(&self.cfg.api_secret_plain, &query);
-        let url = format!("{}{}?{}&signature={}", base_url, path, query, sig);
+        let url = format!("{}{}?{}&signature={}", self.active_base_url(), path, query, sig);
         let resp = self
             .client
             .request(method, &url)
@@ -105,19 +107,15 @@ impl BinanceAdapter {
             .await
             .map_err(|e| format!("Gagal menghubungi Binance: {}", e))?;
         let status = resp.status();
-        let text = resp.text().await.map_err(|e| e.to_string())?;
-        Ok((status, text))
+        let body = resp.text().await.map_err(|e| e.to_string())?;
+        Ok((status, body))
     }
 
-    async fn signed_get_json(
-        &self,
-        path: &str,
-        extra_query: Option<&str>,
-    ) -> Result<serde_json::Value, String> {
-        let (status, text) = self
-            .signed_request_raw(reqwest::Method::GET, self.active_base_url(), path, extra_query)
+    async fn signed_get_json(&self, path: &str, extra_query: Option<&str>) -> Result<serde_json::Value, String> {
+        let (status, body) = self
+            .signed_request_raw(reqwest::Method::GET, path, extra_query)
             .await?;
-        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let json: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         if !status.is_success() {
             let msg = json
                 .get("msg")
@@ -369,6 +367,116 @@ impl BrokerAdapter for BinanceAdapter {
         })
     }
 
+    fn place_order<'a>(
+        &'a self,
+        req: &'a ManualOrderRequest,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            self.ensure_credentials()?;
+            let (side, order_type, valid_price) = validate_manual_order_request(req)?;
+
+            // Tutup celah bug silent drop: tolak eksplisit bila SL/TP diisi karena Binance entry belum memasang SL/TP atomik.
+            let has_sl = req.stop_loss.is_some_and(|v| v.is_finite() && v > 0.0);
+            let has_tp = req.take_profit.is_some_and(|v| v.is_finite() && v > 0.0);
+            if !self.capabilities().supports_entry_sl_tp && (has_sl || has_tp) {
+                return Err(
+                    "Binance belum mendukung pemasangan Stop Loss / Take Profit langsung saat penempatan order awal. Kosongkan SL/TP saat entry lalu atur SL/TP setelah posisi terbuka."
+                        .to_string(),
+                );
+            }
+
+            let sym = clean_exchange_symbol(&req.symbol);
+            if !self.is_spot {
+                if let Some(lev) = req.leverage {
+                    if (1..=125).contains(&lev) {
+                        let q_lev = format!("symbol={}&leverage={}", sym, lev);
+                        let _ = self
+                            .signed_request_raw(
+                                reqwest::Method::POST,
+                                "/fapi/v1/leverage",
+                                Some(&q_lev),
+                            )
+                            .await;
+                    }
+                }
+            }
+
+            let mut params_vec = vec![
+                format!("symbol={}", sym),
+                format!("side={}", side),
+                format!("type={}", order_type),
+                format!("quantity={}", req.quantity),
+            ];
+            if order_type == "LIMIT" {
+                if let Some(p) = valid_price {
+                    params_vec.push("timeInForce=GTC".to_string());
+                    params_vec.push(format!("price={}", p));
+                }
+            }
+
+            let path = if self.is_spot {
+                "/api/v3/order"
+            } else {
+                "/fapi/v1/order"
+            };
+            let query = params_vec.join("&");
+            let (status, body) = self
+                .signed_request_raw(reqwest::Method::POST, path, Some(&query))
+                .await
+                .map_err(|e| format!("Gagal mengirim order ke Binance: {}", e))?;
+
+            let json: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                let msg = json
+                    .get("msg")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Order ditolak Binance");
+                return Err(format!("Binance Order Error: {}", msg));
+            }
+            let order_id = json
+                .get("orderId")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or_else(|| "OK".to_string());
+
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: order_id.clone(),
+                message: format!(
+                    "Order {} {} {} berhasil dikirim ke Binance (ID: {}).",
+                    side, order_type, sym, order_id
+                ),
+            })
+        })
+    }
+
+    fn cancel_order<'a>(
+        &'a self,
+        symbol: &'a str,
+        order_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            self.ensure_credentials()?;
+            let sym = clean_exchange_symbol(symbol);
+            let q = format!("symbol={}&orderId={}", sym, order_id.trim());
+            let path = if self.is_spot {
+                "/api/v3/order"
+            } else {
+                "/fapi/v1/order"
+            };
+            let (status, body) = self
+                .signed_request_raw(reqwest::Method::DELETE, path, Some(&q))
+                .await?;
+            if !status.is_success() {
+                let msg = serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|j| j.get("msg").and_then(|v| v.as_str()).map(str::to_string))
+                    .unwrap_or(body);
+                return Err(format!("Gagal membatalkan order Binance: {}", msg));
+            }
+            Ok(format!("Order #{} dibatalkan.", order_id))
+        })
+    }
+
     fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>> {
         Box::pin(async move {
             if !self.capabilities().supports_partial_tpsl {
@@ -413,12 +521,7 @@ impl BrokerAdapter for BinanceAdapter {
             if let Some(old_id) = input.level_id.as_deref().filter(|s| !s.trim().is_empty()) {
                 let q_del = format!("symbol={}&orderId={}", sym, old_id.trim());
                 let _ = self
-                    .signed_request_raw(
-                        reqwest::Method::DELETE,
-                        &self.futures_base_url,
-                        "/fapi/v1/order",
-                        Some(&q_del),
-                    )
+                    .signed_request_raw(reqwest::Method::DELETE, "/fapi/v1/order", Some(&q_del))
                     .await;
             }
 
@@ -441,12 +544,7 @@ impl BrokerAdapter for BinanceAdapter {
                 format_clean_num(aligned_qty)
             );
             let (status, text) = self
-                .signed_request_raw(
-                    reqwest::Method::POST,
-                    &self.futures_base_url,
-                    "/fapi/v1/order",
-                    Some(&q),
-                )
+                .signed_request_raw(reqwest::Method::POST, "/fapi/v1/order", Some(&q))
                 .await?;
             let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
             if !status.is_success() {
@@ -509,12 +607,7 @@ impl BrokerAdapter for BinanceAdapter {
             let sym = clean_exchange_symbol(&input.symbol);
             let q = format!("symbol={}&orderId={}", sym, input.level_id.trim());
             let (status, txt) = self
-                .signed_request_raw(
-                    reqwest::Method::DELETE,
-                    &self.futures_base_url,
-                    "/fapi/v1/order",
-                    Some(&q),
-                )
+                .signed_request_raw(reqwest::Method::DELETE, "/fapi/v1/order", Some(&q))
                 .await?;
             if !status.is_success() {
                 return Err(format!("Gagal hapus Partial Binance: {}", txt));
@@ -549,12 +642,7 @@ impl BrokerAdapter for BinanceAdapter {
                 let chunk_start = (cursor_end - max_window_ms).max(start_ms);
                 let extra = format!("startTime={}&endTime={}&limit=100", chunk_start, cursor_end);
                 let (status, text) = self
-                    .signed_request_raw(
-                        reqwest::Method::GET,
-                        &self.futures_base_url,
-                        "/fapi/v1/userTrades",
-                        Some(&extra),
-                    )
+                    .signed_request_raw(reqwest::Method::GET, "/fapi/v1/userTrades", Some(&extra))
                     .await?;
                 if status.is_success() {
                     if let Ok(serde_json::Value::Array(arr)) =

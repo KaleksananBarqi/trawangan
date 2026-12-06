@@ -1806,6 +1806,842 @@ async fn test_t278_mt5_adapter_error_paths_and_sqlite_gate_flow() {
 }
 
 #[tokio::test]
+async fn test_t279_binance_place_cancel_and_explicit_sl_tp_rejection() {
+    let server = MockHttpServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/api/v3/order") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "orderId": 123456, "status": "NEW" }),
+        ),
+        ("DELETE", "/api/v3/order") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "orderId": 123456, "status": "CANCELED" }),
+        ),
+        ("POST", "/fapi/v1/leverage") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "leverage": 25, "symbol": "ETHUSDT" }),
+        ),
+        ("POST", "/fapi/v1/order") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "orderId": 789012, "status": "FILLED" }),
+        ),
+        ("DELETE", "/fapi/v1/order") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "orderId": 789012, "status": "CANCELED" }),
+        ),
+        _ => MockHttpResponse::json(
+            "HTTP/1.1 404 Not Found",
+            serde_json::json!({ "msg": "unexpected path" }),
+        ),
+    })
+    .await;
+
+    let spot_adapter = BinanceAdapter::with_base_urls(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "spot".to_string(),
+            api_key: "spot-k".to_string(),
+            api_secret_plain: "spot-s".to_string(),
+            endpoint_url: String::new(),
+            is_verified: true,
+        },
+        server.base_url(),
+        "http://127.0.0.1:9",
+    );
+
+    let fut_adapter = BinanceAdapter::with_base_urls(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "futures".to_string(),
+            api_key: "fut-k".to_string(),
+            api_secret_plain: "fut-s".to_string(),
+            endpoint_url: String::new(),
+            is_verified: true,
+        },
+        "http://127.0.0.1:9",
+        server.base_url(),
+    );
+
+    // 1. Tolak eksplisit SL/TP pada Binance Spot & Futures tanpa mengirim HTTP request
+    let sl_err = spot_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "binance".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "LIMIT".to_string(),
+            quantity: 0.1,
+            price: Some(90000.0),
+            stop_loss: Some(85000.0),
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        sl_err.contains("Stop Loss") && sl_err.contains("belum mendukung"),
+        "Error penolakan SL Binance harus eksplisit: {}",
+        sl_err
+    );
+
+    let tp_err = fut_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "binance".to_string(),
+            symbol: "ETHUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 1.0,
+            price: None,
+            stop_loss: None,
+            take_profit: Some(4000.0),
+            leverage: Some(10),
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        tp_err.contains("Stop Loss") && tp_err.contains("belum mendukung"),
+        "Error penolakan TP Binance harus eksplisit: {}",
+        tp_err
+    );
+    assert!(
+        server.requests().is_empty(),
+        "Order dengan SL/TP pada Binance tidak boleh mengirim request ke bursa"
+    );
+
+    // 2. Validasi dasar quantity & harga LIMIT
+    let qty_err = fut_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "binance".to_string(),
+            symbol: "ETHUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 0.0,
+            price: None,
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(qty_err.contains("Quantity / Lot"), "{}", qty_err);
+
+    let limit_err = spot_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "binance".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "LIMIT".to_string(),
+            quantity: 0.1,
+            price: Some(0.0),
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(limit_err.contains("Harga LIMIT"), "{}", limit_err);
+    assert!(server.requests().is_empty());
+
+    // 3. Spot LIMIT BUY & Cancel
+    let spot_resp = spot_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "binance".to_string(),
+            symbol: "BINANCE:BTC/USDT".to_string(),
+            side: "buy".to_string(),
+            order_type: "limit".to_string(),
+            quantity: 0.5,
+            price: Some(90000.0),
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap();
+    assert!(spot_resp.success);
+    assert_eq!(spot_resp.order_id, "123456");
+
+    let spot_cancel = spot_adapter.cancel_order("BINANCE:BTC/USDT", "123456").await.unwrap();
+    assert!(spot_cancel.contains("123456"), "{}", spot_cancel);
+
+    // 4. Futures MARKET SELL + leverage 25 & Cancel (stop_loss: Some(0.0) dianggap kosong)
+    let fut_resp = fut_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "binance".to_string(),
+            symbol: "ETHUSDT.P".to_string(),
+            side: "SELL".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 1.5,
+            price: None,
+            stop_loss: Some(0.0),
+            take_profit: None,
+            leverage: Some(25),
+        })
+        .await
+        .unwrap();
+    assert!(fut_resp.success);
+    assert_eq!(fut_resp.order_id, "789012");
+
+    let fut_cancel = fut_adapter.cancel_order("ETHUSDT.P", "789012").await.unwrap();
+    assert!(fut_cancel.contains("789012"), "{}", fut_cancel);
+
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 5);
+    assert_eq!((reqs[0].method.as_str(), reqs[0].path.as_str()), ("POST", "/api/v3/order"));
+    assert!(reqs[0].query.contains("symbol=BTCUSDT"));
+    assert!(reqs[0].query.contains("side=BUY"));
+    assert!(reqs[0].query.contains("type=LIMIT"));
+    assert!(reqs[0].query.contains("timeInForce=GTC"));
+    assert!(reqs[0].query.contains("price=90000"));
+    assert_eq!(reqs[0].headers.get("x-mbx-apikey").map(String::as_str), Some("spot-k"));
+    verify_binance_hmac_query(&reqs[0].query, "spot-s");
+
+    assert_eq!((reqs[1].method.as_str(), reqs[1].path.as_str()), ("DELETE", "/api/v3/order"));
+    assert!(reqs[1].query.contains("symbol=BTCUSDT"));
+    assert!(reqs[1].query.contains("orderId=123456"));
+    verify_binance_hmac_query(&reqs[1].query, "spot-s");
+
+    assert_eq!((reqs[2].method.as_str(), reqs[2].path.as_str()), ("POST", "/fapi/v1/leverage"));
+    assert!(reqs[2].query.contains("symbol=ETHUSDT"));
+    assert!(reqs[2].query.contains("leverage=25"));
+    verify_binance_hmac_query(&reqs[2].query, "fut-s");
+
+    assert_eq!((reqs[3].method.as_str(), reqs[3].path.as_str()), ("POST", "/fapi/v1/order"));
+    assert!(reqs[3].query.contains("symbol=ETHUSDT"));
+    assert!(reqs[3].query.contains("side=SELL"));
+    assert!(reqs[3].query.contains("type=MARKET"));
+    verify_binance_hmac_query(&reqs[3].query, "fut-s");
+
+    assert_eq!((reqs[4].method.as_str(), reqs[4].path.as_str()), ("DELETE", "/fapi/v1/order"));
+    assert!(reqs[4].query.contains("symbol=ETHUSDT"));
+    assert!(reqs[4].query.contains("orderId=789012"));
+    verify_binance_hmac_query(&reqs[4].query, "fut-s");
+
+    // 5. Error mapping place & cancel Binance
+    let err_server = MockHttpServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/fapi/v1/order") => MockHttpResponse::json(
+            "HTTP/1.1 400 Bad Request",
+            serde_json::json!({ "code": -2010, "msg": "Account has insufficient balance" }),
+        ),
+        ("DELETE", "/fapi/v1/order") => MockHttpResponse::json(
+            "HTTP/1.1 400 Bad Request",
+            serde_json::json!({ "code": -2011, "msg": "Unknown order sent." }),
+        ),
+        _ => MockHttpResponse::json("HTTP/1.1 404 Not Found", serde_json::json!({})),
+    })
+    .await;
+
+    let err_adapter = BinanceAdapter::with_base_urls(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "futures".to_string(),
+            api_key: "fut-k".to_string(),
+            api_secret_plain: "fut-s".to_string(),
+            endpoint_url: String::new(),
+            is_verified: true,
+        },
+        "http://127.0.0.1:9",
+        err_server.base_url(),
+    );
+
+    let order_err = err_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "binance".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 1.0,
+            price: None,
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(order_err.contains("Binance Order Error: Account has insufficient balance"), "{}", order_err);
+
+    let cancel_err = err_adapter.cancel_order("BTCUSDT", "999").await.unwrap_err();
+    assert!(
+        cancel_err.contains("Gagal membatalkan order Binance")
+            && cancel_err.contains("Unknown order sent."),
+        "{}",
+        cancel_err
+    );
+}
+
+#[tokio::test]
+async fn test_t279_bitunix_place_and_cancel_orders_with_sha256_headers() {
+    let server = MockHttpServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/api/v1/futures/trade/place_order") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "code": 0,
+                "data": { "orderId": "bx-ord-1" }
+            }),
+        ),
+        ("POST", "/api/v1/futures/trade/cancel_orders") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({
+                "code": 0,
+                "data": { "successList": [{ "orderId": "bx-ord-1" }] }
+            }),
+        ),
+        _ => MockHttpResponse::json(
+            "HTTP/1.1 404 Not Found",
+            serde_json::json!({ "code": -1, "msg": "unexpected path" }),
+        ),
+    })
+    .await;
+
+    let adapter = BitunixAdapter::with_base_url(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "futures".to_string(),
+            api_key: "bx-k".to_string(),
+            api_secret_plain: "bx-s".to_string(),
+            endpoint_url: server.base_url(),
+            is_verified: true,
+        },
+        server.base_url(),
+    );
+
+    // 1. Validasi dasar quantity & harga LIMIT
+    let qty_err = adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "bitunix".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: -1.0,
+            price: None,
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(qty_err.contains("Quantity / Lot"), "{}", qty_err);
+
+    let limit_err = adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "bitunix".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "LIMIT".to_string(),
+            quantity: 0.25,
+            price: None,
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(limit_err.contains("Harga LIMIT"), "{}", limit_err);
+    assert!(server.requests().is_empty());
+
+    // 2. LIMIT BUY dengan SL/TP
+    let resp_limit = adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "bitunix".to_string(),
+            symbol: "BITUNIX:BTC/USDT".to_string(),
+            side: "buy".to_string(),
+            order_type: "limit".to_string(),
+            quantity: 0.25,
+            price: Some(91500.0),
+            stop_loss: Some(88000.0),
+            take_profit: Some(96000.0),
+            leverage: None,
+        })
+        .await
+        .unwrap();
+    assert!(resp_limit.success);
+    assert_eq!(resp_limit.order_id, "bx-ord-1");
+
+    // 3. MARKET SELL tanpa SL/TP
+    let resp_mkt = adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "bitunix".to_string(),
+            symbol: "ETHUSDT-PERP".to_string(),
+            side: "SELL".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 2.0,
+            price: None,
+            stop_loss: Some(0.0),
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap();
+    assert!(resp_mkt.success);
+    assert_eq!(resp_mkt.order_id, "bx-ord-1");
+
+    // 4. Cancel order
+    let cancel_msg = adapter
+        .cancel_order("BITUNIX:BTC/USDT", " bx-ord-1 ")
+        .await
+        .unwrap();
+    assert!(cancel_msg.contains("bx-ord-1"), "{}", cancel_msg);
+
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 3);
+    for r in &reqs {
+        verify_bitunix_sha256_headers(r, "bx-k", "bx-s");
+    }
+
+    let body0: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+    assert_eq!(body0["symbol"], "BTCUSDT");
+    assert_eq!(body0["side"], "BUY");
+    assert_eq!(body0["tradeSide"], "OPEN");
+    assert_eq!(body0["orderType"], "LIMIT");
+    assert_eq!(body0["qty"], "0.25");
+    assert_eq!(body0["price"], "91500");
+    assert_eq!(body0["effect"], "GTC");
+    assert_eq!(body0["slPrice"], "88000");
+    assert_eq!(body0["tpPrice"], "96000");
+
+    let body1: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
+    assert_eq!(body1["symbol"], "ETHUSDT");
+    assert_eq!(body1["side"], "SELL");
+    assert_eq!(body1["orderType"], "MARKET");
+    assert!(body1.get("price").is_none());
+    assert!(body1.get("slPrice").is_none());
+    assert!(body1.get("tpPrice").is_none());
+
+    let body2: serde_json::Value = serde_json::from_str(&reqs[2].body).unwrap();
+    assert_eq!(body2["symbol"], "BTCUSDT");
+    assert_eq!(body2["orderList"][0]["orderId"], "bx-ord-1");
+
+    // 5. Error mapping Bitunix place & cancel
+    let err_server = MockHttpServer::start(|req| match req.path.as_str() {
+        "/api/v1/futures/trade/place_order" => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "code": 20003, "msg": "Insufficient margin" }),
+        ),
+        "/api/v1/futures/trade/cancel_orders" => MockHttpResponse::json(
+            "HTTP/1.1 400 Bad Request",
+            serde_json::json!({ "code": 20008, "msg": "Order already closed" }),
+        ),
+        _ => MockHttpResponse::json("HTTP/1.1 404 Not Found", serde_json::json!({})),
+    })
+    .await;
+
+    let err_adapter = BitunixAdapter::with_base_url(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "futures".to_string(),
+            api_key: "bx-k".to_string(),
+            api_secret_plain: "bx-s".to_string(),
+            endpoint_url: err_server.base_url(),
+            is_verified: true,
+        },
+        err_server.base_url(),
+    );
+
+    let place_err = err_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "bitunix".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 1.0,
+            price: None,
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(place_err.contains("Bitunix Order Error: Insufficient margin"), "{}", place_err);
+
+    let cancel_err = err_adapter.cancel_order("BTCUSDT", "bx-ord-1").await.unwrap_err();
+    assert!(cancel_err.contains("Bitunix Cancel Error: Order already closed"), "{}", cancel_err);
+}
+
+#[tokio::test]
+async fn test_t279_mt5_adapter_place_and_cancel_order_loopback_and_http_fallback() {
+    // 1. Jalur Loopback in-process
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let free_port = probe.local_addr().unwrap().port();
+    drop(probe);
+
+    let mt5_state = Mt5BridgeState::new();
+    let adapter = Mt5LoopbackAdapter::new(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok-279".to_string(),
+            endpoint_url: format!("http://127.0.0.1:{}", free_port),
+            is_verified: true,
+        },
+        mt5_state.clone(),
+    );
+
+    // Validasi STOP tanpa harga & quantity <= 0
+    let stop_err = adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "mt5".to_string(),
+            symbol: "XAUUSDm".to_string(),
+            side: "BUY".to_string(),
+            order_type: "STOP".to_string(),
+            quantity: 0.1,
+            price: None,
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(stop_err.contains("Harga STOP"), "{}", stop_err);
+
+    // Simulasi EA MT5 menerima ORDER via /mt5-sync lalu membalas /mt5-ack
+    let cache_order = Arc::clone(&mt5_state.cache);
+    let ea_order_task = tokio::spawn(async move {
+        for _ in 0..40 {
+            let (_, sync_resp) = call_mt5(
+                &cache_order,
+                None,
+                "POST",
+                "/mt5-sync",
+                "tok-279",
+                r#"{"balance":5000,"equity":5000,"freeMargin":4800}"#,
+            );
+            let cmd: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+            if cmd.get("action").and_then(|v| v.as_str()) == Some("ORDER") {
+                assert_eq!(cmd["symbol"], "XAUUSDm");
+                assert_eq!(cmd["side"], "BUY");
+                assert_eq!(cmd["orderType"], "STOP");
+                assert!((cmd["volume"].as_f64().unwrap() - 0.15).abs() < 1e-9);
+                assert!((cmd["price"].as_f64().unwrap() - 2660.5).abs() < 1e-9);
+                assert!((cmd["sl"].as_f64().unwrap() - 2650.0).abs() < 1e-9);
+                assert!((cmd["tp"].as_f64().unwrap() - 2690.0).abs() < 1e-9);
+                let cmd_id = cmd["cmdId"].as_str().unwrap();
+                let ack = serde_json::json!({
+                    "cmdId": cmd_id,
+                    "ok": true,
+                    "ticket": "55001",
+                    "retcode": 10009,
+                    "message": "Done"
+                })
+                .to_string();
+                let (st, _) = call_mt5(&cache_order, None, "POST", "/mt5-ack", "tok-279", &ack);
+                assert_eq!(st, "HTTP/1.1 200 OK");
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("EA simulasi tidak menerima command ORDER");
+    });
+
+    let order_resp = adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "mt5".to_string(),
+            symbol: " XAUUSDm ".to_string(),
+            side: "buy".to_string(),
+            order_type: "stop".to_string(),
+            quantity: 0.15,
+            price: Some(2660.5),
+            stop_loss: Some(2650.0),
+            take_profit: Some(2690.0),
+            leverage: None,
+        })
+        .await
+        .unwrap();
+    ea_order_task.await.unwrap();
+    assert!(order_resp.success);
+    assert_eq!(order_resp.order_id, "55001");
+
+    // Simulasi EA MT5 menerima CANCEL via /mt5-sync lalu membalas /mt5-ack
+    let cache_cancel = Arc::clone(&mt5_state.cache);
+    let ea_cancel_task = tokio::spawn(async move {
+        for _ in 0..40 {
+            let (_, sync_resp) = call_mt5(
+                &cache_cancel,
+                None,
+                "POST",
+                "/mt5-sync",
+                "tok-279",
+                r#"{"balance":5000,"equity":5000,"freeMargin":4800}"#,
+            );
+            let cmd: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+            if cmd.get("action").and_then(|v| v.as_str()) == Some("CANCEL") {
+                assert_eq!(cmd["ticket"], "55001");
+                assert_eq!(cmd["symbol"], "XAUUSDm");
+                let cmd_id = cmd["cmdId"].as_str().unwrap();
+                let ack = serde_json::json!({
+                    "cmdId": cmd_id,
+                    "ok": true,
+                    "ticket": "55001",
+                    "retcode": 10009,
+                    "message": "Deleted"
+                })
+                .to_string();
+                let (st, _) = call_mt5(&cache_cancel, None, "POST", "/mt5-ack", "tok-279", &ack);
+                assert_eq!(st, "HTTP/1.1 200 OK");
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("EA simulasi tidak menerima command CANCEL");
+    });
+
+    let cancel_msg = adapter.cancel_order(" XAUUSDm ", "55001").await.unwrap();
+    ea_cancel_task.await.unwrap();
+    assert!(cancel_msg.contains("55001") && cancel_msg.contains("Deleted"), "{}", cancel_msg);
+
+    // Penolakan ACK dari EA MT5 dipetakan ke error MT5 eksplisit
+    let cache_rej = Arc::clone(&mt5_state.cache);
+    let ea_rej_task = tokio::spawn(async move {
+        for _ in 0..40 {
+            let (_, sync_resp) = call_mt5(
+                &cache_rej,
+                None,
+                "POST",
+                "/mt5-sync",
+                "tok-279",
+                r#"{"balance":5000,"equity":5000,"freeMargin":4800}"#,
+            );
+            let cmd: serde_json::Value = serde_json::from_str(&sync_resp).unwrap();
+            if cmd.get("action").and_then(|v| v.as_str()) == Some("ORDER") {
+                let cmd_id = cmd["cmdId"].as_str().unwrap();
+                let ack = serde_json::json!({
+                    "cmdId": cmd_id,
+                    "ok": false,
+                    "retcode": 10018,
+                    "message": "Market closed"
+                })
+                .to_string();
+                let _ = call_mt5(&cache_rej, None, "POST", "/mt5-ack", "tok-279", &ack);
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    });
+    let ack_err = adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "mt5".to_string(),
+            symbol: "XAUUSDm".to_string(),
+            side: "BUY".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 0.1,
+            price: None,
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    ea_rej_task.await.unwrap();
+    assert!(ack_err.contains("MT5 Error [10018]: Market closed"), "{}", ack_err);
+
+    // 2. Jalur HTTP fallback non-loopback (/order & /cancel)
+    let server = MockHttpServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/order") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "ticket": 77001 }),
+        ),
+        ("POST", "/cancel") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "ok": true }),
+        ),
+        _ => MockHttpResponse::json("HTTP/1.1 404 Not Found", serde_json::json!({ "error": "not found" })),
+    })
+    .await;
+
+    let http_adapter = Mt5LoopbackAdapter::with_http_endpoint_only(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok-http-279".to_string(),
+            endpoint_url: server.base_url(),
+            is_verified: true,
+        },
+        mt5_state.clone(),
+    );
+
+    let http_ord = http_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "mt5".to_string(),
+            symbol: "EURUSD".to_string(),
+            side: "SELL".to_string(),
+            order_type: "LIMIT".to_string(),
+            quantity: 0.2,
+            price: Some(1.095),
+            stop_loss: Some(1.105),
+            take_profit: Some(1.08),
+            leverage: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(http_ord.order_id, "77001");
+
+    let http_cancel = http_adapter.cancel_order("EURUSD", "77001").await.unwrap();
+    assert!(http_cancel.contains("77001"), "{}", http_cancel);
+
+    let reqs = server.requests();
+    assert_eq!(reqs.len(), 2);
+    for r in &reqs {
+        assert_eq!(
+            r.headers.get("x-trawangan-token").map(String::as_str),
+            Some("tok-http-279")
+        );
+    }
+    let ord_body: serde_json::Value = serde_json::from_str(&reqs[0].body).unwrap();
+    assert_eq!(ord_body["symbol"], "EURUSD");
+    assert_eq!(ord_body["side"], "SELL");
+    assert_eq!(ord_body["orderType"], "LIMIT");
+    let cancel_body: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
+    assert_eq!(cancel_body["ticket"], "77001");
+
+    // HTTP fallback error mapping
+    let err_server = MockHttpServer::start(|req| match req.path.as_str() {
+        "/order" => MockHttpResponse::json(
+            "HTTP/1.1 400 Bad Request",
+            serde_json::json!({ "error": "Invalid stops" }),
+        ),
+        "/cancel" => MockHttpResponse::json(
+            "HTTP/1.1 404 Not Found",
+            serde_json::json!({ "error": "ticket not found" }),
+        ),
+        _ => MockHttpResponse::json("HTTP/1.1 404 Not Found", serde_json::json!({})),
+    })
+    .await;
+    let http_err_adapter = Mt5LoopbackAdapter::with_http_endpoint_only(
+        shared_http_client().unwrap(),
+        StoredBrokerRow {
+            market_mode: "cfd".to_string(),
+            api_key: String::new(),
+            api_secret_plain: "tok-http-279".to_string(),
+            endpoint_url: err_server.base_url(),
+            is_verified: true,
+        },
+        mt5_state,
+    );
+    let err_ord = http_err_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "mt5".to_string(),
+            symbol: "EURUSD".to_string(),
+            side: "BUY".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 0.1,
+            price: None,
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(err_ord.contains("MT5 Order Error: Invalid stops"), "{}", err_ord);
+
+    let err_cancel = http_err_adapter.cancel_order("EURUSD", "999").await.unwrap_err();
+    assert!(
+        err_cancel.contains("Gagal menutup/membatalkan tiket MT5")
+            && err_cancel.contains("ticket not found"),
+        "{}",
+        err_cancel
+    );
+}
+
+#[tokio::test]
+async fn test_t279_verified_gate_and_resolved_adapter_place_cancel_flow() {
+    let server = MockHttpServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/fapi/v1/order") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "orderId": 44401 }),
+        ),
+        ("DELETE", "/fapi/v1/order") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "orderId": 44401, "status": "CANCELED" }),
+        ),
+        ("POST", "/api/v1/futures/trade/place_order") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "code": 0, "data": { "orderId": "bx-44402" } }),
+        ),
+        ("POST", "/api/v1/futures/trade/cancel_orders") => MockHttpResponse::json(
+            "HTTP/1.1 200 OK",
+            serde_json::json!({ "code": 0, "data": {} }),
+        ),
+        _ => MockHttpResponse::json("HTTP/1.1 404 Not Found", serde_json::json!({})),
+    })
+    .await;
+
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_broker_table(&conn).unwrap();
+    let mt5_state = Mt5BridgeState::new();
+
+    // Unverified broker ditolak oleh gate sebelum place_order maupun cancel_order
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('binance', 'futures', 'k-bin', ?1, ?2, 0, 1)",
+        rusqlite::params![seal_secret("s-bin"), server.base_url()],
+    )
+    .unwrap();
+    assert!(prepare_adapter_from_conn(&conn, &mt5_state, "binance", true).is_err());
+
+    mark_broker_verified(&conn, "binance").unwrap();
+    let bin_adapter = prepare_adapter_from_conn(&conn, &mt5_state, "binance", true).unwrap();
+
+    // SL/TP tetap ditolak eksplisit saat lewat ResolvedBrokerAdapter
+    let sl_err = bin_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "binance".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 0.1,
+            price: None,
+            stop_loss: Some(80000.0),
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(sl_err.contains("belum mendukung"), "{}", sl_err);
+
+    let bin_ok = bin_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "binance".to_string(),
+            symbol: "BTCUSDT".to_string(),
+            side: "BUY".to_string(),
+            order_type: "MARKET".to_string(),
+            quantity: 0.1,
+            price: None,
+            stop_loss: None,
+            take_profit: None,
+            leverage: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(bin_ok.order_id, "44401");
+    let bin_cancel = bin_adapter.cancel_order("BTCUSDT", "44401").await.unwrap();
+    assert!(bin_cancel.contains("44401"));
+
+    // Bitunix via gate
+    conn.execute(
+        "INSERT INTO broker_credentials (broker_id, market_mode, api_key, api_secret_enc, endpoint_url, is_verified, updated_at)
+         VALUES ('bitunix', 'futures', 'k-bx', ?1, ?2, 1, 1)",
+        rusqlite::params![seal_secret("s-bx"), server.base_url()],
+    )
+    .unwrap();
+    let bx_adapter = prepare_adapter_from_conn(&conn, &mt5_state, "bitunix", true).unwrap();
+    let bx_ok = bx_adapter
+        .place_order(&ManualOrderRequest {
+            broker_id: "bitunix".to_string(),
+            symbol: "ETHUSDT".to_string(),
+            side: "SELL".to_string(),
+            order_type: "LIMIT".to_string(),
+            quantity: 1.0,
+            price: Some(3200.0),
+            stop_loss: Some(3300.0),
+            take_profit: Some(2900.0),
+            leverage: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(bx_ok.order_id, "bx-44402");
+    let bx_cancel = bx_adapter.cancel_order("ETHUSDT", "bx-44402").await.unwrap();
+    assert!(bx_cancel.contains("bx-44402"));
+}
+
+#[tokio::test]
 async fn test_t282_binance_partial_tpsl_lifecycle_lot_alignment_and_spot_rejection() {
     let server = MockHttpServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/fapi/v2/positionRisk") => MockHttpResponse::json(

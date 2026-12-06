@@ -1,11 +1,13 @@
 // Helper & adapter untuk konektor Bitunix Perpetual OpenAPI via penandatanganan SHA256.
 
-use super::adapter::{BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities};
+use super::adapter::{
+    validate_manual_order_request, BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities,
+};
 use super::{
     clean_exchange_symbol, compute_partial_pct, format_clean_num, normalize_order_side,
     normalize_position_side, parse_leverage_opt, pick_json_f64, pick_json_string, sha256_hex,
     BrokerAccountSummary, BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem,
-    BrokerTradeHistoryItem, CancelPartialTpSlInput, ManualOrderResponse,
+    BrokerTradeHistoryItem, CancelPartialTpSlInput, ManualOrderRequest, ManualOrderResponse,
     ModifyPartialTpSlPriceInput, StoredBrokerRow, UpsertPartialTpSlInput,
 };
 
@@ -69,6 +71,34 @@ impl BitunixAdapter {
             &self.cfg.api_secret_plain,
         )
         .await
+    }
+
+    async fn post_json_checked(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+        default_err: &str,
+        err_prefix: &str,
+    ) -> Result<serde_json::Value, String> {
+        self.ensure_credentials()?;
+        let (status, json) = bitunix_post_json_with_status(
+            &self.client,
+            &self.base_url,
+            path,
+            body,
+            &self.cfg.api_key,
+            &self.cfg.api_secret_plain,
+        )
+        .await?;
+        let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+        if !status.is_success() || code != 0 {
+            let msg = json
+                .get("msg")
+                .and_then(|v| v.as_str())
+                .unwrap_or(default_err);
+            return Err(format!("{}: {}", err_prefix, msg));
+        }
+        Ok(json)
     }
 
     async fn fetch_pending_positions(&self) -> Vec<BrokerPositionItem> {
@@ -198,6 +228,84 @@ impl BrokerAdapter for BitunixAdapter {
         })
     }
 
+    fn place_order<'a>(
+        &'a self,
+        req: &'a ManualOrderRequest,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            self.ensure_credentials()?;
+            let (side, order_type, valid_price) = validate_manual_order_request(req)?;
+            let sym = clean_exchange_symbol(&req.symbol);
+
+            let mut body_obj = serde_json::json!({
+                "symbol": sym,
+                "side": side,
+                "tradeSide": "OPEN",
+                "orderType": order_type,
+                "qty": req.quantity.to_string(),
+            });
+            if order_type == "LIMIT" {
+                if let Some(p) = valid_price {
+                    body_obj["price"] = serde_json::Value::String(p.to_string());
+                    body_obj["effect"] = serde_json::Value::String("GTC".to_string());
+                }
+            }
+            if let Some(tp) = req.take_profit.filter(|v| v.is_finite() && *v > 0.0) {
+                body_obj["tpPrice"] = serde_json::Value::String(tp.to_string());
+            }
+            if let Some(sl) = req.stop_loss.filter(|v| v.is_finite() && *v > 0.0) {
+                body_obj["slPrice"] = serde_json::Value::String(sl.to_string());
+            }
+
+            let json = self
+                .post_json_checked(
+                    "/api/v1/futures/trade/place_order",
+                    &body_obj,
+                    "Order ditolak Bitunix",
+                    "Bitunix Order Error",
+                )
+                .await?;
+
+            let order_id = json
+                .get("data")
+                .map(|d| pick_json_string(d, &["orderId"]))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "OK".to_string());
+
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: order_id.clone(),
+                message: format!(
+                    "Order {} {} {} berhasil dikirim ke Bitunix (ID: {}).",
+                    side, order_type, sym, order_id
+                ),
+            })
+        })
+    }
+
+    fn cancel_order<'a>(
+        &'a self,
+        symbol: &'a str,
+        order_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            self.ensure_credentials()?;
+            let sym = clean_exchange_symbol(symbol);
+            let body = serde_json::json!({
+                "symbol": sym,
+                "orderList": [{ "orderId": order_id.trim() }]
+            });
+            self.post_json_checked(
+                "/api/v1/futures/trade/cancel_orders",
+                &body,
+                "Gagal batalkan order Bitunix",
+                "Bitunix Cancel Error",
+            )
+            .await?;
+            Ok(format!("Order Bitunix #{} dibatalkan.", order_id))
+        })
+    }
+
     fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>> {
         Box::pin(async move {
             let positions = self.fetch_pending_positions().await;
@@ -282,16 +390,13 @@ impl BrokerAdapter for BitunixAdapter {
 
             let place_body = build_body(None);
             let place_json = self
-                .post_json("/api/v1/futures/tpsl/place_order", &place_body)
+                .post_json_checked(
+                    "/api/v1/futures/tpsl/place_order",
+                    &place_body,
+                    "Gagal memasang Partial TP/SL Bitunix",
+                    "Bitunix Partial TPSL Error",
+                )
                 .await?;
-            let code = place_json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
-            if code != 0 {
-                let msg = place_json
-                    .get("msg")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Gagal memasang Partial TP/SL Bitunix");
-                return Err(format!("Bitunix Partial TPSL Error: {}", msg));
-            }
             let new_id = place_json
                 .get("data")
                 .map(|d| pick_json_string(d, &["orderId", "id"]))
@@ -343,17 +448,13 @@ impl BrokerAdapter for BitunixAdapter {
                 "symbol": sym,
                 "orderId": raw_oid,
             });
-            let json = self
-                .post_json("/api/v1/futures/tpsl/cancel_order", &cancel_body)
-                .await?;
-            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
-            if code != 0 {
-                let msg = json
-                    .get("msg")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Gagal hapus Partial Bitunix");
-                return Err(format!("Bitunix Cancel TPSL Error: {}", msg));
-            }
+            self.post_json_checked(
+                "/api/v1/futures/tpsl/cancel_order",
+                &cancel_body,
+                "Gagal hapus Partial Bitunix",
+                "Bitunix Cancel TPSL Error",
+            )
+            .await?;
             Ok(ManualOrderResponse {
                 success: true,
                 order_id: input.level_id.clone(),
@@ -461,14 +562,14 @@ pub(crate) async fn bitunix_get_json(
     resp.json::<serde_json::Value>().await.map_err(|e| e.to_string())
 }
 
-pub(crate) async fn bitunix_post_json(
+pub(crate) async fn bitunix_post_json_with_status(
     client: &reqwest::Client,
     base: &str,
     path: &str,
     body: &serde_json::Value,
     api_key: &str,
     secret: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<(reqwest::StatusCode, serde_json::Value), String> {
     let ts = chrono::Utc::now().timestamp_millis().to_string();
     let nonce = format!("trwpost{}", ts);
     let body_str = serde_json::to_string(body).map_err(|e| e.to_string())?;
@@ -485,7 +586,24 @@ pub(crate) async fn bitunix_post_json(
         .send()
         .await
         .map_err(|e| format!("Gagal mengirim request ke Bitunix: {}", e))?;
-    resp.json::<serde_json::Value>().await.map_err(|e| e.to_string())
+    let status = resp.status();
+    let json = resp
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((status, json))
+}
+
+pub(crate) async fn bitunix_post_json(
+    client: &reqwest::Client,
+    base: &str,
+    path: &str,
+    body: &serde_json::Value,
+    api_key: &str,
+    secret: &str,
+) -> Result<serde_json::Value, String> {
+    let (_, json) = bitunix_post_json_with_status(client, base, path, body, api_key, secret).await?;
+    Ok(json)
 }
 
 pub(crate) fn strip_bitunix_kind_suffix(raw_id: &str) -> &str {
