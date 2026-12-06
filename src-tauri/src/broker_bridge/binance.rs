@@ -2,8 +2,10 @@
 
 use super::adapter::{BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities};
 use super::{
-    align_qty_to_step, compute_partial_pct, hmac_sha256_hex, BrokerAccountSummary,
-    BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem, StoredBrokerRow,
+    align_qty_to_step, clean_exchange_symbol, compute_partial_pct, format_clean_num,
+    hmac_sha256_hex, pick_json_f64, pick_json_string, BrokerAccountSummary, BrokerOpenOrderItem,
+    BrokerPartialTpSlItem, BrokerPositionItem, BrokerTradeHistoryItem, CancelPartialTpSlInput,
+    ManualOrderResponse, ModifyPartialTpSlPriceInput, StoredBrokerRow, UpsertPartialTpSlInput,
 };
 
 const DEFAULT_BINANCE_SPOT_BASE: &str = "https://api.binance.com";
@@ -78,7 +80,13 @@ impl BinanceAdapter {
         Ok(())
     }
 
-    async fn signed_get_json(&self, path: &str, extra_query: Option<&str>) -> Result<serde_json::Value, String> {
+    async fn signed_request_raw(
+        &self,
+        method: reqwest::Method,
+        base_url: &str,
+        path: &str,
+        extra_query: Option<&str>,
+    ) -> Result<(reqwest::StatusCode, String), String> {
         self.ensure_credentials()?;
         let ts = chrono::Utc::now().timestamp_millis();
         let query = match extra_query {
@@ -88,17 +96,28 @@ impl BinanceAdapter {
             _ => format!("timestamp={}&recvWindow=5000", ts),
         };
         let sig = hmac_sha256_hex(&self.cfg.api_secret_plain, &query);
-        let url = format!("{}{}?{}&signature={}", self.active_base_url(), path, query, sig);
+        let url = format!("{}{}?{}&signature={}", base_url, path, query, sig);
         let resp = self
             .client
-            .get(&url)
+            .request(method, &url)
             .header("X-MBX-APIKEY", &self.cfg.api_key)
             .send()
             .await
             .map_err(|e| format!("Gagal menghubungi Binance: {}", e))?;
-
         let status = resp.status();
-        let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let text = resp.text().await.map_err(|e| e.to_string())?;
+        Ok((status, text))
+    }
+
+    async fn signed_get_json(
+        &self,
+        path: &str,
+        extra_query: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let (status, text) = self
+            .signed_request_raw(reqwest::Method::GET, self.active_base_url(), path, extra_query)
+            .await?;
+        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         if !status.is_success() {
             let msg = json
                 .get("msg")
@@ -107,6 +126,56 @@ impl BinanceAdapter {
             return Err(format!("Binance API Error: {}", msg));
         }
         Ok(json)
+    }
+
+    async fn fetch_futures_positions(&self) -> Vec<BrokerPositionItem> {
+        let mut positions = Vec::new();
+        if let Ok(serde_json::Value::Array(arr)) =
+            self.signed_get_json("/fapi/v2/positionRisk", None).await
+        {
+            for item in arr {
+                let amt: f64 = item
+                    .get("positionAmt")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0.0);
+                if amt.abs() > 0.0 {
+                    let sym = item
+                        .get("symbol")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let entry: f64 = item
+                        .get("entryPrice")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0.0);
+                    let pnl: f64 = item
+                        .get("unRealizedProfit")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0.0);
+                    let lev: Option<u32> = item
+                        .get("leverage")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| s.parse().ok());
+                    let side = if amt > 0.0 { "LONG" } else { "SHORT" };
+                    positions.push(BrokerPositionItem {
+                        id: format!("{}:{}", sym, side),
+                        symbol: sym,
+                        side: side.to_string(),
+                        size: amt.abs(),
+                        entry_price: entry,
+                        unrealized_pnl: pnl,
+                        leverage: lev,
+                        current_price: None,
+                        stop_loss: None,
+                        take_profit: None,
+                    });
+                }
+            }
+        }
+        positions
     }
 
     async fn fetch_account_summary(&self) -> Result<BrokerAccountSummary, String> {
@@ -211,54 +280,8 @@ impl BrokerAdapter for BinanceAdapter {
                 return Ok((summary, Vec::new(), Vec::new()));
             }
 
-            let mut positions = Vec::new();
+            let mut positions = self.fetch_futures_positions().await;
             let mut open_orders = Vec::new();
-
-            if let Ok(serde_json::Value::Array(arr)) =
-                self.signed_get_json("/fapi/v2/positionRisk", None).await
-            {
-                for item in arr {
-                    let amt: f64 = item
-                        .get("positionAmt")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0.0);
-                    if amt.abs() > 0.0 {
-                        let sym = item
-                            .get("symbol")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let entry: f64 = item
-                            .get("entryPrice")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(0.0);
-                        let pnl: f64 = item
-                            .get("unRealizedProfit")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse().ok())
-                            .unwrap_or(0.0);
-                        let lev: Option<u32> = item
-                            .get("leverage")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse().ok());
-                        let side = if amt > 0.0 { "LONG" } else { "SHORT" };
-                        positions.push(BrokerPositionItem {
-                            id: format!("{}:{}", sym, side),
-                            symbol: sym,
-                            side: side.to_string(),
-                            size: amt.abs(),
-                            entry_price: entry,
-                            unrealized_pnl: pnl,
-                            leverage: lev,
-                            current_price: None,
-                            stop_loss: None,
-                            take_profit: None,
-                        });
-                    }
-                }
-            }
 
             if let Ok(serde_json::Value::Array(arr)) =
                 self.signed_get_json("/fapi/v1/openOrders", None).await
@@ -343,6 +366,244 @@ impl BrokerAdapter for BinanceAdapter {
             }
 
             Ok((summary, positions, open_orders))
+        })
+    }
+
+    fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>> {
+        Box::pin(async move {
+            if !self.capabilities().supports_partial_tpsl {
+                return Ok(Vec::new());
+            }
+            let positions = self.fetch_futures_positions().await;
+            if let Ok(serde_json::Value::Array(arr)) =
+                self.signed_get_json("/fapi/v1/openOrders", None).await
+            {
+                return Ok(parse_binance_partial_tpsl_orders(&arr, &positions));
+            }
+            Ok(Vec::new())
+        })
+    }
+
+    fn upsert_partial_tpsl<'a>(
+        &'a self,
+        input: &'a UpsertPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            if !self.capabilities().supports_partial_tpsl {
+                return Err("Binance Spot tidak mendukung Partial TP/SL pada posisi terbuka.".to_string());
+            }
+            if input.trigger_price <= 0.0 || input.quantity <= 0.0 || input.percentage <= 0.0 {
+                return Err("Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string());
+            }
+            self.ensure_credentials()?;
+            let kind = if input.kind.trim().eq_ignore_ascii_case("SL") {
+                "SL"
+            } else {
+                "TP"
+            };
+            let sym = clean_exchange_symbol(&input.symbol);
+            let aligned_qty = align_binance_futures_qty(
+                &self.client,
+                &self.futures_base_url,
+                &sym,
+                input.quantity,
+            )
+            .await;
+
+            if let Some(old_id) = input.level_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                let q_del = format!("symbol={}&orderId={}", sym, old_id.trim());
+                let _ = self
+                    .signed_request_raw(
+                        reqwest::Method::DELETE,
+                        &self.futures_base_url,
+                        "/fapi/v1/order",
+                        Some(&q_del),
+                    )
+                    .await;
+            }
+
+            let close_side = if input.side.trim().eq_ignore_ascii_case("SHORT") {
+                "BUY"
+            } else {
+                "SELL"
+            };
+            let otype = if kind == "SL" {
+                "STOP_MARKET"
+            } else {
+                "TAKE_PROFIT_MARKET"
+            };
+            let q = format!(
+                "symbol={}&side={}&type={}&stopPrice={}&quantity={}&reduceOnly=true&workingType=MARK_PRICE",
+                sym,
+                close_side,
+                otype,
+                format_clean_num(input.trigger_price),
+                format_clean_num(aligned_qty)
+            );
+            let (status, text) = self
+                .signed_request_raw(
+                    reqwest::Method::POST,
+                    &self.futures_base_url,
+                    "/fapi/v1/order",
+                    Some(&q),
+                )
+                .await?;
+            let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            if !status.is_success() {
+                let msg = json
+                    .get("msg")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Gagal pasang Partial TP/SL Binance");
+                return Err(format!("Binance Partial TPSL Error: {}", msg));
+            }
+            let new_id = json
+                .get("orderId")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or_default();
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: new_id,
+                message: format!(
+                    "Partial {} Binance {} ({}%) dipasang @ {}.",
+                    kind, sym, input.percentage, input.trigger_price
+                ),
+            })
+        })
+    }
+
+    fn modify_partial_tpsl_price<'a>(
+        &'a self,
+        input: &'a ModifyPartialTpSlPriceInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            if !self.capabilities().supports_partial_tpsl {
+                return Err("Binance Spot tidak mendukung Partial TP/SL pada posisi terbuka.".to_string());
+            }
+            if input.trigger_price <= 0.0 {
+                return Err("Harga target baru wajib lebih besar dari 0.".to_string());
+            }
+            let upsert_input = UpsertPartialTpSlInput {
+                broker_id: input.broker_id.clone(),
+                position_id: input.position_id.clone(),
+                symbol: input.symbol.clone(),
+                side: input.side.clone(),
+                kind: input.kind.clone(),
+                level_id: Some(input.level_id.clone()),
+                trigger_price: input.trigger_price,
+                quantity: input.quantity,
+                percentage: input.percentage,
+                bep_after_hit: input.bep_after_hit,
+            };
+            self.upsert_partial_tpsl(&upsert_input).await
+        })
+    }
+
+    fn cancel_partial_tpsl<'a>(
+        &'a self,
+        input: &'a CancelPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            if !self.capabilities().supports_partial_tpsl {
+                return Err("Binance Spot tidak mendukung Partial TP/SL pada posisi terbuka.".to_string());
+            }
+            let sym = clean_exchange_symbol(&input.symbol);
+            let q = format!("symbol={}&orderId={}", sym, input.level_id.trim());
+            let (status, txt) = self
+                .signed_request_raw(
+                    reqwest::Method::DELETE,
+                    &self.futures_base_url,
+                    "/fapi/v1/order",
+                    Some(&q),
+                )
+                .await?;
+            if !status.is_success() {
+                return Err(format!("Gagal hapus Partial Binance: {}", txt));
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: input.level_id.clone(),
+                message: format!("Level Partial Binance {} dihapus.", sym),
+            })
+        })
+    }
+
+    fn get_trade_history(
+        &self,
+        days: u32,
+    ) -> BoxFuture<'_, Result<Vec<BrokerTradeHistoryItem>, String>> {
+        Box::pin(async move {
+            if !self.capabilities().supports_trade_history {
+                return Ok(Vec::new());
+            }
+            self.ensure_credentials()?;
+            let lookback_days = days.clamp(1, 90);
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let start_ms = now_ms - (lookback_days as i64) * 86_400_000;
+            // Binance Futures /fapi/v1/userTrades membatasi jendela maksimal 7 hari per panggilan.
+            // Pecah rentang > 7 hari menjadi beberapa chunk 7 harian.
+            let max_window_ms: i64 = 7 * 86_400_000 - 1_000;
+            let mut cursor_end = now_ms;
+            let mut seen_ids = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            while cursor_end > start_ms {
+                let chunk_start = (cursor_end - max_window_ms).max(start_ms);
+                let extra = format!("startTime={}&endTime={}&limit=100", chunk_start, cursor_end);
+                let (status, text) = self
+                    .signed_request_raw(
+                        reqwest::Method::GET,
+                        &self.futures_base_url,
+                        "/fapi/v1/userTrades",
+                        Some(&extra),
+                    )
+                    .await?;
+                if status.is_success() {
+                    if let Ok(serde_json::Value::Array(arr)) =
+                        serde_json::from_str::<serde_json::Value>(&text)
+                    {
+                        for item in arr.into_iter().rev() {
+                            let pnl = pick_json_f64(&item, &["realizedPnl"]).unwrap_or(0.0);
+                            if pnl.abs() < 1e-10 {
+                                continue;
+                            }
+                            let sym = pick_json_string(&item, &["symbol"]);
+                            let tid = pick_json_string(&item, &["id", "orderId"]);
+                            let t_ms = item
+                                .get("time")
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or(now_ms);
+                            let item_id = if tid.is_empty() {
+                                format!("{}-{}", sym, t_ms)
+                            } else {
+                                tid
+                            };
+                            if !seen_ids.insert(item_id.clone()) {
+                                continue;
+                            }
+                            let raw_side = pick_json_string(&item, &["side"]).to_ascii_uppercase();
+                            // Trade penutup SELL menutup posisi LONG; trade penutup BUY menutup posisi SHORT.
+                            let pos_side = if raw_side == "BUY" { "SHORT" } else { "LONG" };
+                            let qty = pick_json_f64(&item, &["qty"]).unwrap_or(0.0);
+                            let exit_px = pick_json_f64(&item, &["price"]).unwrap_or(0.0);
+                            out.push(BrokerTradeHistoryItem {
+                                id: item_id,
+                                symbol: sym,
+                                side: pos_side.to_string(),
+                                volume: qty,
+                                entry_price: 0.0,
+                                exit_price: exit_px,
+                                realized_pnl: pnl,
+                                closed_at_ms: t_ms,
+                            });
+                        }
+                    }
+                }
+                if chunk_start <= start_ms {
+                    break;
+                }
+                cursor_end = chunk_start - 1;
+            }
+            out.sort_by(|a, b| b.closed_at_ms.cmp(&a.closed_at_ms));
+            Ok(out)
         })
     }
 }
@@ -441,11 +702,13 @@ pub(crate) async fn place_binance_futures_close_tpsl(
 
 pub(crate) async fn align_binance_futures_qty(
     client: &reqwest::Client,
+    futures_base_url: &str,
     sym: &str,
     raw_qty: f64,
 ) -> f64 {
+    let base = futures_base_url.trim_end_matches('/');
     if let Ok(resp) = client
-        .get(format!("https://fapi.binance.com/fapi/v1/exchangeInfo?symbol={}", sym))
+        .get(format!("{}/fapi/v1/exchangeInfo?symbol={}", base, sym))
         .send()
         .await
     {
