@@ -5,7 +5,9 @@ use super::bitunix::BitunixAdapter;
 use super::mt5::{Mt5BridgeState, Mt5LoopbackAdapter};
 use super::{
     http_client_10s, load_stored_broker, BrokerAccountSummary, BrokerOpenOrderItem,
-    BrokerPositionItem, ManualOrderRequest, ManualOrderResponse, StoredBrokerRow,
+    BrokerPartialTpSlItem, BrokerPositionItem, BrokerTradeHistoryItem, CancelPartialTpSlInput,
+    ManualOrderRequest, ManualOrderResponse, ModifyPartialTpSlPriceInput, StoredBrokerRow,
+    UpsertPartialTpSlInput,
 };
 use crate::db::DbState;
 use rusqlite::Connection;
@@ -49,6 +51,23 @@ pub trait BrokerAdapter: Send + Sync {
         symbol: &'a str,
         order_id: &'a str,
     ) -> BoxFuture<'a, Result<String, String>>;
+    fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>>;
+    fn upsert_partial_tpsl<'a>(
+        &'a self,
+        input: &'a UpsertPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>>;
+    fn modify_partial_tpsl_price<'a>(
+        &'a self,
+        input: &'a ModifyPartialTpSlPriceInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>>;
+    fn cancel_partial_tpsl<'a>(
+        &'a self,
+        input: &'a CancelPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>>;
+    fn get_trade_history(
+        &self,
+        days: u32,
+    ) -> BoxFuture<'_, Result<Vec<BrokerTradeHistoryItem>, String>>;
 }
 
 /// Validasi dasar permintaan order manual lintas broker agar tidak terduplikasi di tiap adapter.
@@ -119,6 +138,58 @@ impl BrokerAdapter for ResolvedBrokerAdapter {
             Self::Binance(a) => a.cancel_order(symbol, order_id),
             Self::Bitunix(a) => a.cancel_order(symbol, order_id),
             Self::Mt5(a) => a.cancel_order(symbol, order_id),
+        }
+    }
+
+    fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>> {
+        match self {
+            Self::Binance(a) => a.get_partial_tpsl(),
+            Self::Bitunix(a) => a.get_partial_tpsl(),
+            Self::Mt5(a) => a.get_partial_tpsl(),
+        }
+    }
+
+    fn upsert_partial_tpsl<'a>(
+        &'a self,
+        input: &'a UpsertPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        match self {
+            Self::Binance(a) => a.upsert_partial_tpsl(input),
+            Self::Bitunix(a) => a.upsert_partial_tpsl(input),
+            Self::Mt5(a) => a.upsert_partial_tpsl(input),
+        }
+    }
+
+    fn modify_partial_tpsl_price<'a>(
+        &'a self,
+        input: &'a ModifyPartialTpSlPriceInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        match self {
+            Self::Binance(a) => a.modify_partial_tpsl_price(input),
+            Self::Bitunix(a) => a.modify_partial_tpsl_price(input),
+            Self::Mt5(a) => a.modify_partial_tpsl_price(input),
+        }
+    }
+
+    fn cancel_partial_tpsl<'a>(
+        &'a self,
+        input: &'a CancelPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        match self {
+            Self::Binance(a) => a.cancel_partial_tpsl(input),
+            Self::Bitunix(a) => a.cancel_partial_tpsl(input),
+            Self::Mt5(a) => a.cancel_partial_tpsl(input),
+        }
+    }
+
+    fn get_trade_history(
+        &self,
+        days: u32,
+    ) -> BoxFuture<'_, Result<Vec<BrokerTradeHistoryItem>, String>> {
+        match self {
+            Self::Binance(a) => a.get_trade_history(days),
+            Self::Bitunix(a) => a.get_trade_history(days),
+            Self::Mt5(a) => a.get_trade_history(days),
         }
     }
 }

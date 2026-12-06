@@ -8,8 +8,9 @@ use super::{
     normalize_order_side, normalize_position_side, parse_leverage_opt, pick_json_bool,
     pick_json_f64, pick_json_string, BrokerAccountSummary, BrokerOpenOrderItem,
     BrokerPartialTpSlItem, BrokerPositionItem, BrokerProtectionRule, BrokerTradeHistoryItem,
-    ManualOrderRequest, ManualOrderResponse, Mt5CommandAck, Mt5MarketWatchSymbol, Mt5TickPayload,
-    StoredBrokerRow, NONCE_COUNTER,
+    CancelPartialTpSlInput, ManualOrderRequest, ManualOrderResponse, ModifyPartialTpSlPriceInput,
+    Mt5CommandAck, Mt5MarketWatchSymbol, Mt5TickPayload, StoredBrokerRow, UpsertPartialTpSlInput,
+    NONCE_COUNTER,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1172,6 +1173,17 @@ impl Mt5LoopbackAdapter {
         }
     }
 
+    async fn dispatch_required_loopback_cmd(
+        &self,
+        cmd: serde_json::Value,
+        non_loopback_err: &str,
+    ) -> Result<Mt5CommandAck, String> {
+        if !self.uses_loopback() {
+            return Err(non_loopback_err.to_string());
+        }
+        self.dispatch_loopback_cmd(cmd).await
+    }
+
     async fn fetch_http_account_summary(&self) -> Result<BrokerAccountSummary, String> {
         let base = self.http_base_url();
         let url = format!("{}/account", base);
@@ -1421,6 +1433,139 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
                 return Err(format!("Gagal menutup/membatalkan tiket MT5: {}", body));
             }
             Ok(format!("Tiket MT5 #{} ditutup/dibatalkan.", order_id))
+        })
+    }
+
+    fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>> {
+        Box::pin(async move {
+            let guard = self.mt5_state.cache.lock().map_err(|e| e.to_string())?;
+            Ok(guard.partial_levels.clone())
+        })
+    }
+
+    fn upsert_partial_tpsl<'a>(
+        &'a self,
+        input: &'a UpsertPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            if input.trigger_price <= 0.0 || input.quantity <= 0.0 || input.percentage <= 0.0 {
+                return Err("Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string());
+            }
+            let kind = if input.kind.trim().eq_ignore_ascii_case("SL") {
+                "SL"
+            } else {
+                "TP"
+            };
+            let level_id = input
+                .level_id
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| next_mt5_cmd_id("pt"));
+            let cmd = serde_json::json!({
+                "action": "SET_PARTIAL_LEVEL",
+                "ticket": input.position_id.trim(),
+                "levelId": level_id,
+                "symbol": input.symbol.trim(),
+                "kind": kind,
+                "price": input.trigger_price,
+                "quantity": input.quantity,
+                "percentage": input.percentage,
+                "bepAfterHit": input.bep_after_hit,
+            });
+            let ack = self
+                .dispatch_required_loopback_cmd(
+                    cmd,
+                    "Partial TP/SL MT5 membutuhkan Local MT5 Bridge.",
+                )
+                .await?;
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: level_id,
+                message: if ack.message.is_empty() {
+                    format!(
+                        "Partial {} {}% MT5 disimpan @ {}.",
+                        kind, input.percentage, input.trigger_price
+                    )
+                } else {
+                    ack.message
+                },
+            })
+        })
+    }
+
+    fn modify_partial_tpsl_price<'a>(
+        &'a self,
+        input: &'a ModifyPartialTpSlPriceInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            if input.trigger_price <= 0.0 {
+                return Err("Harga target baru wajib lebih besar dari 0.".to_string());
+            }
+            let cmd = serde_json::json!({
+                "action": "MODIFY_PARTIAL_LEVEL",
+                "ticket": input.position_id.trim(),
+                "levelId": input.level_id.trim(),
+                "price": input.trigger_price,
+            });
+            let ack = self
+                .dispatch_required_loopback_cmd(cmd, "Local MT5 Bridge belum aktif/terverifikasi.")
+                .await?;
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: input.level_id.clone(),
+                message: if ack.message.is_empty() {
+                    format!("Harga Partial MT5 digeser ke {}.", input.trigger_price)
+                } else {
+                    ack.message
+                },
+            })
+        })
+    }
+
+    fn cancel_partial_tpsl<'a>(
+        &'a self,
+        input: &'a CancelPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            let cmd = serde_json::json!({
+                "action": "DELETE_PARTIAL_LEVEL",
+                "ticket": input.position_id.trim(),
+                "levelId": input.level_id.trim(),
+            });
+            let ack = self
+                .dispatch_required_loopback_cmd(
+                    cmd,
+                    "Hapus Partial TP/SL MT5 membutuhkan Local MT5 Bridge.",
+                )
+                .await?;
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: input.level_id.clone(),
+                message: if ack.message.is_empty() {
+                    "Level Partial MT5 dihapus.".to_string()
+                } else {
+                    ack.message
+                },
+            })
+        })
+    }
+
+    fn get_trade_history(
+        &self,
+        days: u32,
+    ) -> BoxFuture<'_, Result<Vec<BrokerTradeHistoryItem>, String>> {
+        Box::pin(async move {
+            let lookback_days = days.clamp(1, 90);
+            if self.uses_loopback() {
+                ensure_mt5_loopback_listener(
+                    &self.mt5_state,
+                    &self.cfg.api_secret_plain,
+                    &self.cfg.endpoint_url,
+                );
+                return fetch_mt5_history_from_cache(&self.mt5_state.cache, lookback_days, 10_000)
+                    .await;
+            }
+            Ok(Vec::new())
         })
     }
 }

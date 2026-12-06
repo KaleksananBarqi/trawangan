@@ -4,10 +4,11 @@ use super::adapter::{
     validate_manual_order_request, BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities,
 };
 use super::{
-    clean_exchange_symbol, compute_partial_pct, normalize_order_side, normalize_position_side,
-    parse_leverage_opt, pick_json_f64, pick_json_string, sha256_hex, BrokerAccountSummary,
-    BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem, ManualOrderRequest,
-    ManualOrderResponse, StoredBrokerRow,
+    clean_exchange_symbol, compute_partial_pct, format_clean_num, normalize_order_side,
+    normalize_position_side, parse_leverage_opt, pick_json_f64, pick_json_string, sha256_hex,
+    BrokerAccountSummary, BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem,
+    BrokerTradeHistoryItem, CancelPartialTpSlInput, ManualOrderRequest, ManualOrderResponse,
+    ModifyPartialTpSlPriceInput, StoredBrokerRow, UpsertPartialTpSlInput,
 };
 
 pub struct BitunixAdapter {
@@ -59,6 +60,19 @@ impl BitunixAdapter {
         .await
     }
 
+    async fn post_json(&self, path: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+        self.ensure_credentials()?;
+        bitunix_post_json(
+            &self.client,
+            &self.base_url,
+            path,
+            body,
+            &self.cfg.api_key,
+            &self.cfg.api_secret_plain,
+        )
+        .await
+    }
+
     async fn post_json_checked(
         &self,
         path: &str,
@@ -85,6 +99,45 @@ impl BitunixAdapter {
             return Err(format!("{}: {}", err_prefix, msg));
         }
         Ok(json)
+    }
+
+    async fn fetch_pending_positions(&self) -> Vec<BrokerPositionItem> {
+        let mut positions = Vec::new();
+        if let Ok(json) = self
+            .get_json("/api/v1/futures/position/get_pending_positions", "")
+            .await
+        {
+            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let qty = pick_json_f64(item, &["qty", "positionQty"]).unwrap_or(0.0);
+                    if qty.abs() <= 0.0 {
+                        continue;
+                    }
+                    let sym = pick_json_string(item, &["symbol"]);
+                    let side = normalize_position_side(&pick_json_string(item, &["side"]));
+                    let pid = pick_json_string(item, &["positionId", "id"]);
+                    positions.push(BrokerPositionItem {
+                        id: if pid.is_empty() {
+                            format!("{}:{}", sym, side)
+                        } else {
+                            pid
+                        },
+                        symbol: sym,
+                        side,
+                        size: qty.abs(),
+                        entry_price: pick_json_f64(item, &["avgOpenPrice", "entryPrice"])
+                            .unwrap_or(0.0),
+                        unrealized_pnl: pick_json_f64(item, &["unrealizedPNL", "unrealizedPnl"])
+                            .unwrap_or(0.0),
+                        leverage: parse_leverage_opt(item),
+                        current_price: pick_json_f64(item, &["markPrice", "lastPrice"]),
+                        stop_loss: pick_json_f64(item, &["slPrice"]).filter(|v| *v > 0.0),
+                        take_profit: pick_json_f64(item, &["tpPrice"]).filter(|v| *v > 0.0),
+                    });
+                }
+            }
+        }
+        positions
     }
 
     async fn fetch_account_summary(&self) -> Result<BrokerAccountSummary, String> {
@@ -137,43 +190,8 @@ impl BrokerAdapter for BitunixAdapter {
     fn get_account_state(&self) -> BoxFuture<'_, Result<BrokerAccountState, String>> {
         Box::pin(async move {
             let summary = self.fetch_account_summary().await?;
-            let mut positions = Vec::new();
+            let positions = self.fetch_pending_positions().await;
             let mut open_orders = Vec::new();
-
-            if let Ok(json) = self
-                .get_json("/api/v1/futures/position/get_pending_positions", "")
-                .await
-            {
-                if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
-                    for item in arr {
-                        let qty = pick_json_f64(item, &["qty", "positionQty"]).unwrap_or(0.0);
-                        if qty.abs() <= 0.0 {
-                            continue;
-                        }
-                        let sym = pick_json_string(item, &["symbol"]);
-                        let side = normalize_position_side(&pick_json_string(item, &["side"]));
-                        let pid = pick_json_string(item, &["positionId", "id"]);
-                        positions.push(BrokerPositionItem {
-                            id: if pid.is_empty() {
-                                format!("{}:{}", sym, side)
-                            } else {
-                                pid
-                            },
-                            symbol: sym,
-                            side,
-                            size: qty.abs(),
-                            entry_price: pick_json_f64(item, &["avgOpenPrice", "entryPrice"])
-                                .unwrap_or(0.0),
-                            unrealized_pnl: pick_json_f64(item, &["unrealizedPNL", "unrealizedPnl"])
-                                .unwrap_or(0.0),
-                            leverage: parse_leverage_opt(item),
-                            current_price: pick_json_f64(item, &["markPrice", "lastPrice"]),
-                            stop_loss: pick_json_f64(item, &["slPrice"]).filter(|v| *v > 0.0),
-                            take_profit: pick_json_f64(item, &["tpPrice"]).filter(|v| *v > 0.0),
-                        });
-                    }
-                }
-            }
 
             if let Ok(json) = self
                 .get_json("/api/v1/futures/trade/get_pending_orders", "")
@@ -285,6 +303,211 @@ impl BrokerAdapter for BitunixAdapter {
             )
             .await?;
             Ok(format!("Order Bitunix #{} dibatalkan.", order_id))
+        })
+    }
+
+    fn get_partial_tpsl(&self) -> BoxFuture<'_, Result<Vec<BrokerPartialTpSlItem>, String>> {
+        Box::pin(async move {
+            let positions = self.fetch_pending_positions().await;
+            if let Ok(json) = self
+                .get_json("/api/v1/futures/tpsl/get_pending_orders", "")
+                .await
+            {
+                let list = json
+                    .get("data")
+                    .and_then(|d| d.get("orderList").or_else(|| Some(d)))
+                    .and_then(|v| v.as_array());
+                if let Some(arr) = list {
+                    return Ok(parse_bitunix_partial_tpsl_orders(arr, &positions));
+                }
+            }
+            Ok(Vec::new())
+        })
+    }
+
+    fn upsert_partial_tpsl<'a>(
+        &'a self,
+        input: &'a UpsertPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            if input.trigger_price <= 0.0 || input.quantity <= 0.0 || input.percentage <= 0.0 {
+                return Err("Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string());
+            }
+            self.ensure_credentials()?;
+            let kind = if input.kind.trim().eq_ignore_ascii_case("SL") {
+                "SL"
+            } else {
+                "TP"
+            };
+            let sym = clean_exchange_symbol(&input.symbol);
+            let px_str = format_clean_num(input.trigger_price);
+            let qty_str = format_clean_num(input.quantity);
+
+            let build_body = |with_order_id: Option<&str>| {
+                let mut b = serde_json::json!({
+                    "symbol": sym,
+                    "positionId": input.position_id.trim(),
+                });
+                if let Some(oid) = with_order_id {
+                    b["orderId"] =
+                        serde_json::Value::String(strip_bitunix_kind_suffix(oid).to_string());
+                }
+                if kind == "TP" {
+                    b["tpPrice"] = serde_json::Value::String(px_str.clone());
+                    b["tpQty"] = serde_json::Value::String(qty_str.clone());
+                    b["tpOrderType"] = serde_json::Value::String("MARKET".to_string());
+                    b["tpStopType"] = serde_json::Value::String("MARK_PRICE".to_string());
+                } else {
+                    b["slPrice"] = serde_json::Value::String(px_str.clone());
+                    b["slQty"] = serde_json::Value::String(qty_str.clone());
+                    b["slOrderType"] = serde_json::Value::String("MARKET".to_string());
+                    b["slStopType"] = serde_json::Value::String("MARK_PRICE".to_string());
+                }
+                b
+            };
+
+            if let Some(old_id) = input.level_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                let raw_oid = strip_bitunix_kind_suffix(old_id);
+                let mod_body = build_body(Some(raw_oid));
+                let mod_json = self
+                    .post_json("/api/v1/futures/tpsl/modify_order", &mod_body)
+                    .await?;
+                if mod_json.get("code").and_then(|c| c.as_i64()) == Some(0) {
+                    return Ok(ManualOrderResponse {
+                        success: true,
+                        order_id: old_id.to_string(),
+                        message: format!(
+                            "Partial {} Bitunix {} diperbarui @ {}.",
+                            kind, sym, input.trigger_price
+                        ),
+                    });
+                }
+                let cancel_body = serde_json::json!({ "symbol": sym, "orderId": raw_oid });
+                let _ = self
+                    .post_json("/api/v1/futures/tpsl/cancel_order", &cancel_body)
+                    .await;
+            }
+
+            let place_body = build_body(None);
+            let place_json = self
+                .post_json_checked(
+                    "/api/v1/futures/tpsl/place_order",
+                    &place_body,
+                    "Gagal memasang Partial TP/SL Bitunix",
+                    "Bitunix Partial TPSL Error",
+                )
+                .await?;
+            let new_id = place_json
+                .get("data")
+                .map(|d| pick_json_string(d, &["orderId", "id"]))
+                .unwrap_or_default();
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: new_id,
+                message: format!(
+                    "Partial {} Bitunix {} ({}%) dipasang @ {}.",
+                    kind, sym, input.percentage, input.trigger_price
+                ),
+            })
+        })
+    }
+
+    fn modify_partial_tpsl_price<'a>(
+        &'a self,
+        input: &'a ModifyPartialTpSlPriceInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            if input.trigger_price <= 0.0 {
+                return Err("Harga target baru wajib lebih besar dari 0.".to_string());
+            }
+            let upsert_input = UpsertPartialTpSlInput {
+                broker_id: input.broker_id.clone(),
+                position_id: input.position_id.clone(),
+                symbol: input.symbol.clone(),
+                side: input.side.clone(),
+                kind: input.kind.clone(),
+                level_id: Some(input.level_id.clone()),
+                trigger_price: input.trigger_price,
+                quantity: input.quantity,
+                percentage: input.percentage,
+                bep_after_hit: input.bep_after_hit,
+            };
+            self.upsert_partial_tpsl(&upsert_input).await
+        })
+    }
+
+    fn cancel_partial_tpsl<'a>(
+        &'a self,
+        input: &'a CancelPartialTpSlInput,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            self.ensure_credentials()?;
+            let sym = clean_exchange_symbol(&input.symbol);
+            let raw_oid = strip_bitunix_kind_suffix(&input.level_id);
+            let cancel_body = serde_json::json!({
+                "symbol": sym,
+                "orderId": raw_oid,
+            });
+            self.post_json_checked(
+                "/api/v1/futures/tpsl/cancel_order",
+                &cancel_body,
+                "Gagal hapus Partial Bitunix",
+                "Bitunix Cancel TPSL Error",
+            )
+            .await?;
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: input.level_id.clone(),
+                message: format!("Level Partial Bitunix {} dihapus.", sym),
+            })
+        })
+    }
+
+    fn get_trade_history(
+        &self,
+        days: u32,
+    ) -> BoxFuture<'_, Result<Vec<BrokerTradeHistoryItem>, String>> {
+        Box::pin(async move {
+            let lookback_days = days.clamp(1, 90);
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let start_ms = now_ms - (lookback_days as i64) * 86_400_000;
+            let path = format!(
+                "/api/v1/futures/position/get_history_positions?startTime={}&endTime={}&limit=100",
+                start_ms, now_ms
+            );
+            let q_concat = format!("endTime{}limit100startTime{}", now_ms, start_ms);
+            let json = self.get_json(&path, &q_concat).await?;
+            let mut out = Vec::new();
+            let list = json
+                .get("data")
+                .and_then(|d| d.get("positionList").or_else(|| Some(d)))
+                .and_then(|v| v.as_array());
+            if let Some(arr) = list {
+                for item in arr {
+                    out.push(BrokerTradeHistoryItem {
+                        id: pick_json_string(item, &["positionId", "id"]),
+                        symbol: pick_json_string(item, &["symbol"]),
+                        side: normalize_position_side(&pick_json_string(item, &["side"])),
+                        volume: pick_json_f64(item, &["maxQty", "qty"]).unwrap_or(0.0),
+                        entry_price: pick_json_f64(item, &["entryPrice", "avgOpenPrice"])
+                            .unwrap_or(0.0),
+                        exit_price: pick_json_f64(item, &["closePrice", "avgClosePrice"])
+                            .unwrap_or(0.0),
+                        realized_pnl: pick_json_f64(item, &["realizedPNL", "realizedPnl"])
+                            .unwrap_or(0.0),
+                        closed_at_ms: item
+                            .get("mtime")
+                            .or_else(|| item.get("ctime"))
+                            .and_then(|v| {
+                                v.as_str()
+                                    .and_then(|s| s.parse::<i64>().ok())
+                                    .or_else(|| v.as_i64())
+                            })
+                            .unwrap_or(now_ms),
+                    });
+                }
+            }
+            Ok(out)
         })
     }
 }

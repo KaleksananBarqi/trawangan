@@ -20,13 +20,11 @@ pub use mt5::{
 };
 
 use adapter::{prepare_unverified_adapter, prepare_verified_adapter, BrokerAdapter};
-use binance::{align_binance_futures_qty, place_binance_futures_close_tpsl};
-use bitunix::{
-    bitunix_base_url, bitunix_get_json, bitunix_post_json, strip_bitunix_kind_suffix,
-};
+use binance::place_binance_futures_close_tpsl;
+use bitunix::{bitunix_base_url, bitunix_get_json, bitunix_post_json};
 use mt5::{
     dispatch_mt5_command_with_ack, ensure_mt5_loopback_listener, fetch_mt5_candles_from_cache,
-    fetch_mt5_history_from_cache, is_local_mt5_loopback, next_mt5_cmd_id,
+    is_local_mt5_loopback,
 };
 
 use crate::db::DbState;
@@ -1536,118 +1534,13 @@ pub async fn get_broker_partial_tpsl(
     mt5_state: State<'_, Mt5BridgeState>,
     broker_id: String,
 ) -> Result<Vec<BrokerPartialTpSlItem>, String> {
-    if broker_id == "mt5" {
-        let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
-        return Ok(guard.partial_levels.clone());
-    }
-
-    let cfg = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        load_stored_broker(&conn, &broker_id)?
+    let adapter = match prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id) {
+        Ok(a) => a,
+        // Pertahankan kontrak non-error saat broker belum terverifikasi agar polling UI tetap aman.
+        Err(msg) if msg.contains("belum terverifikasi") => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
-    if !cfg.is_verified {
-        return Ok(Vec::new());
-    }
-
-    let client = http_client_10s()?;
-
-    if broker_id == "binance" {
-        if cfg.market_mode == "spot" {
-            return Ok(Vec::new());
-        }
-        let mut positions = Vec::new();
-        let ts = chrono::Utc::now().timestamp_millis();
-        let q = format!("timestamp={}&recvWindow=5000", ts);
-        let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
-        if let Ok(resp) = client
-            .get(format!("https://fapi.binance.com/fapi/v2/positionRisk?{}&signature={}", q, sig))
-            .header("X-MBX-APIKEY", &cfg.api_key)
-            .send()
-            .await
-        {
-            if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
-                for item in arr {
-                    let amt: f64 = item
-                        .get("positionAmt")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0.0);
-                    if amt.abs() > 0.0 {
-                        let sym = item.get("symbol").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let side = if amt > 0.0 { "LONG" } else { "SHORT" }.to_string();
-                        positions.push(BrokerPositionItem {
-                            id: format!("{}:{}", sym, side),
-                            symbol: sym,
-                            side,
-                            size: amt.abs(),
-                            entry_price: 0.0,
-                            unrealized_pnl: 0.0,
-                            leverage: None,
-                            current_price: None,
-                            stop_loss: None,
-                            take_profit: None,
-                        });
-                    }
-                }
-            }
-        }
-        let ts2 = chrono::Utc::now().timestamp_millis();
-        let q2 = format!("timestamp={}&recvWindow=5000", ts2);
-        let sig2 = hmac_sha256_hex(&cfg.api_secret_plain, &q2);
-        if let Ok(resp) = client
-            .get(format!("https://fapi.binance.com/fapi/v1/openOrders?{}&signature={}", q2, sig2))
-            .header("X-MBX-APIKEY", &cfg.api_key)
-            .send()
-            .await
-        {
-            if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
-                return Ok(parse_binance_partial_tpsl_orders(&arr, &positions));
-            }
-        }
-        return Ok(Vec::new());
-    }
-
-    if broker_id == "bitunix" {
-        let base = bitunix_base_url(&cfg.endpoint_url);
-        let mut positions = Vec::new();
-        if let Ok(json) = bitunix_get_json(&client, base, "/api/v1/futures/position/get_pending_positions", "", &cfg.api_key, &cfg.api_secret_plain).await {
-            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
-                for item in arr {
-                    let qty = pick_json_f64(item, &["qty", "positionQty"]).unwrap_or(0.0);
-                    if qty.abs() <= 0.0 {
-                        continue;
-                    }
-                    let sym = pick_json_string(item, &["symbol"]);
-                    let side = normalize_position_side(&pick_json_string(item, &["side"]));
-                    let pid = pick_json_string(item, &["positionId", "id"]);
-                    positions.push(BrokerPositionItem {
-                        id: if pid.is_empty() { format!("{}:{}", sym, side) } else { pid },
-                        symbol: sym,
-                        side,
-                        size: qty.abs(),
-                        entry_price: 0.0,
-                        unrealized_pnl: 0.0,
-                        leverage: None,
-                        current_price: None,
-                        stop_loss: None,
-                        take_profit: None,
-                    });
-                }
-            }
-        }
-        if let Ok(json) = bitunix_get_json(&client, base, "/api/v1/futures/tpsl/get_pending_orders", "", &cfg.api_key, &cfg.api_secret_plain).await {
-            let list = json
-                .get("data")
-                .and_then(|d| d.get("orderList").or_else(|| Some(d)))
-                .and_then(|v| v.as_array());
-            if let Some(arr) = list {
-                return Ok(parse_bitunix_partial_tpsl_orders(arr, &positions));
-            }
-        }
-        return Ok(Vec::new());
-    }
-
-    Ok(Vec::new())
+    adapter.get_partial_tpsl().await
 }
 
 #[tauri::command]
@@ -1659,163 +1552,8 @@ pub async fn upsert_broker_partial_tpsl(
     if input.trigger_price <= 0.0 || input.quantity <= 0.0 || input.percentage <= 0.0 {
         return Err("Harga, jumlah, dan persentase Partial TP/SL wajib lebih besar dari 0.".to_string());
     }
-    let kind = if input.kind.trim().eq_ignore_ascii_case("SL") { "SL" } else { "TP" };
-    let cfg = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        load_stored_broker(&conn, &input.broker_id)?
-    };
-    if !cfg.is_verified {
-        return Err("Broker belum terverifikasi.".to_string());
-    }
-
-    match input.broker_id.as_str() {
-        "mt5" => {
-            if !is_local_mt5_loopback(&cfg.endpoint_url) {
-                return Err("Partial TP/SL MT5 membutuhkan Local MT5 Bridge.".to_string());
-            }
-            ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-            let level_id = input
-                .level_id
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| next_mt5_cmd_id("pt"));
-            let cmd = serde_json::json!({
-                "action": "SET_PARTIAL_LEVEL",
-                "ticket": input.position_id.trim(),
-                "levelId": level_id,
-                "symbol": input.symbol.trim(),
-                "kind": kind,
-                "price": input.trigger_price,
-                "quantity": input.quantity,
-                "percentage": input.percentage,
-                "bepAfterHit": input.bep_after_hit,
-            });
-            let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
-            Ok(ManualOrderResponse {
-                success: true,
-                order_id: level_id,
-                message: if ack.message.is_empty() {
-                    format!("Partial {} {}% MT5 disimpan @ {}.", kind, input.percentage, input.trigger_price)
-                } else {
-                    ack.message
-                },
-            })
-        }
-        "binance" => {
-            if cfg.market_mode == "spot" {
-                return Err("Binance Spot tidak mendukung Partial TP/SL pada posisi terbuka.".to_string());
-            }
-            let client = http_client_10s()?;
-            let sym = clean_exchange_symbol(&input.symbol);
-            let aligned_qty = align_binance_futures_qty(&client, &sym, input.quantity).await;
-            if let Some(old_id) = input.level_id.as_deref().filter(|s| !s.trim().is_empty()) {
-                let ts_del = chrono::Utc::now().timestamp_millis();
-                let q_del = format!("symbol={}&orderId={}&timestamp={}&recvWindow=5000", sym, old_id.trim(), ts_del);
-                let sig_del = hmac_sha256_hex(&cfg.api_secret_plain, &q_del);
-                let _ = client
-                    .delete(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q_del, sig_del))
-                    .header("X-MBX-APIKEY", &cfg.api_key)
-                    .send()
-                    .await;
-            }
-            let close_side = if input.side.trim().eq_ignore_ascii_case("SHORT") { "BUY" } else { "SELL" };
-            let otype = if kind == "SL" { "STOP_MARKET" } else { "TAKE_PROFIT_MARKET" };
-            let ts = chrono::Utc::now().timestamp_millis();
-            let q = format!(
-                "symbol={}&side={}&type={}&stopPrice={}&quantity={}&reduceOnly=true&workingType=MARK_PRICE&timestamp={}&recvWindow=5000",
-                sym,
-                close_side,
-                otype,
-                format_clean_num(input.trigger_price),
-                format_clean_num(aligned_qty),
-                ts
-            );
-            let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
-            let resp = client
-                .post(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q, sig))
-                .header("X-MBX-APIKEY", &cfg.api_key)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            let status = resp.status();
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            if !status.is_success() {
-                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal pasang Partial TP/SL Binance");
-                return Err(format!("Binance Partial TPSL Error: {}", msg));
-            }
-            let new_id = json
-                .get("orderId")
-                .map(|v| v.to_string().trim_matches('"').to_string())
-                .unwrap_or_default();
-            Ok(ManualOrderResponse {
-                success: true,
-                order_id: new_id,
-                message: format!("Partial {} Binance {} ({}%) dipasang @ {}.", kind, sym, input.percentage, input.trigger_price),
-            })
-        }
-        "bitunix" => {
-            let client = http_client_10s()?;
-            let sym = clean_exchange_symbol(&input.symbol);
-            let base = bitunix_base_url(&cfg.endpoint_url);
-            let px_str = format_clean_num(input.trigger_price);
-            let qty_str = format_clean_num(input.quantity);
-
-            let build_body = |with_order_id: Option<&str>| {
-                let mut b = serde_json::json!({
-                    "symbol": sym,
-                    "positionId": input.position_id.trim(),
-                });
-                if let Some(oid) = with_order_id {
-                    b["orderId"] = serde_json::Value::String(strip_bitunix_kind_suffix(oid).to_string());
-                }
-                if kind == "TP" {
-                    b["tpPrice"] = serde_json::Value::String(px_str.clone());
-                    b["tpQty"] = serde_json::Value::String(qty_str.clone());
-                    b["tpOrderType"] = serde_json::Value::String("MARKET".to_string());
-                    b["tpStopType"] = serde_json::Value::String("MARK_PRICE".to_string());
-                } else {
-                    b["slPrice"] = serde_json::Value::String(px_str.clone());
-                    b["slQty"] = serde_json::Value::String(qty_str.clone());
-                    b["slOrderType"] = serde_json::Value::String("MARKET".to_string());
-                    b["slStopType"] = serde_json::Value::String("MARK_PRICE".to_string());
-                }
-                b
-            };
-
-            if let Some(old_id) = input.level_id.as_deref().filter(|s| !s.trim().is_empty()) {
-                let raw_oid = strip_bitunix_kind_suffix(old_id);
-                let mod_body = build_body(Some(raw_oid));
-                let mod_json = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/modify_order", &mod_body, &cfg.api_key, &cfg.api_secret_plain).await?;
-                if mod_json.get("code").and_then(|c| c.as_i64()) == Some(0) {
-                    return Ok(ManualOrderResponse {
-                        success: true,
-                        order_id: old_id.to_string(),
-                        message: format!("Partial {} Bitunix {} diperbarui @ {}.", kind, sym, input.trigger_price),
-                    });
-                }
-                let cancel_body = serde_json::json!({ "symbol": sym, "orderId": raw_oid });
-                let _ = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/cancel_order", &cancel_body, &cfg.api_key, &cfg.api_secret_plain).await;
-            }
-
-            let place_body = build_body(None);
-            let place_json = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/place_order", &place_body, &cfg.api_key, &cfg.api_secret_plain).await?;
-            let code = place_json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
-            if code != 0 {
-                let msg = place_json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal memasang Partial TP/SL Bitunix");
-                return Err(format!("Bitunix Partial TPSL Error: {}", msg));
-            }
-            let new_id = place_json
-                .get("data")
-                .map(|d| pick_json_string(d, &["orderId", "id"]))
-                .unwrap_or_default();
-            Ok(ManualOrderResponse {
-                success: true,
-                order_id: new_id,
-                message: format!("Partial {} Bitunix {} ({}%) dipasang @ {}.", kind, sym, input.percentage, input.trigger_price),
-            })
-        }
-        _ => Err("Broker tidak didukung untuk Partial TP/SL.".to_string()),
-    }
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
+    adapter.upsert_partial_tpsl(&input).await
 }
 
 #[tauri::command]
@@ -1827,50 +1565,8 @@ pub async fn modify_broker_partial_tpsl_price(
     if input.trigger_price <= 0.0 {
         return Err("Harga target baru wajib lebih besar dari 0.".to_string());
     }
-    if input.broker_id == "mt5" {
-        let cfg = {
-            let conn = db.conn.lock().map_err(|e| e.to_string())?;
-            load_stored_broker(&conn, "mt5")?
-        };
-        if !cfg.is_verified || !is_local_mt5_loopback(&cfg.endpoint_url) {
-            return Err("Local MT5 Bridge belum aktif/terverifikasi.".to_string());
-        }
-        ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-        let cmd = serde_json::json!({
-            "action": "MODIFY_PARTIAL_LEVEL",
-            "ticket": input.position_id.trim(),
-            "levelId": input.level_id.trim(),
-            "price": input.trigger_price,
-        });
-        let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
-        return Ok(ManualOrderResponse {
-            success: true,
-            order_id: input.level_id,
-            message: if ack.message.is_empty() {
-                format!("Harga Partial MT5 digeser ke {}.", input.trigger_price)
-            } else {
-                ack.message
-            },
-        });
-    }
-
-    upsert_broker_partial_tpsl(
-        db,
-        mt5_state,
-        UpsertPartialTpSlInput {
-            broker_id: input.broker_id,
-            position_id: input.position_id,
-            symbol: input.symbol,
-            side: input.side,
-            kind: input.kind,
-            level_id: Some(input.level_id),
-            trigger_price: input.trigger_price,
-            quantity: input.quantity,
-            percentage: input.percentage,
-            bep_after_hit: input.bep_after_hit,
-        },
-    )
-    .await
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
+    adapter.modify_partial_tpsl_price(&input).await
 }
 
 #[tauri::command]
@@ -1879,83 +1575,9 @@ pub async fn cancel_broker_partial_tpsl(
     mt5_state: State<'_, Mt5BridgeState>,
     input: CancelPartialTpSlInput,
 ) -> Result<ManualOrderResponse, String> {
-    let cfg = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        load_stored_broker(&conn, &input.broker_id)?
-    };
-    if !cfg.is_verified {
-        return Err("Broker belum terverifikasi.".to_string());
-    }
-
-    match input.broker_id.as_str() {
-        "mt5" => {
-            if !is_local_mt5_loopback(&cfg.endpoint_url) {
-                return Err("Hapus Partial TP/SL MT5 membutuhkan Local MT5 Bridge.".to_string());
-            }
-            ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-            let cmd = serde_json::json!({
-                "action": "DELETE_PARTIAL_LEVEL",
-                "ticket": input.position_id.trim(),
-                "levelId": input.level_id.trim(),
-            });
-            let ack = dispatch_mt5_command_with_ack(&mt5_state.cache, cmd, 8_000).await?;
-            Ok(ManualOrderResponse {
-                success: true,
-                order_id: input.level_id,
-                message: if ack.message.is_empty() {
-                    "Level Partial MT5 dihapus.".to_string()
-                } else {
-                    ack.message
-                },
-            })
-        }
-        "binance" => {
-            let client = http_client_10s()?;
-            let sym = clean_exchange_symbol(&input.symbol);
-            let ts = chrono::Utc::now().timestamp_millis();
-            let q = format!("symbol={}&orderId={}&timestamp={}&recvWindow=5000", sym, input.level_id.trim(), ts);
-            let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
-            let resp = client
-                .delete(format!("https://fapi.binance.com/fapi/v1/order?{}&signature={}", q, sig))
-                .header("X-MBX-APIKEY", &cfg.api_key)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-            if !resp.status().is_success() {
-                let txt = resp.text().await.unwrap_or_default();
-                return Err(format!("Gagal hapus Partial Binance: {}", txt));
-            }
-            Ok(ManualOrderResponse {
-                success: true,
-                order_id: input.level_id,
-                message: format!("Level Partial Binance {} dihapus.", sym),
-            })
-        }
-        "bitunix" => {
-            let client = http_client_10s()?;
-            let sym = clean_exchange_symbol(&input.symbol);
-            let base = bitunix_base_url(&cfg.endpoint_url);
-            let raw_oid = strip_bitunix_kind_suffix(&input.level_id);
-            let cancel_body = serde_json::json!({
-                "symbol": sym,
-                "orderId": raw_oid,
-            });
-            let json = bitunix_post_json(&client, base, "/api/v1/futures/tpsl/cancel_order", &cancel_body, &cfg.api_key, &cfg.api_secret_plain).await?;
-            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
-            if code != 0 {
-                let msg = json.get("msg").and_then(|v| v.as_str()).unwrap_or("Gagal hapus Partial Bitunix");
-                return Err(format!("Bitunix Cancel TPSL Error: {}", msg));
-            }
-            Ok(ManualOrderResponse {
-                success: true,
-                order_id: input.level_id,
-                message: format!("Level Partial Bitunix {} dihapus.", sym),
-            })
-        }
-        _ => Err("Broker tidak didukung.".to_string()),
-    }
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &input.broker_id)?;
+    adapter.cancel_partial_tpsl(&input).await
 }
-
 
 #[tauri::command]
 pub async fn get_broker_trade_history(
@@ -1964,127 +1586,8 @@ pub async fn get_broker_trade_history(
     broker_id: String,
     days: Option<u32>,
 ) -> Result<Vec<BrokerTradeHistoryItem>, String> {
-    let cfg = {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        load_stored_broker(&conn, &broker_id)?
-    };
-    if !cfg.is_verified {
-        return Err("Broker belum terverifikasi.".to_string());
-    }
-    let lookback_days = days.unwrap_or(7).clamp(1, 90);
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let start_ms = now_ms - (lookback_days as i64) * 86_400_000;
-
-    match broker_id.as_str() {
-        "mt5" => {
-            if is_local_mt5_loopback(&cfg.endpoint_url) {
-                ensure_mt5_loopback_listener(mt5_state.inner(), &cfg.api_secret_plain, &cfg.endpoint_url);
-                return fetch_mt5_history_from_cache(&mt5_state.cache, lookback_days, 10_000).await;
-            }
-            Ok(Vec::new())
-        }
-        "binance" => {
-            if cfg.market_mode == "spot" {
-                return Ok(Vec::new());
-            }
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-                .map_err(|e| e.to_string())?;
-            // Binance Futures /fapi/v1/userTrades membatasi jendela maksimal 7 hari per panggilan.
-            // Pecah rentang > 7 hari (misalnya 30 hari) menjadi beberapa chunk 7 harian.
-            let max_window_ms: i64 = 7 * 86_400_000 - 1_000;
-            let mut cursor_end = now_ms;
-            let mut seen_ids = std::collections::HashSet::new();
-            let mut out = Vec::new();
-            while cursor_end > start_ms {
-                let chunk_start = (cursor_end - max_window_ms).max(start_ms);
-                let req_ts = chrono::Utc::now().timestamp_millis();
-                let q = format!(
-                    "startTime={}&endTime={}&limit=100&timestamp={}&recvWindow=5000",
-                    chunk_start, cursor_end, req_ts
-                );
-                let sig = hmac_sha256_hex(&cfg.api_secret_plain, &q);
-                let resp = client
-                    .get(format!("https://fapi.binance.com/fapi/v1/userTrades?{}&signature={}", q, sig))
-                    .header("X-MBX-APIKEY", &cfg.api_key)
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if let Ok(serde_json::Value::Array(arr)) = resp.json::<serde_json::Value>().await {
-                    for item in arr.into_iter().rev() {
-                        let pnl = pick_json_f64(&item, &["realizedPnl"]).unwrap_or(0.0);
-                        if pnl.abs() < 1e-10 {
-                            continue;
-                        }
-                        let sym = pick_json_string(&item, &["symbol"]);
-                        let tid = pick_json_string(&item, &["id", "orderId"]);
-                        let t_ms = item.get("time").and_then(|v| v.as_i64()).unwrap_or(now_ms);
-                        let item_id = if tid.is_empty() { format!("{}-{}", sym, t_ms) } else { tid };
-                        if !seen_ids.insert(item_id.clone()) {
-                            continue;
-                        }
-                        let raw_side = pick_json_string(&item, &["side"]).to_ascii_uppercase();
-                        // Trade penutup SELL menutup posisi LONG; trade penutup BUY menutup posisi SHORT.
-                        let pos_side = if raw_side == "BUY" { "SHORT" } else { "LONG" };
-                        let qty = pick_json_f64(&item, &["qty"]).unwrap_or(0.0);
-                        let exit_px = pick_json_f64(&item, &["price"]).unwrap_or(0.0);
-                        out.push(BrokerTradeHistoryItem {
-                            id: item_id,
-                            symbol: sym,
-                            side: pos_side.to_string(),
-                            volume: qty,
-                            entry_price: 0.0,
-                            exit_price: exit_px,
-                            realized_pnl: pnl,
-                            closed_at_ms: t_ms,
-                        });
-                    }
-                }
-                if chunk_start <= start_ms {
-                    break;
-                }
-                cursor_end = chunk_start - 1;
-            }
-            out.sort_by(|a, b| b.closed_at_ms.cmp(&a.closed_at_ms));
-            Ok(out)
-        }
-        "bitunix" => {
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-                .map_err(|e| e.to_string())?;
-            let base = bitunix_base_url(&cfg.endpoint_url);
-            let path = format!("/api/v1/futures/position/get_history_positions?startTime={}&endTime={}&limit=100", start_ms, now_ms);
-            let q_concat = format!("endTime{}limit100startTime{}", now_ms, start_ms);
-            let json = bitunix_get_json(&client, base, &path, &q_concat, &cfg.api_key, &cfg.api_secret_plain).await?;
-            let mut out = Vec::new();
-            let list = json
-                .get("data")
-                .and_then(|d| d.get("positionList").or_else(|| Some(d)))
-                .and_then(|v| v.as_array());
-            if let Some(arr) = list {
-                for item in arr {
-                    out.push(BrokerTradeHistoryItem {
-                        id: pick_json_string(item, &["positionId", "id"]),
-                        symbol: pick_json_string(item, &["symbol"]),
-                        side: normalize_position_side(&pick_json_string(item, &["side"])),
-                        volume: pick_json_f64(item, &["maxQty", "qty"]).unwrap_or(0.0),
-                        entry_price: pick_json_f64(item, &["entryPrice", "avgOpenPrice"]).unwrap_or(0.0),
-                        exit_price: pick_json_f64(item, &["closePrice", "avgClosePrice"]).unwrap_or(0.0),
-                        realized_pnl: pick_json_f64(item, &["realizedPNL", "realizedPnl"]).unwrap_or(0.0),
-                        closed_at_ms: item
-                            .get("mtime")
-                            .or_else(|| item.get("ctime"))
-                            .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
-                            .unwrap_or(now_ms),
-                    });
-                }
-            }
-            Ok(out)
-        }
-        _ => Err("Broker tidak didukung.".to_string()),
-    }
+    let adapter = prepare_verified_adapter(db.inner(), mt5_state.inner(), &broker_id)?;
+    adapter.get_trade_history(days.unwrap_or(7).clamp(1, 90)).await
 }
 
 #[tauri::command]
