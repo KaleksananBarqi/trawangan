@@ -1,9 +1,13 @@
 // Helper & adapter untuk konektor Binance (Spot & USDⓈ-M Futures) via HMAC-SHA256.
 
-use super::adapter::{BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities};
+use super::adapter::{
+    opposite_close_side, unsupported_close_position_error, BoxFuture, BrokerAccountState,
+    BrokerAdapter, BrokerCapabilities,
+};
 use super::{
-    align_qty_to_step, compute_partial_pct, hmac_sha256_hex, BrokerAccountSummary,
-    BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem, StoredBrokerRow,
+    align_qty_to_step, clean_exchange_symbol, compute_partial_pct, hmac_sha256_hex,
+    BrokerAccountSummary, BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem,
+    ManualOrderResponse, StoredBrokerRow,
 };
 
 const DEFAULT_BINANCE_SPOT_BASE: &str = "https://api.binance.com";
@@ -78,7 +82,14 @@ impl BinanceAdapter {
         Ok(())
     }
 
-    async fn signed_get_json(&self, path: &str, extra_query: Option<&str>) -> Result<serde_json::Value, String> {
+    async fn signed_request_json(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        extra_query: Option<&str>,
+        err_prefix: &str,
+        fallback_msg: &str,
+    ) -> Result<serde_json::Value, String> {
         self.ensure_credentials()?;
         let ts = chrono::Utc::now().timestamp_millis();
         let query = match extra_query {
@@ -91,7 +102,7 @@ impl BinanceAdapter {
         let url = format!("{}{}?{}&signature={}", self.active_base_url(), path, query, sig);
         let resp = self
             .client
-            .get(&url)
+            .request(method, &url)
             .header("X-MBX-APIKEY", &self.cfg.api_key)
             .send()
             .await
@@ -103,10 +114,32 @@ impl BinanceAdapter {
             let msg = json
                 .get("msg")
                 .and_then(|v| v.as_str())
-                .unwrap_or("Koneksi Binance ditolak");
-            return Err(format!("Binance API Error: {}", msg));
+                .unwrap_or(fallback_msg);
+            return Err(format!("{}: {}", err_prefix, msg));
         }
         Ok(json)
+    }
+
+    async fn signed_get_json(&self, path: &str, extra_query: Option<&str>) -> Result<serde_json::Value, String> {
+        self.signed_request_json(
+            reqwest::Method::GET,
+            path,
+            extra_query,
+            "Binance API Error",
+            "Koneksi Binance ditolak",
+        )
+        .await
+    }
+
+    async fn signed_post_json(
+        &self,
+        path: &str,
+        extra_query: Option<&str>,
+        err_prefix: &str,
+        fallback_msg: &str,
+    ) -> Result<serde_json::Value, String> {
+        self.signed_request_json(reqwest::Method::POST, path, extra_query, err_prefix, fallback_msg)
+            .await
     }
 
     async fn fetch_account_summary(&self) -> Result<BrokerAccountSummary, String> {
@@ -343,6 +376,44 @@ impl BrokerAdapter for BinanceAdapter {
             }
 
             Ok((summary, positions, open_orders))
+        })
+    }
+
+    fn close_position<'a>(
+        &'a self,
+        symbol: &'a str,
+        position_id: &'a str,
+        side: &'a str,
+        volume: Option<f64>,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            // Tolak eksplisit sebelum membuat query agar mode Spot tidak pernah jatuh ke error generik.
+            if !self.capabilities().supports_close_position {
+                return Err(unsupported_close_position_error("mode Binance Spot"));
+            }
+            let close_vol = volume.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+            if close_vol <= 0.0 {
+                return Err("Volume penutupan posisi wajib lebih besar dari 0.".to_string());
+            }
+
+            let sym = clean_exchange_symbol(symbol);
+            let close_side = opposite_close_side(side);
+            let query = format!(
+                "symbol={}&side={}&type=MARKET&quantity={}&reduceOnly=true",
+                sym, close_side, close_vol
+            );
+            let json = self
+                .signed_post_json("/fapi/v1/order", Some(&query), "Binance Close Error", "Close gagal")
+                .await?;
+            let oid = json
+                .get("orderId")
+                .map(|v| v.to_string().trim_matches('"').to_string())
+                .unwrap_or_else(|| position_id.to_string());
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: oid,
+                message: format!("Posisi {} ditutup ({} {}).", sym, close_vol, close_side),
+            })
         })
     }
 }

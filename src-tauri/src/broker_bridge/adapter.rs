@@ -5,7 +5,8 @@ use super::bitunix::BitunixAdapter;
 use super::mt5::{Mt5BridgeState, Mt5LoopbackAdapter};
 use super::{
     http_client_10s, load_stored_broker, BrokerAccountSummary, BrokerOpenOrderItem,
-    BrokerPositionItem, StoredBrokerRow,
+    BrokerPositionItem, CloseAllPositionReport, CloseAllResult, ManualOrderResponse,
+    StoredBrokerRow,
 };
 use crate::db::DbState;
 use rusqlite::Connection;
@@ -36,10 +37,16 @@ pub struct BrokerCapabilities {
 
 /// Kontrak internal seragam untuk seluruh konektor broker (Binance, Bitunix, dan Local MT5 Bridge).
 pub trait BrokerAdapter: Send + Sync {
-    #[allow(dead_code)]
     fn capabilities(&self) -> BrokerCapabilities;
     fn verify_connection(&self) -> BoxFuture<'_, Result<BrokerAccountSummary, String>>;
     fn get_account_state(&self) -> BoxFuture<'_, Result<BrokerAccountState, String>>;
+    fn close_position<'a>(
+        &'a self,
+        symbol: &'a str,
+        position_id: &'a str,
+        side: &'a str,
+        volume: Option<f64>,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>>;
 }
 
 /// Enum dispatch agar pemanggil di lapisan command Tauri tidak membutuhkan alokasi trait object.
@@ -73,6 +80,115 @@ impl BrokerAdapter for ResolvedBrokerAdapter {
             Self::Mt5(a) => a.get_account_state(),
         }
     }
+
+    fn close_position<'a>(
+        &'a self,
+        symbol: &'a str,
+        position_id: &'a str,
+        side: &'a str,
+        volume: Option<f64>,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        match self {
+            Self::Binance(a) => a.close_position(symbol, position_id, side, volume),
+            Self::Bitunix(a) => a.close_position(symbol, position_id, side, volume),
+            Self::Mt5(a) => a.close_position(symbol, position_id, side, volume),
+        }
+    }
+}
+
+/// Menentukan sisi order penutup berlawanan dengan arah posisi terbuka.
+pub(crate) fn opposite_close_side(side: &str) -> &'static str {
+    if side.trim().eq_ignore_ascii_case("LONG") || side.trim().eq_ignore_ascii_case("BUY") {
+        "SELL"
+    } else {
+        "BUY"
+    }
+}
+
+/// Pesan error kapabilitas eksplisit ketika broker/mode aktif tidak mendukung penutupan posisi langsung.
+pub(crate) fn unsupported_close_position_error(detail: &str) -> String {
+    format!(
+        "Penutupan posisi satu-klik tidak didukung ({}); gunakan order berlawanan atau terminal broker.",
+        detail
+    )
+}
+
+/// Menutup seluruh posisi terbuka melalui kontrak `BrokerAdapter` dan profil `BrokerCapabilities`
+/// tanpa percabangan `broker_id`.
+pub(crate) async fn close_all_positions_with_adapter<A: BrokerAdapter>(
+    adapter: &A,
+) -> Result<CloseAllResult, String> {
+    let caps = adapter.capabilities();
+    if !caps.supports_close_position {
+        return Err(unsupported_close_position_error(
+            "mode/broker aktif tidak mendukung penutupan posisi langsung",
+        ));
+    }
+
+    let (_, positions, _) = adapter.get_account_state().await?;
+    let total = positions.len();
+    if total == 0 {
+        return Ok(CloseAllResult {
+            success: true,
+            total: 0,
+            closed: 0,
+            failed: 0,
+            reports: Vec::new(),
+            message: "Tidak ada posisi terbuka untuk ditutup.".to_string(),
+        });
+    }
+
+    let mut closed = 0usize;
+    let mut failed = 0usize;
+    let mut reports = Vec::with_capacity(total);
+    for pos in positions {
+        // Semantik penuh vs wajib-volume dikendalikan oleh profil kapabilitas, bukan `broker_id`.
+        let vol = if caps.close_requires_volume {
+            Some(pos.size)
+        } else {
+            None
+        };
+        match adapter
+            .close_position(&pos.symbol, &pos.id, &pos.side, vol)
+            .await
+        {
+            Ok(resp) => {
+                closed += 1;
+                reports.push(CloseAllPositionReport {
+                    position_id: pos.id,
+                    symbol: pos.symbol,
+                    ok: true,
+                    message: resp.message,
+                });
+            }
+            Err(e) => {
+                failed += 1;
+                reports.push(CloseAllPositionReport {
+                    position_id: pos.id,
+                    symbol: pos.symbol,
+                    ok: false,
+                    message: e,
+                });
+            }
+        }
+    }
+
+    let message = if failed == 0 {
+        format!("Seluruh {} posisi berhasil ditutup.", closed)
+    } else if closed > 0 {
+        format!("{} dari {} posisi ditutup ({} gagal).", closed, total, failed)
+    } else {
+        format!("Gagal menutup {} posisi.", failed)
+    };
+
+    Ok(CloseAllResult {
+        success: failed == 0,
+        total,
+        closed,
+        failed,
+        reports,
+        message,
+    })
 }
 
 /// Menyediakan `reqwest::Client` bersama tanpa duplikasi `Client::builder()` di perintah Tauri.

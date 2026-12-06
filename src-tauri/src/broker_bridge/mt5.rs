@@ -6,7 +6,8 @@ use super::{
     normalize_order_side, normalize_position_side, parse_leverage_opt, pick_json_bool,
     pick_json_f64, pick_json_string, BrokerAccountSummary, BrokerOpenOrderItem,
     BrokerPartialTpSlItem, BrokerPositionItem, BrokerProtectionRule, BrokerTradeHistoryItem,
-    Mt5CommandAck, Mt5MarketWatchSymbol, Mt5TickPayload, StoredBrokerRow, NONCE_COUNTER,
+    ManualOrderResponse, Mt5CommandAck, Mt5MarketWatchSymbol, Mt5TickPayload, StoredBrokerRow,
+    NONCE_COUNTER,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1285,6 +1286,70 @@ impl BrokerAdapter for Mt5LoopbackAdapter {
                 }
             }
             Ok((summary, positions, open_orders))
+        })
+    }
+
+    fn close_position<'a>(
+        &'a self,
+        symbol: &'a str,
+        position_id: &'a str,
+        _side: &'a str,
+        volume: Option<f64>,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            let close_vol = volume.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+            if self.uses_loopback() {
+                ensure_mt5_loopback_listener(
+                    &self.mt5_state,
+                    &self.cfg.api_secret_plain,
+                    &self.cfg.endpoint_url,
+                );
+                let cmd = serde_json::json!({
+                    "action": "CLOSE",
+                    "ticket": position_id.trim(),
+                    "symbol": symbol.trim(),
+                    "volume": close_vol,
+                });
+                let ack = dispatch_mt5_command_with_ack(&self.mt5_state.cache, cmd, 8_000).await?;
+                let ticket = ack.ticket.unwrap_or_else(|| position_id.to_string());
+                return Ok(ManualOrderResponse {
+                    success: true,
+                    order_id: ticket.clone(),
+                    message: if close_vol > 0.0 {
+                        format!(
+                            "Posisi MT5 #{} ({}) ditutup parsial {} Lot.",
+                            ticket,
+                            symbol.trim(),
+                            close_vol
+                        )
+                    } else {
+                        format!("Posisi MT5 #{} ({}) ditutup penuh.", ticket, symbol.trim())
+                    },
+                });
+            }
+
+            let base = self.http_base_url();
+            let resp = self
+                .client
+                .post(format!("{}/close", base))
+                .header("X-Trawangan-Token", &self.cfg.api_secret_plain)
+                .json(&serde_json::json!({
+                    "ticket": position_id.trim(),
+                    "symbol": symbol.trim(),
+                    "volume": close_vol,
+                }))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                let txt = resp.text().await.unwrap_or_default();
+                return Err(format!("Gagal menutup posisi MT5: {}", txt));
+            }
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: position_id.to_string(),
+                message: format!("Posisi {} ditutup.", symbol.trim()),
+            })
         })
     }
 }

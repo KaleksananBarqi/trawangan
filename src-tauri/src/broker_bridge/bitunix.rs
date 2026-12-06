@@ -1,10 +1,14 @@
 // Helper & adapter untuk konektor Bitunix Perpetual OpenAPI via penandatanganan SHA256.
 
-use super::adapter::{BoxFuture, BrokerAccountState, BrokerAdapter, BrokerCapabilities};
+use super::adapter::{
+    opposite_close_side, unsupported_close_position_error, BoxFuture, BrokerAccountState,
+    BrokerAdapter, BrokerCapabilities,
+};
 use super::{
-    compute_partial_pct, normalize_order_side, normalize_position_side, parse_leverage_opt,
-    pick_json_f64, pick_json_string, sha256_hex, BrokerAccountSummary, BrokerOpenOrderItem,
-    BrokerPartialTpSlItem, BrokerPositionItem, StoredBrokerRow,
+    clean_exchange_symbol, compute_partial_pct, normalize_order_side, normalize_position_side,
+    parse_leverage_opt, pick_json_f64, pick_json_string, sha256_hex, BrokerAccountSummary,
+    BrokerOpenOrderItem, BrokerPartialTpSlItem, BrokerPositionItem, ManualOrderResponse,
+    StoredBrokerRow,
 };
 
 pub struct BitunixAdapter {
@@ -50,6 +54,23 @@ impl BitunixAdapter {
             &self.base_url,
             path,
             query_concat,
+            &self.cfg.api_key,
+            &self.cfg.api_secret_plain,
+        )
+        .await
+    }
+
+    async fn post_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.ensure_credentials()?;
+        bitunix_post_json(
+            &self.client,
+            &self.base_url,
+            path,
+            body,
             &self.cfg.api_key,
             &self.cfg.api_secret_plain,
         )
@@ -176,6 +197,59 @@ impl BrokerAdapter for BitunixAdapter {
             }
 
             Ok((summary, positions, open_orders))
+        })
+    }
+
+    fn close_position<'a>(
+        &'a self,
+        symbol: &'a str,
+        position_id: &'a str,
+        side: &'a str,
+        volume: Option<f64>,
+    ) -> BoxFuture<'a, Result<ManualOrderResponse, String>> {
+        Box::pin(async move {
+            if !self.capabilities().supports_close_position {
+                return Err(unsupported_close_position_error("Bitunix"));
+            }
+            let close_vol = volume.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+            if close_vol <= 0.0 {
+                return Err(
+                    "Volume penutupan posisi Bitunix wajib lebih besar dari 0.".to_string(),
+                );
+            }
+
+            let sym = clean_exchange_symbol(symbol);
+            let close_side = opposite_close_side(side);
+            let body = serde_json::json!({
+                "symbol": sym,
+                "side": close_side,
+                "tradeSide": "CLOSE",
+                "orderType": "MARKET",
+                "qty": close_vol.to_string(),
+                "positionId": position_id.trim(),
+            });
+            let json = self
+                .post_json("/api/v1/futures/trade/place_order", &body)
+                .await?;
+            let code = json.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            if code != 0 {
+                let msg = json
+                    .get("msg")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Gagal menutup posisi Bitunix");
+                return Err(format!("Bitunix Close Error: {}", msg));
+            }
+            let oid = json
+                .get("data")
+                .and_then(|d| d.get("orderId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(position_id)
+                .to_string();
+            Ok(ManualOrderResponse {
+                success: true,
+                order_id: oid,
+                message: format!("Posisi Bitunix {} ditutup ({} {}).", sym, close_vol, close_side),
+            })
         })
     }
 }
