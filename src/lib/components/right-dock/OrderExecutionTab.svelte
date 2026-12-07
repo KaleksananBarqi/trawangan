@@ -286,7 +286,12 @@
   });
 
   const ticketProtectionPreview = $derived.by(() => {
-    if (selectedBroker !== 'mt5' || (!newProtDraft.bepEnabled && !newProtDraft.trailEnabled)) return null;
+    if (
+      selectedBroker !== 'mt5' ||
+      (!newProtDraft.bepEnabled && !newProtDraft.trailEnabled && !newProtDraft.partialEnabled)
+    ) {
+      return null;
+    }
     const spec = session.symbolSpecs[cleanOrderSym];
     return previewProtectionDraft(newProtDraft, {
       side,
@@ -973,12 +978,43 @@
                 {/if}
               </div>
 
-              <label class="chk-row">
-                <input type="checkbox" bind:checked={newProtDraft.partialEnabled} />
-                <span>Partial</span>
-                <input type="number" step="5" class="mini-num" bind:value={newProtDraft.partialPct} />
-                <span>% @ <input type="number" step="any" class="mini-num wide" placeholder="TP1" bind:value={newProtDraft.partialPrice} /></span>
-              </label>
+              <div class="trail-subrow">
+                <label class="chk-row">
+                  <input type="checkbox" bind:checked={newProtDraft.partialEnabled} />
+                  <span>Partial</span>
+                  <input type="number" step="5" min="5" max="95" class="mini-num" bind:value={newProtDraft.partialPct} />
+                  <span>% @</span>
+                </label>
+                <div class="mini-unit-group">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    class="mini-num"
+                    placeholder="1"
+                    bind:value={newProtDraft.partialR}
+                    hidden={newProtDraft.partialMode !== 'r'}
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    class="mini-num wide"
+                    placeholder="Harga"
+                    bind:value={newProtDraft.partialPrice}
+                    hidden={newProtDraft.partialMode !== 'price'}
+                  />
+                  <button
+                    type="button"
+                    class="unit-toggle-mini {newProtDraft.partialMode === 'r' ? 'active' : ''}"
+                    onclick={() => (newProtDraft.partialMode = 'r')}
+                  >R</button>
+                  <button
+                    type="button"
+                    class="unit-toggle-mini {newProtDraft.partialMode === 'price' ? 'active' : ''}"
+                    onclick={() => (newProtDraft.partialMode = 'price')}
+                  >Harga</button>
+                </div>
+              </div>
               {#if newProtDraft.partialEnabled}
                 <label class="chk-row">
                   <input type="checkbox" bind:checked={newProtDraft.bepAfterPartial} />
@@ -986,10 +1022,13 @@
                 </label>
               {/if}
 
-              {#if ticketProtectionPreview && (ticketProtectionPreview.bepTriggerPrice || ticketProtectionPreview.trailActPrice)}
+              {#if ticketProtectionPreview && (ticketProtectionPreview.bepTriggerPrice || ticketProtectionPreview.trailActPrice || ticketProtectionPreview.partialTriggerPrice)}
                 <div class="prot-live-preview">
                   {#if ticketProtectionPreview.bepTriggerPrice}
                     <span>BEP @ <strong>{ticketProtectionPreview.bepTriggerPrice}</strong></span>
+                  {/if}
+                  {#if ticketProtectionPreview.partialTriggerPrice}
+                    <span>TP1 @ <strong>{ticketProtectionPreview.partialTriggerPrice}</strong></span>
                   {/if}
                   {#if ticketProtectionPreview.trailActPrice}
                     <span>

@@ -126,6 +126,8 @@ pub struct BrokerProtectionRule {
     #[serde(default)]
     pub partial_price: f64,
     #[serde(default)]
+    pub partial_r: f64,
+    #[serde(default)]
     pub partial_pct: f64,
     #[serde(default)]
     pub bep_after_partial: bool,
@@ -195,6 +197,8 @@ pub struct SetMt5ProtectionInput {
     pub trail_act_r: f64,
     pub partial_enabled: bool,
     pub partial_price: f64,
+    #[serde(default)]
+    pub partial_r: f64,
     pub partial_pct: f64,
     pub bep_after_partial: bool,
 }

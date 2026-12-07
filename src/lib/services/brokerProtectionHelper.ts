@@ -3,10 +3,11 @@
  */
 
 import type { BrokerProtectionRule } from './brokerBridgeService';
+import type { PartialTriggerMode } from '../types/market';
 
 export interface ProtectionValidationInput {
   bepEnabled: boolean;
-  bepMode: 'r' | 'price';
+  bepMode: PartialTriggerMode;
   bepTriggerR?: number;
   bepTriggerPrice?: number;
   trailEnabled: boolean;
@@ -16,6 +17,9 @@ export interface ProtectionValidationInput {
   trailActMode: 'r' | 'pts';
   trailActR?: number;
   trailActPts?: number;
+  partialEnabled?: boolean;
+  partialMode?: PartialTriggerMode;
+  partialR?: number;
   entryPrice?: number | null;
   stopLoss?: number | null;
 }
@@ -36,7 +40,8 @@ export function validateProtectionRuleRMode(
   const usesTrailDistR = input.trailEnabled && input.trailDistMode === 'r';
   const usesTrailActR =
     input.trailEnabled && input.trailActMode === 'r' && (input.trailActR ?? 0) > 0;
-  const usesRMode = usesBepR || usesTrailDistR || usesTrailActR;
+  const usesPartialR = Boolean(input.partialEnabled && input.partialMode === 'r');
+  const usesRMode = usesBepR || usesTrailDistR || usesTrailActR || usesPartialR;
 
   if (!usesRMode) {
     return { valid: true, usesRMode: false };
@@ -70,7 +75,7 @@ export interface ProtectionPreviewInput {
   point?: number | null;
   digits?: number | null;
   bepEnabled: boolean;
-  bepMode: 'r' | 'price';
+  bepMode: PartialTriggerMode;
   bepTriggerR?: number;
   bepTriggerPrice?: number;
   bepOffsetPts?: number;
@@ -81,6 +86,10 @@ export interface ProtectionPreviewInput {
   trailActMode: 'r' | 'pts';
   trailActR?: number;
   trailActPts?: number;
+  partialEnabled?: boolean;
+  partialMode?: PartialTriggerMode;
+  partialR?: number;
+  partialPrice?: number;
 }
 
 export interface ProtectionPreviewResult {
@@ -91,6 +100,7 @@ export interface ProtectionPreviewResult {
   trailDistPtsApprox: number | null;
   trailActPtsApprox: number | null;
   trailInitialSlAtAct: number | null;
+  partialTriggerPrice: number | null;
 }
 
 function roundPx(val: number, digits: number): number {
@@ -169,6 +179,15 @@ export function computeProtectionPreview(
       ? roundPx(trailActPrice - dir * trailDistPrice, digits)
       : null;
 
+  let partialTriggerPrice: number | null = null;
+  if (input.partialEnabled && hasValidEntry) {
+    if (input.partialMode === 'price' && (input.partialPrice ?? 0) > 0) {
+      partialTriggerPrice = roundPx(input.partialPrice!, digits);
+    } else if (input.partialMode !== 'price' && oneR !== null && (input.partialR ?? 0) > 0) {
+      partialTriggerPrice = roundPx(entry + dir * oneR * input.partialR!, digits);
+    }
+  }
+
   return {
     oneR,
     bepTriggerPrice,
@@ -177,12 +196,13 @@ export function computeProtectionPreview(
     trailDistPtsApprox,
     trailActPtsApprox,
     trailInitialSlAtAct,
+    partialTriggerPrice,
   };
 }
 
 export interface ProtectionSummarySource {
   bepEnabled: boolean;
-  bepMode?: 'r' | 'price';
+  bepMode?: PartialTriggerMode;
   bepTriggerR?: number;
   bepTriggerPrice?: number;
   trailEnabled: boolean;
@@ -193,6 +213,9 @@ export interface ProtectionSummarySource {
   trailActR?: number;
   trailActPts?: number;
   partialEnabled?: boolean;
+  partialMode?: PartialTriggerMode;
+  partialR?: number;
+  partialPrice?: number;
   partialPct?: number;
 }
 
@@ -216,6 +239,9 @@ function normalizeSummarySource(
     trailActR: source.trail_act_r,
     trailActPts: source.trail_act_pts,
     partialEnabled: source.partial_enabled,
+    partialMode: source.partial_price > 0 ? 'price' : 'r',
+    partialR: source.partial_r,
+    partialPrice: source.partial_price,
     partialPct: source.partial_pct,
   };
 }
@@ -250,7 +276,12 @@ export function formatProtectionSummaryBadge(
     parts.push(`TR ${actStr}/${distStr}`);
   }
   if (s.partialEnabled) {
-    parts.push(`PT ${s.partialPct ?? 50}%`);
+    const pct = s.partialPct ?? 50;
+    if (s.partialMode !== 'price' && (s.partialR ?? 0) > 0) {
+      parts.push(`PT ${pct}%@${s.partialR}R`);
+    } else {
+      parts.push(`PT ${pct}%`);
+    }
   }
 
   return parts.length > 0 ? parts.join(' · ') : 'Nonaktif';
@@ -319,4 +350,32 @@ export function getProtectionReferenceLinesFromRule(params: {
     });
   }
   return lines;
+}
+
+/**
+ * Menghitung harga trigger Auto Partial TP1 dari rule proteksi aktif (baik mode harga maupun mode R).
+ */
+export function resolvePartialRuleTriggerPrice(
+  rule: BrokerProtectionRule | undefined | null,
+  ctx: {
+    side: 'BUY' | 'SELL' | 'LONG' | 'SHORT';
+    entryPrice: number;
+    stopLoss?: number | null;
+  }
+): number | null {
+  if (!rule || !rule.partial_enabled || rule.partial_done) return null;
+  if (rule.partial_price > 0) return rule.partial_price;
+  if (rule.partial_r > 0 && Number.isFinite(ctx.entryPrice) && ctx.entryPrice > 0) {
+    const risk =
+      rule.initial_risk_price > 0
+        ? rule.initial_risk_price
+        : ctx.stopLoss && ctx.stopLoss > 0
+          ? Math.abs(ctx.entryPrice - ctx.stopLoss)
+          : 0;
+    if (risk > 1e-9) {
+      const isBuy = ctx.side === 'BUY' || ctx.side === 'LONG';
+      return isBuy ? ctx.entryPrice + risk * rule.partial_r : ctx.entryPrice - risk * rule.partial_r;
+    }
+  }
+  return null;
 }

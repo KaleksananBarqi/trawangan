@@ -48,6 +48,7 @@ struct ProtectionRule
    double trailActPts;
    bool   partialEnabled;
    double partialPrice;
+   double partialR;
    double partialPct;
    bool   bepAfterPartial;
    bool   partialDone;
@@ -363,7 +364,7 @@ void SaveProtectionsToDisk()
    {
       ProtectionRule r = ExtProtections[i];
       string line = StringFormat(
-         "%I64u;%s;%d;%.4f;%.6f;%.2f;%.6f;%d;%d;%.2f;%.2f;%.2f;%d;%.6f;%.2f;%d;%d;%.4f;%.4f;%d;%d\\n",
+         "%I64u;%s;%d;%.4f;%.6f;%.2f;%.6f;%d;%d;%.2f;%.2f;%.2f;%d;%.6f;%.2f;%d;%d;%.4f;%.4f;%d;%d;%.4f\\n",
          r.ticket,
          r.symbol,
          r.bepEnabled ? 1 : 0,
@@ -384,7 +385,8 @@ void SaveProtectionsToDisk()
          r.trailDistR,
          r.trailActR,
          r.isPendingArmed ? 1 : 0,
-         r.riskSyncedOnFill ? 1 : 0
+         r.riskSyncedOnFill ? 1 : 0,
+         r.partialR
       );
       FileWriteString(fh, line);
    }
@@ -432,6 +434,7 @@ void LoadProtectionsFromDisk()
          r.trailActR        = StringToDouble(cols[18]);
          r.isPendingArmed   = (StringToInteger(cols[19]) != 0);
          r.riskSyncedOnFill = (StringToInteger(cols[20]) != 0);
+         r.partialR         = (n >= 22) ? StringToDouble(cols[21]) : 0.0;
       }
       else
       {
@@ -439,6 +442,7 @@ void LoadProtectionsFromDisk()
          r.trailActR        = 0.0;
          r.isPendingArmed   = false;
          r.riskSyncedOnFill = true;
+         r.partialR         = 0.0;
       }
       int sz = ArraySize(ExtProtections);
       ArrayResize(ExtProtections, sz + 1);
@@ -515,12 +519,20 @@ void EvaluateProtections()
       int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
       double minStopDist = (double)SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL) * point;
 
-      // 1. Auto Partial TP (1 level)
-      if(ExtProtections[i].partialEnabled && !ExtProtections[i].partialDone &&
-         ExtProtections[i].partialPrice > 0.0 && ExtProtections[i].partialPct > 0.0)
+      // 1. Auto Partial TP (1 level - mendukung Harga tetap maupun Mode R)
+      double targetPartialPx = ExtProtections[i].partialPrice;
+      if(targetPartialPx <= 0.0 && ExtProtections[i].partialR > 0.0 && ExtProtections[i].initialRiskPrice > 0.0)
       {
-         bool hitPartial = (ptype == POSITION_TYPE_BUY && curPx >= ExtProtections[i].partialPrice) ||
-                           (ptype == POSITION_TYPE_SELL && curPx <= ExtProtections[i].partialPrice);
+         targetPartialPx = (ptype == POSITION_TYPE_BUY)
+            ? (openPx + ExtProtections[i].initialRiskPrice * ExtProtections[i].partialR)
+            : (openPx - ExtProtections[i].initialRiskPrice * ExtProtections[i].partialR);
+         targetPartialPx = NormalizeDouble(targetPartialPx, digits);
+      }
+      if(ExtProtections[i].partialEnabled && !ExtProtections[i].partialDone &&
+         targetPartialPx > 0.0 && ExtProtections[i].partialPct > 0.0)
+      {
+         bool hitPartial = (ptype == POSITION_TYPE_BUY && curPx >= targetPartialPx) ||
+                           (ptype == POSITION_TYPE_SELL && curPx <= targetPartialPx);
          if(hitPartial)
          {
             double vMin  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
@@ -808,7 +820,7 @@ string BuildAccountSnapshotJson()
       if(i > 0) protJson += ",";
       ProtectionRule r = ExtProtections[i];
       protJson += StringFormat(
-         "{\\"ticket\\":\\"%I64u\\",\\"symbol\\":\\"%s\\",\\"bepEnabled\\":%s,\\"bepTriggerR\\":%.4f,\\"bepTriggerPrice\\":%.6f,\\"bepOffsetPts\\":%.2f,\\"initialRiskPrice\\":%.6f,\\"bepDone\\":%s,\\"trailEnabled\\":%s,\\"trailDistPts\\":%.2f,\\"trailStepPts\\":%.2f,\\"trailActPts\\":%.2f,\\"trailDistR\\":%.4f,\\"trailActR\\":%.4f,\\"isPendingArmed\\":%s,\\"partialEnabled\\":%s,\\"partialPrice\\":%.6f,\\"partialPct\\":%.2f,\\"bepAfterPartial\\":%s,\\"partialDone\\":%s}",
+         "{\\"ticket\\":\\"%I64u\\",\\"symbol\\":\\"%s\\",\\"bepEnabled\\":%s,\\"bepTriggerR\\":%.4f,\\"bepTriggerPrice\\":%.6f,\\"bepOffsetPts\\":%.2f,\\"initialRiskPrice\\":%.6f,\\"bepDone\\":%s,\\"trailEnabled\\":%s,\\"trailDistPts\\":%.2f,\\"trailStepPts\\":%.2f,\\"trailActPts\\":%.2f,\\"trailDistR\\":%.4f,\\"trailActR\\":%.4f,\\"isPendingArmed\\":%s,\\"partialEnabled\\":%s,\\"partialPrice\\":%.6f,\\"partialR\\":%.4f,\\"partialPct\\":%.2f,\\"bepAfterPartial\\":%s,\\"partialDone\\":%s}",
          r.ticket,
          EscapeJsonString(r.symbol),
          r.bepEnabled ? "true" : "false",
@@ -826,6 +838,7 @@ string BuildAccountSnapshotJson()
          r.isPendingArmed ? "true" : "false",
          r.partialEnabled ? "true" : "false",
          r.partialPrice,
+         r.partialR,
          r.partialPct,
          r.bepAfterPartial ? "true" : "false",
          r.partialDone ? "true" : "false"
@@ -1245,6 +1258,7 @@ void ExecuteSetProtectionCommand(const string respText)
 
    r.partialEnabled   = ExtractJsonBool(respText, "partialEnabled");
    r.partialPrice     = ExtractJsonDouble(respText, "partialPrice");
+   r.partialR         = ExtractJsonDouble(respText, "partialR");
    r.partialPct       = ExtractJsonDouble(respText, "partialPct");
    r.bepAfterPartial  = ExtractJsonBool(respText, "bepAfterPartial");
    r.partialDone      = false;

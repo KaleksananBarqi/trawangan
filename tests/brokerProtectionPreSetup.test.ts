@@ -4,6 +4,7 @@ import {
   computeProtectionPreview,
   formatProtectionSummaryBadge,
   getProtectionReferenceLinesFromRule,
+  resolvePartialRuleTriggerPrice,
   validateProtectionRuleRMode,
 } from '../src/lib/services/brokerProtectionHelper';
 import { isMt5EaOutdated } from '../src/lib/services/brokerBridgeService';
@@ -13,6 +14,10 @@ import {
   resolveBrokerDefaultProtection,
 } from '../src/lib/constants/defaults';
 import { BrokerSessionStore } from '../src/lib/services/brokerSessionStore';
+import {
+  createProtectionDraftFromRule,
+  toMt5ProtectionUpsertPayload,
+} from '../src/lib/services/protectionDraft';
 
 describe('Pre-Setup Proteksi BEP & Trailing Mode R', () => {
   test('validateProtectionRuleRMode menolak mode R jika Stop Loss kosong atau sama dengan Entry', () => {
@@ -146,6 +151,7 @@ describe('Pre-Setup Proteksi BEP & Trailing Mode R', () => {
       is_pending_armed: true,
       partial_enabled: false,
       partial_price: 0,
+      partial_r: 0,
       partial_pct: 50,
       bep_after_partial: true,
       partial_done: false,
@@ -228,5 +234,191 @@ describe('Pre-Setup Proteksi BEP & Trailing Mode R', () => {
 
     store.setActiveProtectionPreview(null);
     assert.strictEqual(store.getSnapshot().activeProtectionPreview, null);
+  });
+
+  test('Partial TP1 Mode R: validasi SL, preview harga TP1, badge, & round-trip payload', () => {
+    const missingSl = validateProtectionRuleRMode({
+      bepEnabled: false,
+      bepMode: 'r',
+      trailEnabled: false,
+      trailDistMode: 'pts',
+      trailActMode: 'pts',
+      partialEnabled: true,
+      partialMode: 'r',
+      partialR: 1.5,
+      entryPrice: 3800,
+      stopLoss: null,
+    });
+    assert.strictEqual(missingSl.valid, false);
+    assert.strictEqual(missingSl.usesRMode, true);
+
+    const buyPrev = computeProtectionPreview({
+      side: 'BUY',
+      entryPrice: 3800,
+      stopLoss: 3790,
+      digits: 2,
+      point: 0.01,
+      bepEnabled: false,
+      bepMode: 'r',
+      trailEnabled: false,
+      trailDistMode: 'pts',
+      trailActMode: 'pts',
+      partialEnabled: true,
+      partialMode: 'r',
+      partialR: 1.5,
+    });
+    assert.strictEqual(buyPrev.partialTriggerPrice, 3815);
+
+    const sellPrev = computeProtectionPreview({
+      side: 'SELL',
+      entryPrice: 3800,
+      stopLoss: 3810,
+      digits: 2,
+      point: 0.01,
+      bepEnabled: false,
+      bepMode: 'r',
+      trailEnabled: false,
+      trailDistMode: 'pts',
+      trailActMode: 'pts',
+      partialEnabled: true,
+      partialMode: 'r',
+      partialR: 1.5,
+    });
+    assert.strictEqual(sellPrev.partialTriggerPrice, 3785);
+
+    const pricePrev = computeProtectionPreview({
+      side: 'BUY',
+      entryPrice: 3800,
+      stopLoss: null,
+      digits: 2,
+      bepEnabled: false,
+      bepMode: 'r',
+      trailEnabled: false,
+      trailDistMode: 'pts',
+      trailActMode: 'pts',
+      partialEnabled: true,
+      partialMode: 'price',
+      partialPrice: 3822.5,
+    });
+    assert.strictEqual(pricePrev.partialTriggerPrice, 3822.5);
+
+    assert.strictEqual(
+      formatProtectionSummaryBadge({
+        bepEnabled: false,
+        trailEnabled: false,
+        partialEnabled: true,
+        partialMode: 'r',
+        partialR: 1.5,
+        partialPct: 50,
+      }),
+      'PT 50%@1.5R'
+    );
+    assert.strictEqual(
+      formatProtectionSummaryBadge({
+        bepEnabled: false,
+        trailEnabled: false,
+        partialEnabled: true,
+        partialMode: 'price',
+        partialPrice: 3822.5,
+        partialPct: 50,
+      }),
+      'PT 50%'
+    );
+
+    const draftFromRRule = createProtectionDraftFromRule({
+      ticket: '5511',
+      symbol: 'XAUUSD',
+      bep_enabled: false,
+      bep_trigger_r: 1,
+      bep_trigger_price: 0,
+      bep_offset_pts: 2,
+      initial_risk_price: 10,
+      bep_done: false,
+      trail_enabled: false,
+      trail_dist_pts: 300,
+      trail_step_pts: 50,
+      trail_act_pts: 0,
+      trail_dist_r: 0,
+      trail_act_r: 0,
+      partial_enabled: true,
+      partial_price: 0,
+      partial_r: 1.5,
+      partial_pct: 50,
+      bep_after_partial: true,
+      partial_done: false,
+    });
+    assert.strictEqual(draftFromRRule.partialMode, 'r');
+    assert.strictEqual(draftFromRRule.partialR, '1.5');
+
+    const payload = toMt5ProtectionUpsertPayload(draftFromRRule, {
+      ticket: '5511',
+      symbol: 'XAUUSD',
+      entryPrice: 3800,
+      stopLoss: 3790,
+    });
+    const missingSlEmptyPartialR = validateProtectionRuleRMode({
+      bepEnabled: false,
+      bepMode: 'r',
+      trailEnabled: false,
+      trailDistMode: 'pts',
+      trailActMode: 'pts',
+      partialEnabled: true,
+      partialMode: 'r',
+      partialR: undefined,
+      entryPrice: 3800,
+      stopLoss: null,
+    });
+    assert.strictEqual(missingSlEmptyPartialR.valid, false);
+    assert.strictEqual(missingSlEmptyPartialR.usesRMode, true);
+
+    assert.strictEqual(payload.partial_enabled, true);
+    assert.strictEqual(payload.partial_r, 1.5);
+    assert.strictEqual(payload.partial_price, 0);
+
+    // Pengujian resolvePartialRuleTriggerPrice untuk BUY, SELL, fallback SL, mode harga, dan partial_done
+    const rRuleBuy = {
+      ticket: '5512',
+      symbol: 'XAUUSD',
+      bep_enabled: false,
+      bep_trigger_r: 1,
+      bep_trigger_price: 0,
+      bep_offset_pts: 2,
+      initial_risk_price: 0,
+      bep_done: false,
+      trail_enabled: false,
+      trail_dist_pts: 300,
+      trail_step_pts: 50,
+      trail_act_pts: 0,
+      trail_dist_r: 0,
+      trail_act_r: 0,
+      partial_enabled: true,
+      partial_price: 0,
+      partial_r: 1.5,
+      partial_pct: 50,
+      bep_after_partial: true,
+      partial_done: false,
+    };
+    assert.strictEqual(
+      resolvePartialRuleTriggerPrice(rRuleBuy, { side: 'BUY', entryPrice: 3800, stopLoss: 3790 }),
+      3815
+    );
+    assert.strictEqual(
+      resolvePartialRuleTriggerPrice(rRuleBuy, { side: 'SELL', entryPrice: 3800, stopLoss: 3810 }),
+      3785
+    );
+    assert.strictEqual(
+      resolvePartialRuleTriggerPrice(
+        { ...rRuleBuy, partial_price: 3825, partial_r: 0 },
+        { side: 'BUY', entryPrice: 3800, stopLoss: 3790 }
+      ),
+      3825
+    );
+    assert.strictEqual(
+      resolvePartialRuleTriggerPrice(
+        { ...rRuleBuy, partial_done: true },
+        { side: 'BUY', entryPrice: 3800, stopLoss: 3790 }
+      ),
+      null
+    );
   });
 });

@@ -38,6 +38,8 @@ export const DEFAULT_BROKER_PROTECTION_PRESET: BrokerDefaultProtectionPreset = {
   trailActR: 1.5,
   trailActPts: 0,
   partialEnabled: false,
+  partialMode: 'r',
+  partialR: 1.0,
   partialPct: 50,
   bepAfterPartial: true,
 };
@@ -62,6 +64,8 @@ export function resolveBrokerDefaultProtection(
     trailActR: numOr(raw.trailActR, DEFAULT_BROKER_PROTECTION_PRESET.trailActR, 0),
     trailActPts: numOr(raw.trailActPts, DEFAULT_BROKER_PROTECTION_PRESET.trailActPts, 0),
     partialEnabled: typeof raw.partialEnabled === 'boolean' ? raw.partialEnabled : DEFAULT_BROKER_PROTECTION_PRESET.partialEnabled,
+    partialMode: raw.partialMode === 'price' ? 'price' : 'r',
+    partialR: numOr(raw.partialR, DEFAULT_BROKER_PROTECTION_PRESET.partialR ?? 1.0, 0.1),
     partialPct: numOr(raw.partialPct, DEFAULT_BROKER_PROTECTION_PRESET.partialPct, 5),
     bepAfterPartial:
       typeof raw.bepAfterPartial === 'boolean'

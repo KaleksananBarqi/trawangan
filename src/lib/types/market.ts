@@ -421,9 +421,11 @@ export type AppLanguage = 'jv' | 'id' | 'en';
 
 export type BrokerId = 'binance' | 'bitunix' | 'mt5';
 
+export type PartialTriggerMode = 'r' | 'price';
+
 export interface BrokerDefaultProtectionPreset {
   bepEnabled: boolean;
-  bepMode: 'r' | 'price';
+  bepMode: PartialTriggerMode;
   bepTriggerR: number;
   bepOffsetPts: number;
   trailEnabled: boolean;
@@ -435,6 +437,8 @@ export interface BrokerDefaultProtectionPreset {
   trailActR: number;
   trailActPts: number;
   partialEnabled: boolean;
+  partialMode?: PartialTriggerMode;
+  partialR?: number;
   partialPct: number;
   bepAfterPartial: boolean;
 }

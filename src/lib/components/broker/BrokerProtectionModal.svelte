@@ -482,10 +482,42 @@
           </label>
           {#if draft.partialEnabled}
             <div class="rule-grid mono-nums">
-              <label>
-                <span>Harga TP1</span>
-                <input type="number" step="any" class="inp" bind:value={draft.partialPrice} />
-              </label>
+              <div class="trail-row">
+                <div class="field-hdr">
+                  <span>{draft.partialMode === 'r' ? 'Trigger TP1 (R)' : 'Harga TP1'}</span>
+                  <div class="unit-switch">
+                    <button
+                      type="button"
+                      class="unit-btn {draft.partialMode === 'r' ? 'active' : ''}"
+                      onclick={() => (draft.partialMode = 'r')}
+                    >R</button>
+                    <button
+                      type="button"
+                      class="unit-btn {draft.partialMode === 'price' ? 'active' : ''}"
+                      onclick={() => (draft.partialMode = 'price')}
+                    >Harga</button>
+                  </div>
+                </div>
+                {#if draft.partialMode === 'r'}
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    class="inp"
+                    aria-label="Trigger Partial TP1 (R-Multiple)"
+                    placeholder="mis. 1.0"
+                    bind:value={draft.partialR}
+                  />
+                {:else}
+                  <input
+                    type="number"
+                    step="any"
+                    class="inp"
+                    aria-label="Harga Partial TP1"
+                    bind:value={draft.partialPrice}
+                  />
+                {/if}
+              </div>
               <label>
                 <span>Tutup (% Lot)</span>
                 <input type="number" min="10" max="90" step="5" class="inp" bind:value={draft.partialPct} />
@@ -498,13 +530,16 @@
           {/if}
         </div>
 
-        {#if livePreview && (draft.bepEnabled || draft.trailEnabled)}
+        {#if livePreview && (draft.bepEnabled || draft.trailEnabled || draft.partialEnabled)}
           <div class="preview-strip mono-nums">
             {#if livePreview.oneR}
               <span>1R = {livePreview.oneR.toFixed(5)}</span>
             {/if}
             {#if draft.bepEnabled && livePreview.bepTriggerPrice}
               <span>BEP Trigger @ <strong>{livePreview.bepTriggerPrice}</strong></span>
+            {/if}
+            {#if draft.partialEnabled && livePreview.partialTriggerPrice}
+              <span>Partial TP1 @ <strong>{livePreview.partialTriggerPrice}</strong></span>
             {/if}
             {#if draft.trailEnabled && livePreview.trailActPrice}
               <span>

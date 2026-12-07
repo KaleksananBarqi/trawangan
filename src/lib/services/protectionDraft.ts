@@ -6,7 +6,7 @@
  * agar nilai default dan validasi identik di OrderExecutionTab maupun BrokerProtectionModal.
  */
 
-import type { BrokerDefaultProtectionPreset } from '../types/market';
+import type { BrokerDefaultProtectionPreset, PartialTriggerMode } from '../types/market';
 import {
   DEFAULT_BROKER_PROTECTION_PRESET,
   resolveBrokerDefaultProtection,
@@ -26,7 +26,7 @@ import {
 
 export interface ProtectionDraftState {
   bepEnabled: boolean;
-  bepMode: 'r' | 'price';
+  bepMode: PartialTriggerMode;
   bepTriggerR: string;
   bepTriggerPrice: string;
   bepOffsetPts: string;
@@ -39,6 +39,8 @@ export interface ProtectionDraftState {
   trailActR: string;
   trailActPts: string;
   partialEnabled: boolean;
+  partialMode: PartialTriggerMode;
+  partialR: string;
   partialPrice: string;
   partialPct: string;
   bepAfterPartial: boolean;
@@ -65,6 +67,8 @@ export function createProtectionDraftFromPreset(
     trailActR: String(p.trailActR),
     trailActPts: String(p.trailActPts),
     partialEnabled: autoApply ? p.partialEnabled : false,
+    partialMode: p.partialMode === 'price' ? 'price' : 'r',
+    partialR: String(p.partialR ?? 1),
     partialPrice: '',
     partialPct: String(p.partialPct),
     bepAfterPartial: p.bepAfterPartial,
@@ -96,6 +100,8 @@ export function createProtectionDraftFromRule(
     trailActR: String(rule.trail_act_r > 0 ? rule.trail_act_r : p.trailActR),
     trailActPts: String(Number.isFinite(rule.trail_act_pts) ? rule.trail_act_pts : p.trailActPts),
     partialEnabled: rule.partial_enabled,
+    partialMode: rule.partial_price > 0 ? 'price' : 'r',
+    partialR: String(rule.partial_r > 0 ? rule.partial_r : (p.partialR ?? 1)),
     partialPrice: rule.partial_price > 0 ? String(rule.partial_price) : '',
     partialPct: String(rule.partial_pct > 0 ? rule.partial_pct : p.partialPct),
     bepAfterPartial: rule.bep_after_partial,
@@ -125,6 +131,8 @@ export function toBrokerDefaultProtectionPreset(
     trailActR: parseManualNumericInput(draft.trailActR) ?? fb.trailActR,
     trailActPts: parseManualNumericInput(draft.trailActPts) ?? fb.trailActPts,
     partialEnabled: draft.partialEnabled,
+    partialMode: draft.partialMode,
+    partialR: parseManualNumericInput(draft.partialR) ?? fb.partialR,
     partialPct: parseManualNumericInput(draft.partialPct) ?? fb.partialPct,
     bepAfterPartial: draft.bepAfterPartial,
   });
@@ -146,6 +154,9 @@ export function validateProtectionDraft(
     trailActMode: draft.trailActMode,
     trailActR: parseManualNumericInput(draft.trailActR),
     trailActPts: parseManualNumericInput(draft.trailActPts),
+    partialEnabled: draft.partialEnabled,
+    partialMode: draft.partialMode,
+    partialR: parseManualNumericInput(draft.partialR),
     entryPrice: ctx.entryPrice,
     stopLoss: ctx.stopLoss,
   });
@@ -179,6 +190,10 @@ export function previewProtectionDraft(
     trailActMode: draft.trailActMode,
     trailActR: parseManualNumericInput(draft.trailActR),
     trailActPts: parseManualNumericInput(draft.trailActPts),
+    partialEnabled: draft.partialEnabled,
+    partialMode: draft.partialMode,
+    partialR: parseManualNumericInput(draft.partialR),
+    partialPrice: parseManualNumericInput(draft.partialPrice),
   });
 }
 
@@ -200,6 +215,9 @@ export function formatProtectionDraftSummary(
     trailActR: parseManualNumericInput(draft.trailActR) ?? 0,
     trailActPts: parseManualNumericInput(draft.trailActPts) ?? 0,
     partialEnabled: draft.partialEnabled,
+    partialMode: draft.partialMode,
+    partialR: parseManualNumericInput(draft.partialR) ?? fb.partialR,
+    partialPrice: parseManualNumericInput(draft.partialPrice),
     partialPct: parseManualNumericInput(draft.partialPct) ?? fb.partialPct,
   });
 }
@@ -254,7 +272,10 @@ export function toMt5ProtectionUpsertPayload(
     trail_act_r:
       draft.trailActMode === 'r' ? (parseManualNumericInput(draft.trailActR) ?? 0) : 0,
     partial_enabled: draft.partialEnabled,
-    partial_price: parseManualNumericInput(draft.partialPrice) ?? 0,
+    partial_price:
+      draft.partialMode === 'price' ? (parseManualNumericInput(draft.partialPrice) ?? 0) : 0,
+    partial_r:
+      draft.partialMode === 'r' ? (parseManualNumericInput(draft.partialR) ?? fb.partialR ?? 1) : 0,
     partial_pct: parseManualNumericInput(draft.partialPct) ?? fb.partialPct,
     bep_after_partial: draft.bepAfterPartial,
   };

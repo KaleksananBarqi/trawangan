@@ -1031,6 +1031,7 @@ pub fn parse_mt5_protections(arr: &[serde_json::Value]) -> Vec<BrokerProtectionR
                 is_pending_armed: pick_json_bool(p, &["isPendingArmed", "is_pending_armed"]),
                 partial_enabled: pick_json_bool(p, &["partialEnabled", "partial_enabled"]),
                 partial_price: pick_json_f64(p, &["partialPrice", "partial_price"]).unwrap_or(0.0),
+                partial_r: pick_json_f64(p, &["partialR", "partial_r"]).unwrap_or(0.0),
                 partial_pct: pick_json_f64(p, &["partialPct", "partial_pct"]).unwrap_or(0.0),
                 bep_after_partial: pick_json_bool(p, &["bepAfterPartial", "bep_after_partial"]),
                 partial_done: pick_json_bool(p, &["partialDone", "partial_done"]),
@@ -1336,6 +1337,7 @@ impl Mt5LoopbackAdapter {
             "trailActR": input.trail_act_r,
             "partialEnabled": input.partial_enabled,
             "partialPrice": input.partial_price,
+            "partialR": input.partial_r,
             "partialPct": input.partial_pct,
             "bepAfterPartial": input.bep_after_partial,
         });

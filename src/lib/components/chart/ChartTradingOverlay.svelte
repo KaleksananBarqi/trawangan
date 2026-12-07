@@ -33,6 +33,7 @@
   import {
     formatProtectionSummaryBadge,
     getProtectionReferenceLinesFromRule,
+    resolvePartialRuleTriggerPrice,
   } from '../../services/brokerProtectionHelper';
   import { tooltip } from '../../services/tooltipService';
   import { tr } from '../../i18n';
@@ -1341,16 +1342,19 @@
         {/if}
       {/each}
 
-      <!-- Legacy Auto Partial TP1 dari Proteksi EA v2.10 (tampil jika belum ada di partialEntries TP) -->
-      {#if prot && prot.partial_enabled && !prot.partial_done && prot.partial_price > 0 && !hasPartialTp}
-        {@const yPartial = priceY(prot.partial_price)}
+      <!-- Legacy Auto Partial TP1 dari Proteksi EA v2.10+ (mendukung Harga & Mode R, tampil jika belum ada di partialEntries TP) -->
+      {@const autoPartialPx = resolvePartialRuleTriggerPrice(prot, { side: pos.side, entryPrice: pos.entry_price, stopLoss: pos.stop_loss })}
+      {#if prot && autoPartialPx !== null && !hasPartialTp}
+        {@const yPartial = priceY(autoPartialPx)}
         {#if yPartial !== null}
           <div class="t-line partial partial-tp" style="top: {yPartial}px;">
             <div class="t-pill partial mono-nums">
-              <span class="tag-bull">AUTO PARTIAL {prot.partial_pct}%</span>
-              <span class="dim">@ {formatPx(prot.partial_price)}</span>
+              <span class="tag-bull">
+                AUTO PARTIAL {prot.partial_pct}%{prot.partial_price <= 0 && prot.partial_r > 0 ? ` (${prot.partial_r}R)` : ''}
+              </span>
+              <span class="dim">@ {formatPx(autoPartialPx)}</span>
             </div>
-            <span class="axis-tag bull mono-nums">{formatPx(prot.partial_price)}</span>
+            <span class="axis-tag bull mono-nums">{formatPx(autoPartialPx)}</span>
           </div>
         {/if}
       {/if}
@@ -1432,6 +1436,21 @@
           </div>
           <span class="axis-tag warn mono-nums">{formatPx(displayPrice)}</span>
         </div>
+      {/if}
+      {@const ordPartialPx = resolvePartialRuleTriggerPrice(ordProt, { side: ord.side, entryPrice: displayPrice, stopLoss: ord.stop_loss })}
+      {#if ordProt && ordPartialPx !== null}
+        {@const yOrdPartial = priceY(ordPartialPx)}
+        {#if yOrdPartial !== null}
+          <div class="t-line partial partial-tp" style="top: {yOrdPartial}px;">
+            <div class="t-pill partial mono-nums">
+              <span class="tag-bull">
+                ARMED PARTIAL {ordProt.partial_pct}%{ordProt.partial_price <= 0 && ordProt.partial_r > 0 ? ` (${ordProt.partial_r}R)` : ''}
+              </span>
+              <span class="dim">@ {formatPx(ordPartialPx)}</span>
+            </div>
+            <span class="axis-tag bull mono-nums">{formatPx(ordPartialPx)}</span>
+          </div>
+        {/if}
       {/if}
     {/each}
 

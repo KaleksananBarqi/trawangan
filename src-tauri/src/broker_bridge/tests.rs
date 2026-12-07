@@ -612,7 +612,7 @@ async fn test_contract_specs_protections_and_history_endpoints() {
     }
 
     // 2. /mt5-sync memparsing protections array
-    let sync_body = r#"{"currency":"USD","server":"Headway-Demo","balance":10000,"equity":10015,"freeMargin":9900,"positions":[],"orders":[],"protections":[{"ticket":"777","symbol":"XAUUSD","bepEnabled":true,"bepTriggerR":1.0,"bepOffsetPts":2,"bepDone":false,"trailEnabled":true,"trailDistPts":30,"trailStepPts":10,"partialEnabled":true,"partialPrice":3690.0,"partialPct":50,"bepAfterPartial":true,"partialDone":false}]}"#;
+    let sync_body = r#"{"currency":"USD","server":"Headway-Demo","balance":10000,"equity":10015,"freeMargin":9900,"positions":[],"orders":[],"protections":[{"ticket":"777","symbol":"XAUUSD","bepEnabled":true,"bepTriggerR":1.0,"bepOffsetPts":2,"bepDone":false,"trailEnabled":true,"trailDistPts":30,"trailStepPts":10,"partialEnabled":true,"partialPrice":0.0,"partialR":1.5,"partialPct":50,"bepAfterPartial":true,"partialDone":false}]}"#;
     let (st_sync, _) = call_mt5(&cache, None, "POST", "/mt5-sync", "tok-v21", sync_body);
     assert_eq!(st_sync, "HTTP/1.1 200 OK");
     {
@@ -622,6 +622,7 @@ async fn test_contract_specs_protections_and_history_endpoints() {
         assert!(g.protections[0].bep_enabled);
         assert!(g.protections[0].trail_enabled);
         assert!(g.protections[0].partial_enabled);
+        assert!((g.protections[0].partial_r - 1.5).abs() < 1e-6);
         assert!((g.protections[0].partial_pct - 50.0).abs() < 1e-6);
     }
 
@@ -5136,6 +5137,7 @@ async fn test_t283_mt5_protection_commands_via_adapter_and_verified_gate() {
         assert_eq!(cmd["bepEnabled"], true);
         assert_eq!(cmd["trailEnabled"], true);
         assert_eq!(cmd["partialEnabled"], true);
+        assert!((cmd["partialR"].as_f64().unwrap() - 1.25).abs() < 1e-6);
 
         let ack = serde_json::json!({
             "cmdId": cmd["cmdId"],
@@ -5166,6 +5168,7 @@ async fn test_t283_mt5_protection_commands_via_adapter_and_verified_gate() {
             trail_act_r: 1.0,
             partial_enabled: true,
             partial_price: 2670.0,
+            partial_r: 1.25,
             partial_pct: 50.0,
             bep_after_partial: true,
         })
@@ -5238,6 +5241,7 @@ async fn test_t283_mt5_market_data_and_watch_symbols_via_adapter() {
             is_pending_armed: false,
             partial_enabled: false,
             partial_price: 0.0,
+            partial_r: 0.0,
             partial_pct: 0.0,
             bep_after_partial: false,
             partial_done: false,

@@ -166,6 +166,7 @@ export interface BrokerProtectionRule {
   is_pending_armed?: boolean;
   partial_enabled: boolean;
   partial_price: number;
+  partial_r: number;
   partial_pct: number;
   bep_after_partial: boolean;
   partial_done: boolean;

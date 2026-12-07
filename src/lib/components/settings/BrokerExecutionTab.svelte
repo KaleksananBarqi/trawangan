@@ -785,6 +785,86 @@
               <span>pt</span>
             </div>
           </div>
+
+          <div class="preset-row">
+            <div class="preset-chk">
+              <ToggleSwitch
+                checked={defProt.partialEnabled}
+                ariaLabel="Aktifkan Partial TP1 bawaan"
+                onchange={(val) =>
+                  onUpdateSettings({
+                    brokerDefaultProtection: { ...defProt, partialEnabled: val },
+                  })}
+              />
+              <strong>Partial TP1</strong>
+            </div>
+            <div class="preset-inputs">
+              <span>Tutup</span>
+              <input
+                type="number"
+                step="5"
+                min="5"
+                max="95"
+                class="preset-num"
+                value={defProt.partialPct}
+                onchange={(e) => {
+                  const v = parseFloat((e.target as HTMLInputElement).value);
+                  if (Number.isFinite(v) && v >= 5 && v <= 95) {
+                    onUpdateSettings({ brokerDefaultProtection: { ...defProt, partialPct: v } });
+                  }
+                }}
+              />
+              <span>% @</span>
+              {#if (defProt.partialMode ?? 'r') === 'r'}
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  class="preset-num"
+                  value={defProt.partialR ?? 1}
+                  onchange={(e) => {
+                    const v = parseFloat((e.target as HTMLInputElement).value);
+                    if (Number.isFinite(v) && v >= 0.1) {
+                      onUpdateSettings({
+                        brokerDefaultProtection: { ...defProt, partialMode: 'r', partialR: v },
+                      });
+                    }
+                  }}
+                />
+              {:else}
+                <span class="preset-price-hint" style="font-size: 10px; opacity: 0.72;">Isi di tiket</span>
+              {/if}
+              <select
+                class="preset-sel"
+                aria-label="Mode pemicu Partial TP1"
+                value={defProt.partialMode ?? 'r'}
+                onchange={(e) =>
+                  onUpdateSettings({
+                    brokerDefaultProtection: {
+                      ...defProt,
+                      partialMode: (e.target as HTMLSelectElement).value as 'r' | 'price',
+                    },
+                  })}
+              >
+                <option value="r">R</option>
+                <option value="price">Harga</option>
+              </select>
+              <label class="preset-chk" style="margin-left: 6px; font-weight: 400;">
+                <input
+                  type="checkbox"
+                  checked={defProt.bepAfterPartial}
+                  onchange={(e) =>
+                    onUpdateSettings({
+                      brokerDefaultProtection: {
+                        ...defProt,
+                        bepAfterPartial: (e.target as HTMLInputElement).checked,
+                      },
+                    })}
+                />
+                <span>BEP stlh TP1</span>
+              </label>
+            </div>
+          </div>
         </div>
       </div>
     </div>
