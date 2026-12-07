@@ -494,4 +494,55 @@ TP3: 3100 (6.00R)
     controller.removePlan(res.planId);
     assert.equal(getDrawings().length, 0, 'Seluruh drawing termasuk Entry Zone harus terhapus saat plan dihapus');
   });
+
+  it('11. Context Zone memanjang ke kanan, bergaya muted kanan-atas, dan mendukung toggleContextZonesVisible()', () => {
+    const planText = `
+|**Parameter**|**Nilai**|
+|---|---|
+|**Bias**|**Bullish**|
+|**Entry**|**3756**|
+|**Stop Loss**|**3740**|
+|**TP1**|**3810**|
+    `.trim();
+
+    const plan = parseTradingPlan(planText);
+    plan.contextZones = [
+      { label: '1H FVG Bull', low: 3745, high: 3752, polarity: 'bull' },
+      { label: '4H OB Bear', low: 3795, high: 3805, polarity: 'bear' }
+    ];
+    const { controller, getDrawings } = createMockChartWorkspace({ timeframe: '15m' });
+    const res = controller.createMultiTargetPosition(plan, { barSpanPerTarget: 20 });
+    assert.ok(res);
+
+    const pos = getDrawings().find((d) => d.type === 'position');
+    const zones = getDrawings().filter((d) => d.metadata?.role === 'context_zone');
+    assert.ok(pos);
+    assert.equal(zones.length, 2);
+
+    const posEndTime = pos.anchors[2].time;
+    for (const z of zones) {
+      assert.ok(z.anchors[1].time > posEndTime, 'Context zone harus memanjang melewati sisi kanan kotak posisi');
+      assert.equal(z.zIndex, -10);
+      assert.equal(z.style.lineStyle, 'dashed');
+      assert.equal(z.text.hAlign, 'right');
+      assert.equal(z.text.vAlign, 'top');
+      assert.equal(z.text.size, 'small');
+      assert.equal(z.visible, true);
+    }
+
+    assert.equal(controller.isContextZonesVisible(), true);
+    const afterHide = controller.toggleContextZonesVisible();
+    assert.equal(afterHide, false);
+    assert.equal(controller.isContextZonesVisible(), false);
+    for (const z of zones) {
+      assert.equal(z.visible, false);
+    }
+    assert.notEqual(pos.visible, false);
+
+    const afterShow = controller.toggleContextZonesVisible();
+    assert.equal(afterShow, true);
+    for (const z of zones) {
+      assert.equal(z.visible, true);
+    }
+  });
 });

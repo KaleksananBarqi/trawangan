@@ -73,6 +73,8 @@
     activePlans?: ActiveTradingPlan[];
     showThesisCards?: boolean;
     onToggleThesisCards?: () => void;
+    showContextZones?: boolean;
+    onToggleContextZones?: () => void;
     onRemovePlan?: (id: string) => void;
     currentPrice?: number | null;
     tickSize?: number;
@@ -144,6 +146,8 @@
     activePlans = [],
     showThesisCards = true,
     onToggleThesisCards,
+    showContextZones = true,
+    onToggleContextZones,
     onRemovePlan,
     currentPrice = null,
     tickSize,
@@ -506,6 +510,8 @@
         {currentPrice}
         {tickSize}
         {activePlans}
+        {showContextZones}
+        {onToggleContextZones}
         activationRequest={planActivationRequest}
         onConsumeActivation={onConsumePlanActivation}
         onApplyPlan={(plan, options) => onApplyPlan?.(plan, options)}

@@ -12,7 +12,9 @@
     Trash2,
     Plus,
     Sparkles,
-    Activity
+    Activity,
+    Eye,
+    EyeOff
   } from '@lucide/svelte';
   import { formatPlanPrice, type ParsedTradingPlan } from '../../services/planParserService';
   import { serializeTradingPlanToMarkdown } from '../../services/tradePlanFormService';
@@ -32,6 +34,8 @@
     scopedPlans: ActiveTradingPlan[];
     selectedPlanId: string | null;
     previewDraftPlan?: ParsedTradingPlan | null;
+    showContextZones?: boolean;
+    onToggleContextZones?: () => void;
     onSelectPlan: (planId: string) => void;
     onEditInForm: (planId?: string) => void;
     onStartNewPlan: () => void;
@@ -44,6 +48,8 @@
     scopedPlans = [],
     selectedPlanId = null,
     previewDraftPlan = null,
+    showContextZones = true,
+    onToggleContextZones,
     onSelectPlan,
     onEditInForm,
     onStartNewPlan,
@@ -259,6 +265,25 @@
         {/if}
 
         {#if vm.entrySection.contextZones.length > 0}
+          <div class="zones-section-hdr">
+            <span class="zones-section-title">Context Zones ({vm.entrySection.contextZones.length})</span>
+            {#if onToggleContextZones}
+              <button
+                type="button"
+                class="zones-toggle-btn {showContextZones ? 'is-visible' : 'is-hidden'}"
+                onclick={onToggleContextZones}
+                title={showContextZones ? 'Sembunyikan Context Zones di chart' : 'Tampilkan Context Zones di chart'}
+              >
+                {#if showContextZones}
+                  <Eye size={11} />
+                  <span>Zona di Chart: Tampil</span>
+                {:else}
+                  <EyeOff size={11} />
+                  <span>Zona di Chart: Sembunyi</span>
+                {/if}
+              </button>
+            {/if}
+          </div>
           <div class="zones-container">
             {#each vm.entrySection.contextZones as zone}
               <div class="zone-pill {zone.polarity} mono-nums">
@@ -715,6 +740,45 @@
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
+  }
+
+  .zones-section-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 2px;
+  }
+
+  .zones-section-title {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .zones-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.12s ease;
+  }
+
+  .zones-toggle-btn.is-visible {
+    color: var(--brand-cyan);
+    border-color: color-mix(in srgb, var(--brand-cyan) 40%, transparent);
+    background: color-mix(in srgb, var(--brand-cyan) 10%, transparent);
+  }
+
+  .zones-toggle-btn:hover {
+    filter: brightness(1.1);
   }
 
   .entry-level-pill {

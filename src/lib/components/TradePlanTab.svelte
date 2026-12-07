@@ -58,6 +58,8 @@
     currentPrice?: number | null;
     tickSize?: number;
     activePlans?: ActiveTradingPlan[];
+    showContextZones?: boolean;
+    onToggleContextZones?: () => void;
     activationRequest?: TradePlanActivationRequest | null;
     onApplyPlan: (plan: ParsedTradingPlan, options?: ApplyPlanFromTabOptions) => Promise<any> | any;
     onUpdatePlan: (planId: string, plan: ParsedTradingPlan, options?: UpdatePlanFromTabOptions) => Promise<any> | any;
@@ -73,6 +75,8 @@
     currentPrice = null,
     tickSize,
     activePlans = [],
+    showContextZones = true,
+    onToggleContextZones,
     activationRequest = null,
     onApplyPlan,
     onUpdatePlan,
@@ -748,6 +752,8 @@
       {scopedPlans}
       selectedPlanId={editingPlanId}
       previewDraftPlan={isDirty ? activePreviewPlan : null}
+      {showContextZones}
+      {onToggleContextZones}
       onSelectPlan={(planId) => {
         const found = scopedPlans.find((p) => p.id === planId);
         if (found) {

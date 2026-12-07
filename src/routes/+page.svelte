@@ -497,6 +497,7 @@
   let currentActivePlans = $state.raw<any[]>([]);
   let hasActivePlans = $state(false);
   let showThesisCards = $state(true);
+  let showContextZones = $state(true);
   let currentThesisCardGeometries = $state.raw<Record<string, any>>({});
 
   // Pine Editor Content State
@@ -1199,6 +1200,8 @@
       }
       const nextShowCards = state.showThesisCards ?? true;
       if (showThesisCards !== nextShowCards) showThesisCards = nextShowCards;
+      const nextShowZones = state.showContextZones ?? true;
+      if (showContextZones !== nextShowZones) showContextZones = nextShowZones;
       if (currentThesisCardGeometries !== state.thesisCardGeometries) {
         currentThesisCardGeometries = state.thesisCardGeometries || {};
       }
@@ -2331,6 +2334,8 @@
           activePlans={currentActivePlans}
           {showThesisCards}
           onToggleThesisCards={() => chartDrawingController.toggleThesisCardsVisible()}
+          {showContextZones}
+          onToggleContextZones={() => chartDrawingController.toggleContextZonesVisible()}
           onRemovePlan={(id) => chartDrawingController.removePlan(id)}
           currentPrice={ticker?.price ?? null}
           tickSize={ticker?.price ? getAdaptiveTickSize(ticker.price, undefined, activeSymbol) : undefined}

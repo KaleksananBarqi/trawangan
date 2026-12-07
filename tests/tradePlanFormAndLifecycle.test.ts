@@ -694,7 +694,7 @@ describe('Trade Plan Right Panel Form, Markdown Serializer & In-Place Update Sui
         { id: 'tp2', label: 'TP2', price: '67000', reason: 'TP2 Bear' }
       ];
       d2.contextZones = [
-        { id: 'z1', label: 'Supply Bearish', polarity: 'bear', low: '71100', high: '71400', kind: 'FVG' }
+        { id: 'z1', label: 'Supply Bearish', polarity: 'bear', low: '71600', high: '71900', kind: 'FVG' }
       ];
 
       const updated = await controller.updateTradingPlan(

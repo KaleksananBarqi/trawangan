@@ -78,6 +78,7 @@ export interface DrawingState {
   lastGestureCreation: GestureCreationState | null;
   activePlans: Array<ParsedTradingPlan & { id: string }>;
   showThesisCards: boolean;
+  showContextZones: boolean;
   thesisCardGeometries: Record<string, SavedThesisCardGeometry>;
 }
 
@@ -571,6 +572,25 @@ export class ChartDrawingController {
         this.activeDrawings = ((activeChart?.drawings?.all?.() || this.activeDrawings || []) as ChartDrawingItem[]).filter(
           (d) => Boolean(d?.id) && !ids.includes(d.id as string)
         );
+      },
+      setCanvasDrawingVisibility: (id, visible) => {
+        const activeChart = this.getActiveChart();
+        if (!activeChart?.drawings || !id) return;
+        this.suppressAutoTemplateDepth++;
+        try {
+          if (typeof activeChart.drawings.show === 'function') {
+            activeChart.drawings.show(id, visible);
+          } else if (typeof activeChart.drawings.update === 'function') {
+            activeChart.drawings.update(id, { visible });
+          } else {
+            const item = typeof activeChart.drawings.get === 'function' ? activeChart.drawings.get(id) : null;
+            if (item) item.visible = visible;
+          }
+          const local = this.activeDrawings.find((d) => d?.id === id);
+          if (local) local.visible = visible;
+        } finally {
+          this.suppressAutoTemplateDepth--;
+        }
       },
       recordUndoAction: (tx) => {
         if (tx.action === 'update') {
@@ -1416,6 +1436,7 @@ export class ChartDrawingController {
       lastGestureCreation: this.getLastGestureCreation(),
       activePlans: this.getStableActivePlans(),
       showThesisCards: this.planLifecycle.isThesisCardsVisible(),
+      showContextZones: this.planLifecycle.isContextZonesVisible(),
       thesisCardGeometries: this.getStableThesisCardGeometries()
     };
   }
@@ -2604,14 +2625,16 @@ export class ChartDrawingController {
         }
 
         // Kotak selain posisi long & short (tipe 'box') dibuat 100% transparan hanya dengan border dan teks di tengah
+        // Khusus context_zone mempertahankan alignment pinggir, ukuran kecil, dan garis putus-putus
         if (drawingInit.type === 'box') {
+          const isContextZone = drawingInit.metadata?.role === 'context_zone';
           drawingInit.style = {
             lineWidth: 1,
             lineColor: drawingInit.style?.lineColor || 'rgba(56, 189, 248, 0.6)',
             ...(drawingInit.style || {}),
             fillColor: 'transparent'
           };
-          if (drawingInit.text) {
+          if (drawingInit.text && !isContextZone) {
             drawingInit.text.halign = 'center';
             drawingInit.text.valign = 'middle';
             drawingInit.text.align = 'center';
@@ -2716,6 +2739,27 @@ export class ChartDrawingController {
    */
   toggleThesisCardsVisible(): boolean {
     return this.planLifecycle.toggleThesisCardsVisible();
+  }
+
+  /**
+   * Status visibilitas Context Zones di chart
+   */
+  isContextZonesVisible(): boolean {
+    return this.planLifecycle.isContextZonesVisible();
+  }
+
+  /**
+   * Atur visibilitas Context Zones di chart
+   */
+  setContextZonesVisible(visible: boolean): void {
+    this.planLifecycle.setContextZonesVisible(visible);
+  }
+
+  /**
+   * Toggle visibilitas Context Zones di chart
+   */
+  toggleContextZonesVisible(): boolean {
+    return this.planLifecycle.toggleContextZonesVisible();
   }
 
   /**
@@ -2849,9 +2893,12 @@ export class ChartDrawingController {
           }
         }
 
-        // Kotak selain posisi long & short (tipe 'box') dipastikan 100% transparan dengan border dan teks di tengah
+        // Kotak selain posisi long & short (tipe 'box') dipastikan 100% transparan;
+        // khusus context_zone tidak dipaksa rata tengah agar label tetap di sisi kanan luar
         for (const d of this.activeDrawings) {
           if (d && d.type === 'box') {
+            const meta = d.metadata || (d.id ? this.planLifecycle.getDrawingMetadata?.(d.id) : undefined);
+            const isContextZone = meta?.role === 'context_zone';
             if (d.style && d.style.fillColor !== 'transparent' && d.style.fillColor !== 'rgba(0, 0, 0, 0)') {
               d.style.fillColor = 'transparent';
               const chartItem = typeof activeChart.drawings.get === 'function' ? activeChart.drawings.get(d.id) : null;
@@ -2859,7 +2906,7 @@ export class ChartDrawingController {
                 chartItem.style.fillColor = 'transparent';
               }
             }
-            if (d.text) {
+            if (d.text && !isContextZone) {
               d.text.halign = 'center';
               d.text.valign = 'middle';
               d.text.align = 'center';

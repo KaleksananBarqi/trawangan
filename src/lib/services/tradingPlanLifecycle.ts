@@ -21,6 +21,10 @@ import {
   type ParsedTradingPlan,
   type ZonePolarity
 } from './planParserService';
+import {
+  CONTEXT_ZONE_RIGHT_EXTENSION_BARS,
+  prepareContextZonesForChart
+} from './contextZoneLayout';
 import { getAdaptiveTickSize, roundToTickSize } from './priceSnapService';
 import { computeRiskPercent } from './tradePlanFormService';
 import { safeClone } from '../utils/safeClone';
@@ -29,18 +33,21 @@ import { isSameInstrument } from './instrumentIdentity';
 export const CONTEXT_ZONE_STYLES = {
   bull: {
     fillColor: 'transparent',
-    lineColor: 'rgba(0, 255, 136, 0.4)',
-    textColor: '#00FF88'
+    lineColor: 'rgba(0, 255, 136, 0.28)',
+    textColor: 'rgba(0, 255, 136, 0.78)',
+    lineStyle: 'dashed'
   },
   bear: {
     fillColor: 'transparent',
-    lineColor: 'rgba(255, 105, 180, 0.4)',
-    textColor: '#FF69B4'
+    lineColor: 'rgba(255, 105, 180, 0.28)',
+    textColor: 'rgba(255, 105, 180, 0.78)',
+    lineStyle: 'dashed'
   },
   neutral: {
     fillColor: 'transparent',
-    lineColor: 'rgba(160, 160, 160, 0.4)',
-    textColor: '#A0A0A0'
+    lineColor: 'rgba(160, 160, 160, 0.28)',
+    textColor: 'rgba(180, 180, 180, 0.75)',
+    lineStyle: 'dashed'
   }
 } as const;
 
@@ -298,6 +305,7 @@ export interface TradingPlanHostPort {
   getCanvasDrawings(): any[];
   createCanvasDrawing(spec: Record<string, any>): any | null;
   removeCanvasDrawings(ids: string[]): void;
+  setCanvasDrawingVisibility?(id: string, visible: boolean): void;
   recordUndoAction?(tx: PlanUndoTransaction): void;
   saveToVault?(record: SavedTradingPlanRecord): void;
   hasActiveAlerts?(planId: string): boolean;
@@ -536,6 +544,7 @@ export class TradingPlanLifecycle {
   private drawingMetadata = new Map<string, any>();
   private drawingPlanMap = new Map<string, string>();
   private showThesisCards = true;
+  private showContextZones = true;
   private isProjecting = false;
 
   constructor(private readonly host: TradingPlanHostPort) {}
@@ -605,13 +614,14 @@ export class TradingPlanLifecycle {
       stageTimes: Array<{ startTime: number; endTime: number }>;
       defaultAnchorTime: number;
       stageDuration: number;
+      deltaT: number;
       paneId: string;
       drawContextZones: boolean;
     }
   ): { drawings: any[]; drawingIds: string[] } {
     const createdDrawings: any[] = [];
     const createdDrawingIds: string[] = [];
-    const { stageTimes, defaultAnchorTime, stageDuration, paneId, drawContextZones } = params;
+    const { stageTimes, defaultAnchorTime, stageDuration, deltaT, paneId, drawContextZones } = params;
 
     // 1. Gambar kotak posisi bertingkat (Staged Position Boxes)
     for (let i = 0; i < plan.targets.length; i++) {
@@ -676,6 +686,8 @@ export class TradingPlanLifecycle {
       stageTimes[stageTimes.length - 1]?.endTime ??
       defaultAnchorTime + Math.max(1, plan.targets.length) * stageDuration;
 
+    let entryZoneBounds: { low: number; high: number } | null = null;
+
     // 1b. Gambar kotak arsiran zona entry (Dual-Entry Zone) jika ada beberapa level entry (ADR-0020)
     if (Array.isArray(plan.entries) && plan.entries.length > 1) {
       const entryPrices = plan.entries
@@ -684,6 +696,7 @@ export class TradingPlanLifecycle {
       if (entryPrices.length >= 2) {
         const minEntry = Math.min(...entryPrices);
         const maxEntry = Math.max(...entryPrices);
+        entryZoneBounds = { low: minEntry, high: maxEntry };
         const isBear = plan.bias === 'bearish' || plan.stopLoss > plan.entry;
         const zoneStyle = isBear ? ENTRY_ZONE_STYLES.bear : ENTRY_ZONE_STYLES.bull;
         const labelText = formatEntryZoneLabel(plan.entries, minEntry, maxEntry);
@@ -730,43 +743,54 @@ export class TradingPlanLifecycle {
       }
     }
 
-    // 2. Gambar kotak zona FVG / Context Zone transparan otomatis (#115)
+    // 2. Gambar kotak zona FVG / Context Zone transparan otomatis (#115) — terdeduplikasi & posisi label di kanan luar
     if (
       drawContextZones &&
       Array.isArray(plan.contextZones) &&
       plan.contextZones.length > 0
     ) {
-      for (const zone of plan.contextZones) {
-        if (
-          typeof zone.low !== 'number' ||
-          typeof zone.high !== 'number' ||
-          isNaN(zone.low) ||
-          isNaN(zone.high)
-        ) {
-          continue;
-        }
+      const targetPrices = plan.targets
+        .map((t) => t.price)
+        .filter((p) => typeof p === 'number' && Number.isFinite(p));
+      const corridorPrices = [plan.entry, plan.stopLoss, ...targetPrices].filter(
+        (p) => typeof p === 'number' && Number.isFinite(p)
+      );
+      const corridorLow = corridorPrices.length > 0 ? Math.min(...corridorPrices) : plan.entry;
+      const corridorHigh = corridorPrices.length > 0 ? Math.max(...corridorPrices) : plan.entry;
+      const preparedZones = prepareContextZonesForChart(plan.contextZones, {
+        entryZone: entryZoneBounds,
+        corridorLow,
+        corridorHigh,
+        entryPrice: plan.entry
+      });
+      const safeDeltaT = deltaT > 0 ? deltaT : stageDuration;
+      const contextZoneEndTime = lastEndTime + CONTEXT_ZONE_RIGHT_EXTENSION_BARS * safeDeltaT;
 
+      for (const zone of preparedZones) {
         const zonePol: ZonePolarity = zone.polarity || inferZonePolarity(zone.label);
         const zoneStyle = CONTEXT_ZONE_STYLES[zonePol] || CONTEXT_ZONE_STYLES.neutral;
 
         const boxSpec: any = {
           type: 'box',
           paneId,
+          zIndex: -10,
+          visible: this.showContextZones,
           anchors: [
             { time: firstStartTime, price: zone.high },
-            { time: lastEndTime, price: zone.low }
+            { time: contextZoneEndTime, price: zone.low }
           ],
           style: {
             fillColor: zoneStyle.fillColor,
             lineColor: zoneStyle.lineColor,
-            lineWidth: 1
+            lineWidth: 1,
+            lineStyle: zoneStyle.lineStyle
           },
           text: {
             value: zone.label || 'FVG Zone',
             color: zoneStyle.textColor,
-            halign: 'center',
-            valign: 'middle',
-            align: 'center'
+            hAlign: 'right',
+            vAlign: 'top',
+            size: 'small'
           },
           metadata: {
             planId,
@@ -853,6 +877,7 @@ export class TradingPlanLifecycle {
         stageTimes,
         defaultAnchorTime: t0,
         stageDuration,
+        deltaT,
         paneId,
         drawContextZones: options?.drawContextZones !== false
       });
@@ -1027,6 +1052,7 @@ export class TradingPlanLifecycle {
         stageTimes: resolvedStageTimes,
         defaultAnchorTime: baseStart,
         stageDuration,
+        deltaT,
         paneId,
         drawContextZones: options?.drawContextZones !== false
       });
@@ -1200,6 +1226,11 @@ export class TradingPlanLifecycle {
     return Array.from(this.planDrawingIds.get(planId) || []);
   }
 
+  getDrawingMetadata(drawingId: string): any | undefined {
+    if (!drawingId) return undefined;
+    return this.drawingMetadata.get(drawingId);
+  }
+
   isThesisCardsVisible(): boolean {
     return this.showThesisCards;
   }
@@ -1213,6 +1244,32 @@ export class TradingPlanLifecycle {
     this.showThesisCards = !this.showThesisCards;
     this.notifyChanged();
     return this.showThesisCards;
+  }
+
+  isContextZonesVisible(): boolean {
+    return this.showContextZones;
+  }
+
+  setContextZonesVisible(visible: boolean): void {
+    this.showContextZones = visible;
+    const drawings = this.host.getCanvasDrawings() || [];
+    for (const d of drawings) {
+      if (!d?.id) continue;
+      const meta = d.metadata || this.drawingMetadata.get(d.id);
+      if (meta?.role === 'context_zone') {
+        if (this.host.setCanvasDrawingVisibility) {
+          this.host.setCanvasDrawingVisibility(d.id, visible);
+        } else {
+          d.visible = visible;
+        }
+      }
+    }
+    this.notifyChanged();
+  }
+
+  toggleContextZonesVisible(): boolean {
+    this.setContextZonesVisible(!this.showContextZones);
+    return this.showContextZones;
   }
 
   /**
@@ -1518,9 +1575,11 @@ export class TradingPlanLifecycle {
       }
     }
 
-    // 2. Cari drawing context zones (box) yang cocok
+    // 2. Cari drawing context zones (box) yang cocok (termasuk hasil merge dari prepareContextZonesForChart)
     if (Array.isArray(plan.contextZones) && plan.contextZones.length > 0) {
-      const matchedZoneIndices = new Set<number>();
+      const preparedZones = prepareContextZonesForChart(plan.contextZones);
+      const zoneCandidates = [...preparedZones, ...plan.contextZones];
+      const matchedRanges: Array<{ low: number; high: number }> = [];
       for (const d of currentDrawings) {
         if (!d || d.type !== 'box' || !Array.isArray(d.anchors) || d.anchors.length < 2) continue;
         if (d.metadata?.role === 'entry_zone') continue;
@@ -1531,31 +1590,37 @@ export class TradingPlanLifecycle {
         const boxHigh = Math.max(anchorPriceA, anchorPriceB);
         const boxLow = Math.min(anchorPriceA, anchorPriceB);
 
-        for (let i = 0; i < plan.contextZones.length; i++) {
-          const zone = plan.contextZones[i];
-          if (typeof zone.high !== 'number' || typeof zone.low !== 'number') continue;
-          if (isPriceMatch(boxHigh, zone.high) && isPriceMatch(boxLow, zone.low)) {
-            if (matchedZoneIndices.has(i)) {
-              if (d.id) duplicatesToRemove.push(d.id);
-            } else {
-              matchedZoneIndices.add(i);
-              if (d.id) matchedDrawingIds.push(d.id);
-              const zonePol: ZonePolarity = zone.polarity || inferZonePolarity(zone.label);
-              const meta = {
-                planId,
-                role: 'context_zone',
-                zoneLabel: zone.label,
-                low: zone.low,
-                high: zone.high,
-                polarity: zonePol
-              };
-              d.metadata = meta;
-              if (d.id) {
-                this.drawingMetadata.set(d.id, meta);
-                this.drawingPlanMap.set(d.id, planId);
-              }
+        const matchedZone = zoneCandidates.find(
+          (z) =>
+            typeof z.high === 'number' &&
+            typeof z.low === 'number' &&
+            isPriceMatch(boxHigh, Math.max(z.high, z.low)) &&
+            isPriceMatch(boxLow, Math.min(z.high, z.low))
+        );
+        if (matchedZone) {
+          const alreadyMatched = matchedRanges.some(
+            (r) => isPriceMatch(r.high, boxHigh) && isPriceMatch(r.low, boxLow)
+          );
+          if (alreadyMatched) {
+            if (d.id) duplicatesToRemove.push(d.id);
+          } else {
+            matchedRanges.push({ low: boxLow, high: boxHigh });
+            if (d.id) matchedDrawingIds.push(d.id);
+            const zonePol: ZonePolarity =
+              matchedZone.polarity || inferZonePolarity(matchedZone.label);
+            const meta = {
+              planId,
+              role: 'context_zone',
+              zoneLabel: matchedZone.label,
+              low: boxLow,
+              high: boxHigh,
+              polarity: zonePol
+            };
+            d.metadata = meta;
+            if (d.id) {
+              this.drawingMetadata.set(d.id, meta);
+              this.drawingPlanMap.set(d.id, planId);
             }
-            break;
           }
         }
       }
