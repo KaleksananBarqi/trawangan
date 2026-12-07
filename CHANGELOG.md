@@ -5,6 +5,21 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.69.0] - 2026-12-07
+
+### 🚀 Ditambahkan (Added)
+- **Target Partial TP1 Berbasis Rasio `R` di Pre-Setup Proteksi MetaTrader 5:**
+  - Aturan **Partial TP1** kini mendukung pilihan mode **`R`** maupun **Harga** secara konsisten di **Tiket Order**, **Modal Proteksi Posisi/Pending**, serta **Pengaturan Default Pre-Setup MT5** (bawaan `1R` tutup `50%` lot, tersimpan bersama tombol **Simpan sbg Default**).
+  - Saat mode `R` dipakai, aplikasi otomatis menampilkan pratinjau harga TP1 secara langsung di panel order, mewajibkan pengisian Stop Loss agar perhitungan `1R` selalu akurat, menampilkan ringkasan `PT 50%@1R` pada badge proteksi, serta menggambar garis overlay Partial TP1 di grafik untuk posisi aktif maupun pending order yang sudah ter-arm.
+  - EA Bridge MT5 kini menghitung level Partial TP1 secara dinamis dari harga eksekusi aktual dan jarak risiko posisi sehingga tetap akurat meskipun terjadi *slippage* saat order terjemput *(perlu export & compile ulang EA MT5 di MetaEditor untuk mengaktifkan mode `R` ini)*.
+- **Tombol Cepat Tampilkan/Sembunyikan Zona Konteks di Grafik:**
+  - Panel pratinjau *Trade Plan* kini dilengkapi tombol **Zona di Chart: Tampil / Sembunyi** untuk menyembunyikan atau memunculkan kembali seluruh kotak zona konteks di grafik dalam satu klik tanpa menghapus kotak posisi maupun alert.
+
+### 🔄 Diubah (Changed)
+- **Tata Letak & Tampilan Zona Konteks (*Context Zones*) Lebih Rapi di Grafik:**
+  - Kotak zona konteks hasil parser *Trade Plan* kini memanjang ke sisi kanan melewati kotak posisi, ditaruh di lapisan belakang dengan garis putus-putus yang lebih lembut, serta label kecil rata kanan-atas di luar area teks posisi sehingga label `Target`, `Stop`, dan `Entry Zone` selalu bersih terbaca.
+  - Zona yang saling bertumpuk tinggi atau duplikat kini otomatis digabung menjadi satu kotak, zona yang bertumpuk penuh dengan kotak `Entry Zone` dilewati otomatis, dan grafik secara bawaan menampilkan maksimal 5 zona kunci paling relevan terhadap area setup.
+
 ## [0.68.0] - 2026-12-06
 
 ### 🚀 Ditambahkan (Added)
