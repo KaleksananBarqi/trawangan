@@ -5,6 +5,25 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.70.0] - 2026-12-08
+
+### 🚀 Ditambahkan (Added)
+- **Pemilih Zona Waktu Interaktif di Bilah Status:**
+  - Klik jam di pojok kanan bawah kini membuka menu pilihan 21 zona waktu trading utama yang tersusun berdasarkan selisih UTC lengkap dengan jam *live* 24-jam serta tombol pintas 1-klik **Lokal** dan **UTC**.
+  - Sistem kini mendeteksi otomatis pergantian musim panas dan musim dingin (*DST*), sehingga label seperti `EST`/`EDT` (New York), `GMT`/`BST` (London), dan `AEST`/`AEDT` (Sydney) serta offset UTC-nya selalu akurat sesuai tanggal berjalan.
+
+### 🔄 Diubah (Changed)
+- **Tampilan Sesi Pasar (*Market Sessions*) Lebih Jelas & Anti Salah Klik:**
+  - Daftar kota di popup *Market Sessions* kini bersifat informasional murni sehingga tidak lagi mengubah zona waktu grafik secara tidak sengaja saat diklik, dan diperkaya dengan jam buka–tutup bursa dalam zona waktu grafik aktif serta jam lokal kota bursa.
+- **Pengaturan Jam Lebih Ringkas & Seragam 24-Jam:**
+  - Dua saklar ganda *Market Sessions* di **Pengaturan → Umum** dilebur menjadi satu tombol tunggal, pilihan *dropdown* zona waktu otomatis menyesuaikan offset *DST* terkini, dan seluruh area waktu (grafik, bilah status, kalender ekonomi, serta stempel waktu snapshot) kini sinkron dalam format 24-jam.
+
+### 🐛 Diperbaiki (Fixed)
+- **Sinkronisasi Zona Waktu ke Sumbu Waktu Grafik:**
+  - Memperbaiki kendala di mana perubahan zona waktu dari **Pengaturan** maupun bilah status sebelumnya tidak mengubah sumbu waktu horizontal dan label *crosshair* pada grafik; kini seluruh sel grafik langsung menyesuaikan secara instan dan tidak kembali ke UTC saat tema atau tampilan diperbarui.
+- **Stabilitas Tooltip & Jam di Bilah Status:**
+  - Memperbaiki *error* beruntun saat mengarahkan kursor atau mengganti zona waktu di bilah status yang sebelumnya dapat membanjiri log *error* aplikasi.
+
 ## [0.69.0] - 2026-12-07
 
 ### 🚀 Ditambahkan (Added)
