@@ -42,8 +42,11 @@ function createTrackingMockWorkspace() {
   const listeners = new Map<string, Function[]>();
 
   const nativeRenderer = {
-    set(key: string, val: any) {
-      if (key === 'timezone') counts.setTimezone += 1;
+    applyFeature(key: string, val: any) {
+      if (key === 'timezone') {
+        counts.setTimezone += 1;
+        nativeRenderer.scene.timezone = val;
+      }
     },
     applyConfig(patch: any) {
       counts.applyConfig += 1;
@@ -53,12 +56,15 @@ function createTrackingMockWorkspace() {
           countdown: patch.priceScale.countdown,
         };
       }
+      if (patch?.timeScale?.timezone) {
+        nativeRenderer.scene.timezone = patch.timeScale.timezone;
+      }
     },
     getConfig() {
       return structuredClone(rendererConfigState);
     },
     coords: { timezone: 'Asia/Jakarta' },
-    scene: {},
+    scene: { timezone: 'Asia/Jakarta' } as Record<string, any>,
     scheduler: { invalidate: () => {} },
   };
 

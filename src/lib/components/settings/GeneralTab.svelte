@@ -29,12 +29,10 @@
   import type { AppSettings } from '../../types/market';
   import {
     SUPPORTED_WORLD_CITIES,
-    DEFAULT_WORLD_CLOCK_CITIES
+    DEFAULT_WORLD_CLOCK_CITIES,
+    getTimezoneCatalog,
+    getTimezoneMeta
   } from '../../services/worldClockService';
-  import {
-    readMarketSessionsFooterHidden,
-    setMarketSessionsFooterHidden
-  } from '../../services/persistence/uiPreferencesHelper';
   import {
     openSnapshotFolder,
     pickSnapshotDirectory
@@ -58,13 +56,16 @@
   let discordTestFeedback = $state<{ ok: boolean; text: string } | null>(null);
   let isTestingDiscord = $state(false);
   let showDiscordWebhook = $state(false);
-  let isMarketSessionsFooterHidden = $state(readMarketSessionsFooterHidden());
 
-  async function handleToggleMarketSessionsFooter() {
-    const nextHidden = !isMarketSessionsFooterHidden;
-    isMarketSessionsFooterHidden = nextHidden;
-    await setMarketSessionsFooterHidden(nextHidden);
-  }
+  const timezoneOptions = $derived.by(() => {
+    const now = new Date();
+    const list = getTimezoneCatalog(now);
+    const activeTz = settings.timezone;
+    if (activeTz && !list.some((item) => item.timezone === activeTz)) {
+      return [getTimezoneMeta(activeTz, now), ...list];
+    }
+    return list;
+  });
 
   const isTelegramConfigValid = $derived(
     isValidTelegramConfig(settings.telegramBotToken, settings.telegramChatId)
@@ -194,48 +195,28 @@
   <div class="setting-row">
     <div class="setting-info">
       <span class="setting-label">{$tr('Zona Jam Chart', 'Zona Waktu Chart', 'Chart Timezone')}</span>
-      <span class="setting-desc">{$tr('Patokan jam gawe sumbu waktu candle nang ngisor chart', 'Waktu referensi untuk sumbu horizontal candle', 'Reference timezone for the horizontal candlestick time axis')}</span>
+      <span class="setting-desc">{$tr('Patokan jam gawe sumbu waktu candle nang ngisor chart', 'Waktu referensi untuk sumbu horizontal candle, status bar, dan kalender', 'Reference timezone for the horizontal candlestick axis, status bar, and calendar')}</span>
     </div>
     <select
       class="select-input mono-nums"
       value={settings.timezone}
       onchange={(e) => onUpdateSettings({ timezone: e.currentTarget.value })}
     >
-      <option value="Asia/Jakarta">UTC+7 (WIB / Jakarta)</option>
-      <option value="Asia/Bangkok">UTC+7 (Bangkok)</option>
-      <option value="Asia/Makassar">UTC+8 (WITA / Makassar)</option>
-      <option value="Asia/Singapore">UTC+8 (Singapore / Shanghai)</option>
-      <option value="Asia/Tokyo">UTC+9 (Tokyo / Seoul)</option>
-      <option value="UTC">UTC+0 (Coordinated Universal Time)</option>
-      <option value="Europe/London">UTC+0 (London / GMT)</option>
-      <option value="Europe/Berlin">UTC+1 (Frankfurt / Berlin / Paris)</option>
-      <option value="America/New_York">UTC-4 (New York EDT)</option>
-      <option value="America/Chicago">UTC-5 (Chicago CDT)</option>
-      <option value="America/Los_Angeles">UTC-7 (Los Angeles PDT)</option>
+      {#each timezoneOptions as tz (tz.timezone)}
+        <option value={tz.timezone}>{tz.dropdownLabel}</option>
+      {/each}
     </select>
   </div>
 
   <div class="setting-row">
     <div class="setting-info">
-      <span class="setting-label">{$tr('Jam Bursa Donya (StatusBar)', 'Jam Bursa Dunia (StatusBar)', 'World Exchange Clocks (StatusBar)')}</span>
-      <span class="setting-desc">{$tr('Ketokno jam bursa New York, London, karo Tokyo plus status bukak/tutup nang ngisor', 'Tampilkan jam bursa New York, London, dan Tokyo beserta status sesi pasar di bilah status', 'Display New York, London, and Tokyo exchange clocks and market session status in the footer')}</span>
+      <span class="setting-label">{$tr('Market Sessions nang StatusBar', 'Market Sessions di StatusBar', 'Market Sessions in StatusBar')}</span>
+      <span class="setting-desc">{$tr('Ketokno pill Market Sessions (New York, London, Tokyo) lengkap karo timeline 24 jam & countdown', 'Tampilkan pill Market Sessions beserta timeline 24 jam & countdown di bilah status', 'Show Market Sessions pill with 24-hour timeline & countdown in the status bar')}</span>
     </div>
     <ToggleSwitch
       checked={settings.showWorldClocks !== false}
-      ariaLabel="Jam Bursa Dunia"
+      ariaLabel="Market Sessions di StatusBar"
       onchange={(next) => onUpdateSettings({ showWorldClocks: next })}
-    />
-  </div>
-
-  <div class="setting-row">
-    <div class="setting-info">
-      <span class="setting-label">{$tr('Market Sessions nang Footer (StatusBar)', 'Market Sessions di Footer (StatusBar)', 'Market Sessions Pill in Footer')}</span>
-      <span class="setting-desc">{$tr('Ketokno pill interaktif Market Sessions lengkap karo timeline 24 jam & countdown', 'Tampilkan pill interaktif Market Sessions dengan timeline 24 jam & countdown di bilah status', 'Show interactive 24-hour Market Sessions timeline & countdown pill in the status bar')}</span>
-    </div>
-    <ToggleSwitch
-      checked={!isMarketSessionsFooterHidden}
-      ariaLabel="Market Sessions di Footer"
-      onchange={() => handleToggleMarketSessionsFooter()}
     />
   </div>
 

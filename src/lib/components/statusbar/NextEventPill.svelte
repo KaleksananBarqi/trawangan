@@ -36,7 +36,7 @@
 
   const formattedHoverDate = $derived.by(() => {
     if (!nextEvent) return '';
-    return `${formatEventDateTimeInTimezone(nextEvent.timestamp, timezone)} ${getTimezoneShortLabel(timezone)}`;
+    return `${formatEventDateTimeInTimezone(nextEvent.timestamp, timezone)} ${getTimezoneShortLabel(timezone, new Date(nextEvent.timestamp))}`;
   });
 
   function handleClick() {

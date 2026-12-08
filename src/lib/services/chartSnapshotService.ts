@@ -4,6 +4,7 @@
  */
 
 import { formatPriceLabel, type PriceScaleBadge } from './priceScaleLabelService';
+import { getTimezoneShortCode } from './worldClockService';
 import { THEME_PRESETS, type ThemeConfig } from '../constants/themes';
 import type {
   SnapshotScaleMultiplier,
@@ -822,45 +823,24 @@ export function formatSnapshotTimestamp(
         ? new Date(timestamp)
         : new Date();
 
-  // Inisialisasi formatter dengan bahasa Indonesia
-  const formatter = new Intl.DateTimeFormat('id-ID', {
+  // Format tanggal Indonesia terpisah dari jam 24-jam HH:mm agar separator tetap titik dua
+  const dateStr = new Intl.DateTimeFormat('id-ID', {
     timeZone: timezone,
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+  }).format(date);
+
+  const timeStr = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone,
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
-  });
+    hourCycle: 'h23',
+  }).format(date);
 
-  // Hapus karakter koma jika ada pemisah antara tanggal dan jam
-  const formattedDateStr = formatter.format(date).replace(',', '');
+  const tzLabel = getTimezoneShortCode(date, timezone);
 
-  // Tentukan akronim zona waktu lokal yang umum
-  let tzLabel = 'WIB';
-  if (timezone === 'Asia/Jakarta') {
-    tzLabel = 'WIB';
-  } else if (timezone === 'Asia/Makassar') {
-    tzLabel = 'WITA';
-  } else if (timezone === 'Asia/Jayapura') {
-    tzLabel = 'WIT';
-  } else if (timezone === 'UTC' || timezone === 'Etc/UTC') {
-    tzLabel = 'UTC';
-  } else {
-    try {
-      const shortTzFormatter = new Intl.DateTimeFormat('id-ID', {
-        timeZone: timezone,
-        timeZoneName: 'short',
-      });
-      const parts = shortTzFormatter.formatToParts(date);
-      const tzPart = parts.find((p) => p.type === 'timeZoneName');
-      tzLabel = tzPart ? tzPart.value : timezone;
-    } catch {
-      tzLabel = timezone;
-    }
-  }
-
-  return `${formattedDateStr} ${tzLabel}`;
+  return `${dateStr} ${timeStr} ${tzLabel}`;
 }
 
 /**

@@ -2,7 +2,6 @@
   import { onMount, onDestroy } from 'svelte';
   import {
     HardDrive,
-    Clock,
     Terminal,
     ChevronUp,
     ChevronDown,
@@ -27,9 +26,9 @@
   import type { MarketSession } from '../services/marketSessionService';
   import type { FeedConnectionStatus } from '../services/market/types';
   import type { AppSettings } from '../types/market';
-  import { formatLocalClockTime } from '../services/worldClockService';
   import NextEventPill from './statusbar/NextEventPill.svelte';
   import MarketSessionsPill from './statusbar/MarketSessionsPill.svelte';
+  import TimezonePickerPill from './statusbar/TimezonePickerPill.svelte';
   import { tr } from '../i18n';
   import { tooltip } from '../services/tooltipService';
   import { diagnosticLogger } from '../services/diagnosticLogService';
@@ -41,7 +40,6 @@
     onOpenEventsTab?: () => void;
     settings?: AppSettings;
     onSelectTimezone?: (tz: string) => void;
-    marketSessionsFooterHidden?: boolean;
     onHideMarketSessionsFooter?: () => void;
     session?: MarketSession;
     sessionAvailable?: boolean;
@@ -57,7 +55,6 @@
     onOpenEventsTab,
     settings,
     onSelectTimezone,
-    marketSessionsFooterHidden = false,
     onHideMarketSessionsFooter,
     session = 'regular',
     sessionAvailable = false,
@@ -77,25 +74,12 @@
   let diagnosticErrorCount = $state(diagnosticLogger.getSnapshot().errorCount);
   let unsubDiagnostics: (() => void) | null = null;
 
-  const isUtcMode = $derived(settings?.timezone === 'UTC');
-  const activeClock = $derived(formatLocalClockTime(nowDate, settings?.timezone));
-
   function handleSessionToggleClick() {
     onToggleSession?.();
   }
 
   function updateClock() {
     nowDate = new Date();
-  }
-
-  function handleToggleClockTimezone() {
-    if (!onSelectTimezone) return;
-    if (isUtcMode) {
-      const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
-      onSelectTimezone(localTz);
-    } else {
-      onSelectTimezone('UTC');
-    }
   }
 
   onMount(() => {
@@ -222,32 +206,20 @@
         <Calendar size={11} />
       </button>
 
-      {#if settings?.showWorldClocks !== false && marketSessionsFooterHidden !== true}
+      {#if settings?.showWorldClocks !== false}
         <MarketSessionsPill
           now={nowDate}
           referenceTz={settings?.timezone || 'UTC'}
           activeTimezones={settings?.worldClockCities}
-          selectedTimezone={settings?.timezone}
-          hidden={marketSessionsFooterHidden}
-          {onSelectTimezone}
           onHideFromFooter={onHideMarketSessionsFooter}
         />
       {/if}
 
-      <button
-        type="button"
-        class="telemetry-pill world-clock-pill interactive mono-nums {isUtcMode ? 'active-timezone' : ''}"
-        use:tooltip={{
-          label: isUtcMode
-            ? `Waktu UTC: ${activeClock.time} · Klik untuk waktu lokal`
-            : `Waktu Zona (${activeClock.tzLabel}): ${activeClock.time} · Klik untuk UTC`,
-          placement: 'top',
-        }}
-        onclick={handleToggleClockTimezone}
-      >
-        <span class="icon-dim"><Clock size={11} /></span>
-        <span class="pill-text">{activeClock.time} {isUtcMode ? 'UTC' : activeClock.tzLabel}</span>
-      </button>
+      <TimezonePickerPill
+        now={nowDate}
+        selectedTimezone={settings?.timezone}
+        {onSelectTimezone}
+      />
     </div>
 
     {#if sessionAvailable}
@@ -511,21 +483,6 @@
     border-color: var(--border-hairline);
   }
 
-  .world-clock-pill {
-    background: transparent;
-    border: 1px solid transparent;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 5px;
-    border-radius: var(--radius-xs);
-    font-size: 10px;
-    font-family: var(--font-mono);
-    color: var(--text-dim);
-    transition: all 0.15s ease;
-  }
-
   .session-toggle-pill {
     background: var(--bg-tertiary, rgba(30, 41, 59, 0.55));
     border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.16));
@@ -566,19 +523,6 @@
 
   .session-mode-dot.dot-rth {
     background-color: #9ca3af;
-  }
-
-  .world-clock-pill:hover {
-    color: var(--text-main);
-    background-color: var(--bg-hover);
-    border-color: var(--border-hairline);
-  }
-
-  .world-clock-pill.active-timezone {
-    color: #ff69b4 !important;
-    background-color: rgba(255, 105, 180, 0.1) !important;
-    border-color: rgba(255, 105, 180, 0.5) !important;
-    box-shadow: 0 0 6px rgba(255, 105, 180, 0.2);
   }
 
   /* Badge status Indikator Disembunyikan (#265, Neo-Quant Tonal Shell ADR-0029) */

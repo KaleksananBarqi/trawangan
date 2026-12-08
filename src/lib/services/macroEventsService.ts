@@ -3,6 +3,7 @@ import { STANDARD_MACRO_CALENDAR_EVENTS } from './macroCalendarCatalog';
 import { storage } from './persistence';
 import type { IPersistenceService } from './persistence/types';
 import type { MacroCalendarEvent, MacroImpact } from './timelineMarksController';
+import { getTimezoneShortCode } from './worldClockService';
 
 export type MacroScopeFilter = 'us_crypto' | 'all' | 'major';
 export type MacroCategoryFilter = 'all' | 'macro' | 'central_bank' | 'inflation' | 'employment';
@@ -332,20 +333,10 @@ export function formatEventDateTimeInTimezone(timestampMs: number, timeZone?: st
   });
 }
 
-export function getTimezoneShortLabel(timeZone?: string): string {
+export function getTimezoneShortLabel(timeZone?: string, date: Date = new Date()): string {
   const tz = resolveSafeTimeZone(timeZone);
   if (!tz) return 'Local';
-  if (tz === 'Asia/Jakarta') return 'WIB';
-  if (tz === 'UTC') return 'UTC';
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
-      timeZoneName: 'short',
-    }).formatToParts(new Date());
-    return parts.find((p) => p.type === 'timeZoneName')?.value ?? tz;
-  } catch {
-    return tz;
-  }
+  return getTimezoneShortCode(date, tz);
 }
 
 /**

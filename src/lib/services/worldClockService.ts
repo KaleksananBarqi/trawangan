@@ -50,8 +50,27 @@ export interface MarketSessionsSummary {
   sessions: MarketSessionItem[];
   nowCursorPct: number;
   referenceTz: string;
+  referenceTzLabel: string;
   featuredSession: MarketSessionItem | null;
   featuredPillText: string;
+}
+
+export interface TradingTimezoneEntry {
+  timezone: string;
+  city: string;
+  standardCode: string;
+  daylightCode?: string;
+  standardOffsetMinutes: number;
+}
+
+export interface TimezoneOptionItem {
+  timezone: string;
+  city: string;
+  tzCode: string;
+  offsetMinutes: number;
+  offsetLabel: string;
+  currentTime: string; // HH:mm (24-jam)
+  dropdownLabel: string; // e.g. "(UTC-5) New York · EST"
 }
 
 export interface WorldClockItem {
@@ -154,6 +173,34 @@ export const SUPPORTED_WORLD_CITIES: SupportedWorldCity[] = [
   },
 ];
 
+export const TRADING_TIMEZONES: TradingTimezoneEntry[] = [
+  { timezone: 'America/Los_Angeles', city: 'Los Angeles', standardCode: 'PST', daylightCode: 'PDT', standardOffsetMinutes: -480 },
+  { timezone: 'America/Chicago', city: 'Chicago', standardCode: 'CST', daylightCode: 'CDT', standardOffsetMinutes: -360 },
+  { timezone: 'America/New_York', city: 'New York', standardCode: 'EST', daylightCode: 'EDT', standardOffsetMinutes: -300 },
+  { timezone: 'America/Sao_Paulo', city: 'São Paulo', standardCode: 'BRT', standardOffsetMinutes: -180 },
+  { timezone: 'UTC', city: 'UTC', standardCode: 'UTC', standardOffsetMinutes: 0 },
+  { timezone: 'Europe/London', city: 'London', standardCode: 'GMT', daylightCode: 'BST', standardOffsetMinutes: 0 },
+  { timezone: 'Europe/Berlin', city: 'Frankfurt / Berlin', standardCode: 'CET', daylightCode: 'CEST', standardOffsetMinutes: 60 },
+  { timezone: 'Europe/Zurich', city: 'Zurich', standardCode: 'CET', daylightCode: 'CEST', standardOffsetMinutes: 60 },
+  { timezone: 'Asia/Dubai', city: 'Dubai', standardCode: 'GST', standardOffsetMinutes: 240 },
+  { timezone: 'Asia/Kolkata', city: 'Mumbai', standardCode: 'IST', standardOffsetMinutes: 330 },
+  { timezone: 'Asia/Bangkok', city: 'Bangkok', standardCode: 'ICT', standardOffsetMinutes: 420 },
+  { timezone: 'Asia/Jakarta', city: 'Jakarta', standardCode: 'WIB', standardOffsetMinutes: 420 },
+  { timezone: 'Asia/Makassar', city: 'Makassar', standardCode: 'WITA', standardOffsetMinutes: 480 },
+  { timezone: 'Asia/Singapore', city: 'Singapore', standardCode: 'SGT', standardOffsetMinutes: 480 },
+  { timezone: 'Asia/Hong_Kong', city: 'Hong Kong', standardCode: 'HKT', standardOffsetMinutes: 480 },
+  { timezone: 'Asia/Shanghai', city: 'Shanghai', standardCode: 'CST', standardOffsetMinutes: 480 },
+  { timezone: 'Asia/Jayapura', city: 'Jayapura', standardCode: 'WIT', standardOffsetMinutes: 540 },
+  { timezone: 'Asia/Tokyo', city: 'Tokyo', standardCode: 'JST', standardOffsetMinutes: 540 },
+  { timezone: 'Asia/Seoul', city: 'Seoul', standardCode: 'KST', standardOffsetMinutes: 540 },
+  { timezone: 'Australia/Sydney', city: 'Sydney', standardCode: 'AEST', daylightCode: 'AEDT', standardOffsetMinutes: 600 },
+  { timezone: 'Pacific/Auckland', city: 'Auckland', standardCode: 'NZST', daylightCode: 'NZDT', standardOffsetMinutes: 720 },
+];
+
+const TRADING_TIMEZONE_MAP = new Map<string, TradingTimezoneEntry>(
+  TRADING_TIMEZONES.map((entry) => [entry.timezone, entry])
+);
+
 const SESSION_DISPLAY_ORDER = ['new_york', 'london', 'tokyo', 'jakarta', 'sydney'];
 const WEEKDAY_INDEX_MAP: Record<string, number> = {
   Sun: 0,
@@ -222,29 +269,90 @@ export function formatMarketHours(hours: MarketHours): string {
 }
 
 /**
+ * Mengembalikan zona waktu lokal OS perangkat saat ini (fallback ke 'Asia/Jakarta').
+ */
+export function resolveSystemTimezone(): string {
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return resolved || 'Asia/Jakarta';
+  } catch {
+    return 'Asia/Jakarta';
+  }
+}
+
+/**
+ * Memformat offset menit menjadi label UTC ringkas, misalnya "UTC-5", "UTC+0", "UTC+5:30", "UTC+7".
+ */
+export function formatUtcOffsetLabel(offsetMinutes: number): string {
+  const rounded = Math.round(offsetMinutes);
+  if (rounded === 0) return 'UTC+0';
+  const sign = rounded > 0 ? '+' : '-';
+  const abs = Math.abs(rounded);
+  const hours = Math.floor(abs / 60);
+  const mins = abs % 60;
+  return mins > 0 ? `UTC${sign}${hours}:${String(mins).padStart(2, '0')}` : `UTC${sign}${hours}`;
+}
+
+/**
+ * Memeriksa apakah identifier zona waktu merujuk ke UTC.
+ */
+export function isUtcTimezone(timezone?: string): boolean {
+  return timezone === 'UTC' || timezone === 'Etc/UTC' || timezone === 'Etc/GMT';
+}
+
+/**
+ * Mengembalikan singkatan kode zona waktu yang sadar musim/DST (misal EST/EDT, GMT/BST, WIB).
+ */
+export function getTimezoneShortCode(date: Date = new Date(), timezone?: string): string {
+  const effectiveTz = timezone || resolveSystemTimezone();
+  if (isUtcTimezone(effectiveTz)) {
+    return 'UTC';
+  }
+
+  const entry = TRADING_TIMEZONE_MAP.get(effectiveTz);
+  if (entry) {
+    if (entry.daylightCode) {
+      const currentOffset = getTimezoneOffsetMinutes(date, effectiveTz);
+      return currentOffset > entry.standardOffsetMinutes ? entry.daylightCode : entry.standardCode;
+    }
+    return entry.standardCode;
+  }
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: effectiveTz,
+      timeZoneName: 'short',
+    }).formatToParts(date);
+    const raw = parts.find((p) => p.type === 'timeZoneName')?.value;
+    if (raw && !raw.startsWith('GMT')) {
+      return raw;
+    }
+    return formatUtcOffsetLabel(getTimezoneOffsetMinutes(date, effectiveTz));
+  } catch {
+    return 'LOKAL';
+  }
+}
+
+/**
  * Format waktu lokal perangkat pengguna secara konsisten dengan separator titik dua standar (HH:mm:ss)
- * dan deteksi singkatan zona waktu dinamis sistem.
+ * dan deteksi singkatan zona waktu dinamis (DST-aware).
  */
 export function formatLocalClockTime(
   date: Date = new Date(),
   timezone?: string
 ): { time: string; tzLabel: string } {
+  const effectiveTz = timezone || resolveSystemTimezone();
   try {
     const timeOptions: Intl.DateTimeFormatOptions = {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
+      timeZone: effectiveTz,
     };
-    if (timezone) timeOptions.timeZone = timezone;
 
     const time = new Intl.DateTimeFormat('en-GB', timeOptions).format(date);
-
-    const tzOptions: Intl.DateTimeFormatOptions = { timeZoneName: 'short' };
-    if (timezone) tzOptions.timeZone = timezone;
-
-    const parts = new Intl.DateTimeFormat('id-ID', tzOptions).formatToParts(date);
-    const tzLabel = parts.find((p) => p.type === 'timeZoneName')?.value || 'LOKAL';
+    const tzLabel = getTimezoneShortCode(date, effectiveTz);
 
     return { time, tzLabel };
   } catch {
@@ -266,7 +374,7 @@ export function formatWorldClockTime(
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
     }).format(date);
 
     const [hh, mm, ss] = timeParts.split(':');
@@ -369,11 +477,58 @@ function getZonedParts(date: Date, timezone: string): ZonedParts {
   return out;
 }
 
-function getTimezoneOffsetMinutes(date: Date, timezone: string): number {
+export function getTimezoneOffsetMinutes(date: Date, timezone: string): number {
   const p = getZonedParts(date, timezone);
   const zonedUtcMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
   const actualSecMs = Math.floor(date.getTime() / 1000) * 1000;
   return Math.round((zonedUtcMs - actualSecMs) / 60000);
+}
+
+/**
+ * Mengambil metadata lengkap (offset, kode DST dinamis, jam live 24-jam) untuk satu zona waktu.
+ */
+export function getTimezoneMeta(timezone: string, date: Date = new Date()): TimezoneOptionItem {
+  const effectiveTz = timezone || 'UTC';
+  const entry = TRADING_TIMEZONE_MAP.get(effectiveTz);
+  let city = entry?.city;
+  if (!city) {
+    const seg = effectiveTz.split('/').pop() || effectiveTz;
+    city = seg.replace(/_/g, ' ');
+  }
+
+  let offsetMinutes = 0;
+  try {
+    offsetMinutes = isUtcTimezone(effectiveTz) ? 0 : getTimezoneOffsetMinutes(date, effectiveTz);
+  } catch {
+    offsetMinutes = entry?.standardOffsetMinutes ?? 0;
+  }
+
+  const offsetLabel = formatUtcOffsetLabel(offsetMinutes);
+  const tzCode = getTimezoneShortCode(date, effectiveTz);
+  const { time } = formatWorldClockTime(date, effectiveTz);
+  const dropdownLabel = isUtcTimezone(effectiveTz)
+    ? 'UTC+0 (Coordinated Universal Time)'
+    : `(${offsetLabel}) ${city} · ${tzCode}`;
+
+  return {
+    timezone: effectiveTz,
+    city,
+    tzCode,
+    offsetMinutes,
+    offsetLabel,
+    currentTime: time,
+    dropdownLabel,
+  };
+}
+
+/**
+ * Mengembalikan katalog zona waktu trading utama yang sudah diurutkan menurut offset UTC lalu nama kota.
+ */
+export function getTimezoneCatalog(date: Date = new Date()): TimezoneOptionItem[] {
+  return TRADING_TIMEZONES.map((entry) => getTimezoneMeta(entry.timezone, date)).sort((a, b) => {
+    if (a.offsetMinutes !== b.offsetMinutes) return a.offsetMinutes - b.offsetMinutes;
+    return a.city.localeCompare(b.city);
+  });
 }
 
 function formatMinutesAsHHmm(totalMinutes: number): string {
@@ -492,6 +647,7 @@ export function getMarketSessionsSummary(
   activeTimezones: string[] = DEFAULT_WORLD_CLOCK_CITIES
 ): MarketSessionsSummary {
   const safeRefTz = referenceTz || 'UTC';
+  const referenceTzLabel = getTimezoneShortCode(now, safeRefTz);
   const refParts = getZonedParts(now, safeRefTz);
   const nowCursorPct = ((refParts.hour * 60 + refParts.minute) / 1440) * 100;
 
@@ -562,6 +718,7 @@ export function getMarketSessionsSummary(
     sessions,
     nowCursorPct,
     referenceTz: safeRefTz,
+    referenceTzLabel,
     featuredSession,
     featuredPillText,
   };

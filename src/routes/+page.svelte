@@ -95,7 +95,6 @@
   import { storage } from '../lib/services/persistence';
   import {
     readClampedPanelWidth,
-    readMarketSessionsFooterHidden,
     readMutedIndicatorAlertKeys,
     saveMutedIndicatorAlertKeys
   } from '../lib/services/persistence/uiPreferencesHelper';
@@ -315,7 +314,6 @@
   let allAlerts = $state.raw<PriceAlert[]>(alertService.getAlerts());
   let chartTabs = $state<ChartTabItem[]>(chartTabsService.getTabs());
   let activeChartTabId = $state<string>(chartTabsService.getActiveTab()?.id || '');
-  let marketSessionsFooterHidden = $state<boolean>(false);
   let unsubShell: (() => void) | null = null;
   let unsubInstrumentContext: (() => void) | null = null;
   let unsubWorkspaceSession: (() => void) | null = null;
@@ -651,8 +649,6 @@
         if (activeBootProvider?.id && activeBootProvider.id.toLowerCase() !== 'macro') {
           activeInstrumentContext.hydrate({ providerId: activeBootProvider.id });
         }
-
-        marketSessionsFooterHidden = readMarketSessionsFooterHidden(storage);
       } catch (e) {
         console.warn('Gagal memuat pengaturan tersimpan:', e);
       }
@@ -2416,10 +2412,7 @@
       areAllIndicatorsHidden = hidden;
       addSystemLog(`Visibilitas seluruh indikator (Alt+J): ${hidden ? 'DISEMBUNYIKAN' : 'DITAMPILKAN'}`, 'info');
     }}
-    {marketSessionsFooterHidden}
-    onHideMarketSessionsFooter={() => {
-      marketSessionsFooterHidden = true;
-    }}
+    onHideMarketSessionsFooter={() => handleUpdateSettings({ showWorldClocks: false })}
     onOpenEventsTab={() => workspaceShellService.openRightDockTab('events')}
     onSelectTimezone={(tz) => handleUpdateSettings({ timezone: tz })}
     onToggleSession={() => {
@@ -2446,7 +2439,6 @@
     }}
     onClose={() => {
       isSettingsModalOpen = false;
-      marketSessionsFooterHidden = readMarketSessionsFooterHidden(storage);
     }}
     onUpdateSettings={handleUpdateSettings}
     onProviderChange={handleProviderChange}

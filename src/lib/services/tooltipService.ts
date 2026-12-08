@@ -85,6 +85,7 @@ export interface TooltipControllerDeps {
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimer?: (id: ReturnType<typeof setTimeout>) => void;
   resolveKeys?: (commandId: string) => string[] | undefined;
+  scheduleMicrotask?: (fn: () => void) => void;
 }
 
 export function createTooltipController(deps: TooltipControllerDeps = {}) {
@@ -92,6 +93,12 @@ export function createTooltipController(deps: TooltipControllerDeps = {}) {
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = deps.clearTimer ?? ((id) => clearTimeout(id));
   const resolveKeys = deps.resolveKeys ?? getCommandKeys;
+  const scheduleMicrotask =
+    deps.scheduleMicrotask ??
+    ((fn: () => void) => {
+      if (typeof queueMicrotask === 'function') queueMicrotask(fn);
+      else Promise.resolve().then(fn);
+    });
 
   let state: TooltipState = {
     visible: false,
@@ -104,7 +111,28 @@ export function createTooltipController(deps: TooltipControllerDeps = {}) {
   let activeOwner: unknown = null;
   let openTimer: ReturnType<typeof setTimeout> | null = null;
   let lastClosedAt = 0;
+  let updateNotifySeq = 0;
   const listeners = new Set<(snap: TooltipState) => void>();
+
+  function isSameAnchorRect(a: TooltipAnchorRect | null, b: TooltipAnchorRect): boolean {
+    if (!a) return false;
+    return (
+      Math.round(a.top) === Math.round(b.top) &&
+      Math.round(a.left) === Math.round(b.left) &&
+      Math.round(a.right) === Math.round(b.right) &&
+      Math.round(a.bottom) === Math.round(b.bottom) &&
+      Math.round(a.width) === Math.round(b.width) &&
+      Math.round(a.height) === Math.round(b.height)
+    );
+  }
+
+  function isSameKeys(a: string[], b: string[]): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  }
 
   function getSnapshot(): TooltipState {
     return {
@@ -144,6 +172,7 @@ export function createTooltipController(deps: TooltipControllerDeps = {}) {
     }
 
     clearPendingOpen();
+    updateNotifySeq++;
     activeOwner = owner;
 
     const commitShow = () => {
@@ -176,10 +205,28 @@ export function createTooltipController(deps: TooltipControllerDeps = {}) {
     if (activeOwner !== owner) return;
     const resolved = resolveTooltipOptions(options, resolveKeys);
     if (resolved.disabled) {
-      hide(owner);
+      if (!state.visible) {
+        clearPendingOpen();
+        activeOwner = null;
+        return;
+      }
+      // Tunda penutupan via microtask agar tidak memicu notify() sinkron dari dalam render_effect
+      const seq = ++updateNotifySeq;
+      scheduleMicrotask(() => {
+        if (seq !== updateNotifySeq || activeOwner !== owner) return;
+        hide(owner);
+      });
       return;
     }
     if (state.visible) {
+      if (
+        state.label === resolved.label &&
+        state.placement === resolved.placement &&
+        isSameKeys(state.keys, resolved.keys) &&
+        isSameAnchorRect(state.anchorRect, anchorRect)
+      ) {
+        return;
+      }
       state = {
         visible: true,
         label: resolved.label,
@@ -187,7 +234,13 @@ export function createTooltipController(deps: TooltipControllerDeps = {}) {
         anchorRect: { ...anchorRect },
         placement: resolved.placement,
       };
-      notify();
+      // Tunda notifikasi ke microtask agar action.update() di dalam Svelte render_effect
+      // tidak memicu mutasi $state sinkron pada TooltipHost di Batch.flush yang sama
+      const seq = ++updateNotifySeq;
+      scheduleMicrotask(() => {
+        if (seq !== updateNotifySeq || activeOwner !== owner || !state.visible) return;
+        notify();
+      });
     }
   }
 
@@ -195,6 +248,7 @@ export function createTooltipController(deps: TooltipControllerDeps = {}) {
     if (owner !== undefined && activeOwner !== owner) {
       return;
     }
+    updateNotifySeq++;
     clearPendingOpen();
     const wasVisible = state.visible;
     activeOwner = null;

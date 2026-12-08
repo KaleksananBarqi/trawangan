@@ -5,20 +5,13 @@
     DEFAULT_WORLD_CLOCK_CITIES,
     formatLocalClockTime,
     getMarketSessionsSummary,
-    type MarketSessionItem,
   } from '../../services/worldClockService';
-  import {
-    readMarketSessionsFooterHidden,
-    setMarketSessionsFooterHidden,
-  } from '../../services/persistence/uiPreferencesHelper';
 
   interface Props {
     now?: Date;
     referenceTz?: string;
     activeTimezones?: string[];
-    selectedTimezone?: string;
     hidden?: boolean;
-    onSelectTimezone?: (tz: string) => void;
     onHideFromFooter?: () => void;
   }
 
@@ -26,9 +19,7 @@
     now,
     referenceTz = 'UTC',
     activeTimezones = DEFAULT_WORLD_CLOCK_CITIES,
-    selectedTimezone,
     hidden,
-    onSelectTimezone,
     onHideFromFooter,
   }: Props = $props();
 
@@ -57,7 +48,6 @@
   ];
 
   onMount(() => {
-    isHiddenLocal = readMarketSessionsFooterHidden();
     if (!now) {
       tickTimer = setInterval(() => {
         internalNow = new Date();
@@ -76,21 +66,15 @@
     }
   }
 
-  function handleCityClick(session: MarketSessionItem) {
-    onSelectTimezone?.(session.timezone);
-    isLockedOpen = false;
-  }
-
-  async function handleHideFromFooter() {
+  function handleHideFromFooter() {
     isLockedOpen = false;
     isHovered = false;
     hideHintVisible = true;
-    await setMarketSessionsFooterHidden(true);
     setTimeout(() => {
       isHiddenLocal = true;
       hideHintVisible = false;
       onHideFromFooter?.();
-    }, 1800);
+    }, 1400);
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -124,7 +108,7 @@
       type="button"
       class="market-sessions-pill mono-nums {isLockedOpen ? 'active' : ''}"
       aria-expanded={isLockedOpen}
-      title="Market Sessions — Hover untuk timeline 24 jam, klik untuk detail & sinkronisasi zona waktu"
+      title="Market Sessions — Hover untuk timeline 24 jam, klik untuk detail jadwal sesi"
       onclick={handlePillClick}
     >
       <span class="mini-track" aria-hidden="true">
@@ -155,7 +139,7 @@
               </span>
             {/each}
           </div>
-          <span class="axis-hours-spacer mono-nums">{referenceTz === 'UTC' ? 'UTC' : 'LOCAL'}</span>
+          <span class="axis-hours-spacer mono-nums">{summary.referenceTzLabel}</span>
         </div>
 
         <div class="timeline-rows">
@@ -209,13 +193,7 @@
 
         <div class="popover-list">
           {#each summary.sessions as session (session.id)}
-            {@const isSelected = selectedTimezone === session.timezone}
-            <button
-              type="button"
-              class="session-row {isSelected ? 'selected-tz' : ''}"
-              onclick={() => handleCityClick(session)}
-              title="Klik untuk sinkronkan zona waktu chart ke {session.label} ({session.timezone})"
-            >
+            <div class="session-row">
               <div class="session-row-main">
                 <div class="session-left">
                   <span
@@ -234,6 +212,15 @@
                 </div>
               </div>
 
+              <div class="session-meta-row mono-nums">
+                <span class="session-hours">
+                  {session.referenceHoursText} {summary.referenceTzLabel}
+                </span>
+                <span class="session-local-time">
+                  Local {session.localTimeText}
+                </span>
+              </div>
+
               {#if session.isOpen || session.sessionProgressRatio > 0}
                 <div class="session-progress-track">
                   <div
@@ -242,7 +229,7 @@
                   ></div>
                 </div>
               {/if}
-            </button>
+            </div>
           {/each}
         </div>
 
@@ -500,24 +487,29 @@
   .session-row {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     width: 100%;
     padding: 7px 8px;
-    border: 1px solid transparent;
     border-radius: var(--radius-xs, 4px);
-    background: transparent;
-    cursor: pointer;
-    text-align: left;
-    transition: background-color 0.12s ease, border-color 0.12s ease;
+    background: var(--bg-elevated, rgba(255, 255, 255, 0.02));
   }
 
-  .session-row:hover {
-    background-color: var(--bg-hover, rgba(148, 163, 184, 0.08));
+  .session-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-left: 14px;
+    font-size: 9.5px;
+    color: var(--text-dim, #64748b);
   }
 
-  .session-row.selected-tz {
-    background-color: rgba(255, 105, 180, 0.08);
-    border-color: rgba(255, 105, 180, 0.35);
+  .session-hours {
+    color: var(--text-muted, #94a3b8);
+  }
+
+  .session-local-time {
+    color: var(--text-dim, #64748b);
   }
 
   .session-row-main {

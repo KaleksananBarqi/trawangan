@@ -2093,17 +2093,27 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   /**
-   * Memasang interceptor pada applyConfig native renderer agar patch parsial tidak menimpa showPriceLine
+   * Mengekstrak instance chart dan native renderer Vela dari sel workspace (mendukung `cell.chart` maupun `cell.inner`)
+   */
+  private resolveCellNativeRenderer(cell: any): { chart: any; native: any } {
+    const chart = cell?.chart || cell?.inner;
+    const renderer = chart?.renderer;
+    const native = renderer?.renderer || renderer;
+    return { chart, native };
+  }
+
+  /**
+   * Memasang interceptor pada applyConfig native renderer agar patch parsial tidak menimpa showPriceLine & timezone
    */
   public interceptApplyConfig(cell: any): void {
-    const renderer = cell?.chart?.renderer;
-    const native = renderer?.renderer || renderer;
+    const { native } = this.resolveCellNativeRenderer(cell);
     if (!native || typeof native.applyConfig !== 'function') return;
     if (native.__priceLineInterceptorAttached) return;
 
     const self = this;
     const originalApplyConfig = native.applyConfig.bind(native);
     native.applyConfig = function (patch: any) {
+      const hasExplicitTimezone = Boolean(patch && typeof patch.timeScale?.timezone === 'string' && patch.timeScale.timezone);
       if (patch) {
         if (!patch.priceScale) {
           patch.priceScale = {};
@@ -2116,9 +2126,14 @@ export class ChartSessionController implements WorkspaceChartPort {
         }
       }
       const res = originalApplyConfig(patch);
-      if (this.scene) {
-        this.scene.showPriceLine = self.showCurrentPriceLine !== false;
-        this.scene.showCountdown = self.isPriceScaleCountdownEnabled(cell);
+      const targetScene = this?.scene ?? native.scene;
+      if (targetScene) {
+        targetScene.showPriceLine = self.showCurrentPriceLine !== false;
+        targetScene.showCountdown = self.isPriceScaleCountdownEnabled(cell);
+        // Pertahankan zona waktu aktif trawangan saat patch parsial tidak menyetel timeScale.timezone
+        if (!hasExplicitTimezone && self.timezone) {
+          targetScene.timezone = self.timezone;
+        }
       }
       return res;
     };
@@ -3031,6 +3046,43 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   /**
+   * Menerapkan zona waktu ke satu sel chart Vela menggunakan API native yang tersedia
+   */
+  private applyTimezoneToCell(cell: any, timezone: string): void {
+    if (!cell || !timezone) return;
+    const { chart, native } = this.resolveCellNativeRenderer(cell);
+
+    if (typeof chart?.set === 'function') {
+      try {
+        chart.set('timezone', timezone);
+      } catch (_) { }
+    }
+
+    if (native) {
+      // Vela NativeRenderer menggunakan applyFeature('timezone', ...) atau applyConfig({ timeScale: { timezone } })
+      if (typeof native.applyFeature === 'function') {
+        try {
+          native.applyFeature('timezone', timezone);
+        } catch (_) { }
+      }
+      if (typeof native.applyConfig === 'function') {
+        this.withSuppressedPersistEvents(() => {
+          try {
+            native.applyConfig({ timeScale: { timezone } });
+          } catch (_) { }
+        });
+      }
+      if (native.scene) {
+        native.scene.timezone = timezone;
+      }
+      if (native.coords) {
+        native.coords.timezone = timezone;
+      }
+      native.scheduler?.invalidate?.(7);
+    }
+  }
+
+  /**
    * Mengubah preferensi zona waktu (misal: 'Asia/Jakarta' UTC+7)
    */
   public setTimezone(timezone: string): void {
@@ -3040,15 +3092,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     if (this.workspace) {
       try {
         for (const cell of this.getAllCells()) {
-          const renderer = cell?.chart?.renderer;
-          const native = renderer?.renderer || renderer;
-          if (typeof native?.set === 'function') {
-            native.set('timezone', timezone);
-          }
-          if (native?.coords) {
-            native.coords.timezone = timezone;
-          }
-          native?.scheduler?.invalidate?.(4);
+          this.applyTimezoneToCell(cell, timezone);
         }
       } catch (err) {
         console.warn('[ChartSessionController] setTimezone error:', err);
@@ -3216,27 +3260,20 @@ export class ChartSessionController implements WorkspaceChartPort {
     const cells = targetCell ? [targetCell] : this.getAllCells();
     this.withSuppressedPersistEvents(() => {
       for (const cell of cells) {
-        const chart = cell?.chart || cell?.inner;
-        const r = chart?.renderer?.renderer || chart?.renderer;
+        const { native: r } = this.resolveCellNativeRenderer(cell);
         if (r) {
-          if (typeof r.applyConfig === 'function') {
-            try { r.applyConfig(cloneRendererConfigValue(visual.globalRendererPatch)); } catch (_) { }
+            if (typeof r.applyConfig === 'function') {
+              try { r.applyConfig(cloneRendererConfigValue(visual.globalRendererPatch)); } catch (_) { }
+            }
+            if (r.scene) {
+              r.scene.background = visual.isCustomBg ? 'transparent' : visual.effectiveBg;
+              r.scene.textColor = visual.effectiveText;
+              r.scene.borderColor = visual.effectiveBorder;
+              r.scene.gridColor = visual.effectiveGrid;
+            }
           }
-          if (r.scene) {
-            r.scene.background = visual.isCustomBg ? 'transparent' : visual.effectiveBg;
-            r.scene.textColor = visual.effectiveText;
-            r.scene.borderColor = visual.effectiveBorder;
-            r.scene.gridColor = visual.effectiveGrid;
-          }
-          if (typeof r.set === 'function') {
-            try { r.set('timezone', this.timezone); } catch (_) { }
-          }
-          if (r.coords) {
-            r.coords.timezone = this.timezone;
-          }
-          r.scheduler?.invalidate?.(7);
-        }
-        this.enforceCurrentPriceLine(cell);
+          this.applyTimezoneToCell(cell, this.timezone);
+          this.enforceCurrentPriceLine(cell);
       }
     });
     this.applyBackground();

@@ -138,7 +138,12 @@ describe('Tiket #168: StatusBar Simplification and Left-Cluster Live Telemetry R
       const source = readStatusBarSource();
       const rightCluster = extractClusterBlock(source, 'right-cluster');
 
-      assert.match(rightCluster, /\{activeClock\.time\}\s*\{isUtcMode \? 'UTC' : activeClock\.tzLabel\}/, 'Jam aktif harus tetap berada di .right-cluster');
+      const timezonePickerSource = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/lib/components/statusbar/TimezonePickerPill.svelte'),
+        'utf-8'
+      );
+      assert.match(rightCluster, /<TimezonePickerPill\b/, 'TimezonePickerPill harus berada di .right-cluster');
+      assert.match(timezonePickerSource, /\{activeClock\.time\}\s*\{activeClock\.tzLabel\}/, 'TimezonePickerPill harus merender jam aktif dan label zona waktu');
       assert.match(rightCluster, /<NextEventPill\b/, 'NextEventPill harus berada di .right-cluster');
       assert.match(rightCluster, /<MarketSessionsPill\b/, 'MarketSessionsPill harus berada di .right-cluster');
       assert.match(

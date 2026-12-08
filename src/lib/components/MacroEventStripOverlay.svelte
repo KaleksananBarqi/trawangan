@@ -81,7 +81,7 @@
   }
 
   function formatEventTime(ts: number): string {
-    return `${formatEventDateTimeInTimezone(ts, timezone)} ${getTimezoneShortLabel(timezone)}`;
+    return `${formatEventDateTimeInTimezone(ts, timezone)} ${getTimezoneShortLabel(timezone, new Date(ts))}`;
   }
 
   function handleMarkerClick(event: MouseEvent, cluster: MacroEventStripCluster): void {
