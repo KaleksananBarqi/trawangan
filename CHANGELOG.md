@@ -5,6 +5,25 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.71.0] - 2026-12-13
+
+### 🚀 Ditambahkan (Added)
+- **Caption Maker Otomatis di Pratinjau Snapshot:**
+  - Jendela pratinjau tangkapan layar kini dilengkapi panel **Caption Maker** siap salin untuk dibagikan langsung ke grup Telegram, WhatsApp, Discord, maupun X.
+  - Caption otomatis merangkum simbol, arah setup (`LONG`/`SHORT`), timeframe, harga Entry (termasuk `E1`/`E2`), Target TP beserta rasio `R`, Stop Loss, narasi *Trade Thesis* yang dirapikan, serta tagar otomatis termasuk `#NFA #DYOR #DWYOR` — lengkap dengan opsi centang cepat dan kotak teks yang bisa disunting sebelum disalin.
+- **Tombol Sembunyikan Per-Plan (*Hide Multi-Plan*) di Menu Plan & Layers:**
+  - Setiap pil plan di tab **Preview** (`#1 SHORT`, `#2 LONG`, dst.) maupun di toolbar plan tunggal kini memiliki tombol ikon mata untuk menyembunyikan atau menampilkan kembali visual plan tersebut di grafik (kotak posisi, zona entry, zona konteks, dan label harga) tanpa menghapus data plan maupun riwayatnya.
+  - Status visibilitas plan ikut tersinkron dengan panel **Layers**, tersimpan otomatis di ruang kerja, dan plan yang sedang disembunyikan otomatis dilewati saat membuat snapshot; selain itu, pemilih **Pilih Trade Plan** kini tersedia juga di mode Desktop saat ada lebih dari satu plan tampil.
+
+### 🔄 Diubah (Changed)
+- **Tata Letak Snapshot Landscape Panel Bawah & Blok Harga Utama Ekstra Besar:**
+  - Panel catatan *Trade Plan* pada snapshot orientasi Desktop/Landscape kini ditempatkan **di bawah grafik** selebar penuh grafik dengan pembagian 2 kolom yang seimbang, sehingga tidak ada lagi ruang kosong memanjang di sisi kanan.
+  - Ditambahkan blok khusus **Setup Levels** di bagian atas panel tesis (baik Desktop maupun Mobile) untuk menampilkan angka **Entry**, **Stop Loss**, dan **TP1/TP2/dst.** dalam kartu berukuran ekstra besar lengkap dengan persentase jarak dan rasio `R`, sementara teks **Trade Thesis** juga diperbesar agar langsung terbaca jelas.
+
+### 🐛 Diperbaiki (Fixed)
+- **Shortcut Alat Hand-Pull (`Shift+H`):**
+  - Memperbaiki pintasan alat tangan penggeser grafik (*Hand-Pull*) yang sebelumnya tidak merespons saat ditekan di kanvas. Kini pintasan dipindahkan ke **`Shift+H`** untuk beralih cepat antara mode Hand-Pull dan Kursor, sementara tombol **`H`** tunggal tetap bebas untuk membuka pencarian simbol cepat.
+
 ## [0.70.0] - 2026-12-08
 
 ### 🚀 Ditambahkan (Added)
