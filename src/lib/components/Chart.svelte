@@ -1109,7 +1109,7 @@
       containerHeight: chartContainer.clientHeight || baseCanvas.height,
       drawingPriceBadges,
       showDrawingPriceLabels,
-      activePlans: scopedActivePlans,
+      activePlans: scopedActivePlans.filter((p) => !(p as { hidden?: boolean }).hidden),
       showThesisCards,
       thesisLayout,
       cardGeometries: thesisCardGeometries,

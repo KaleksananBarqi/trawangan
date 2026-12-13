@@ -64,6 +64,7 @@
     onApplyPlan: (plan: ParsedTradingPlan, options?: ApplyPlanFromTabOptions) => Promise<any> | any;
     onUpdatePlan: (planId: string, plan: ParsedTradingPlan, options?: UpdatePlanFromTabOptions) => Promise<any> | any;
     onRemovePlan?: (planId: string) => void;
+    onTogglePlanVisibility?: (planId: string) => void;
     onConsumeActivation?: (nonce: number) => void;
     onLog?: (msg: string, level?: 'info' | 'success' | 'warn') => void;
   }
@@ -81,6 +82,7 @@
     onApplyPlan,
     onUpdatePlan,
     onRemovePlan,
+    onTogglePlanVisibility,
     onConsumeActivation,
     onLog,
   }: Props = $props();
@@ -775,6 +777,7 @@
         subMode = 'form';
       }}
       {onRemovePlan}
+      {onTogglePlanVisibility}
     />
   {:else if subMode === 'form'}
     <TradePlanFormView

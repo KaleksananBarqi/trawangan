@@ -590,11 +590,13 @@ export function resolveEffectiveScale(options: SnapshotOptions): number {
 export function calculateThesisPanelHeight(
   plan: ParsedTradingPlan | null | undefined,
   panelWidth: number = SNAPSHOT_SIDE_PANEL_WIDTH,
-  themeConfig?: ThemeConfig
+  themeConfig?: ThemeConfig,
+  layoutMode: 'vertical' | 'bottom-grid' = 'vertical'
 ): number {
   if (!plan) return 0;
   const layout = measureThesisOverlayLayout(plan, {
     variant: 'side-panel',
+    layoutMode,
     x: 0,
     y: 0,
     width: panelWidth,
@@ -683,26 +685,28 @@ export function calculateCompositeDimensions(
     };
   }
 
-  // Evaluasi apakah tata letak side-panel aktif dan memiliki rencana trading aktif.
-  // Sesuai kesepakatan Spec #132 / Q10, activePlans[0] berfungsi sebagai rencana trading aktif utama
-  // (primary active trading plan) untuk panel samping jika terdapat beberapa rencana aktif.
+  // Evaluasi apakah tata letak panel bawah (landscape) aktif dan memiliki rencana trading aktif.
   const isSidePanel = options.thesisLayout === 'side-panel';
 
   if (isSidePanel && hasActivePlan) {
-    const panelWidthLogical = options.sidePanelWidth ?? SNAPSHOT_SIDE_PANEL_WIDTH;
+    const panelWidthLogical = options.sidePanelWidth ?? sourceWidth;
     const panelGapLogical = options.sidePanelGap ?? SNAPSHOT_SIDE_PANEL_GAP;
-    const requiredPanelH = calculateThesisPanelHeight(activePlan, panelWidthLogical);
-    const contentHeightLogical = Math.max(sourceHeight, requiredPanelH);
+    const requiredPanelH = calculateThesisPanelHeight(
+      activePlan,
+      panelWidthLogical,
+      options.themeConfig,
+      'bottom-grid'
+    );
 
     const scaledPanelW = Math.round(panelWidthLogical * scale);
     const scaledPanelGap = Math.round(panelGapLogical * scale);
     const scaledChartW = Math.round(sourceWidth * scale);
     const scaledChartH = Math.round(sourceHeight * scale);
-    const scaledPanelH = Math.round(contentHeightLogical * scale);
+    const scaledPanelH = Math.round(requiredPanelH * scale);
 
     if (mode === 'clean') {
-      const totalLogicalWidth = sourceWidth + panelGapLogical + panelWidthLogical;
-      const totalLogicalHeight = contentHeightLogical;
+      const totalLogicalWidth = Math.max(sourceWidth, panelWidthLogical);
+      const totalLogicalHeight = sourceHeight + panelGapLogical + requiredPanelH;
 
       return {
         width: Math.round(totalLogicalWidth * scale),
@@ -711,8 +715,8 @@ export function calculateCompositeDimensions(
         chartY: 0,
         chartWidth: scaledChartW,
         chartHeight: scaledChartH,
-        panelX: Math.round((sourceWidth + panelGapLogical) * scale),
-        panelY: 0,
+        panelX: 0,
+        panelY: Math.round((sourceHeight + panelGapLogical) * scale),
         panelWidth: scaledPanelW,
         panelHeight: scaledPanelH,
         panelGap: scaledPanelGap,
@@ -722,10 +726,12 @@ export function calculateCompositeDimensions(
       };
     }
 
-    // Mode branded dengan bingkai luar dan attribution bar terpadu
+    // Mode branded dengan bingkai luar, panel bawah full width, dan attribution bar di bawah panel
     const attributionHeightLogical = 60;
-    const totalLogicalWidth = sourceWidth + panelGapLogical + panelWidthLogical + padding * 2;
-    const totalLogicalHeight = contentHeightLogical + padding * 2 + attributionHeightLogical;
+    const contentWidthLogical = Math.max(sourceWidth, panelWidthLogical);
+    const totalLogicalWidth = contentWidthLogical + padding * 2;
+    const totalLogicalHeight =
+      padding + sourceHeight + panelGapLogical + requiredPanelH + padding + attributionHeightLogical;
 
     return {
       width: Math.round(totalLogicalWidth * scale),
@@ -734,14 +740,14 @@ export function calculateCompositeDimensions(
       chartY: Math.round(padding * scale),
       chartWidth: scaledChartW,
       chartHeight: scaledChartH,
-      panelX: Math.round((padding + sourceWidth + panelGapLogical) * scale),
-      panelY: Math.round(padding * scale),
+      panelX: Math.round(padding * scale),
+      panelY: Math.round((padding + sourceHeight + panelGapLogical) * scale),
       panelWidth: scaledPanelW,
       panelHeight: scaledPanelH,
       panelGap: scaledPanelGap,
-      attributionY: Math.round((padding + contentHeightLogical) * scale),
+      attributionY: Math.round((padding + sourceHeight + panelGapLogical + requiredPanelH + padding / 2) * scale),
       attributionHeight: Math.round(attributionHeightLogical * scale),
-      attributionWidth: Math.round((totalLogicalWidth - padding * 2) * scale),
+      attributionWidth: Math.round(contentWidthLogical * scale),
     };
   }
 
@@ -871,10 +877,12 @@ export function renderDedicatedThesisSidePanel(
   width: number,
   height: number,
   scale = 1,
-  themeConfig?: ThemeConfig
+  themeConfig?: ThemeConfig,
+  layoutMode: 'vertical' | 'bottom-grid' = 'vertical'
 ): void {
   renderThesisOverlayOnCanvas(ctx, plan, {
     variant: 'side-panel',
+    layoutMode,
     x,
     y,
     width,
@@ -1592,17 +1600,18 @@ export function compositeSnapshot(
     // Tanda air keamanan strictly bounded/clipped ke area kanvas grafik di sisi kiri
     drawSecurityWatermark(ctx, dim, options.watermark, options.userProfile, scale, effectiveChartBg);
 
-    // Render panel samping tesis jika aktif berdampingan
+    // Render panel bawah tesis jika aktif (Landscape Bottom Panel)
     if (isSidePanelActive && activePlan && dim.panelX !== undefined && dim.panelWidth !== undefined) {
       renderDedicatedThesisSidePanel(
         ctx,
         activePlan,
         dim.panelX,
-        dim.panelY ?? 0,
+        dim.panelY ?? dim.chartHeight,
         dim.panelWidth,
         dim.panelHeight ?? dim.height,
         scale,
-        options.themeConfig
+        options.themeConfig,
+        'bottom-grid'
       );
     }
 
@@ -1655,7 +1664,7 @@ export function compositeSnapshot(
   ctx.stroke();
   ctx.restore();
 
-  // --- 2c. Dedicated Thesis Side Panel (jika side-panel aktif) (#132, #134) ---
+  // --- 2c. Dedicated Thesis Bottom Panel (Landscape) (#132, #134) ---
   if (isSidePanelActive && activePlan && dim.panelX !== undefined && dim.panelWidth !== undefined) {
     renderDedicatedThesisSidePanel(
       ctx,
@@ -1665,7 +1674,8 @@ export function compositeSnapshot(
       dim.panelWidth,
       dim.panelHeight ?? dim.chartHeight,
       scale,
-      options.themeConfig
+      options.themeConfig,
+      'bottom-grid'
     );
   }
 

@@ -892,6 +892,10 @@
         chartDrawingController.toggleGestureMode();
         addSystemLog(`Shortcut: Gesture Draw Mode ${chartDrawingController.isGestureMode() ? 'diaktifkan' : 'dinonaktifkan'} (Shift+D)`, 'info');
       }),
+      commandDispatcher.bindHandler('draw-handpull', () => {
+        chartDrawingController.toggleHandpull();
+        addSystemLog(`Shortcut: Hand-Pull ${chartDrawingController.isHandpullMode() ? 'diaktifkan' : 'dinonaktifkan'} (Shift+H)`, 'info');
+      }),
       commandDispatcher.bindHandler('draw-hline', () => {
         handleSelectTool('hline');
         addSystemLog('Shortcut: Tool Horizontal Line dipilih (Alt+H)', 'info');
@@ -1839,7 +1843,9 @@
     const metadata = getActiveSnapshotMetadata(scope);
     const scaleMultiplier = appSettings.snapshotScaleMultiplier ?? 2;
     const thesisLayout = appSettings.snapshotThesisLayout ?? 'side-panel';
-    const activePlans = showThesisCards ? (currentActivePlans || []) : [];
+    const activePlans = showThesisCards
+      ? (currentActivePlans || []).filter((p) => !(p as { hidden?: boolean }).hidden)
+      : [];
     const activePlan = activePlans.length > 0 ? activePlans[0] : null;
 
     return {
@@ -2333,6 +2339,7 @@
           {showContextZones}
           onToggleContextZones={() => chartDrawingController.toggleContextZonesVisible()}
           onRemovePlan={(id) => chartDrawingController.removePlan(id)}
+          onTogglePlanVisibility={(id) => chartDrawingController.togglePlanVisibility(id)}
           currentPrice={ticker?.price ?? null}
           tickSize={ticker?.price ? getAdaptiveTickSize(ticker.price, undefined, activeSymbol) : undefined}
           {planActivationRequest}

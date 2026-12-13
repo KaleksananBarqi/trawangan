@@ -66,6 +66,7 @@
   } from '../services/chartSnapshotService';
   import { tr } from '../i18n';
   import { formatMultiChartLayoutLabel } from '../utils/workspaceLayoutMeta';
+  import { buildSetupCaption } from '../services/snapshotCaptionService';
 
   interface Props {
     isOpen: boolean;
@@ -120,14 +121,16 @@
   let offScreenFallback = $state(false);
   let isDraggingCrop = $state(false);
 
-  // Perhitungan Rencana Trading & Status Tesis (#132, #135)
+  // Perhitungan Rencana Trading & Status Tesis (#132, #135) — kecualikan plan yang sedang di-hide
   let effectivePlans = $derived.by(() => {
+    const isVisiblePlan = (p: ParsedTradingPlan & { hidden?: boolean }) => !p.hidden;
     if (activePlans !== undefined) {
-      if (snapshotScope === 'all' && orientation === 'desktop') return activePlans;
-      return activePlans.filter((p) => !p.symbol || isSameSymbol(p.symbol, activeSymbol));
+      const visible = activePlans.filter(isVisiblePlan);
+      if (snapshotScope === 'all' && orientation === 'desktop') return visible;
+      return visible.filter((p) => !p.symbol || isSameSymbol(p.symbol, activeSymbol));
     }
     const filterSym = snapshotScope === 'all' && orientation === 'desktop' ? undefined : activeSymbol;
-    return chartDrawingController?.getActivePlans?.(filterSym) || [];
+    return (chartDrawingController?.getActivePlans?.(filterSym) || []).filter(isVisiblePlan);
   });
 
   let effectiveShowThesis = $derived(
@@ -171,6 +174,47 @@
   // Status visual aksi
   let copied = $state(false);
   let copyTimer: any = null;
+
+  // State Caption Maker (Share Setup ke Grup)
+  let captionText = $state('');
+  let captionIncludeThesis = $state(true);
+  let captionIncludeHashtags = $state(true);
+  let captionCopied = $state(false);
+  let captionDirty = $state(false);
+  let captionCopyTimer: any = null;
+
+  function buildCaptionForCurrentSelection(): string {
+    return buildSetupCaption(
+      getSelectedPlan(),
+      { symbol: activeSymbol, timeframe: activeTimeframe },
+      { includeThesis: captionIncludeThesis, includeHashtags: captionIncludeHashtags }
+    );
+  }
+
+  function refreshCaption(force = false) {
+    if (force || !captionDirty) {
+      captionText = buildCaptionForCurrentSelection();
+      if (force) captionDirty = false;
+    }
+  }
+
+  async function handleCopyCaption() {
+    if (!captionText.trim()) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(captionText);
+        captionCopied = true;
+        if (captionCopyTimer) clearTimeout(captionCopyTimer);
+        captionCopyTimer = setTimeout(() => {
+          captionCopied = false;
+          captionCopyTimer = null;
+        }, 1800);
+        onLog?.('Caption setup disalin ke clipboard.', 'success');
+      }
+    } catch (_) {
+      onLog?.('Gagal menyalin caption ke clipboard.', 'warn');
+    }
+  }
 
   // Guard untuk mendeteksi transisi tepi (edge-triggered) buka/tutup modal
   let wasOpen = false;
@@ -228,6 +272,9 @@
         selectedPlanId = effectivePlans[0]?.id ?? null;
         resetMobileCropTransform();
         offScreenFallback = false;
+        captionDirty = false;
+        captionCopied = false;
+        refreshCaption(true);
 
         // Tangkap kanvas sumber & geometri chart sekali saja saat modal dibuka
         captureSourceForCurrentMode();
@@ -239,6 +286,10 @@
         if (copyTimer) {
           clearTimeout(copyTimer);
           copyTimer = null;
+        }
+        if (captionCopyTimer) {
+          clearTimeout(captionCopyTimer);
+          captionCopyTimer = null;
         }
         if (dragRafId !== null && typeof cancelAnimationFrame === 'function') {
           cancelAnimationFrame(dragRafId);
@@ -262,6 +313,7 @@
 
   onDestroy(() => {
     if (copyTimer) clearTimeout(copyTimer);
+    if (captionCopyTimer) clearTimeout(captionCopyTimer);
     if (dragRafId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(dragRafId);
     }
@@ -367,9 +419,10 @@
     const activeTheme = getEffectiveChartThemeConfig();
     const backgroundColor = activeTheme?.chart?.background || activeTheme?.tokens?.bgDarkest || '#0F0F0F';
     // Di mode Mobile, Trade Plan aktif selalu tersedia untuk blok Thesis meskipun Floating Card di live chart disembunyikan
+    const selectedPlan = getSelectedPlan();
     const activePlan = isMobile
-      ? getSelectedPlan()
-      : (hasActivePlans && effectivePlans.length > 0 ? effectivePlans[0] : null);
+      ? selectedPlan
+      : (hasActivePlans ? selectedPlan : null);
 
     return {
       mode: includeFrame ? 'branded' : 'clean',
@@ -543,6 +596,7 @@
     const nextId = (e.target as HTMLSelectElement).value || null;
     selectedPlanId = nextId;
     resetMobileCropTransform();
+    refreshCaption(true);
     captureSourceForCurrentMode();
     await renderPreview();
   }
@@ -1047,28 +1101,8 @@
               </div>
             </div>
 
-            <!-- Selector Cepat Jika >1 Trade Plan Aktif -->
-            {#if effectivePlans.length > 1}
-              <div class="sidebar-section">
-                <label for="mobile-plan-selector" class="section-title">
-                  {$tr(`PILIH TRADE PLAN (${effectivePlans.length})`, `PILIH TRADE PLAN (${effectivePlans.length})`, `SELECT TRADE PLAN (${effectivePlans.length})`)}
-                </label>
-                <select
-                  id="mobile-plan-selector"
-                  aria-label={$tr('Pilih Trade Plan untuk snapshot mobile', 'Pilih Trade Plan untuk snapshot mobile', 'Select Trade Plan for mobile snapshot')}
-                  class="plan-selector-input mono-nums"
-                  value={selectedPlanId ?? effectivePlans[0]?.id ?? ''}
-                  onchange={handleSelectedPlanChange}
-                  disabled={isRendering || isExporting}
-                >
-                  {#each effectivePlans as plan, idx (plan.id || idx)}
-                    <option value={plan.id}>
-                      #{idx + 1} · {(plan.bias || 'bullish').toUpperCase()} · Entry {plan.entry} · {plan.targets?.length || 0} TP
-                    </option>
-                  {/each}
-                </select>
-              </div>
-            {/if}
+            <!-- Selector Cepat Jika >1 Trade Plan Aktif (Desktop & Mobile) -->
+            <!-- dipindah keluar blok mobile di bawah -->
 
             <!-- Toggle Sederhana Tampilkan Thesis Trade (independen dari status Floating Card) -->
             {#if effectivePlans.length > 0}
@@ -1090,6 +1124,29 @@
                 </div>
               </div>
             {/if}
+          {/if}
+
+          <!-- Selector Cepat Jika >1 Trade Plan Visible (Desktop & Mobile) -->
+          {#if effectivePlans.length > 1 && (orientation === 'mobile' || hasActivePlans)}
+            <div class="sidebar-section">
+              <label for="snapshot-plan-selector" class="section-title">
+                {$tr(`PILIH TRADE PLAN (${effectivePlans.length})`, `PILIH TRADE PLAN (${effectivePlans.length})`, `SELECT TRADE PLAN (${effectivePlans.length})`)}
+              </label>
+              <select
+                id="snapshot-plan-selector"
+                aria-label={$tr('Pilih Trade Plan untuk snapshot', 'Pilih Trade Plan untuk snapshot', 'Select Trade Plan for snapshot')}
+                class="plan-selector-input mono-nums"
+                value={selectedPlanId ?? effectivePlans[0]?.id ?? ''}
+                onchange={handleSelectedPlanChange}
+                disabled={isRendering || isExporting}
+              >
+                {#each effectivePlans as plan, idx (plan.id || idx)}
+                  <option value={plan.id}>
+                    #{idx + 1} · {(plan.bias || 'bullish').toUpperCase()} · Entry {plan.entry} · {plan.targets?.length || 0} TP
+                  </option>
+                {/each}
+              </select>
+            </div>
           {/if}
 
           <!-- Pilihan Multiplier Skala Resolusi (#125) -->
@@ -1159,9 +1216,9 @@
                 >
                   <div class="mode-btn-content">
                     <Columns2 size={13} class="icon-sparkle" />
-                    <span class="btn-title">{$tr('Panel Tengen (Side Panel)', 'Side Panel (Samping Kanan)', 'Side Panel (Right)')}</span>
+                    <span class="btn-title">{$tr('Panel Ngisor (Panel Bawah)', 'Panel Bawah (Bawah Grafik)', 'Bottom Panel (Below Chart)')}</span>
                   </div>
-                  <span class="btn-desc">{$tr('Jejer nang sebelah tengen chart (Resik)', 'Berdampingan di samping kanan grafik (Bersih)', 'Cleanly docked beside the chart')}</span>
+                  <span class="btn-desc">{$tr('Susunan seimbang nang ngisor grafik', 'Tersusun seimbang di bawah grafik', 'Balanced layout below chart')}</span>
                 </button>
 
                 <button
@@ -1274,6 +1331,72 @@
                 />
               </label>
             </div>
+          </div>
+
+          <!-- Caption Maker (Siap Copas ke Grup) -->
+          <div class="sidebar-section">
+            <div class="section-title-row">
+              <span class="section-title">CAPTION MAKER (SIAP COPAS)</span>
+              <button
+                type="button"
+                class="btn-folder-link"
+                title="Generate ulang caption otomatis dari setup aktif"
+                onclick={() => refreshCaption(true)}
+              >
+                <RotateCcw size={10} />
+                <span>Reset</span>
+              </button>
+            </div>
+
+            <div class="caption-options-row">
+              <label class="caption-check">
+                <input
+                  type="checkbox"
+                  checked={captionIncludeThesis}
+                  onchange={(e) => {
+                    captionIncludeThesis = (e.target as HTMLInputElement).checked;
+                    refreshCaption(true);
+                  }}
+                />
+                <span>Sertakan Thesis</span>
+              </label>
+              <label class="caption-check">
+                <input
+                  type="checkbox"
+                  checked={captionIncludeHashtags}
+                  onchange={(e) => {
+                    captionIncludeHashtags = (e.target as HTMLInputElement).checked;
+                    refreshCaption(true);
+                  }}
+                />
+                <span>Sertakan Hashtag</span>
+              </label>
+            </div>
+
+            <textarea
+              class="caption-textarea mono-nums custom-scroll"
+              rows={6}
+              aria-label="Caption Setup Trading"
+              value={captionText}
+              oninput={(e) => {
+                captionText = (e.target as HTMLTextAreaElement).value;
+                captionDirty = true;
+              }}
+            ></textarea>
+
+            <button
+              type="button"
+              class="btn-copy-caption {captionCopied ? 'copied' : ''}"
+              onclick={handleCopyCaption}
+            >
+              {#if captionCopied}
+                <Check size={12} />
+                <span>Caption Tersalin!</span>
+              {:else}
+                <Copy size={12} />
+                <span>Salin Caption</span>
+              {/if}
+            </button>
           </div>
 
           <!-- Lokasi Folder Penyimpanan Aktif -->
@@ -2143,5 +2266,74 @@
   .plan-selector-input:focus-visible {
     outline: 2px solid var(--brand-primary, #ff69b4);
     outline-offset: 2px;
+  }
+
+  .caption-options-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 6px;
+  }
+
+  .caption-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--text-secondary, #b0b4bb);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .caption-check input {
+    accent-color: #00bcd4;
+    cursor: pointer;
+  }
+
+  .caption-textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--bg-container, #141414);
+    border: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.1));
+    color: var(--text-primary, #f7f7f7);
+    font-size: 11px;
+    line-height: 1.45;
+    resize: vertical;
+    min-height: 92px;
+    box-sizing: border-box;
+  }
+
+  .caption-textarea:focus {
+    outline: none;
+    border-color: #00bcd4;
+  }
+
+  .btn-copy-caption {
+    margin-top: 6px;
+    width: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(0, 188, 212, 0.35);
+    background: rgba(0, 188, 212, 0.14);
+    color: #00bcd4;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+
+  .btn-copy-caption:hover {
+    background: rgba(0, 188, 212, 0.24);
+  }
+
+  .btn-copy-caption.copied {
+    background: #26a69a;
+    border-color: #26a69a;
+    color: #ffffff;
   }
 </style>

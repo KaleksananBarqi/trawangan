@@ -52,6 +52,7 @@
     onBulkDeleteDrawings?: () => void;
     onToggleThesisCards?: () => void;
     onRemovePlan?: (id: string) => void;
+    onTogglePlanVisibility?: (id: string) => void;
     onEditPlan?: (planId: string) => void;
     onOpenPlanTab?: (subMode?: TradePlanTabSubMode) => void;
   }
@@ -78,6 +79,7 @@
     onBulkDeleteDrawings,
     onToggleThesisCards,
     onRemovePlan,
+    onTogglePlanVisibility,
     onEditPlan,
     onOpenPlanTab,
   }: Props = $props();
@@ -346,8 +348,13 @@
             plan.reasons?.stopLoss ? `Stop Loss: ${plan.reasons.stopLoss}` : null,
             plan.conclusion?.invalidationScenario ? `Invalidasi: ${plan.conclusion.invalidationScenario}` : null
           ].filter(Boolean).join('\n')}
-          <div class="layer-item plan-layer-item" title={planTooltip}>
-            <div class="layer-info">
+          <div class="layer-item plan-layer-item {plan.hidden ? 'is-hidden-plan' : ''}" title={planTooltip}>
+            <button
+              type="button"
+              class="layer-info plan-info-btn"
+              title="Buka Preview Tesis di Tab Plan"
+              onclick={() => onOpenPlanTab?.('preview')}
+            >
               <span class="layer-icon {isBear ? 'text-pink' : 'text-emerald'}">
                 <Sparkles size={13} />
               </span>
@@ -357,7 +364,7 @@
               {#if plan.conclusion?.probability}
                 <span class="plan-prob-chip mono-nums">{plan.conclusion.probability}</span>
               {/if}
-            </div>
+            </button>
 
             <div class="layer-actions">
               <button
@@ -371,11 +378,16 @@
 
               <button
                 type="button"
-                class="icon-action-btn visible"
-                title="Buka Preview Tesis di Tab Plan"
-                onclick={() => onOpenPlanTab?.('preview')}
+                class="icon-action-btn {!plan.hidden ? 'visible' : 'hidden'}"
+                aria-pressed={!plan.hidden}
+                title={plan.hidden ? 'Tampilkan Plan di Chart' : 'Sembunyikan Plan dari Chart'}
+                onclick={() => onTogglePlanVisibility ? onTogglePlanVisibility(plan.id) : onOpenPlanTab?.('preview')}
               >
-                <Eye size={12} />
+                {#if plan.hidden}
+                  <EyeOff size={12} />
+                {:else}
+                  <Eye size={12} />
+                {/if}
               </button>
 
               <button
@@ -823,6 +835,20 @@
 
   .text-emerald {
     color: var(--bull-text) !important;
+  }
+
+  .plan-layer-item.is-hidden-plan {
+    opacity: 0.55;
+  }
+
+  .plan-info-btn {
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
   button:focus-visible {

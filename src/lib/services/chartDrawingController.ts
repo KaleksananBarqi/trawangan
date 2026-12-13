@@ -2763,6 +2763,29 @@ export class ChartDrawingController {
   }
 
   /**
+   * Status visibilitas satu plan di chart (hide per-plan tanpa menghapus data)
+   */
+  isPlanVisible(planId: string): boolean {
+    return this.planLifecycle.isPlanVisible(planId);
+  }
+
+  setPlanVisible(planId: string, visible: boolean): void {
+    this.planLifecycle.setPlanVisible(planId, visible);
+  }
+
+  togglePlanVisibility(planId: string): boolean {
+    return this.planLifecycle.togglePlanVisibility(planId);
+  }
+
+  getHiddenPlanIds(): string[] {
+    return this.planLifecycle.getHiddenPlanIds();
+  }
+
+  getVisibleActivePlans(symbolFilter?: string): Array<ParsedTradingPlan & { id: string; symbol?: string }> {
+    return this.planLifecycle.getActivePlans(symbolFilter).filter((p) => !p.hidden);
+  }
+
+  /**
    * Hapus rencana perdagangan tertentu beserta seluruh drawing terkait
    */
   removePlan(planId: string): void {

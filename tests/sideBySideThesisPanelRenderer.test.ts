@@ -275,13 +275,13 @@ describe('Ticket #134: Dedicated Thesis Side Panel 2D Renderer & Unified Attribu
     assert.ok(tvBearFill, 'Badge BEARISH harus menggunakan bearColor tema TradingView');
   });
 
-  it('4. Anti-distorsi & Top-alignment: Grafik mempertahankan rasio 1:1 saat tinggi kanvas bertambah karena panel tesis panjang', () => {
+  it('4. Anti-distorsi & Top-alignment: Grafik mempertahankan rasio 1:1 saat panel bawah dirender di bawah chart', () => {
     const longPlan = parseTradingPlan(sampleLongPlanMarkdown);
-    const sourceCanvas = createMockCanvas(800, 450); // Tinggi chart hanya 450px
+    const sourceCanvas = createMockCanvas(800, 450);
     const targetCanvas = createMockCanvas(1, 1);
 
-    const requiredPanelH = calculateThesisPanelHeight(longPlan, SNAPSHOT_SIDE_PANEL_WIDTH);
-    assert.ok(requiredPanelH > 450, `Tinggi panel tesis (${requiredPanelH}px) harus lebih besar dari tinggi chart (450px)`);
+    const requiredPanelH = calculateThesisPanelHeight(longPlan, 800, undefined, 'bottom-grid');
+    assert.ok(requiredPanelH > 0, `Tinggi panel tesis (${requiredPanelH}px) harus > 0`);
 
     compositeSnapshot(sourceCanvas, {
       mode: 'branded',
@@ -292,8 +292,7 @@ describe('Ticket #134: Dedicated Thesis Side Panel 2D Renderer & Unified Attribu
       metadata: baseMetadata,
     }, targetCanvas);
 
-    // Canvas height bertambah sesuai requiredPanelH + padding + attributionBar
-    const expectedHeight = requiredPanelH + 24 * 2 + 60;
+    const expectedHeight = 24 + 450 + SNAPSHOT_SIDE_PANEL_GAP + requiredPanelH + 24 + 60;
     assert.equal(targetCanvas.height, expectedHeight);
 
     // Chart drawImage TIDAK boleh di-stretch ke requiredPanelH, harus tetap 450px dan top-aligned di y=24
@@ -392,8 +391,8 @@ describe('Ticket #134: Dedicated Thesis Side Panel 2D Renderer & Unified Attribu
 
     compositeSnapshot(sourceCanvas, options, targetCanvas);
 
-    // Dimensi bersih: lebar = sourceWidth + gap + panelWidth, tinggi = max(sourceHeight, panelHeight)
-    assert.equal(targetCanvas.width, 1000 + SNAPSHOT_SIDE_PANEL_GAP + SNAPSHOT_SIDE_PANEL_WIDTH);
+    // Dimensi bersih: lebar = sourceWidth, panel dirender di bawah grafik
+    assert.equal(targetCanvas.width, 1000);
 
     // Chart digambar di (0, 0) tanpa padding luar
     const drawImageOps = targetCanvas.operations.filter((op: any) => op.method === 'drawImage');

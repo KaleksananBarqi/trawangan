@@ -442,34 +442,18 @@ test('Deep Command Dispatcher Seam Suite', async (t) => {
     unbindGlobal();
   });
 
-  await t.test('13. Tiket #103: Shortcut H memicu draw-handpull tanpa bentrokan dengan 1H atau Symbol Search', () => {
-    const dispatcher = new CommandDispatcher();
-    let handpullTriggered = false;
-    let searchTriggered = false;
+  await t.test('13. Shortcut Shift+H memicu draw-handpull, H tunggal tetap Type-to-Search', () => {
+    // Pakai definisi asli DEFAULT_COMMANDS agar regresi binding ikut tertangkap
+    const dispatcher = createDefaultCommandDispatcher();
+    let handpullCount = 0;
+    const searchKeys: string[] = [];
     let timeframeTriggered = false;
 
-    // Daftarkan draw-handpull sesuai DEFAULT_COMMANDS
-    dispatcher.register({
-      id: 'draw-handpull',
-      category: 'Alat Gambar (Drawing Tools)',
-      keys: ['H'],
-      desc: 'Beralih antara Mode Hand-Pull (Tangan Geser Grafik) dan Kursor',
-      match: {
-        customMatch: (e) =>
-          !isEditableElement(e.target) &&
-          !e.ctrlKey &&
-          !e.metaKey &&
-          !e.altKey &&
-          !e.shiftKey &&
-          (e.key === 'h' || e.key === 'H' || e.code === 'KeyH'),
-      },
-      handler: () => {
-        handpullTriggered = true;
-      },
+    dispatcher.bindHandler('draw-handpull', () => {
+      handpullCount += 1;
     });
-
-    dispatcher.onTypeToSearch(() => {
-      searchTriggered = true;
+    dispatcher.onTypeToSearch((key) => {
+      searchKeys.push(key);
     });
     dispatcher.onTypeTimeframe(() => {
       timeframeTriggered = true;
@@ -486,25 +470,30 @@ test('Deep Command Dispatcher Seam Suite', async (t) => {
     } as unknown as Window;
 
     const unbindGlobal = dispatcher.attachGlobalListener(mockWindow);
-
-    // Tekan tombol 'h' di kanvas
-    if (listenerHandler) {
+    const press = (key: string, shiftKey: boolean, altKey = false) =>
       (listenerHandler as (e: any) => void)({
-        key: 'h',
+        key,
         code: 'KeyH',
         ctrlKey: false,
         metaKey: false,
-        altKey: false,
-        shiftKey: false,
+        altKey,
+        shiftKey,
         target: { tagName: 'CANVAS' },
         preventDefault: () => {},
         stopPropagation: () => {},
       });
-    }
 
-    assert.equal(handpullTriggered, true, 'Shortcut H harus memicu draw-handpull');
-    assert.equal(searchTriggered, false, 'Shortcut H TIDAK boleh memicu onTypeToSearch');
-    assert.equal(timeframeTriggered, false, 'Shortcut H TIDAK boleh memicu onTypeTimeframe');
+    press('H', true);
+    assert.equal(handpullCount, 1, 'Shift+H harus memicu draw-handpull');
+    assert.deepEqual(searchKeys, [], 'Shift+H TIDAK boleh membuka pencarian simbol');
+
+    press('h', false);
+    assert.equal(handpullCount, 1, 'H tunggal TIDAK boleh memicu draw-handpull');
+    assert.deepEqual(searchKeys, ['H'], 'H tunggal harus membuka Type-to-Search');
+    assert.equal(timeframeTriggered, false);
+
+    const shortcut = SHORTCUT_GLOSSARY.find((s: ShortcutItem) => s.id === 'draw-handpull');
+    assert.deepEqual(shortcut?.keys, ['Shift', 'H'], 'Cheatsheet harus menampilkan Shift+H');
 
     unbindGlobal();
   });

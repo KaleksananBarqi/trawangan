@@ -183,7 +183,27 @@ export interface ThesisCanvasLayoutOptions extends BuildThesisModelOptions {
    */
   coordsAreScaled?: boolean;
   isWideMode?: boolean;
+  /** Tata letak kolom panel snapshot: 'vertical' (mobile/default) atau 'bottom-grid' (2 kolom di bawah chart landscape) */
+  layoutMode?: 'vertical' | 'bottom-grid';
   measureCtx?: Pick<CanvasRenderingContext2D, 'font' | 'measureText'> | null;
+}
+
+export interface MeasuredSetupHeroCard extends LayoutBox {
+  label: string;
+  labelFont: string;
+  labelY: number;
+  badgeText?: string;
+  badgeFont?: string;
+  badgeBox?: LayoutBox;
+  priceText: string;
+  priceFont: string;
+  priceY: number;
+  subText?: string;
+  subFont?: string;
+  subY?: number;
+  accentColor: string;
+  bgColor: string;
+  borderColor: string;
 }
 
 export interface LayoutBox {
@@ -209,6 +229,7 @@ export interface MeasuredEpistemicBlock {
     tokens: MeasuredInlineToken[];
   }>;
   height: number;
+  bodyFontSize?: number;
 }
 
 export interface MeasuredPillBox extends LayoutBox {
@@ -261,7 +282,16 @@ export interface MeasuredThesisLayout {
     badgeBox: LayoutBox & { text: string; font: string; textX: number; textY: number };
     contentBlock: MeasuredEpistemicBlock;
   };
+  setupHeroBlock?: {
+    titleY: number;
+    titleText: string;
+    titleFont: string;
+    cards: MeasuredSetupHeroCard[];
+    dividerY: number;
+  };
   entryBlock: {
+    sectionX?: number;
+    sectionW?: number;
     headerY: number;
     headerTitle: string;
     headerFont: string;
@@ -273,6 +303,8 @@ export interface MeasuredThesisLayout {
     dividerY: number;
   };
   invalidationBlock: {
+    sectionX?: number;
+    sectionW?: number;
     headerY: number;
     headerTitle: string;
     headerFont: string;
@@ -288,6 +320,8 @@ export interface MeasuredThesisLayout {
     dividerY: number;
   };
   targetsBlock?: {
+    sectionX?: number;
+    sectionW?: number;
     headerY: number;
     headerTitle: string;
     headerFont: string;
@@ -310,6 +344,8 @@ export interface MeasuredThesisLayout {
     }>;
   };
   confluenceBlock?: {
+    sectionX?: number;
+    sectionW?: number;
     dividerY?: number;
     headerY: number;
     headerTitle: string;
@@ -334,6 +370,8 @@ export interface MeasuredThesisLayout {
     }>;
   };
   riskBlock?: {
+    sectionX?: number;
+    sectionW?: number;
     dividerY?: number;
     riskRowY?: number;
     riskLabelFont: string;
@@ -874,7 +912,8 @@ function measureEpistemicBlock(
   maxWidth: number,
   lineHeight: number,
   scale: number,
-  maxLines?: number
+  maxLines?: number,
+  bodyFontSizePx?: number
 ): MeasuredEpistemicBlock {
   if (!text || (typeof maxLines === 'number' && maxLines <= 0)) return { lines: [], height: 0 };
   const clean = text.replace(/<[^>]+>/g, '').replace(/\*\*/g, '').replace(/_/g, '').trim();
@@ -885,8 +924,8 @@ function measureEpistemicBlock(
   const initialY = startY;
   const lines: MeasuredEpistemicBlock['lines'] = [];
 
-  const bodyFontSize = Math.max(9, Math.round(9 * scale));
-  const badgeFontSize = Math.max(8, Math.round(7.5 * scale));
+  const bodyFontSize = Math.max(9, Math.round((bodyFontSizePx ?? 9) * scale));
+  const badgeFontSize = Math.max(8, Math.round((bodyFontSizePx ? Math.max(7.5, bodyFontSizePx * 0.72) : 7.5) * scale));
   const bodyFont = `400 ${bodyFontSize}px "Plus Jakarta Sans", sans-serif`;
   const badgeFont = `bold ${badgeFontSize}px "JetBrains Mono", monospace, sans-serif`;
 
@@ -1028,13 +1067,15 @@ function measureEpistemicBlock(
     }
     return {
       lines: truncated,
-      height: truncated.length * lineHeight
+      height: truncated.length * lineHeight,
+      bodyFontSize
     };
   }
 
   return {
     lines,
-    height: currentY - initialY
+    height: currentY - initialY,
+    bodyFontSize
   };
 }
 
@@ -1151,6 +1192,7 @@ function measureThesisOverlayLayoutInternal(
   }
 
   const isSidePanel = variant === 'side-panel';
+  const isBottomGrid = isSidePanel && options?.layoutMode === 'bottom-grid';
   const padX = Math.round((isSidePanel ? 14 : 12) * scaleX);
   const padY = Math.round((isSidePanel ? 14 : 0) * scaleY);
   const contentLeft = boxX + padX;
@@ -1321,51 +1363,211 @@ function measureThesisOverlayLayoutInternal(
     currentY += Math.round(10 * scaleY);
   }
 
+  // --- BLOK HERO KHUSUS: SETUP LEVELS (TP / ENTRY / SL BESAR) ---
+  let setupHeroBlock: MeasuredThesisLayout['setupHeroBlock'];
+  if (isSidePanel) {
+    const heroDescriptors: Array<{
+      label: string;
+      badgeText?: string;
+      priceText: string;
+      subText?: string;
+      accentColor: string;
+    }> = [];
+
+    const fmtPctFromEntry = (targetPrice: number | undefined, isProfit: boolean): string | undefined => {
+      if (
+        typeof plan.entry !== 'number' ||
+        !Number.isFinite(plan.entry) ||
+        plan.entry <= 0 ||
+        typeof targetPrice !== 'number' ||
+        !Number.isFinite(targetPrice)
+      ) {
+        return undefined;
+      }
+      const pct = Math.abs(((targetPrice - plan.entry) / plan.entry) * 100);
+      return `${isProfit ? '+' : '-'}${pct.toFixed(2)}% dari Entry`;
+    };
+
+    const dualSub =
+      model.entrySection.dualEntries.length > 0
+        ? model.entrySection.dualEntries
+            .map((e) => `${e.label}: ${e.formattedPrice}${e.weightText ? ` (${e.weightText})` : ''}`)
+            .join(' · ')
+        : `${model.header.biasLabel} SETUP`;
+
+    heroDescriptors.push({
+      label: model.entrySection.dualEntries.length > 0 ? 'ENTRY (BLENDED)' : 'ENTRY',
+      badgeText: model.entrySection.dualEntries.length > 0 ? 'DUAL' : 'PLAN',
+      priceText: model.entrySection.formattedPrimaryPrice,
+      subText: dualSub,
+      accentColor: palette.brandCyan
+    });
+
+    if (typeof plan.stopLoss === 'number' && Number.isFinite(plan.stopLoss) && plan.stopLoss > 0) {
+      heroDescriptors.push({
+        label: 'STOP LOSS',
+        badgeText: model.invalidationSection.rBadge,
+        priceText: model.invalidationSection.formattedStopLoss,
+        subText: fmtPctFromEntry(plan.stopLoss, false),
+        accentColor: palette.dangerColor
+      });
+    }
+
+    for (const tgt of model.targetsSection.items) {
+      const rawTgt = Array.isArray(plan.targets)
+        ? plan.targets[model.targetsSection.items.indexOf(tgt)]
+        : undefined;
+      heroDescriptors.push({
+        label: tgt.badge,
+        badgeText: tgt.rBadge?.primaryText,
+        priceText: tgt.formattedPrice,
+        subText: fmtPctFromEntry(rawTgt?.price, !(tgt.rBadge?.isNegative ?? false)),
+        accentColor: tgt.rBadge?.isNegative ? palette.dangerColor : palette.bullColor
+      });
+    }
+
+    const titleFont = `bold ${Math.round(9 * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
+    const titleY = currentY + Math.round(4 * scaleY);
+    currentY += Math.round(16 * scaleY);
+
+    const cols = isBottomGrid
+      ? Math.min(heroDescriptors.length, 4)
+      : contentW >= Math.round(340 * scaleX)
+        ? Math.min(heroDescriptors.length, 2)
+        : 1;
+    const cardGapX = Math.round(10 * scaleX);
+    const cardGapY = Math.round(8 * scaleY);
+    const cardW = Math.floor((contentW - cardGapX * (cols - 1)) / Math.max(1, cols));
+    const cardH = Math.round((isBottomGrid ? 64 : compactEssential ? 46 : 56) * scaleY);
+
+    const lblFont = `bold ${Math.round((compactEssential ? 8.5 : 9.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
+    const bdgFont = `bold ${Math.round((compactEssential ? 8 : 8.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
+    const prcFont = `bold ${Math.round((isBottomGrid ? 18 : compactEssential ? 13 : 15) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
+    const subFnt = `600 ${Math.round((compactEssential ? 8 : 9) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
+
+    const heroCards: MeasuredSetupHeroCard[] = [];
+    for (let i = 0; i < heroDescriptors.length; i++) {
+      const d = heroDescriptors[i];
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const cx = contentLeft + col * (cardW + cardGapX);
+      const cy = currentY + row * (cardH + cardGapY);
+      const innerPad = Math.round(10 * scaleX);
+
+      let badgeBox: LayoutBox | undefined;
+      if (d.badgeText) {
+        const bw = measureTextW(d.badgeText, bdgFont, 5.8 * scaleX) + Math.round(8 * scaleX);
+        const bh = Math.round((compactEssential ? 13 : 15) * scaleY);
+        badgeBox = {
+          x: cx + cardW - innerPad - bw,
+          y: cy + Math.round((compactEssential ? 6 : 8) * scaleY),
+          w: bw,
+          h: bh
+        };
+      }
+
+      heroCards.push({
+        x: cx,
+        y: cy,
+        w: cardW,
+        h: cardH,
+        label: d.label,
+        labelFont: lblFont,
+        labelY: cy + Math.round((compactEssential ? 12 : 15) * scaleY),
+        badgeText: d.badgeText,
+        badgeFont: bdgFont,
+        badgeBox,
+        priceText: d.priceText,
+        priceFont: prcFont,
+        priceY: cy + Math.round((compactEssential ? 28 : isBottomGrid ? 35 : 32) * scaleY),
+        subText: compactEssential ? undefined : d.subText,
+        subFont: subFnt,
+        subY: cy + Math.round((isBottomGrid ? 52 : 46) * scaleY),
+        accentColor: d.accentColor,
+        bgColor: colorToRgba(d.accentColor, 0.1),
+        borderColor: colorToRgba(d.accentColor, 0.38)
+      });
+    }
+
+    const totalRows = Math.ceil(heroDescriptors.length / Math.max(1, cols));
+    currentY += totalRows * cardH + Math.max(0, totalRows - 1) * cardGapY + Math.round(10 * scaleY);
+    const heroDividerY = currentY;
+    currentY += Math.round(10 * scaleY);
+
+    setupHeroBlock = {
+      titleY,
+      titleText: 'SETUP LEVELS · HARGA UTAMA',
+      titleFont,
+      cards: heroCards,
+      dividerY: heroDividerY
+    };
+  }
+
   const bodyLineHeight = Math.round((isSidePanel ? 15 : 13) * scaleY);
   const subFontSize = Math.max(8, Math.round((isSidePanel ? 9 : 8.5) * scaleY));
 
-  // --- TRADE THESIS BANNER ---
+  // Pembagian 2 kolom seimbang untuk Landscape Panel Bawah (bottom-grid)
+  const hasLeftColumnContent = Boolean(
+    model.tradeThesisText || (!compactEssential && plan.conclusion?.invalidationScenario) || model.riskFooter
+  );
+  const useTwoColumns = isBottomGrid && !compactEssential && hasLeftColumnContent;
+  const colGap = Math.round(18 * scaleX);
+  const leftColX = contentLeft;
+  const leftColW = useTwoColumns ? Math.floor((contentW - colGap) / 2) : contentW;
+  const rightColX = useTwoColumns ? leftColX + leftColW + colGap : contentLeft;
+  const rightColW = useTwoColumns ? contentW - colGap - leftColW : contentW;
+  const gridStartY = currentY;
+
+  // --- TRADE THESIS BANNER (di Kolom Kiri saat bottom-grid) ---
   let tradeThesisBox: MeasuredThesisLayout['tradeThesisBox'];
   const maxThesisLines = maxTradeThesisLines;
-  const thesisLineH = Math.round((isSidePanel ? 14 : 13) * scaleY);
+  const thesisBodyPx = isSidePanel ? (compactEssential ? 10 : 13) : 9;
+  const thesisLineH = Math.round((isSidePanel ? (compactEssential ? 14 : 18) : 13) * scaleY);
   if (model.tradeThesisText && (maxThesisLines === undefined || maxThesisLines > 0)) {
-    const innerPadX = Math.round((isSidePanel ? 8 : 7) * scaleX);
+    const innerPadX = Math.round((isSidePanel ? 10 : 7) * scaleX);
     const contentBlock = measureEpistemicBlock(
       measureCtx,
       model.tradeThesisText,
-      contentLeft + innerPadX,
-      currentY + Math.round((isSidePanel ? 25 : 22) * scaleY),
-      contentW - innerPadX * 2,
+      leftColX + innerPadX,
+      currentY + Math.round((isSidePanel ? 26 : 22) * scaleY),
+      leftColW - innerPadX * 2,
       thesisLineH,
       scaleY,
-      maxThesisLines
+      maxThesisLines,
+      thesisBodyPx
     );
     if (contentBlock.lines.length > 0) {
-      const thesisBoxH = contentBlock.height + Math.round((isSidePanel ? 24 : 21) * scaleY);
-      const thesisBadgeFont = `bold ${Math.round((isSidePanel ? 8 : 7.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
+      const thesisBoxH = contentBlock.height + Math.round((isSidePanel ? 26 : 21) * scaleY);
+      const thesisBadgeFont = `bold ${Math.round((isSidePanel ? 8.5 : 7.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
       const thesisBadgeW =
         measureTextW('TRADE THESIS', thesisBadgeFont, 5.5 * scaleX) + Math.round(8 * scaleX);
-      const thesisBadgeH = Math.round((isSidePanel ? 13 : 12) * scaleY);
+      const thesisBadgeH = Math.round((isSidePanel ? 14 : 12) * scaleY);
 
       tradeThesisBox = {
-        x: contentLeft,
+        x: leftColX,
         y: currentY,
-        w: contentW,
+        w: leftColW,
         h: thesisBoxH,
         badgeBox: {
-          x: contentLeft + innerPadX,
-          y: currentY + Math.round(5 * scaleY),
+          x: leftColX + innerPadX,
+          y: currentY + Math.round(6 * scaleY),
           w: thesisBadgeW,
           h: thesisBadgeH,
           text: 'TRADE THESIS',
           font: thesisBadgeFont,
-          textX: contentLeft + innerPadX + Math.round(4 * scaleX),
-          textY: currentY + Math.round(5 * scaleY) + thesisBadgeH / 2
+          textX: leftColX + innerPadX + Math.round(4 * scaleX),
+          textY: currentY + Math.round(6 * scaleY) + thesisBadgeH / 2
         },
         contentBlock
       };
       currentY += thesisBoxH + Math.round(10 * scaleY);
     }
+  }
+
+  let leftColEndY = currentY;
+  if (useTwoColumns) {
+    // Saat 2 kolom, kolom kanan mulai sejajar dari gridStartY
+    currentY = gridStartY;
   }
 
   // --- SEKSI 1: KATALIS ENTRY / BLENDED ENTRY ---
@@ -1375,13 +1577,13 @@ function measureThesisOverlayLayoutInternal(
   const entryHeaderY = currentY;
 
   const entryRightPriceText = !isSidePanel ? model.entrySection.formattedPrimaryPrice : undefined;
-  const entryRightPriceX = !isSidePanel ? contentLeft + contentW : undefined;
+  const entryRightPriceX = !isSidePanel ? rightColX + rightColW : undefined;
   currentY += Math.round(14 * scaleY);
 
   // 1a. Dual-Entry Pills (E1 / E2 + bobot %) — kini dirender baik di floating-card maupun side-panel!
   const entryPills: MeasuredPillBox[] = [];
   if (model.entrySection.dualEntries.length > 0) {
-    let ePillX = contentLeft;
+    let ePillX = rightColX;
     const pillFont = `600 ${Math.round((isSidePanel ? 8.5 : 8) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
     const pillH = Math.round((isSidePanel ? 15 : 14) * scaleY);
 
@@ -1389,8 +1591,8 @@ function measureThesisOverlayLayoutInternal(
       const textW = measureTextW(e.pillText, pillFont, 6 * scaleX);
       const pillW = textW + Math.round(10 * scaleX);
 
-      if (ePillX + pillW > contentLeft + contentW && ePillX > contentLeft) {
-        ePillX = contentLeft;
+      if (ePillX + pillW > rightColX + rightColW && ePillX > rightColX) {
+        ePillX = rightColX;
         currentY += pillH + Math.round(4 * scaleY);
       }
 
@@ -1444,13 +1646,13 @@ function measureThesisOverlayLayoutInternal(
   }
 
   if (combinedZoneList.length > 0) {
-    let pillX = contentLeft;
+    let pillX = rightColX;
     const pillH = Math.round((isSidePanel ? 16 : 14) * scaleY);
     for (const item of combinedZoneList) {
       const textW = measureTextW(item.text, item.font, 6 * scaleX);
       const pillW = textW + Math.round(10 * scaleX);
-      if (pillX + pillW > contentLeft + contentW && pillX > contentLeft) {
-        pillX = contentLeft;
+      if (pillX + pillW > rightColX + rightColW && pillX > rightColX) {
+        pillX = rightColX;
         currentY += pillH + Math.round(4 * scaleY);
       }
       zoneAndTfPills.push({
@@ -1475,9 +1677,9 @@ function measureThesisOverlayLayoutInternal(
     entryReasonBlock = measureEpistemicBlock(
       measureCtx,
       plan.reasons.entry,
-      contentLeft,
+      rightColX,
       currentY + Math.round(4 * scaleY),
-      contentW,
+      rightColW,
       bodyLineHeight,
       scaleY
     );
@@ -1494,7 +1696,7 @@ function measureThesisOverlayLayoutInternal(
   const slBadgeFont = `bold ${Math.round((isSidePanel ? 8.5 : 8) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
   const slRW =
     measureTextW(slRStr, slBadgeFont, 5.8 * scaleX) + Math.round((isSidePanel ? 8 : 6) * scaleX);
-  const slRX = contentLeft + contentW - slRW;
+  const slRX = rightColX + rightColW - slRW;
   const slBadgeH = Math.round((isSidePanel ? 15 : 13) * scaleY);
 
   const slBadgeBox = {
@@ -1517,9 +1719,9 @@ function measureThesisOverlayLayoutInternal(
     slReasonBlock = measureEpistemicBlock(
       measureCtx,
       plan.reasons.stopLoss,
-      contentLeft,
+      rightColX,
       currentY + Math.round(4 * scaleY),
-      contentW,
+      rightColW,
       bodyLineHeight,
       scaleY
     );
@@ -1528,15 +1730,18 @@ function measureThesisOverlayLayoutInternal(
 
   let invalidationBoxLayout: MeasuredThesisLayout['invalidationBlock']['invalidationBox'];
   if (!compactEssential && plan.conclusion?.invalidationScenario) {
+    const invTargetX = useTwoColumns ? leftColX : rightColX;
+    const invTargetW = useTwoColumns ? leftColW : rightColW;
+    const invBaseY = useTwoColumns ? leftColEndY : currentY;
     const invText = plan.conclusion.invalidationScenario;
     const invLineH = Math.round((isSidePanel ? 14 : 13) * scaleY);
     const innerPadX = Math.round((isSidePanel ? 8 : 6) * scaleX);
     const contentBlock = measureEpistemicBlock(
       measureCtx,
       invText,
-      contentLeft + innerPadX,
-      currentY + Math.round((isSidePanel ? 25 : 21) * scaleY),
-      contentW - innerPadX * 2,
+      invTargetX + innerPadX,
+      invBaseY + Math.round((isSidePanel ? 25 : 21) * scaleY),
+      invTargetW - innerPadX * 2,
       invLineH,
       scaleY
     );
@@ -1548,24 +1753,28 @@ function measureThesisOverlayLayoutInternal(
     const invBadgeH = Math.round((isSidePanel ? 13 : 12) * scaleY);
 
     invalidationBoxLayout = {
-      x: contentLeft,
-      y: currentY,
-      w: contentW,
+      x: invTargetX,
+      y: invBaseY,
+      w: invTargetW,
       h: invBoxH,
       badgeBox: {
-        x: contentLeft + Math.round(6 * scaleX),
-        y: currentY + Math.round((isSidePanel ? 5 : 4) * scaleY),
+        x: invTargetX + Math.round(6 * scaleX),
+        y: invBaseY + Math.round((isSidePanel ? 5 : 4) * scaleY),
         w: invBadgeW,
         h: invBadgeH,
         text: 'SKENARIO BATAL',
         font: invBadgeFont,
-        textX: contentLeft + Math.round(10 * scaleX),
-        textY: currentY + Math.round((isSidePanel ? 11.5 : 10) * scaleY)
+        textX: invTargetX + Math.round(10 * scaleX),
+        textY: invBaseY + Math.round((isSidePanel ? 11.5 : 10) * scaleY)
       },
       contentBlock
     };
 
-    currentY += invBoxH + Math.round(8 * scaleY);
+    if (useTwoColumns) {
+      leftColEndY += invBoxH + Math.round(10 * scaleY);
+    } else {
+      currentY += invBoxH + Math.round(8 * scaleY);
+    }
   }
 
   const invDividerY = currentY;
@@ -1597,9 +1806,9 @@ function measureThesisOverlayLayoutInternal(
         reasonBlock = measureEpistemicBlock(
           measureCtx,
           rawReason,
-          contentLeft + innerPadX,
+          rightColX + innerPadX,
           currentY + headerRowH + Math.round(2 * scaleY),
-          contentW - innerPadX * 2,
+          rightColW - innerPadX * 2,
           reasonLineH,
           scaleY
         );
@@ -1615,17 +1824,17 @@ function measureThesisOverlayLayoutInternal(
       const tpH = Math.round((isSidePanel ? 14 : 13) * scaleY);
 
       const tpBadgeBox = {
-        x: contentLeft + Math.round((isSidePanel ? 6 : 5) * scaleX),
+        x: rightColX + Math.round((isSidePanel ? 6 : 5) * scaleX),
         y: itemHeaderY - Math.round(tpH / 2),
         w: tpW,
         h: tpH,
         text: tpBadgeText,
         font: tpBadgeFont,
-        textX: contentLeft + Math.round((isSidePanel ? 10 : 8) * scaleX)
+        textX: rightColX + Math.round((isSidePanel ? 10 : 8) * scaleX)
       };
 
       const priceFont = `bold ${Math.round((isSidePanel ? 10 : 9.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
-      const priceX = contentLeft + tpW + Math.round((isSidePanel ? 12 : 14) * scaleX);
+      const priceX = rightColX + tpW + Math.round((isSidePanel ? 12 : 14) * scaleX);
 
       let rBadgeBox: NonNullable<MeasuredThesisLayout['targetsBlock']>['items'][number]['rBadgeBox'];
       if (itemVm.rBadge) {
@@ -1635,7 +1844,7 @@ function measureThesisOverlayLayoutInternal(
         const rPad = Math.round((isSidePanel ? 8 : 6) * scaleX);
         const rW = measureTextW(rStr, rFont, 5.8 * scaleX) + rPad;
         const rH = Math.round((isSidePanel ? 14 : 13) * scaleY);
-        const rX = contentLeft + contentW - rW - Math.round((isSidePanel ? 6 : 5) * scaleX);
+        const rX = rightColX + rightColW - rW - Math.round((isSidePanel ? 6 : 5) * scaleX);
 
         rBadgeBox = {
           x: rX,
@@ -1652,7 +1861,7 @@ function measureThesisOverlayLayoutInternal(
       }
 
       measuredItems.push({
-        box: { x: contentLeft, y: currentY, w: contentW, h: itemH },
+        box: { x: rightColX, y: currentY, w: rightColW, h: itemH },
         headerCenterY: itemHeaderY,
         tpBadgeBox,
         priceText: itemVm.formattedPrice,
@@ -1666,6 +1875,8 @@ function measureThesisOverlayLayoutInternal(
     }
 
     targetsBlock = {
+      sectionX: rightColX,
+      sectionW: rightColW,
       headerY: targetsHeaderY,
       headerTitle: targetsHeaderTitle,
       headerFont: sectionHeaderFont,
@@ -1703,8 +1914,8 @@ function measureThesisOverlayLayoutInternal(
       const badgeH = Math.round((isSidePanel ? 14 : 13) * scaleY);
       const badgeColor = cItem.passed ? palette.bullColor : palette.warningColor;
 
-      const titleX = contentLeft + boxPadX + badgeW + Math.round(6 * scaleX);
-      const titleMaxW = Math.max(40, contentLeft + contentW - boxPadX - titleX);
+      const titleX = rightColX + boxPadX + badgeW + Math.round(6 * scaleX);
+      const titleMaxW = Math.max(40, rightColX + rightColW - boxPadX - titleX);
       if (measureCtx) measureCtx.font = confTitleFont;
       const titleLines = wrapPlainLines(measureCtx, cItem.title || '-', titleMaxW, 5.2 * scaleX);
       const titleBlockH = Math.max(badgeH, titleLines.length * confTitleLineH);
@@ -1715,9 +1926,9 @@ function measureThesisOverlayLayoutInternal(
         detailBlock = measureEpistemicBlock(
           measureCtx,
           cItem.detailText,
-          contentLeft + boxPadX,
+          rightColX + boxPadX,
           detailStartY,
-          contentW - boxPadX * 2,
+          rightColW - boxPadX * 2,
           confDetailLineH,
           scaleY
         );
@@ -1729,14 +1940,14 @@ function measureThesisOverlayLayoutInternal(
         (detailBlock && detailBlock.height > 0 ? detailBlock.height + Math.round(2 * scaleY) : 0);
 
       confItems.push({
-        box: { x: contentLeft, y: currentY, w: contentW, h: itemH },
+        box: { x: rightColX, y: currentY, w: rightColW, h: itemH },
         badgeBox: {
-          x: contentLeft + boxPadX,
+          x: rightColX + boxPadX,
           y: currentY + boxPadY,
           w: badgeW,
           h: badgeH,
           text: cItem.scoreLabel,
-          textX: contentLeft + boxPadX + Math.round(4 * scaleX),
+          textX: rightColX + boxPadX + Math.round(4 * scaleX),
           centerY: currentY + boxPadY + badgeH / 2,
           color: badgeColor,
           bgColor: colorToRgba(badgeColor, 0.16),
@@ -1755,6 +1966,8 @@ function measureThesisOverlayLayoutInternal(
     }
 
     confluenceBlock = {
+      sectionX: rightColX,
+      sectionW: rightColW,
       dividerY: confDividerY,
       headerY: confHeaderY,
       headerTitle: confHeaderTitle,
@@ -1763,13 +1976,17 @@ function measureThesisOverlayLayoutInternal(
     };
   }
 
-  // --- SEKSI 4: UNIT RISIKO (R) & CATATAN PROBABILITAS ---
+  // --- SEKSI 4: UNIT RISIKO (R) & CATATAN PROBABILITAS (Kolom Kiri saat bottom-grid) ---
   let riskBlock: MeasuredThesisLayout['riskBlock'];
   if (model.riskFooter) {
+    const riskTargetX = useTwoColumns ? leftColX : contentLeft;
+    const riskTargetW = useTwoColumns ? leftColW : contentW;
+    let riskY = useTwoColumns ? leftColEndY : currentY;
+
     let riskDividerY: number | undefined;
     if (isSidePanel) {
-      riskDividerY = currentY;
-      currentY += Math.round(10 * scaleY);
+      riskDividerY = riskY;
+      riskY += Math.round(10 * scaleY);
     }
 
     const riskLabelFont = `500 ${Math.round((isSidePanel ? 9 : 8.5) * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
@@ -1780,16 +1997,16 @@ function measureThesisOverlayLayoutInternal(
     let riskRightX: number | undefined;
 
     if (model.riskFooter.combinedRiskValue) {
-      riskRowY = currentY;
+      riskRowY = riskY;
       if (isSidePanel) {
         riskLeftText = 'Unit Risiko (R):';
         riskRightText = model.riskFooter.combinedRiskValue;
         riskRightFont = `bold ${Math.round(9.5 * scaleY)}px "JetBrains Mono", monospace, sans-serif`;
-        riskRightX = contentLeft + contentW;
-        currentY += Math.round(14 * scaleY);
+        riskRightX = riskTargetX + riskTargetW;
+        riskY += Math.round(14 * scaleY);
       } else {
         riskLeftText = `Unit Risiko (R): ${model.riskFooter.combinedRiskValue}`;
-        currentY += Math.round(12 * scaleY);
+        riskY += Math.round(12 * scaleY);
       }
     }
 
@@ -1799,16 +2016,24 @@ function measureThesisOverlayLayoutInternal(
       probNotesBlock = measureEpistemicBlock(
         measureCtx,
         plan.conclusion.probabilityNotes,
-        contentLeft,
-        currentY + Math.round(4 * scaleY),
-        contentW,
+        riskTargetX,
+        riskY + Math.round(4 * scaleY),
+        riskTargetW,
         probLineH,
         scaleY
       );
-      currentY += probNotesBlock.height + Math.round(4 * scaleY);
+      riskY += probNotesBlock.height + Math.round(4 * scaleY);
+    }
+
+    if (useTwoColumns) {
+      leftColEndY = riskY;
+    } else {
+      currentY = riskY;
     }
 
     riskBlock = {
+      sectionX: riskTargetX,
+      sectionW: riskTargetW,
       dividerY: riskDividerY,
       riskRowY,
       riskLabelFont,
@@ -1818,6 +2043,10 @@ function measureThesisOverlayLayoutInternal(
       riskRightX,
       probNotesBlock
     };
+  }
+
+  if (useTwoColumns) {
+    currentY = Math.max(leftColEndY, currentY);
   }
 
   const bottomPad = Math.round((isSidePanel ? 14 : 10) * scaleY);
@@ -1863,7 +2092,10 @@ function measureThesisOverlayLayoutInternal(
       dividerY: headerDividerY
     },
     tradeThesisBox,
+    setupHeroBlock,
     entryBlock: {
+      sectionX: rightColX,
+      sectionW: rightColW,
       headerY: entryHeaderY,
       headerTitle: entryHeaderTitle,
       headerFont: sectionHeaderFont,
@@ -1875,6 +2107,8 @@ function measureThesisOverlayLayoutInternal(
       dividerY: entryDividerY
     },
     invalidationBlock: {
+      sectionX: rightColX,
+      sectionW: rightColW,
       headerY: invHeaderY,
       headerTitle: invHeaderTitle,
       headerFont: sectionHeaderFont,
@@ -1902,8 +2136,8 @@ function drawMeasuredEpistemicBlock(
   textColor: string,
   palette: ThesisSurfacePalette
 ): void {
-  const bodyFontSize = Math.max(9, Math.round(9 * scale));
-  const badgeFontSize = Math.max(8, Math.round(7.5 * scale));
+  const bodyFontSize = block.bodyFontSize ?? Math.max(9, Math.round(9 * scale));
+  const badgeFontSize = Math.max(8, Math.round((block.bodyFontSize ? Math.max(7.5, (block.bodyFontSize / Math.max(1, scale)) * 0.72) : 7.5) * scale));
   const bodyFont = `400 ${bodyFontSize}px "Plus Jakarta Sans", sans-serif`;
   const badgeFont = `bold ${badgeFontSize}px "JetBrains Mono", monospace, sans-serif`;
 
@@ -1958,6 +2192,7 @@ export function drawMeasuredThesisLayout(
     contentW,
     header,
     tradeThesisBox,
+    setupHeroBlock,
     entryBlock,
     invalidationBlock,
     targetsBlock,
@@ -2038,6 +2273,59 @@ export function drawMeasuredThesisLayout(
     ctx.stroke();
   }
 
+  // 2c. Blok Hero Khusus: SETUP LEVELS (TP / Entry / SL Besar)
+  if (setupHeroBlock) {
+    ctx.font = setupHeroBlock.titleFont;
+    ctx.fillStyle = palette.textMuted;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(setupHeroBlock.titleText, contentLeft, setupHeroBlock.titleY);
+
+    for (const card of setupHeroBlock.cards) {
+      drawRoundedRect(ctx, card.x, card.y, card.w, card.h, 6 * scaleX);
+      ctx.fillStyle = card.bgColor;
+      ctx.fill();
+      ctx.strokeStyle = card.borderColor;
+      ctx.lineWidth = Math.max(1, Math.round(1 * scaleX));
+      ctx.stroke();
+
+      const innerPad = Math.round(10 * scaleX);
+      ctx.font = card.labelFont;
+      ctx.fillStyle = card.accentColor;
+      ctx.textAlign = 'left';
+      ctx.fillText(card.label, card.x + innerPad, card.labelY);
+
+      if (card.badgeText && card.badgeBox && card.badgeFont) {
+        const bb = card.badgeBox;
+        drawRoundedRect(ctx, bb.x, bb.y, bb.w, bb.h, 3 * scaleX);
+        ctx.fillStyle = colorToRgba(card.accentColor, 0.2);
+        ctx.fill();
+        ctx.font = card.badgeFont;
+        ctx.fillStyle = card.accentColor;
+        ctx.textAlign = 'center';
+        ctx.fillText(card.badgeText, bb.x + bb.w / 2, bb.y + bb.h / 2);
+        ctx.textAlign = 'left';
+      }
+
+      ctx.font = card.priceFont;
+      ctx.fillStyle = palette.textPrimary;
+      ctx.fillText(card.priceText, card.x + innerPad, card.priceY);
+
+      if (card.subText && card.subFont && typeof card.subY === 'number') {
+        ctx.font = card.subFont;
+        ctx.fillStyle = palette.textMuted;
+        ctx.fillText(card.subText, card.x + innerPad, card.subY);
+      }
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(contentLeft, setupHeroBlock.dividerY);
+    ctx.lineTo(contentLeft + contentW, setupHeroBlock.dividerY);
+    ctx.strokeStyle = colorToRgba(palette.surfaceBorder, 0.55);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
   // 3. Trade Thesis Banner
   if (tradeThesisBox) {
     drawRoundedRect(
@@ -2078,10 +2366,12 @@ export function drawMeasuredThesisLayout(
   }
 
   // 4. Seksi KATALIS ENTRY / BLENDED ENTRY
+  const entryX = entryBlock.sectionX ?? contentLeft;
+  const entryW = entryBlock.sectionW ?? contentW;
   ctx.font = entryBlock.headerFont;
   ctx.fillStyle = palette.textMuted;
   ctx.textAlign = 'left';
-  ctx.fillText(entryBlock.headerTitle, contentLeft, entryBlock.headerY);
+  ctx.fillText(entryBlock.headerTitle, entryX, entryBlock.headerY);
 
   if (entryBlock.rightPriceText && typeof entryBlock.rightPriceX === 'number') {
     ctx.fillStyle = palette.biasColor;
@@ -2126,17 +2416,19 @@ export function drawMeasuredThesisLayout(
   }
 
   ctx.beginPath();
-  ctx.moveTo(contentLeft, entryBlock.dividerY);
-  ctx.lineTo(contentLeft + contentW, entryBlock.dividerY);
+  ctx.moveTo(entryX, entryBlock.dividerY);
+  ctx.lineTo(entryX + entryW, entryBlock.dividerY);
   ctx.strokeStyle = colorToRgba(palette.surfaceBorder, 0.5);
   ctx.lineWidth = 1;
   ctx.stroke();
 
   // 5. Seksi INVALIDASI & STOP LOSS
+  const invX = invalidationBlock.sectionX ?? contentLeft;
+  const invW = invalidationBlock.sectionW ?? contentW;
   ctx.font = invalidationBlock.headerFont;
   ctx.fillStyle = palette.textMuted;
   ctx.textAlign = 'left';
-  ctx.fillText(invalidationBlock.headerTitle, contentLeft, invalidationBlock.headerY);
+  ctx.fillText(invalidationBlock.headerTitle, invX, invalidationBlock.headerY);
 
   const slB = invalidationBlock.slBadgeBox;
   drawRoundedRect(ctx, slB.x, slB.y, slB.w, slB.h, 2 * scaleX);
@@ -2206,18 +2498,19 @@ export function drawMeasuredThesisLayout(
   }
 
   ctx.beginPath();
-  ctx.moveTo(contentLeft, invalidationBlock.dividerY);
-  ctx.lineTo(contentLeft + contentW, invalidationBlock.dividerY);
+  ctx.moveTo(invX, invalidationBlock.dividerY);
+  ctx.lineTo(invX + invW, invalidationBlock.dividerY);
   ctx.strokeStyle = colorToRgba(palette.surfaceBorder, 0.5);
   ctx.lineWidth = 1;
   ctx.stroke();
 
   // 6. Seksi TARGET LIKUIDITAS
   if (targetsBlock) {
+    const tgtX = targetsBlock.sectionX ?? contentLeft;
     ctx.font = targetsBlock.headerFont;
     ctx.fillStyle = palette.textMuted;
     ctx.textAlign = 'left';
-    ctx.fillText(targetsBlock.headerTitle, contentLeft, targetsBlock.headerY);
+    ctx.fillText(targetsBlock.headerTitle, tgtX, targetsBlock.headerY);
 
     for (const item of targetsBlock.items) {
       drawRoundedRect(
@@ -2277,10 +2570,12 @@ export function drawMeasuredThesisLayout(
 
   // 6b. Seksi RINCIAN KONFLUENSI
   if (confluenceBlock) {
+    const confX = confluenceBlock.sectionX ?? contentLeft;
+    const confW = confluenceBlock.sectionW ?? contentW;
     if (typeof confluenceBlock.dividerY === 'number') {
       ctx.beginPath();
-      ctx.moveTo(contentLeft, confluenceBlock.dividerY);
-      ctx.lineTo(contentLeft + contentW, confluenceBlock.dividerY);
+      ctx.moveTo(confX, confluenceBlock.dividerY);
+      ctx.lineTo(confX + confW, confluenceBlock.dividerY);
       ctx.strokeStyle = colorToRgba(palette.surfaceBorder, 0.5);
       ctx.lineWidth = 1;
       ctx.stroke();
@@ -2290,7 +2585,7 @@ export function drawMeasuredThesisLayout(
     ctx.fillStyle = palette.textMuted;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(confluenceBlock.headerTitle, contentLeft, confluenceBlock.headerY);
+    ctx.fillText(confluenceBlock.headerTitle, confX, confluenceBlock.headerY);
 
     for (const cItem of confluenceBlock.items) {
       drawRoundedRect(
@@ -2337,10 +2632,12 @@ export function drawMeasuredThesisLayout(
 
   // 7. Seksi UNIT RISIKO (R) & CATATAN PROBABILITAS
   if (riskBlock) {
+    const riskX = riskBlock.sectionX ?? contentLeft;
+    const riskW = riskBlock.sectionW ?? contentW;
     if (typeof riskBlock.dividerY === 'number') {
       ctx.beginPath();
-      ctx.moveTo(contentLeft, riskBlock.dividerY);
-      ctx.lineTo(contentLeft + contentW, riskBlock.dividerY);
+      ctx.moveTo(riskX, riskBlock.dividerY);
+      ctx.lineTo(riskX + riskW, riskBlock.dividerY);
       ctx.strokeStyle = colorToRgba(palette.surfaceBorder, 0.5);
       ctx.lineWidth = 1;
       ctx.stroke();
@@ -2350,7 +2647,7 @@ export function drawMeasuredThesisLayout(
       ctx.font = riskBlock.riskLabelFont;
       ctx.fillStyle = palette.textMuted;
       ctx.textAlign = 'left';
-      ctx.fillText(riskBlock.riskLeftText, contentLeft, riskBlock.riskRowY);
+      ctx.fillText(riskBlock.riskLeftText, riskX, riskBlock.riskRowY);
 
       if (riskBlock.riskRightText && typeof riskBlock.riskRightX === 'number') {
         ctx.font = riskBlock.riskRightFont || riskBlock.riskLabelFont;

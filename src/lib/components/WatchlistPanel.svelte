@@ -76,6 +76,7 @@
     showContextZones?: boolean;
     onToggleContextZones?: () => void;
     onRemovePlan?: (id: string) => void;
+    onTogglePlanVisibility?: (id: string) => void;
     currentPrice?: number | null;
     tickSize?: number;
     planActivationRequest?: TradePlanActivationRequest | null;
@@ -149,6 +150,7 @@
     showContextZones = true,
     onToggleContextZones,
     onRemovePlan,
+    onTogglePlanVisibility,
     currentPrice = null,
     tickSize,
     planActivationRequest = null,
@@ -476,6 +478,7 @@
         {onBulkDeleteDrawings}
         {onToggleThesisCards}
         {onRemovePlan}
+        {onTogglePlanVisibility}
         {onEditPlan}
         {onOpenPlanTab}
       />
@@ -518,6 +521,7 @@
         onUpdatePlan={(planId, plan, options) =>
           onUpdatePlan?.(planId, plan, options)}
         {onRemovePlan}
+        {onTogglePlanVisibility}
         {onLog}
       />
     </div>

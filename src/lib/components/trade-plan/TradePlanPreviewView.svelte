@@ -40,6 +40,7 @@
     onEditInForm: (planId?: string) => void;
     onStartNewPlan: () => void;
     onRemovePlan?: (planId: string) => void;
+    onTogglePlanVisibility?: (planId: string) => void;
   }
 
   let {
@@ -53,7 +54,8 @@
     onSelectPlan,
     onEditInForm,
     onStartNewPlan,
-    onRemovePlan
+    onRemovePlan,
+    onTogglePlanVisibility
   }: Props = $props();
 
   let copiedMd = $state(false);
@@ -119,14 +121,30 @@
     <div class="plan-switcher-strip" role="tablist" aria-label="Pilih Plan Aktif">
       {#each scopedPlans as p, idx (p.id)}
         {@const isSelected = activePlan?.id === p.id}
-        <button
-          type="button"
-          class="plan-pill {isSelected ? 'active' : ''} {p.bias === 'bearish' ? 'bear' : 'bull'}"
-          onclick={() => onSelectPlan(p.id)}
+        <div
+          class="plan-pill-group {isSelected ? 'active' : ''} {p.hidden ? 'is-hidden' : ''} {p.bias === 'bearish' ? 'bear' : 'bull'}"
         >
-          <span class="pill-dot"></span>
-          <span class="mono-nums">#{idx + 1} {p.bias === 'bearish' ? 'SHORT' : 'LONG'}</span>
-        </button>
+          <button
+            type="button"
+            class="plan-pill {isSelected ? 'active' : ''} {p.bias === 'bearish' ? 'bear' : 'bull'}"
+            onclick={() => onSelectPlan(p.id)}
+          >
+            <span class="pill-dot"></span>
+            <span class="mono-nums">#{idx + 1} {p.bias === 'bearish' ? 'SHORT' : 'LONG'}</span>
+          </button>
+          {#if onTogglePlanVisibility}
+            <button
+              type="button"
+              class="pill-eye-btn"
+              aria-pressed={!p.hidden}
+              aria-label={p.hidden ? `Tampilkan plan #${idx + 1} di chart` : `Sembunyikan plan #${idx + 1} dari chart`}
+              title={p.hidden ? 'Tampilkan di chart' : 'Sembunyikan dari chart'}
+              onclick={() => onTogglePlanVisibility(p.id)}
+            >
+              {#if p.hidden}<EyeOff size={11} />{:else}<Eye size={11} />{/if}
+            </button>
+          {/if}
+        </div>
       {/each}
       <button
         type="button"
@@ -147,6 +165,8 @@
         <span class="sym-text">{displayPlan.symbol || activeSymbol}</span>
         {#if !activePlan}
           <span class="draft-chip">DRAFT</span>
+        {:else if activePlan.hidden}
+          <span class="hidden-chip">Tersembunyi di Chart</span>
         {/if}
       </div>
 
@@ -185,6 +205,18 @@
           <Plus size={11} />
         </button>
 
+        {#if activePlan && onTogglePlanVisibility}
+          <button
+            type="button"
+            class="action-chip {activePlan.hidden ? 'is-off' : ''}"
+            aria-pressed={!activePlan.hidden}
+            onclick={() => onTogglePlanVisibility(activePlan.id)}
+            title={activePlan.hidden ? 'Tampilkan plan di chart' : 'Sembunyikan plan dari chart'}
+          >
+            {#if activePlan.hidden}<EyeOff size={11} />{:else}<Eye size={11} />{/if}
+          </button>
+        {/if}
+
         {#if activePlan && onRemovePlan}
           <button
             type="button"
@@ -210,7 +242,7 @@
     {/if}
 
     <!-- Docked Thesis Surface Card -->
-    <div class="thesis-card-surface">
+    <div class="thesis-card-surface {activePlan?.hidden ? 'is-hidden-card' : ''}">
       <div class="thesis-card-header">
         <div class="badges-wrap">
           <span class="bias-tag {vm.isBearish ? 'bearish' : 'bullish'}">
@@ -485,6 +517,79 @@
 
   .plan-pill.add-btn {
     padding: 4px 6px;
+  }
+
+  /* Pil plan + tombol mata menempel jadi satu grup */
+  .plan-pill-group {
+    display: inline-flex;
+    align-items: stretch;
+    transition: opacity 0.14s ease;
+  }
+
+  .plan-pill-group .plan-pill {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  .pill-eye-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 6px;
+    background: var(--bg-elevated);
+    border: 1px solid transparent;
+    border-left: 1px solid var(--border-hairline);
+    border-radius: 0 var(--radius-sm, 5px) var(--radius-sm, 5px) 0;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.12s ease;
+  }
+
+  .pill-eye-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-main);
+  }
+
+  .pill-eye-btn:focus-visible,
+  .plan-pill:focus-visible,
+  .action-chip:focus-visible {
+    outline: 2px solid var(--brand-cyan);
+    outline-offset: 1px;
+  }
+
+  .plan-pill-group.bull.active .pill-eye-btn {
+    border-color: color-mix(in srgb, var(--bull-color) 42%, transparent);
+    color: var(--bull-color);
+  }
+
+  .plan-pill-group.bear.active .pill-eye-btn {
+    border-color: color-mix(in srgb, var(--bear-color) 42%, transparent);
+    color: var(--bear-color);
+  }
+
+  .plan-pill-group.is-hidden {
+    opacity: 0.55;
+  }
+
+  .plan-pill-group.is-hidden .plan-pill .mono-nums {
+    text-decoration: line-through;
+  }
+
+  .hidden-chip {
+    font-size: 9px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+    color: var(--text-muted);
+  }
+
+  .thesis-card-surface.is-hidden-card {
+    opacity: 0.65;
+  }
+
+  .action-chip.is-off {
+    color: var(--status-warn);
+    background: color-mix(in srgb, var(--status-warn) 14%, transparent);
   }
 
   .preview-toolbar {

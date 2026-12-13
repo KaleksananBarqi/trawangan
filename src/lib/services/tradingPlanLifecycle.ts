@@ -79,6 +79,8 @@ export function isSamePlanSymbol(symA?: string, symB?: string): boolean {
 export type ActiveTradingPlan = ParsedTradingPlan & {
   id: string;
   symbol?: string;
+  /** Plan disembunyikan dari chart & snapshot tanpa dihapus (ikut tersimpan di workspace) */
+  hidden?: boolean;
 };
 
 interface EnvelopeEntrySource {
@@ -546,6 +548,8 @@ export class TradingPlanLifecycle {
   private showThesisCards = true;
   private showContextZones = true;
   private isProjecting = false;
+  /** Sumber kebenaran visibilitas per-plan; dicerminkan ke `plan.hidden` agar ikut persisten */
+  private hiddenPlanIds = new Set<string>();
 
   constructor(private readonly host: TradingPlanHostPort) {}
 
@@ -600,7 +604,45 @@ export class TradingPlanLifecycle {
   }
 
   private notifyChanged(): void {
+    this.syncHiddenPlanState();
     this.host.onStateChanged?.();
+  }
+
+  /**
+   * Cerminkan `hiddenPlanIds` ke record plan (objek baru agar cache UI ter-invalidasi)
+   * dan pastikan drawing milik plan tersembunyi tetap tidak tampil setelah proyeksi/edit ulang.
+   */
+  private syncHiddenPlanState(): void {
+    for (const [planId, record] of this.activePlans) {
+      const shouldHide = this.hiddenPlanIds.has(planId);
+      if (Boolean(record.hidden) !== shouldHide) {
+        const next: ActiveTradingPlan = { ...record };
+        if (shouldHide) next.hidden = true;
+        else delete next.hidden;
+        this.activePlans.set(planId, next);
+      }
+    }
+    if (this.hiddenPlanIds.size === 0) return;
+    const drawings = this.host.getCanvasDrawings() || [];
+    for (const d of drawings) {
+      if (!d?.id || d.visible === false) continue;
+      const planId = this.resolveDrawingPlanId(d);
+      if (planId && this.hiddenPlanIds.has(planId)) {
+        this.applyDrawingVisibility(d, false);
+      }
+    }
+  }
+
+  private resolveDrawingPlanId(d: any): string | undefined {
+    return d?.metadata?.planId || this.drawingPlanMap.get(d?.id);
+  }
+
+  private applyDrawingVisibility(d: any, visible: boolean): void {
+    if (this.host.setCanvasDrawingVisibility) {
+      this.host.setCanvasDrawingVisibility(d.id, visible);
+    } else {
+      d.visible = visible;
+    }
   }
 
   /**
@@ -622,6 +664,7 @@ export class TradingPlanLifecycle {
     const createdDrawings: any[] = [];
     const createdDrawingIds: string[] = [];
     const { stageTimes, defaultAnchorTime, stageDuration, deltaT, paneId, drawContextZones } = params;
+    const isPlanVisible = !this.hiddenPlanIds.has(planId);
 
     // 1. Gambar kotak posisi bertingkat (Staged Position Boxes)
     for (let i = 0; i < plan.targets.length; i++) {
@@ -640,6 +683,7 @@ export class TradingPlanLifecycle {
       const stageDrawingSpec: any = {
         type: 'position',
         paneId,
+        visible: isPlanVisible,
         showPrices: true,
         showTargetLabel: true,
         showStopLabel: true,
@@ -704,6 +748,7 @@ export class TradingPlanLifecycle {
         const entryBoxSpec: any = {
           type: 'box',
           paneId,
+          visible: isPlanVisible,
           anchors: [
             { time: firstStartTime, price: maxEntry },
             { time: lastEndTime, price: minEntry }
@@ -774,7 +819,7 @@ export class TradingPlanLifecycle {
           type: 'box',
           paneId,
           zIndex: -10,
-          visible: this.showContextZones,
+          visible: this.showContextZones && isPlanVisible,
           anchors: [
             { time: firstStartTime, price: zone.high },
             { time: contextZoneEndTime, price: zone.low }
@@ -1257,11 +1302,9 @@ export class TradingPlanLifecycle {
       if (!d?.id) continue;
       const meta = d.metadata || this.drawingMetadata.get(d.id);
       if (meta?.role === 'context_zone') {
-        if (this.host.setCanvasDrawingVisibility) {
-          this.host.setCanvasDrawingVisibility(d.id, visible);
-        } else {
-          d.visible = visible;
-        }
+        const planId = this.resolveDrawingPlanId(d);
+        const planHidden = Boolean(planId && this.hiddenPlanIds.has(planId));
+        this.applyDrawingVisibility(d, visible && !planHidden);
       }
     }
     this.notifyChanged();
@@ -1270,6 +1313,59 @@ export class TradingPlanLifecycle {
   toggleContextZonesVisible(): boolean {
     this.setContextZonesVisible(!this.showContextZones);
     return this.showContextZones;
+  }
+
+  isPlanVisible(planId: string): boolean {
+    return !this.hiddenPlanIds.has(planId);
+  }
+
+  /**
+   * Sembunyikan/tampilkan seluruh drawing milik satu plan (position, entry_zone, context_zone)
+   * tanpa menghapus plan dari daftar aktif maupun Vault.
+   */
+  setPlanVisible(planId: string, visible: boolean): void {
+    if (!planId || !this.activePlans.has(planId)) return;
+    if (visible) this.hiddenPlanIds.delete(planId);
+    else this.hiddenPlanIds.add(planId);
+
+    const ownedIds = this.planDrawingIds.get(planId) || new Set<string>();
+    const drawings = this.host.getCanvasDrawings() || [];
+    for (const d of drawings) {
+      if (!d?.id) continue;
+      if (!ownedIds.has(d.id) && this.resolveDrawingPlanId(d) !== planId) continue;
+      const meta = d.metadata || this.drawingMetadata.get(d.id);
+      // Context zone tetap tunduk pada toggle global "Zona di Chart"
+      const target = visible && (meta?.role !== 'context_zone' || this.showContextZones);
+      this.applyDrawingVisibility(d, target);
+    }
+    this.notifyChanged();
+  }
+
+  togglePlanVisibility(planId: string): boolean {
+    const nextVisible = !this.isPlanVisible(planId);
+    this.setPlanVisible(planId, nextVisible);
+    return nextVisible;
+  }
+
+  getHiddenPlanIds(): string[] {
+    return Array.from(this.hiddenPlanIds);
+  }
+
+  restoreHiddenPlanIds(ids: string[]): void {
+    this.hiddenPlanIds = new Set(Array.isArray(ids) ? ids.filter(Boolean) : []);
+    for (const [planId] of this.activePlans) {
+      const visible = !this.hiddenPlanIds.has(planId);
+      const ownedIds = this.planDrawingIds.get(planId) || new Set<string>();
+      const drawings = this.host.getCanvasDrawings() || [];
+      for (const d of drawings) {
+        if (!d?.id) continue;
+        if (!ownedIds.has(d.id) && this.resolveDrawingPlanId(d) !== planId) continue;
+        const meta = d.metadata || this.drawingMetadata.get(d.id);
+        const target = visible && (meta?.role !== 'context_zone' || this.showContextZones);
+        this.applyDrawingVisibility(d, target);
+      }
+    }
+    this.notifyChanged();
   }
 
   /**
@@ -1287,6 +1383,7 @@ export class TradingPlanLifecycle {
 
     this.activePlans.delete(planId);
     this.planDrawingIds.delete(planId);
+    this.hiddenPlanIds.delete(planId);
     for (const id of idsToDelete) {
       this.drawingMetadata.delete(id);
       this.drawingPlanMap.delete(id);
@@ -1312,6 +1409,7 @@ export class TradingPlanLifecycle {
     this.planDrawingIds.clear();
     this.drawingMetadata.clear();
     this.drawingPlanMap.clear();
+    this.hiddenPlanIds.clear();
     this.notifyChanged();
   }
 
@@ -1328,6 +1426,7 @@ export class TradingPlanLifecycle {
     this.planDrawingIds.clear();
     this.drawingMetadata.clear();
     this.drawingPlanMap.clear();
+    this.hiddenPlanIds.clear();
   }
 
   /**
@@ -1646,6 +1745,7 @@ export class TradingPlanLifecycle {
     this.showThesisCards = showCards;
     const curSym = this.host.getContext().symbol || 'BTCUSDT';
     for (const plan of plans) {
+      if (plan?.hidden && plan.id) this.hiddenPlanIds.add(plan.id);
       if (!this.activePlans.has(plan.id)) {
         const relinked = this.tryRelinkPlanDrawings(plan, curSym);
         if (!relinked) {
@@ -1948,6 +2048,9 @@ export class TradingPlanLifecycle {
     for (const p of filtered.activePlans) {
       const normalizedPlan = activeFilter && !p.symbol ? { ...p, symbol: activeFilter } : p;
       this.activePlans.set(normalizedPlan.id, normalizedPlan);
+      if (normalizedPlan.hidden && normalizedPlan.id) {
+        this.hiddenPlanIds.add(normalizedPlan.id);
+      }
     }
     for (const [k, ids] of filtered.planDrawingIds) {
       this.planDrawingIds.set(k, new Set(ids));

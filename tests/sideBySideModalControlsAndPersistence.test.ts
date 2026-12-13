@@ -172,11 +172,11 @@ test('Ticket #135: Snapshot Preview Modal Controls, Persistence & Quick Shortcut
       'Sidebar SnapshotPreviewModal harus memiliki judul seksi "TATA LETAK TESIS"'
     );
 
-    // 3 opsi pilihan
+    // Pilihan Panel Bawah (menggantikan Side Panel kanan pada orientasi Landscape)
     assert.match(
       modalSource,
-      /Side Panel \(Samping Kanan\)/,
-      'Harus menyertakan pilihan "Side Panel (Samping Kanan)"'
+      /Panel Bawah \(Bawah Grafik\)/,
+      'Harus menyertakan pilihan "Panel Bawah (Bawah Grafik)"'
     );
     assert.match(
       modalSource,
@@ -219,7 +219,7 @@ test('Ticket #135: Snapshot Preview Modal Controls, Persistence & Quick Shortcut
       timestamp: Date.now(),
     };
 
-    // 1. Mode 'side-panel': Lebar bertambah (+380px panel + gap)
+    // 1. Mode 'side-panel' (Landscape Panel Bawah): panel berada di bawah grafik selebar penuh grafik
     const dimSidePanel = calculateCompositeDimensions(baseW, baseH, {
       mode: 'branded',
       scaleMultiplier: 1,
@@ -230,11 +230,12 @@ test('Ticket #135: Snapshot Preview Modal Controls, Persistence & Quick Shortcut
     });
 
     assert.ok(
-      dimSidePanel.width > baseW + 350,
-      `Dimensi side-panel (${dimSidePanel.width}) harus lebih lebar daripada single chart (${baseW})`
+      dimSidePanel.height > baseH + 150,
+      `Dimensi panel bawah (${dimSidePanel.height}) harus lebih tinggi daripada single chart (${baseH})`
     );
-    assert.ok(dimSidePanel.panelX !== undefined, 'dimSidePanel harus menyertakan panelX');
-    assert.ok(dimSidePanel.panelWidth !== undefined, 'dimSidePanel harus menyertakan panelWidth');
+    assert.strictEqual(dimSidePanel.panelX, dimSidePanel.chartX, 'Panel bawah sejajar X dengan chart');
+    assert.strictEqual(dimSidePanel.panelWidth, baseW, 'Panel bawah selebar penuh chart');
+    assert.ok((dimSidePanel.panelY ?? 0) > baseH, 'Panel bawah berada di bawah chart');
 
     // 2. Mode 'overlay': Kembali ke dimensi single chart (tanpa side panel)
     const dimOverlay = calculateCompositeDimensions(baseW, baseH, {

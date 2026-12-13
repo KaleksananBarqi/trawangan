@@ -329,7 +329,7 @@ export class CommandDispatcher {
         }
 
         // 2. Evaluasi perintah shortcut aktif di kanvas terlebih dahulu
-        // (misalnya: tombol 'H' untuk Hand-Pull, 'F' untuk Fit-Chart, dsb.)
+        // (misalnya: 'Shift+H' untuk Hand-Pull, 'F' untuk Fit-Chart, dsb.)
         if (this.dispatch(e)) {
           return;
         }
@@ -567,15 +567,16 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
     {
       id: 'draw-handpull',
       category: 'Alat Gambar (Drawing Tools)',
-      keys: ['H'],
+      keys: ['Shift', 'H'],
       desc: 'Beralih antara Mode Hand-Pull (Tangan Geser Grafik) dan Kursor',
       match: {
+        // Shift+H dipilih agar tombol H tunggal tetap memicu Type-to-Search simbol
         customMatch: (e) =>
           !isEditableElement(e.target) &&
           !e.ctrlKey &&
           !e.metaKey &&
           !e.altKey &&
-          !e.shiftKey &&
+          e.shiftKey &&
           (e.key === 'h' || e.key === 'H' || e.code === 'KeyH'),
       },
     },

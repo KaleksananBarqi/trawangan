@@ -436,7 +436,7 @@
   const POINTER_TOOLS: Array<{ id: DrawingToolType; label: string; shortcut?: string }> = [
     { id: 'cursor', label: 'Kursor (Seleksi & Pindah)', shortcut: 'Esc' },
     { id: 'gesture', label: 'Gesture Draw', shortcut: 'Shift+D' },
-    { id: 'handpull', label: 'Hand-Pull (Geser Kanvas)', shortcut: 'H' },
+    { id: 'handpull', label: 'Hand-Pull (Geser Kanvas)', shortcut: 'Shift+H' },
     { id: 'eraser', label: 'Penghapus Interaktif' }
   ];
 

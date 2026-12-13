@@ -141,7 +141,7 @@ describe('Ticket #133: Core Side-by-Side Dimension Engine & Clean Canvas Separat
   });
 
   describe('2. calculateCompositeDimensions: Tata Letak Side-Panel Dinamis', () => {
-    it('menghitung lebar komposit dengan tambahan side-panel (~380px) dan jarak gap saat thesisLayout === "side-panel"', () => {
+    it('menempatkan panel di bawah grafik selebar sourceWidth dan jarak gap saat thesisLayout === "side-panel"', () => {
       const sourceW = 1000;
       const sourceH = 600;
       const parsedPlan = parseTradingPlan(sampleShortPlanMarkdown);
@@ -157,17 +157,15 @@ describe('Ticket #133: Core Side-by-Side Dimension Engine & Clean Canvas Separat
 
       const dim = calculateCompositeDimensions(sourceW, sourceH, options);
 
-      // Lebar total: (sourceWidth + gap (16) + panelWidth (380) + padding * 2 (48)) * scale (2)
-      // (1000 + 16 + 380 + 48) * 2 = 1444 * 2 = 2888
-      assert.equal(dim.width, 2888);
-      // Chart X dan Y
+      // Lebar total: (sourceWidth + padding * 2 (48)) * scale (2) = 1048 * 2 = 2096
+      assert.equal(dim.width, 2096);
       assert.equal(dim.chartX, 48); // 24 * 2
       assert.equal(dim.chartY, 48); // 24 * 2
       assert.equal(dim.chartWidth, 2000); // 1000 * 2
-      // Koordinat Panel Samping
-      assert.equal(dim.panelX, 2080); // (24 + 1000 + 16) * 2
-      assert.equal(dim.panelY, 48);
-      assert.equal(dim.panelWidth, 760); // 380 * 2
+      // Koordinat Panel Bawah
+      assert.equal(dim.panelX, 48);
+      assert.equal(dim.panelY, (24 + 600 + 16) * 2);
+      assert.equal(dim.panelWidth, 2000);
       assert.equal(dim.panelGap, 32); // 16 * 2
     });
 
@@ -189,14 +187,14 @@ describe('Ticket #133: Core Side-by-Side Dimension Engine & Clean Canvas Separat
 
       const dim = calculateCompositeDimensions(sourceW, sourceH, options);
 
-      // (800 + 20 + 400 + 40) * 1 = 1260
-      assert.equal(dim.width, 1260);
-      assert.equal(dim.panelX, 840); // 20 + 800 + 20
+      assert.equal(dim.width, 840); // 800 + 20*2
+      assert.equal(dim.panelX, 20);
+      assert.equal(dim.panelY, 20 + 500 + 20);
       assert.equal(dim.panelWidth, 400);
       assert.equal(dim.panelGap, 20);
     });
 
-    it('mendukung kalkulasi dimensi side-panel pada mode clean tanpa outer padding dan attribution bar', () => {
+    it('mendukung kalkulasi dimensi panel bawah pada mode clean tanpa outer padding dan attribution bar', () => {
       const sourceW = 1000;
       const sourceH = 600;
       const parsedPlan = parseTradingPlan(sampleShortPlanMarkdown);
@@ -211,24 +209,23 @@ describe('Ticket #133: Core Side-by-Side Dimension Engine & Clean Canvas Separat
 
       const dim = calculateCompositeDimensions(sourceW, sourceH, options);
 
-      // (1000 + 16 + 380) * 2 = 1396 * 2 = 2792
-      assert.equal(dim.width, 2792);
+      assert.equal(dim.width, 2000);
       assert.equal(dim.chartX, 0);
       assert.equal(dim.chartY, 0);
       assert.equal(dim.chartWidth, 2000);
-      assert.equal(dim.panelX, 2032); // (1000 + 16) * 2
-      assert.equal(dim.panelY, 0);
-      assert.equal(dim.panelWidth, 760);
+      assert.equal(dim.panelX, 0);
+      assert.equal(dim.panelY, (600 + 16) * 2);
+      assert.equal(dim.panelWidth, 2000);
       assert.equal(dim.attributionHeight, 0);
     });
 
-    it('memperluas tinggi vertikal kanvas komposit secara dinamis jika narasi tesis membutuhkan ruang lebih tinggi dari chart', () => {
+    it('memperluas tinggi vertikal kanvas komposit secara dinamis mengikuti tinggi panel bawah', () => {
       const sourceW = 1000;
-      const sourceH = 400; // Grafik relatif pendek (400px)
+      const sourceH = 400;
       const parsedLongPlan = parseTradingPlan(sampleLongPlanMarkdown);
 
-      const requiredHeight = calculateThesisPanelHeight(parsedLongPlan, SNAPSHOT_SIDE_PANEL_WIDTH);
-      assert.ok(requiredHeight > 400, `Tinggi narasi tesis (${requiredHeight}px) harus lebih besar dari chart height (400px)`);
+      const requiredHeight = calculateThesisPanelHeight(parsedLongPlan, sourceW, undefined, 'bottom-grid');
+      assert.ok(requiredHeight > 0, `Tinggi panel bawah (${requiredHeight}px) harus > 0`);
 
       const options: SnapshotOptions = {
         mode: 'branded',
@@ -241,16 +238,12 @@ describe('Ticket #133: Core Side-by-Side Dimension Engine & Clean Canvas Separat
 
       const dim = calculateCompositeDimensions(sourceW, sourceH, options);
 
-      // Tinggi komposit harus mengakomodasi requiredHeight + padding * 2 + attributionHeight (60)
-      const expectedTotalH = requiredHeight + 48 + 60;
+      const expectedTotalH = 24 + sourceH + SNAPSHOT_SIDE_PANEL_GAP + requiredHeight + 24 + 60;
       assert.equal(dim.height, expectedTotalH);
-      // Posisi chart tetap top-aligned dengan rasio 1:1 tanpa peregangan vertikal (chartHeight tetap 400)
       assert.equal(dim.chartY, 24);
       assert.equal(dim.chartHeight, 400);
-      // Tinggi panel samping mencakup tinggi dinamis yang diperlukan
       assert.equal(dim.panelHeight, requiredHeight);
-      // Attribution bar berada di bawah elemen tertinggi
-      assert.equal(dim.attributionY, 24 + requiredHeight);
+      assert.equal(dim.attributionY, 24 + sourceH + SNAPSHOT_SIDE_PANEL_GAP + requiredHeight + 12);
     });
 
     it('menggunakan options.activePlans jika options.tradingPlan tidak disuplai langsung', () => {
@@ -268,9 +261,9 @@ describe('Ticket #133: Core Side-by-Side Dimension Engine & Clean Canvas Separat
       };
 
       const dim = calculateCompositeDimensions(sourceW, sourceH, options);
-      // Harus mengenali activePlans dan menghitung lebar panel samping
-      assert.equal(dim.width, 1000 + 16 + 380 + 48);
-      assert.ok(dim.panelWidth && dim.panelWidth > 0);
+      assert.equal(dim.width, 1000 + 48);
+      assert.equal(dim.panelWidth, 1000);
+      assert.ok((dim.panelHeight ?? 0) > 0);
     });
 
     it('mendukung options.plan sebagai fallback terdepresiasi jika tradingPlan tidak disediakan', () => {
@@ -288,18 +281,18 @@ describe('Ticket #133: Core Side-by-Side Dimension Engine & Clean Canvas Separat
       };
 
       const dim = calculateCompositeDimensions(sourceW, sourceH, options);
-      assert.equal(dim.width, 1000 + 16 + 380 + 48);
-      assert.ok(dim.panelWidth && dim.panelWidth > 0);
+      assert.equal(dim.width, 1000 + 48);
+      assert.equal(dim.panelWidth, 1000);
     });
 
     it('multi-plan: activePlans[0] berfungsi sebagai primary active trading plan (Spec #132 / Q10)', () => {
       const sourceW = 1000;
-      const sourceH = 400; // Pilih sourceHeight lebih rendah agar perbedaan tinggi panel terlihat jelas
+      const sourceH = 400;
       const parsedPlan1 = parseTradingPlan(sampleShortPlanMarkdown);
       const parsedPlan2 = parseTradingPlan(sampleLongPlanMarkdown);
 
-      const h1 = calculateThesisPanelHeight(parsedPlan1, SNAPSHOT_SIDE_PANEL_WIDTH);
-      const h2 = calculateThesisPanelHeight(parsedPlan2, SNAPSHOT_SIDE_PANEL_WIDTH);
+      const h1 = calculateThesisPanelHeight(parsedPlan1, sourceW, undefined, 'bottom-grid');
+      const h2 = calculateThesisPanelHeight(parsedPlan2, sourceW, undefined, 'bottom-grid');
       assert.notEqual(h1, h2, 'Kedua plan harus memiliki tinggi kalkulasi yang berbeda');
 
       const optionsWithPlan1First: SnapshotOptions = {
@@ -315,7 +308,7 @@ describe('Ticket #133: Core Side-by-Side Dimension Engine & Clean Canvas Separat
       };
 
       const dim1 = calculateCompositeDimensions(sourceW, sourceH, optionsWithPlan1First);
-      assert.equal(dim1.panelHeight, Math.max(sourceH, h1));
+      assert.equal(dim1.panelHeight, h1);
 
       const optionsWithPlan2First: SnapshotOptions = {
         mode: 'clean',
@@ -330,7 +323,7 @@ describe('Ticket #133: Core Side-by-Side Dimension Engine & Clean Canvas Separat
       };
 
       const dim2 = calculateCompositeDimensions(sourceW, sourceH, optionsWithPlan2First);
-      assert.equal(dim2.panelHeight, Math.max(sourceH, h2));
+      assert.equal(dim2.panelHeight, h2);
     });
   });
 
