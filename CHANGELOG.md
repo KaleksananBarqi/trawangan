@@ -5,6 +5,19 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.73.0] - 2026-12-18
+
+### 🚀 Ditambahkan (Added)
+- **Local MCP Bridge — Hubungkan AI Agent & Asisten Cerdas ke Terminal (#239 — Usulan: `@artofsurge`):**
+  - Kini Anda dapat menghubungkan asisten AI lokal (seperti Claude Desktop, Cursor, maupun Antigravity) langsung ke ruang kerja **trawangan** secara *opt-in* (nonaktif secara bawaan) melalui menu **Pengaturan → MCP**, lengkap dengan tombol salin konfigurasi instan, pengujian koneksi (*self-check*), dan log 20 aktivitas panggilan terbaru.
+  - **Akses Baca Data Pasar & Visual Chart (*Read-Only*):** AI dapat membaca data candle OHLCV lintas *timeframe*, konteks simbol dan grafik aktif, daftar indikator terpasang, isi beserta hasil validasi *Pine Script*, daftar *Price Alert*, *Trade Plan Vault*, telemetri derivatif, jadwal event makro, hingga mengambil tangkapan layar grafik untuk analisis visual.
+  - **Pembaruan Real-Time Otomatis:** Klien AI yang terhubung otomatis menerima pembaruan saat *candle* baru ditutup, instrumen berganti, atau *alert* maupun *Trade Plan* berubah.
+  - **Mode Otonom Opsional (*Izinkan Mutasi*):** Tersedia sakelar terpisah **Izinkan Mutasi** (nonaktif secara bawaan) bagi trader yang ingin mengizinkan AI mengganti simbol/*timeframe*, memasang indikator, menggambar anotasi teknikal, menyusun *Trade Plan*, hingga mengelola *Price Alert* — lengkap dengan perlindungan karya manual, tombol cepat **Undo**, dan tombol **Bersihkan AI** langsung di kanvas.
+
+### 🔄 Diubah (Changed)
+- **Pembaruan Dokumentasi & Halaman Pengenalan:**
+  - Menyegarkan dokumentasi proyek (termasuk dukungan bahasa Jawa Arekan, Indonesia, dan panduan penggunaan *Local MCP Bridge*) serta halaman web resmi agar selaras dengan kapabilitas baru.
+
 ## [0.72.0] - 2026-12-18
 
 ### 🚀 Ditambahkan (Added)

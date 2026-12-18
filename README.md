@@ -283,6 +283,13 @@ npm run tauri build
 
 ---
 
+## Architecture Decision Records (`docs/adr/`)
+
+All key architectural and domain decisions for `trawangan` are recorded in `docs/adr/`:
+- [ADR 0001: Brand Identity & Signature Theme](docs/adr/0001-brand-identity-and-theming-system.md) · [ADR 0002: Landing Page & Distribution](docs/adr/0002-distribution-and-landing-page-strategy.md) · [ADR 0003: Core Architecture Guardrails](docs/adr/0003-core-architecture-and-lightweight-guardrails.md) · [ADR 0004: Docked Structural Shell](docs/adr/0004-docked-structural-shell-and-side-by-side-ide.md) · [ADR 0007: Unified Object Tree](docs/adr/0007-unified-object-tree-and-browser-deep-link-bridge.md) · [ADR 0014: Deterministic Trading Plan](docs/adr/0014-deterministic-trading-plan-ingestion-and-multi-target-positions.md) · [ADR 0019: Thesis Surface & Trade Plan Vault](docs/adr/0019-chart-mode-preset-memory-chart-dominant-thesis-trade-plan-vault-and-auto-alerts.md) · [ADR 0021: Yahoo Finance Multi-Asset](docs/adr/0021-yahoo-finance-provider-and-dynamic-feeder-routing.md) · [ADR 0024: Crypto Macro Index](docs/adr/0024-crypto-macro-index-and-synthetic-basket-feeder.md) · [ADR 0030: Tauri v2 Mobile Readiness (iOS & Android)](docs/adr/0030-tauri-v2-mobile-readiness-and-adaptive-touch-shell.md) · [ADR 0031: Opt-In Execution Bridge & Manual Order Ticket](docs/adr/0031-opt-in-execution-bridge-and-decoupled-manual-order-ticket.md) · [ADR 0032: Docked Thesis Preview, Arekan i18n, Onboarding & Apache-2.0](docs/adr/0032-docked-thesis-preview-arekan-i18n-onboarding-and-apache2-license.md) · [ADR 0033: Upstream Engine & Asset Attribution Governance](docs/adr/0033-upstream-engine-and-asset-attribution-governance.md) · [ADR 0034: Local MCP Bridge & Read-Only Context Isolation](docs/adr/0034-local-mcp-bridge-and-read-only-context-isolation.md)
+
+---
+
 ## License & Mandatory Attribution (Apache 2.0 + `NOTICE`)
 
 Distributed under the **Apache License, Version 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
