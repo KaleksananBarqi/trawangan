@@ -1,3 +1,4 @@
+import { isPineOverlayDeclaration } from '../../data/indicatorPresets';
 import type {
   CellSnapshot,
   PaneLayoutEntry,
@@ -43,10 +44,7 @@ function buildFallbackPaneLayoutFromWeights(
 
   // Ambil daftar judul indikator non-overlay yang kemungkinan membentuk sub-pane berurutan
   const nonOverlayTitles = (indicators || [])
-    .filter((ind) => {
-      const src = ind?.source || '';
-      return !src.includes('overlay=true') && !src.includes('overlay = true');
-    })
+    .filter((ind) => !isPineOverlayDeclaration(ind?.source))
     .map((ind) => (ind?.title || '').trim())
     .filter(Boolean);
 

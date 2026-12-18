@@ -196,6 +196,55 @@ export function deriveShellColor(background: string): string {
 }
 
 /**
+ * Mengekstrak nilai alpha (0.0 - 1.0) dari string warna CSS (hex, rgb, rgba, transparent).
+ */
+export function extractColorAlpha(color?: string | null): number {
+  if (!color || typeof color !== 'string') return 0;
+  const s = color.trim().toLowerCase();
+  if (!s || s === 'transparent') return 0;
+  if (s.startsWith('#')) {
+    const raw = s.slice(1);
+    if (raw.length === 4) {
+      return parseInt(raw[3] + raw[3], 16) / 255;
+    }
+    if (raw.length === 8) {
+      return parseInt(raw.slice(6, 8), 16) / 255;
+    }
+    return 1;
+  }
+  const m = s.match(/^rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*(?:,\s*([\d.]+)\s*)?\)/);
+  if (m) {
+    return m[1] !== undefined ? Math.max(0, Math.min(1, parseFloat(m[1]))) : 1;
+  }
+  return 1;
+}
+
+/**
+ * Memastikan warna angka OHLC di statusline/legend terbaca jelas di atas latar chart.
+ * Urutan fallback: bodyColor -> borderColor -> textMain -> fallback kontras tinggi.
+ * Menangani warna transparan (mode Hollow Candles) dan warna gelap/kontras rendah.
+ */
+export function resolveReadableOhlcColor(
+  background: string,
+  bodyColor: string | null | undefined,
+  borderColor: string | null | undefined,
+  textMain: string
+): string {
+  const minContrast = 3.0;
+  const isReadable = (candidate?: string | null): candidate is string => {
+    if (!candidate || typeof candidate !== 'string') return false;
+    if (extractColorAlpha(candidate) < 0.35) return false;
+    if (!parseRgb(candidate)) return false;
+    return getContrastRatio(candidate, background) >= minContrast;
+  };
+
+  if (isReadable(bodyColor)) return bodyColor;
+  if (isReadable(borderColor)) return borderColor;
+  if (isReadable(textMain)) return textMain;
+  return isDarkColor(background) ? '#F7F7F7' : '#1A1A1A';
+}
+
+/**
  * Menjamin warna teks memiliki polaritas kontras yang terbaca terhadap warna latar belakang.
  * Jika latar gelap tetapi kandidat teks juga gelap (atau sebaliknya latar terang & teks terang),
  * otomatis mengembalikan warna teks kontras yang aman.

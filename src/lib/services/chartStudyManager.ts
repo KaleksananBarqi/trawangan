@@ -4,7 +4,7 @@ import { IndicatorRegistry } from './indicatorRegistry';
 import { normalizeVpvrInputs, toEngineVpvrOptions, type VpvrOptions, type EngineVpvrOptions } from './vpvrProfile';
 export { normalizeVpvrInputs, toEngineVpvrOptions, type VpvrOptions, type EngineVpvrOptions };
 import { resolveEffectiveVolumeColors } from '../constants/themes';
-import { isVolumeIndicator } from '../data/indicatorPresets';
+import { isPineOverlayDeclaration, isVolumeIndicator } from '../data/indicatorPresets';
 import { computePaneSignature } from './persistence/workspaceSchema';
 import { buildNativeTypeMap } from './chartPaneTopology';
 import type {
@@ -942,7 +942,7 @@ export class ChartStudyManager {
     }
 
     const resolved = this.resolveStudyInputs(descriptor);
-    const isOverlay = source.includes('overlay=true') || source.includes('overlay = true');
+    const isOverlay = isPineOverlayDeclaration(source);
     const addOptions: Record<string, any> = {
       language: 'pine',
       title: cleanTitle,

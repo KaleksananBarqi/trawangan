@@ -110,7 +110,7 @@ import {
   sanitizeRendererConfigForPersistence,
   type ActiveThemeCandleColors,
 } from './persistence/rendererConfigSanitizer';
-import { deriveBorderColor, generateVelaThemeTokens, isDarkColor, withAlpha } from '../utils/colorUtils';
+import { deriveBorderColor, generateVelaThemeTokens, isDarkColor, resolveReadableOhlcColor, withAlpha } from '../utils/colorUtils';
 import {
   type MarketSession,
   isSessionSupported,
@@ -1910,6 +1910,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.syncNativeVolumeColors(cell);
     this.syncCellMacroState(cell);
     this.installHollowCandleChromeGuard(cell);
+    this.installStatuslineContrastGuard(cell);
     attachMainPaneOpacityAdapter(cell, this.mainPaneObjectsOpacity);
     attachPriceScaleInputGuard(cell);
     if (!this.scalePriceOnlyByCell.has(cell)) {
@@ -2134,6 +2135,9 @@ export class ChartSessionController implements WorkspaceChartPort {
         if (!hasExplicitTimezone && self.timezone) {
           targetScene.timezone = self.timezone;
         }
+      }
+      if (patch?.candles || patch?.bars || patch?.line || patch?.area || patch?.baseline) {
+        self.syncCellStatuslineColors(cell);
       }
       return res;
     };
@@ -3251,6 +3255,76 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   /**
+   * Menyinkronkan ulang warna statusline pada satu sel dengan aman.
+   */
+  private syncCellStatuslineColors(cell: any): void {
+    if (typeof cell?.syncStatuslineColors === 'function') {
+      try { cell.syncStatuslineColors(); } catch (_) { }
+    }
+  }
+
+  /**
+   * Menjaga agar warna angka OHLC & persentase perubahan di statusline tetap terbaca
+   * saat mode Hollow Candles membuat upColor transparan atau saat warna lilin ber-kontras rendah.
+   * Urutan fallback: warna body -> warna border/wick -> warna teks utama tema.
+   */
+  private installStatuslineContrastGuard(cell: any): void {
+    const statusline = cell?.statusline || cell?.chart?.statusline;
+    if (!statusline || typeof statusline.setDirectionColors !== 'function') return;
+    if ((statusline.setDirectionColors as any).__trawanganContrastGuard) {
+      this.syncCellStatuslineColors(cell);
+      return;
+    }
+
+    const origSetDirectionColors = statusline.setDirectionColors.bind(statusline);
+    const controller = this;
+    const wrapped = function (
+      up: string | null,
+      down: string | null,
+      isUp: ((bar: any) => boolean) | null = null,
+      readout: 'ohlc' | 'value' = 'ohlc'
+    ) {
+      const visual = controller.resolveActiveThemeVisualState();
+      const chart = cell?.chart || cell?.inner;
+      const renderer = chart?.renderer?.renderer || chart?.renderer;
+      const cfg = typeof renderer?.getConfig === 'function' ? renderer.getConfig() : null;
+      const bg = visual.effectiveBg || '#0F0F0F';
+      const fallbackText = visual.effectiveText || '#F7F7F7';
+
+      const upFallbackBorder =
+        cfg?.candles?.borderUpColor ||
+        cfg?.candles?.wickUpColor ||
+        visual.candleColors.borderUpColor ||
+        visual.candleColors.wickUpColor ||
+        visual.solidUpColor;
+      const downFallbackBorder =
+        cfg?.candles?.borderDownColor ||
+        cfg?.candles?.wickDownColor ||
+        visual.candleColors.borderDownColor ||
+        visual.candleColors.wickDownColor;
+
+      const safeUp = resolveReadableOhlcColor(
+        bg,
+        up ?? visual.candleColors.upColor,
+        upFallbackBorder,
+        fallbackText
+      );
+      const safeDown = resolveReadableOhlcColor(
+        bg,
+        down ?? visual.candleColors.downColor,
+        downFallbackBorder,
+        fallbackText
+      );
+
+      return origSetDirectionColors(safeUp, safeDown, isUp, readout);
+    };
+    (wrapped as any).__trawanganContrastGuard = true;
+    statusline.setDirectionColors = wrapped;
+
+    this.syncCellStatuslineColors(cell);
+  }
+
+  /**
    * Menyinkronkan domain visual global (tema background/teks, gridMode, timezone, currentPriceLine)
    * tanpa menimpa override gaya candle/margin spesifik sel (K3).
    */
@@ -3374,6 +3448,7 @@ export class ChartSessionController implements WorkspaceChartPort {
               }
               r.scheduler?.invalidate?.(7);
             }
+            this.syncCellStatuslineColors(cell);
           }
           this.syncNativeVolumeColors();
         } catch (err) {

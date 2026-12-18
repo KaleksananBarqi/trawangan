@@ -70,9 +70,9 @@ describe('Unified Indicator Catalog & 76 Native Indicators Suite (#194)', () => 
       assert.strictEqual(fractal.category, 'Signals', 'Williams Fractal harus Signals');
     });
 
-    test('memuat 10 Pine Presets resmi secara harmonis', () => {
+    test('memuat 13 Pine Presets resmi secara harmonis', () => {
       const presets = catalogService.getPinePresets();
-      assert.strictEqual(presets.length, 10, 'Harus memuat tepat 10 preset Pine resmi');
+      assert.strictEqual(presets.length, 13, 'Harus memuat tepat 13 preset Pine resmi');
 
       for (const p of presets) {
         assert.strictEqual(p.kind, 'pine');
@@ -118,8 +118,8 @@ describe('Unified Indicator Catalog & 76 Native Indicators Suite (#194)', () => 
       const all = catalogService.getAllIndicators(dummyCustomScripts);
       assert.strictEqual(
         all.length,
-        76 + 10 + 2,
-        'Total indikator gabungan harus 88 (76 Native + 10 Presets + 2 Kustom)'
+        76 + 13 + 2,
+        'Total indikator gabungan harus 91 (76 Native + 13 Presets + 2 Kustom)'
       );
     });
   });
@@ -133,10 +133,11 @@ describe('Unified Indicator Catalog & 76 Native Indicators Suite (#194)', () => 
       assert.ok(trendItems.every((i) => i.category === 'Trend'));
 
       const profileItems = catalogService.filterIndicators(all, { category: 'Profile' });
-      assert.strictEqual(profileItems.length, 3, 'Profile harus mencakup VPVR, Pivot Points, dan Key Levels');
+      assert.strictEqual(profileItems.length, 4, 'Profile harus mencakup VPVR, Pivot Points, Key Levels, dan All-in-One');
       assert.ok(profileItems.some((i) => i.nativeType === 'vpvr'));
       assert.ok(profileItems.some((i) => i.nativeType === 'pivot-points'));
       assert.ok(profileItems.some((i) => i.id === 'key-levels'));
+      assert.ok(profileItems.some((i) => i.id === 'all-in-one-pdh-pdl-fvg-vwap'));
 
       const signalsItems = catalogService.filterIndicators(all, { category: 'Signals' });
       assert.ok(signalsItems.length > 0, 'Kategori Signals harus menemukan indikator (misal: Williams Fractal)');
@@ -192,7 +193,7 @@ describe('Unified Indicator Catalog & 76 Native Indicators Suite (#194)', () => 
       assert.ok(nativeOnly.every((i) => i.kind === 'native'));
 
       const pineOnly = catalogService.filterIndicators(all, { kind: 'pine' });
-      assert.strictEqual(pineOnly.length, 10);
+      assert.strictEqual(pineOnly.length, 13);
       assert.ok(pineOnly.every((i) => i.kind === 'pine'));
     });
   });

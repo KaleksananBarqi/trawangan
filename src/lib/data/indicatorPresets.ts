@@ -13,6 +13,18 @@ export interface IndicatorPreset {
 }
 
 /**
+ * Memeriksa apakah deklarasi indicator()/strategy() pada kode Pine Script menargetkan overlay=true,
+ * tanpa terkecoh oleh komentar atau parameter `force_overlay=true`.
+ */
+export function isPineOverlayDeclaration(source?: string | null): boolean {
+  if (!source || typeof source !== 'string') return false;
+  const stripped = source
+    .replace(/\/\/[^\n]*/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  return /(?:^|[^a-zA-Z0-9_])overlay\s*=\s*true\b/.test(stripped);
+}
+
+/**
  * Memeriksa apakah judul indikator merepresentasikan indikator Volume resmi
  */
 export function isVolumeIndicator(title?: string): boolean {
@@ -280,7 +292,7 @@ plot(showMA ? volMA : na, "Volume MA", color=maColor, linewidth=2)
   },
   {
     id: 'double-ema',
-    name: 'Double EMA (13/21)',
+    name: 'Double EMA 13/21',
     category: 'Trend',
     description: 'Dua Exponential Moving Average (EMA 13 & EMA 21) dengan pewarnaan area cloud dinamis untuk membaca arah tren jangka pendek.',
     overlay: true,
@@ -291,13 +303,13 @@ indicator(title="Double EMA", shorttitle="EMA 13/21", overlay=true)
 grp1 = "EMA 13"
 len1 = input.int(13, minval=1, title="Length", group=grp1)
 src1 = input.source(close, title="Source", group=grp1)
-col1 = input.color(color.blue, title="Color", group=grp1)
+col1 = input.color(#2962FF, title="Color", group=grp1)
 
 // --- Input EMA 21 ---
 grp2 = "EMA 21"
 len2 = input.int(21, minval=1, title="Length", group=grp2)
 src2 = input.source(close, title="Source", group=grp2)
-col2 = input.color(color.orange, title="Color", group=grp2)
+col2 = input.color(#FF6D00, title="Color", group=grp2)
 
 // --- Pengaturan Visual Tambahan ---
 grpVisual  = "Visual Tambahan"
@@ -312,10 +324,10 @@ ema21 = ta.ema(src2, len2)
 p1 = plot(ema13, title="EMA 13", color=col1, linewidth=2)
 p2 = plot(ema21, title="EMA 21", color=col2, linewidth=2)
 
-// --- Fill Area ---
+// --- Fill Area (Blind Mode: Biru Bullish / Oranye Bearish) ---
 // Opasitas 45% diubah menjadi nilai transparansi Pine Script (100 - 45 = 55)
 transpVal = 100 - opacityVal
-fillColor = ema13 >= ema21 ? color.new(color.green, transpVal) : color.new(color.red, transpVal)
+fillColor = ema13 >= ema21 ? color.new(#2962FF, transpVal) : color.new(#FF6D00, transpVal)
 fill(p1, p2, color=showFill ? fillColor : na, title="EMA Trend Cloud")
 `,
   },
@@ -424,7 +436,7 @@ plotchar(lblCond(showMOpen) ? mOpen : na, "Txt Monthly Open", char="·", locatio
   },
   {
     id: 'smc-luxalgo',
-    name: 'Smart Money Concepts [LuxAlgo]',
+    name: 'Smart Money Concepts (LuxAlgo)',
     category: 'Signals',
     description: 'Struktur pasar Smart Money Concepts (BOS/CHoCH internal & swing), Order Blocks, Fair Value Gaps (FVG), Equal Highs/Lows, serta zona Premium/Discount.',
     overlay: true,
@@ -442,9 +454,9 @@ BEARISH_LEG                     = 0
 BULLISH                         = +1
 BEARISH                         = -1
 
-GREEN                           = #089981
-RED                             = #F23645
-BLUE                            = #2157f3
+GREEN                           = #2962FF
+RED                             = #FF6D00
+BLUE                            = #56B4E9
 GRAY                            = #878b94
 MONO_BULLISH                    = #b2b5be
 MONO_BEARISH                    = #5d606b
@@ -531,10 +543,10 @@ showSwingOrderBlocksInput       = input(        false,      'Swing Order Blocks'
 swingOrderBlocksSizeInput       = input.int(    5,          '',                         group = BLOCKS_GROUP,   minval = 1, maxval = 20,                    inline = 'ob') 
 orderBlockFilterInput           = input.string( 'Atr',      'Order Block Filter',       group = BLOCKS_GROUP,   tooltip = orderBlockFilterTooltip,          options = [ATR, RANGE])
 orderBlockMitigationInput       = input.string( HIGHLOW,    'Order Block Mitigation',   group = BLOCKS_GROUP,   tooltip = orderBlockMitigationTooltip,      options = [CLOSE,HIGHLOW])
-internalBullishOrderBlockColor  = input.color(color.new(#3179f5, 80), 'Internal Bullish OB',    group = BLOCKS_GROUP)
-internalBearishOrderBlockColor  = input.color(color.new(#f77c80, 80), 'Internal Bearish OB',    group = BLOCKS_GROUP)
-swingBullishOrderBlockColor     = input.color(color.new(#1848cc, 80), 'Bullish OB',             group = BLOCKS_GROUP)
-swingBearishOrderBlockColor     = input.color(color.new(#b22833, 80), 'Bearish OB',             group = BLOCKS_GROUP)
+internalBullishOrderBlockColor  = input.color(color.new(#2962FF, 80), 'Internal Bullish OB',    group = BLOCKS_GROUP)
+internalBearishOrderBlockColor  = input.color(color.new(#FF6D00, 80), 'Internal Bearish OB',    group = BLOCKS_GROUP)
+swingBullishOrderBlockColor     = input.color(color.new(#0072B2, 80), 'Bullish OB',             group = BLOCKS_GROUP)
+swingBearishOrderBlockColor     = input.color(color.new(#D55E00, 80), 'Bearish OB',             group = BLOCKS_GROUP)
 
 showEqualHighsLowsInput         = input(        true,       'Equal High/Low',           group = EQUAL_GROUP,    tooltip = showEqualHighsLowsTooltip)
 equalHighsLowsLengthInput       = input.int(    3,          'Bars Confirmation',        group = EQUAL_GROUP,    tooltip = equalHighsLowsLengthTooltip,      minval = 1)
@@ -544,8 +556,8 @@ equalHighsLowsSizeInput         = input.string( TINY,       'Label Size',       
 showFairValueGapsInput          = input(        false,      'Fair Value Gaps',          group = GAPS_GROUP,     tooltip = showFairValueGapsTooltip)
 fairValueGapsThresholdInput     = input(        true,       'Auto Threshold',           group = GAPS_GROUP,     tooltip = fairValueGapsThresholdTooltip)
 fairValueGapsTimeframeInput     = input.timeframe('',       'Timeframe',                group = GAPS_GROUP,     tooltip = fairValueGapsTimeframeTooltip)
-fairValueGapsBullColorInput     = input.color(color.new(#00ff68, 70), 'Bullish FVG' , group = GAPS_GROUP)
-fairValueGapsBearColorInput     = input.color(color.new(#ff0008, 70), 'Bearish FVG' , group = GAPS_GROUP)
+fairValueGapsBullColorInput     = input.color(color.new(#56B4E9, 70), 'Bullish FVG' , group = GAPS_GROUP)
+fairValueGapsBearColorInput     = input.color(color.new(#CC79A7, 70), 'Bearish FVG' , group = GAPS_GROUP)
 fairValueGapsExtendInput        = input.int(    1,          'Extend FVG',               group = GAPS_GROUP,     tooltip = fairValueGapsExtendTooltip,       minval = 0)
 
 showDailyLevelsInput            = input(        false,      'Daily',    group = LEVELS_GROUP,   inline = 'daily')
@@ -558,7 +570,7 @@ showMonthlyLevelsInput          = input(        false,      'Monthly',   group =
 monthlyLevelsStyleInput         = input.string( SOLID,      '',         group = LEVELS_GROUP,   inline = 'monthly', options = [SOLID,DASHED,DOTTED])
 monthlyLevelsColorInput         = input(        BLUE,       '',         group = LEVELS_GROUP,   inline = 'monthly')
 
-showPremiumDiscountZonesInput   = input(        false,      'Premium/Discount Zones',   group = ZONES_GROUP , tooltip = showPremiumDiscountZonesTooltip)
+showPremiumDiscountZonesInput   = input(        true,       'Premium/Discount Zones',   group = ZONES_GROUP , tooltip = showPremiumDiscountZonesTooltip)
 premiumZoneColorInput           = input.color(  RED,        'Premium Zone',             group = ZONES_GROUP)
 equilibriumZoneColorInput       = input.color(  GRAY,       'Equilibrium Zone',         group = ZONES_GROUP)
 discountZoneColorInput          = input.color(  GREEN,      'Discount Zone',            group = ZONES_GROUP)
@@ -1276,6 +1288,869 @@ alertcondition(currentAlerts.bullishFairValueGap,       'Bullish FVG',          
 alertcondition(currentAlerts.bearishFairValueGap,       'Bearish FVG',                  'Bearish FVG formed')
 
 //---------------------------------------------------------------------------------------------------------------------}
+`,
+  },
+  {
+    id: 'stochastic-533',
+    name: 'Stochastic 5,3,3',
+    category: 'Momentum',
+    description: 'Osilator Stochastic (5, 3, 3) dengan palet Blind Mode (Biru/Oranye) untuk membaca momentum jenuh beli (80) dan jenuh jual (20).',
+    overlay: false,
+    sourceCode: `//@version=6
+indicator(title="Stochastic", shorttitle="Stoch", overlay=false, format=format.price, precision=2, timeframe="", timeframe_gaps=true)
+periodK = input.int(5, title="%K Length", minval=1)
+smoothK = input.int(3, title="%K Smoothing", minval=1)
+periodD = input.int(3, title="%D Smoothing", minval=1)
+k = ta.sma(ta.stoch(close, high, low, periodK), smoothK)
+d = ta.sma(k, periodD)
+plot(k, title="%K", color=#2962FF)
+plot(d, title="%D", color=#FF6D00)
+h0 = hline(80, "Upper Band", color=#787B86)
+hline(50, "Middle Band", color=color.new(#787B86, 50))
+h1 = hline(20, "Lower Band", color=#787B86)
+fill(h0, h1, color=color.rgb(41, 98, 255, 90), title="Background")
+`,
+  },
+  {
+    id: 'all-in-one-pdh-pdl-fvg-vwap',
+    name: 'All-in-One PDH/PDL, FVG/IFVG & Multi-TF VWAP',
+    category: 'Profile',
+    description: 'Menggabungkan Key Levels (PDH/PDL), detektor FVG & Inverse FVG (IFVG), serta Multi-Timeframe VWAP (Daily, Weekly, Monthly + Previous) dalam palet Blind Mode.',
+    overlay: true,
+    sourceCode: `//@version=6
+indicator("All-in-One: PDH/PDL, FVG/IFVG & Multi-TF VWAP", shorttitle="KL + FVG/IFVG + VWAP", overlay=true, max_boxes_count=500)
+
+// ==============================================================================
+// 1. INPUTS - KEY LEVELS (HANYA PDH & PDL)
+// ==============================================================================
+grp_kl = "KEY LEVELS (PDH & PDL)"
+
+showAllKL   = input.bool(true, "Tampilkan Key Levels", group=grp_kl)
+onlyToday   = input.bool(false, "Hanya Tampilkan di Hari Berjalan", tooltip="Jika mati, garis tampil di seluruh histori saat chart digeser.", group=grp_kl)
+showLabels  = input.bool(true, "Tampilkan Label Teks", group=grp_kl)
+labelOffset = input.int(3, "Jarak Label ke Kanan (Bar)", minval=0, maxval=50, tooltip="Jarak tulisan PDH/PDL dari candle terakhir.", group=grp_kl)
+lineWidth   = input.int(1, "Ketebalan Garis", minval=1, maxval=4, group=grp_kl)
+
+defaultGray = color.new(#9598A1, 45)
+
+showPDH     = input.bool(true, "PDH (dashed)", inline="pdh", group=grp_kl)
+colPDH      = input.color(defaultGray, "", inline="pdh", group=grp_kl)
+
+showPDL     = input.bool(true, "PDL (dashed)", inline="pdl", group=grp_kl)
+colPDL      = input.color(defaultGray, "", inline="pdl", group=grp_kl)
+
+// ==============================================================================
+// 2. INPUTS - FVG & IFVG FINDER (BLIND MODE)
+// ==============================================================================
+grp_fvg = "FVG & IFVG FINDER (KANAN KE KIRI)"
+
+showFVG   = input.bool(true, "Tampilkan FVG & IFVG", group=grp_fvg)
+maxFvg    = input.int(5, "Maksimal FVG/IFVG Aktif", minval=1, maxval=50, tooltip="Hanya menampilkan N FVG/IFVG aktif terbaru dari kanan ke kiri.", group=grp_fvg)
+transpVal = input.int(85, "Transparansi (%)", minval=0, maxval=100, group=grp_fvg)
+fvgColor  = input.color(#56B4E9, "Warna FVG", group=grp_fvg)
+ifvgColor = input.color(#FF6D00, "Warna IFVG", group=grp_fvg)
+
+// ==============================================================================
+// 3. INPUTS - MULTI-TF VWAP
+// ==============================================================================
+grp_vwap = "MULTI-TF VWAP"
+
+showAllVwap = input.bool(true,  "Tampilkan Semua VWAP", group=grp_vwap)
+
+showDaily   = input.bool(true,  "Daily VWAP",          inline="d",  group=grp_vwap)
+colDaily    = input.color(#FFEB3B, "",                 inline="d",  group=grp_vwap)
+
+showWeekly  = input.bool(false, "Weekly VWAP",         inline="w",  group=grp_vwap)
+colWeekly   = input.color(#29B6F6, "",                 inline="w",  group=grp_vwap)
+
+showMonthly = input.bool(false, "Monthly VWAP",        inline="m",  group=grp_vwap)
+colMonthly  = input.color(#AB47BC, "",                 inline="m",  group=grp_vwap)
+
+showBands   = input.bool(false, "Daily bands ±1σ ±2σ", inline="b",  group=grp_vwap)
+colBands    = input.color(#FFEB3B, "",                 inline="b",  group=grp_vwap)
+
+showPrevD   = input.bool(true,  "Prev day VWAP",       inline="pd", group=grp_vwap)
+colPrevD    = input.color(#FFEB3B, "",                 inline="pd", group=grp_vwap)
+
+showPrevW   = input.bool(true,  "Prev week VWAP",      inline="pw", group=grp_vwap)
+colPrevW    = input.color(#29B6F6, "",                 inline="pw", group=grp_vwap)
+
+showPrevM   = input.bool(true,  "Prev month VWAP",     inline="pm", group=grp_vwap)
+colPrevM    = input.color(#AB47BC, "",                 inline="pm", group=grp_vwap)
+
+
+// ==============================================================================
+// LOGIKA & PLOT - KEY LEVELS (PDH & PDL)
+// ==============================================================================
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+
+isToday = time("D") == timenow - (timenow % 86400000)
+canPlot(bool cond) => showAllKL and cond and (not onlyToday or isToday)
+
+chartOnly = display.pane + display.price_scale
+
+// KHUSUS DATA WINDOW: Hanya PDH & PDL
+plot(pdh, "PDH", color=color.new(colPDH, 0), display=display.data_window)
+plot(pdl, "PDL", color=color.new(colPDL, 0), display=display.data_window)
+
+// Plot garis di chart
+plot(canPlot(showPDH) ? pdh : na, "PDH Line", color=colPDH, linewidth=lineWidth, linestyle=plot.linestyle_dashed, display=chartOnly)
+plot(canPlot(showPDL) ? pdl : na, "PDL Line", color=colPDL, linewidth=lineWidth, linestyle=plot.linestyle_dashed, display=chartOnly)
+
+// Label teks kecil (size.tiny) di ujung kanan
+var label lblPDH = label.new(na, na, "PDH", style=label.style_none, textcolor=colPDH, size=size.tiny, textalign=text.align_left)
+var label lblPDL = label.new(na, na, "PDL", style=label.style_none, textcolor=colPDL, size=size.tiny, textalign=text.align_left)
+
+if barstate.islast
+    if showAllKL and showLabels and showPDH
+        label.set_xy(lblPDH, bar_index + labelOffset, pdh)
+        label.set_textcolor(lblPDH, color.new(colPDH, 0))
+    else
+        label.set_xy(lblPDH, na, na)
+
+    if showAllKL and showLabels and showPDL
+        label.set_xy(lblPDL, bar_index + labelOffset, pdl)
+        label.set_textcolor(lblPDL, color.new(colPDL, 0))
+    else
+        label.set_xy(lblPDL, na, na)
+
+
+// ==============================================================================
+// LOGIKA & KOTAK - FVG & IFVG FINDER
+// ==============================================================================
+type Fvg
+    box b
+    bool isBull
+    bool isIfvg
+    float top
+    float bottom
+
+var activeFvgs = array.new<Fvg>()
+
+if showFVG
+    fvgBoxCol  = color.new(fvgColor, transpVal)
+    ifvgBoxCol = color.new(ifvgColor, transpVal)
+
+    // 1. Cek status FVG/IFVG yang sudah ada terlebih dahulu
+    if array.size(activeFvgs) > 0
+        for i = array.size(activeFvgs) - 1 to 0
+            item = array.get(activeFvgs, i)
+
+            if not item.isIfvg
+                // FVG berubah jadi IFVG jika candle CLOSE menembus penuh
+                isInverted = item.isBull ? (close < item.bottom) : (close > item.top)
+                if isInverted
+                    item.isIfvg := true
+                    box.set_bgcolor(item.b, ifvgBoxCol)
+                    box.set_border_color(item.b, ifvgBoxCol)
+                box.set_right(item.b, bar_index)
+            else
+                // IFVG mati & dihapus jika tersentuh WICK menembus balik
+                isDead = item.isBull ? (high >= item.top) : (low <= item.bottom)
+                if isDead
+                    box.delete(item.b)
+                    array.remove(activeFvgs, i)
+                else
+                    box.set_right(item.b, bar_index)
+
+    // 2. Deteksi FVG baru
+    bullGap = low > high[2]
+    bearGap = high < low[2]
+
+    if bullGap
+        newBox = box.new(left=bar_index[1], top=low, right=bar_index, bottom=high[2], border_color=fvgBoxCol, bgcolor=fvgBoxCol)
+        array.push(activeFvgs, Fvg.new(newBox, true, false, low, high[2]))
+
+    if bearGap
+        newBox = box.new(left=bar_index[1], top=low[2], right=bar_index, bottom=high, border_color=fvgBoxCol, bgcolor=fvgBoxCol)
+        array.push(activeFvgs, Fvg.new(newBox, false, false, low[2], high))
+
+    // 3. Pertahankan hanya N FVG/IFVG terbaru (kanan ke kiri), hapus yang paling lama
+    while array.size(activeFvgs) > maxFvg
+        oldest = array.shift(activeFvgs)
+        box.delete(oldest.b)
+
+
+// ==============================================================================
+// LOGIKA & PLOT - MULTI-TF VWAP
+// ==============================================================================
+isNewDay   = timeframe.change("D")
+isNewWeek  = timeframe.change("W")
+isNewMonth = timeframe.change("M")
+
+[dVwap, dUpper1, _] = ta.vwap(hlc3, isNewDay, 1.0)
+dStdev = dUpper1 - dVwap
+wVwap  = ta.vwap(hlc3, isNewWeek)
+mVwap  = ta.vwap(hlc3, isNewMonth)
+
+var float pdVwap = na
+var float pwVwap = na
+var float pmVwap = na
+
+if isNewDay
+    pdVwap := dVwap[1]
+if isNewWeek
+    pwVwap := wVwap[1]
+if isNewMonth
+    pmVwap := mVwap[1]
+
+breakD = timeframe.isintraday and isNewDay
+breakW = (timeframe.isintraday or timeframe.isdaily) and isNewWeek
+breakM = not timeframe.ismonthly and isNewMonth
+
+plot(showAllVwap and showDaily   and not breakD ? dVwap : na, "dVWAP", color=colDaily,   linewidth=1, style=plot.style_linebr, display=chartOnly)
+plot(showAllVwap and showWeekly  and not breakW ? wVwap : na, "wVWAP", color=colWeekly,  linewidth=1, style=plot.style_linebr, display=chartOnly)
+plot(showAllVwap and showMonthly and not breakM ? mVwap : na, "mVWAP", color=colMonthly, linewidth=1, style=plot.style_linebr, display=chartOnly)
+
+plot(showAllVwap and showBands and not breakD ? dVwap + dStdev     : na, "dVWAP +1σ", color=color.new(colBands, 30), linewidth=1, style=plot.style_linebr, display=chartOnly)
+plot(showAllVwap and showBands and not breakD ? dVwap - dStdev     : na, "dVWAP -1σ", color=color.new(colBands, 30), linewidth=1, style=plot.style_linebr, display=chartOnly)
+plot(showAllVwap and showBands and not breakD ? dVwap + dStdev * 2 : na, "dVWAP +2σ", color=color.new(colBands, 60), linewidth=1, style=plot.style_linebr, display=chartOnly)
+plot(showAllVwap and showBands and not breakD ? dVwap - dStdev * 2 : na, "dVWAP -2σ", color=color.new(colBands, 60), linewidth=1, style=plot.style_linebr, display=chartOnly)
+
+plot(showAllVwap and showPrevD ? pdVwap : na, "pdVWAP", color=colPrevD, linewidth=1, linestyle=plot.linestyle_dotted, trackprice=true, show_last=1, display=chartOnly)
+plot(showAllVwap and showPrevW ? pwVwap : na, "pwVWAP", color=colPrevW, linewidth=1, linestyle=plot.linestyle_dotted, trackprice=true, show_last=1, display=chartOnly)
+plot(showAllVwap and showPrevM ? pmVwap : na, "pmVWAP", color=colPrevM, linewidth=1, linestyle=plot.linestyle_dotted, trackprice=true, show_last=1, display=chartOnly)
+`,
+  },
+  {
+    id: 'quarterly-theory-smc',
+    name: 'Quarterly Theory (SMC Prompt)',
+    category: 'Signals',
+    description: 'Siklus fraktal Quarterly Theory 5 baris pada pane bawah (skala 0-100) dengan palet Okabe-Ito Blind Mode, pembatas sesi NY, True Opens, dan Asia Q1 Range.',
+    overlay: false,
+    sourceCode: String.raw`//@version=6
+// Indikator Quarterly Theory untuk smc-prompt-cli (TradingView & PineTS / Trawangan) - Blind Mode (Okabe-Ito)
+// - Pane bawah otomatis (overlay=false, skala 0..100): 5 baris strip warna adaptif lengkap dengan nama baris & kode angka fraktal
+// - Chart utama (opsional via force_overlay=true): pembatas hari/sesi (+ label Q1-Q4/Friday), True Opens (00:00, 01:30, 07:30 NY), & Asia Q1 Range
+// - 100% kalkulasi lokal (tanpa request.security), ringan 60 FPS di Web Worker PineTS.
+indicator("Quarterly Theory (SMC Prompt)", shorttitle="QT Cycles", overlay=false, max_lines_count=500, max_labels_count=500)
+
+// =============================================================================
+// 1. Pengaturan Pengguna (Inputs)
+// =============================================================================
+grpTz = "Zona Waktu & Musim (DST)"
+tzMode = input.string("Auto NY (EST/EDT)", "Mode Timezone New York", options=["Auto NY (EST/EDT)", "Manual Winter (UTC-5)", "Manual Summer (UTC-4)"], group=grpTz)
+
+grpPane = "Pane Bawah (5 Baris Strip Kuartal)"
+showPaneDividers = input.bool(true, "Garis Pemisah Vertikal di Pane Bawah", group=grpPane)
+showPaneLabels   = input.bool(true, "Tampilkan Angka Kode di Dalam Blok Warna", group=grpPane)
+labelFormat      = input.string("Kode Fraktal (341, 434)", "Format Angka Blok", options=["Kode Fraktal (341, 434)", "Sederhana (Q1-Q4)"], group=grpPane)
+showRowNames     = input.bool(true, "Tampilkan Nama Baris (Daily, Weekly, dst.)", group=grpPane)
+paneLabelColor   = input.color(color.new(#ffffff, 10), "Warna Teks Kode & Nama Baris", group=grpPane)
+showMacrosPane   = input.bool(true, "Arsiran Tipis Macro Windows NY (09:45, 10:45, 11:45)", group=grpPane)
+
+grpOverlay = "Overlay Chart Utama (force_overlay)"
+showMainVLines    = input.bool(true, "Garis Vertikal Pembatas Sesi / Hari di Chart Utama", group=grpOverlay)
+vLineScope        = input.string("Pergantian Sesi (6-Jam)", "Frekuensi Garis Vertikal Chart Utama", options=["Hari Trading (18:00 NY)", "True Day Open (00:00 NY)", "Pergantian Sesi (6-Jam)"], group=grpOverlay)
+showDayLabelsMain = input.bool(true, "Label Hari Q1-Q4 / Friday di Chart Utama", group=grpOverlay)
+showTrueOpens     = input.bool(true, "Tampilkan True Opens (00:00, 01:30, 07:30 NY)", group=grpOverlay)
+showTrueLabels    = input.bool(true, "Label Teks True Opens & Asia Range", group=grpOverlay)
+showAsiaRange     = input.bool(true, "Proyeksi Asia Q1 High/Low (18:00-00:00 NY)", group=grpOverlay)
+
+grpAsia = "Asia Q1 Sweep & Alert"
+colAsiaForming       = input.color(color.new(#6b7280, 35), "Warna Asia Q1 (Forming 18:00-00:00 NY)", group=grpAsia)
+colAsiaHighUntested  = input.color(#E69F00, "Warna Asia High (Untested)", group=grpAsia)
+colAsiaLowUntested   = input.color(#56B4E9, "Warna Asia Low (Untested)", group=grpAsia)
+colAsiaSwept         = input.color(color.new(#6b7280, 55), "Warna Garis Asia (Swept)", group=grpAsia)
+enableAsiaSweepAlert = input.bool(true, "Aktifkan Alert Sweep Asia Q1 (alert() dinamis)", group=grpAsia)
+asiaAlertTiming      = input.string("On Bar Close", "Mode Pemicu Alert Sweep", options=["On Bar Close", "Realtime Intrabar"], group=grpAsia)
+asiaAlertKzOnly      = input.bool(false, "Hanya Alert di Killzone (London 02-05 / NY 07-10 NY)", group=grpAsia)
+
+grpColor = "Palet Warna Kuartal Blind Mode (Okabe-Ito Q1 - Q4)"
+colQ1   = input.color(color.new(#0072B2, 55), "Q1 (Akumulasi / Biru)", group=grpColor)
+colQ2   = input.color(color.new(#E69F00, 50), "Q2 (Manipulasi / Amber)", group=grpColor)
+colQ3   = input.color(color.new(#56B4E9, 50), "Q3 (Distribusi / Cyan)", group=grpColor)
+colQ4   = input.color(color.new(#CC79A7, 50), "Q4 (Lanjutan/Pembalikan / Magenta)", group=grpColor)
+colNonQ = input.color(color.new(#9CA3AF, 82), "Non-Kuartal (Jumat / Akhir Pekan)", group=grpColor)
+
+grpBridge = "Ekspor JSON Bridge (smc-prompt-cli)"
+enableBridgeJson = input.bool(false, "Aktifkan Ekspor JSON smc_qt_state.v1 (barstate.islast)", group=grpBridge)
+emitBridgeAlert  = input.bool(false, "Kirim Payload JSON ke TradingView Alert", group=grpBridge)
+showBridgePanel  = input.bool(false, "Tampilkan Label Salin JSON di Chart", group=grpBridge)
+
+// =============================================================================
+// 2. Resolusi Waktu New York (Otomatis DST atau Manual Fallback)
+// =============================================================================
+tzStr = tzMode == "Auto NY (EST/EDT)" ? "America/New_York" : (tzMode == "Manual Winter (UTC-5)" ? "UTC-5" : "UTC-4")
+
+nyHour = hour(time, tzStr)
+nyMin  = minute(time, tzStr)
+nySec  = second(time, tzStr)
+nySecOfDay = nyHour * 3600 + nyMin * 60 + nySec
+
+// Hari trading QT dimulai pukul 18:00 NY malam sebelumnya
+tShifted = time + 6 * 3600 * 1000
+sDow     = dayofweek(tShifted, tzStr) // 1=Sun, 2=Mon, ..., 7=Sat
+monIdx   = (sDow + 5) % 7             // 0=Mon, 1=Tue, ..., 6=Sun
+
+// Hari Senin & Kamis dari minggu trading berjalan (untuk konsistensi lintas bulan)
+tMon   = tShifted - monIdx * 86400 * 1000
+tThu   = tMon + 3 * 86400 * 1000
+monDom = dayofmonth(tMon, tzStr)
+wMonth = month(tThu, tzStr)
+
+// =============================================================================
+// 3. Perhitungan 7 Lapisan Siklus Quarterly Theory
+// =============================================================================
+// Yearly: Q1 Jan-Mar, Q2 Apr-Jun, Q3 Jul-Sep, Q4 Okt-Des
+qYear = int(math.floor((wMonth - 1) / 3)) + 1
+
+// Quarterly (bulan ke-1..3 dalam kuartal tahunan)
+qQuart = ((wMonth - 1) % 3) + 1
+
+// Monthly: minggu ke-1..4 dalam bulan
+qMonth = math.min(int(math.floor((monDom - 1) / 7)) + 1, 4)
+
+// Weekly: Senin=Q1, Selasa=Q2, Rabu=Q3, Kamis=Q4, Jumat/Weekend=0
+qWeek = monIdx <= 3 ? (monIdx + 1) : 0
+
+// Daily (6-jam dari 18:00 NY): Q1 Asia, Q2 London, Q3 NY AM, Q4 NY PM
+qtSecOfDay   = (nySecOfDay - 18 * 3600 + 86400) % 86400
+qDay         = int(math.floor(qtSecOfDay / 21600)) + 1
+secInSession = qtSecOfDay % 21600
+
+// 90-Minute (4 x 5400 detik per sesi)
+q90m     = int(math.floor(secInSession / 5400)) + 1
+secIn90m = secInSession % 5400
+
+// Micro (4 x 1350 detik = 22.5 menit per siklus 90m)
+qMicro = int(math.floor(secIn90m / 1350)) + 1
+
+// =============================================================================
+// 4. Pemilihan 5 Baris Adaptif per Timeframe (Skala 0..100)
+// =============================================================================
+// Layer ID: 1=Yearly, 2=Quarterly, 3=Monthly, 4=Weekly, 5=Daily, 6=90m, 7=Micro
+tfSec = timeframe.in_seconds()
+baseLayer = tfSec >= 3600 ? 1 : (tfSec >= 300 ? 2 : 3)
+
+layerQ(int lid) =>
+    lid == 1 ? qYear : (lid == 2 ? qQuart : (lid == 3 ? qMonth : (lid == 4 ? qWeek : (lid == 5 ? qDay : (lid == 6 ? q90m : qMicro)))))
+
+layerName(int lid) =>
+    lid == 1 ? "Yearly" : (lid == 2 ? "Quarterly" : (lid == 3 ? "Monthly" : (lid == 4 ? "Weekly" : (lid == 5 ? "Daily" : (lid == 6 ? "90m" : "Micro")))))
+
+layerText(int lid) =>
+    qVal = layerQ(lid)
+    if labelFormat == "Sederhana (Q1-Q4)"
+        qVal > 0 ? "Q" + str.tostring(qVal) : (lid == 4 and monIdx == 4 ? "Fri" : "")
+    else
+        if lid == 1
+            "Q" + str.tostring(qYear)
+        else if lid == 2
+            str.tostring(qYear) + str.tostring(qQuart)
+        else if lid == 3
+            str.tostring(qYear) + str.tostring(qQuart) + str.tostring(qMonth)
+        else if lid == 4
+            qWeek > 0 ? str.tostring(qQuart) + str.tostring(qMonth) + str.tostring(qWeek) : (monIdx == 4 ? "Fri" : "")
+        else if lid == 5
+            qWeek > 0 ? str.tostring(qMonth) + str.tostring(qWeek) + str.tostring(qDay) : (monIdx == 4 ? "F" + str.tostring(qDay) : "")
+        else if lid == 6
+            qWeek > 0 ? str.tostring(qWeek) + str.tostring(qDay) + str.tostring(q90m) : (monIdx == 4 ? "F" + str.tostring(qDay) + str.tostring(q90m) : "")
+        else
+            str.tostring(qDay) + str.tostring(q90m) + str.tostring(qMicro)
+
+l1 = baseLayer
+l2 = baseLayer + 1
+l3 = baseLayer + 2
+l4 = baseLayer + 3
+l5 = baseLayer + 4
+
+r1Q = layerQ(l1)
+r2Q = layerQ(l2)
+r3Q = layerQ(l3)
+r4Q = layerQ(l4)
+r5Q = layerQ(l5)
+
+r1Txt = layerText(l1)
+r2Txt = layerText(l2)
+r3Txt = layerText(l3)
+r4Txt = layerText(l4)
+r5Txt = layerText(l5)
+
+qColor(int q) =>
+    q == 1 ? colQ1 : (q == 2 ? colQ2 : (q == 3 ? colQ3 : (q == 4 ? colQ4 : colNonQ)))
+
+// 6 garis horizontal (0, 20, 40, 60, 80, 100) untuk 5 baris strip
+p0 = plot(0.0,   "Row 0", color=color.new(color.gray, 55), linewidth=1, display=display.pane)
+p1 = plot(20.0,  "Row 1", color=color.new(color.gray, 55), linewidth=1, display=display.pane)
+p2 = plot(40.0,  "Row 2", color=color.new(color.gray, 55), linewidth=1, display=display.pane)
+p3 = plot(60.0,  "Row 3", color=color.new(color.gray, 55), linewidth=1, display=display.pane)
+p4 = plot(80.0,  "Row 4", color=color.new(color.gray, 55), linewidth=1, display=display.pane)
+p5 = plot(100.0, "Row 5", color=color.new(color.gray, 55), linewidth=1, display=display.pane)
+
+fill(p0, p1, color=qColor(r1Q), title="Baris 1 (0-20)")
+fill(p1, p2, color=qColor(r2Q), title="Baris 2 (20-40)")
+fill(p2, p3, color=qColor(r3Q), title="Baris 3 (40-60)")
+fill(p3, p4, color=qColor(r4Q), title="Baris 4 (60-80)")
+fill(p4, p5, color=qColor(r5Q), title="Baris 5 (80-100)")
+
+// Macro Windows NY (09:45-10:15, 10:45-11:15, 11:45-12:15 NY)
+nyMinOfDay = nyHour * 60 + nyMin
+inMacro = (nyMinOfDay >= 585 and nyMinOfDay < 615) or (nyMinOfDay >= 645 and nyMinOfDay < 675) or (nyMinOfDay >= 705 and nyMinOfDay < 735)
+bgcolor(showMacrosPane and inMacro ? color.new(#E69F00, 85) : na, title="Macro Window Highlight")
+
+// Garis pemisah vertikal transisi blok di pane bawah
+if showPaneDividers and bar_index > 0
+    if r1Txt != r1Txt[1] or r1Q != r1Q[1]
+        line.new(bar_index, 0.0, bar_index, 20.0, color=color.new(color.gray, 40), width=1)
+    if r2Txt != r2Txt[1] or r2Q != r2Q[1]
+        line.new(bar_index, 20.0, bar_index, 40.0, color=color.new(color.gray, 45), width=1)
+    if r3Txt != r3Txt[1] or r3Q != r3Q[1]
+        line.new(bar_index, 40.0, bar_index, 60.0, color=color.new(color.gray, 50), width=1)
+    if r4Txt != r4Txt[1] or r4Q != r4Q[1]
+        line.new(bar_index, 60.0, bar_index, 80.0, color=color.new(color.gray, 55), width=1)
+    if r5Txt != r5Txt[1] or r5Q != r5Q[1]
+        line.new(bar_index, 80.0, bar_index, 100.0, color=color.new(color.gray, 60), width=1)
+
+// Label kode angka fraktal di tengah blok (hanya muncul bila lebar blok >= 3 bar agar tidak bertumpuk)
+var int   s1 = 0, var label lbl1 = na
+var int   s2 = 0, var label lbl2 = na
+var int   s3 = 0, var label lbl3 = na
+var int   s4 = 0, var label lbl4 = na
+var int   s5 = 0, var label lbl5 = na
+
+if bar_index == 0 or r1Txt != r1Txt[1] or r1Q != r1Q[1]
+    s1 := bar_index
+    lbl1 := na
+else if showPaneLabels and r1Txt != ""
+    if na(lbl1) and (bar_index - s1) == 2
+        lbl1 := label.new(bar_index - 1, 10.0, r1Txt, style=label.style_none, textcolor=paneLabelColor, size=size.small)
+    else if not na(lbl1)
+        label.set_x(lbl1, int(math.round((s1 + bar_index) / 2.0)))
+
+if bar_index == 0 or r2Txt != r2Txt[1] or r2Q != r2Q[1]
+    s2 := bar_index
+    lbl2 := na
+else if showPaneLabels and r2Txt != ""
+    if na(lbl2) and (bar_index - s2) == 2
+        lbl2 := label.new(bar_index - 1, 30.0, r2Txt, style=label.style_none, textcolor=paneLabelColor, size=size.small)
+    else if not na(lbl2)
+        label.set_x(lbl2, int(math.round((s2 + bar_index) / 2.0)))
+
+if bar_index == 0 or r3Txt != r3Txt[1] or r3Q != r3Q[1]
+    s3 := bar_index
+    lbl3 := na
+else if showPaneLabels and r3Txt != ""
+    if na(lbl3) and (bar_index - s3) == 2
+        lbl3 := label.new(bar_index - 1, 50.0, r3Txt, style=label.style_none, textcolor=paneLabelColor, size=size.small)
+    else if not na(lbl3)
+        label.set_x(lbl3, int(math.round((s3 + bar_index) / 2.0)))
+
+if bar_index == 0 or r4Txt != r4Txt[1] or r4Q != r4Q[1]
+    s4 := bar_index
+    lbl4 := na
+else if showPaneLabels and r4Txt != ""
+    if na(lbl4) and (bar_index - s4) == 2
+        lbl4 := label.new(bar_index - 1, 70.0, r4Txt, style=label.style_none, textcolor=paneLabelColor, size=size.small)
+    else if not na(lbl4)
+        label.set_x(lbl4, int(math.round((s4 + bar_index) / 2.0)))
+
+if bar_index == 0 or r5Txt != r5Txt[1] or r5Q != r5Q[1]
+    s5 := bar_index
+    lbl5 := na
+else if showPaneLabels and r5Txt != ""
+    if na(lbl5) and (bar_index - s5) == 2
+        lbl5 := label.new(bar_index - 1, 90.0, r5Txt, style=label.style_none, textcolor=paneLabelColor, size=size.small)
+    else if not na(lbl5)
+        label.set_x(lbl5, int(math.round((s5 + bar_index) / 2.0)))
+
+// Nama baris sejajar di ujung kanan setiap strip (Yearly, Quarterly, Monthly, Weekly, Daily / adaptif)
+var label nameL1 = na
+var label nameL2 = na
+var label nameL3 = na
+var label nameL4 = na
+var label nameL5 = na
+
+if showRowNames and barstate.islast
+    xTag = bar_index + 1
+    if na(nameL1)
+        nameL1 := label.new(xTag, 10.0, layerName(l1), style=label.style_label_left, color=color(na), textcolor=paneLabelColor, size=size.small)
+        nameL2 := label.new(xTag, 30.0, layerName(l2), style=label.style_label_left, color=color(na), textcolor=paneLabelColor, size=size.small)
+        nameL3 := label.new(xTag, 50.0, layerName(l3), style=label.style_label_left, color=color(na), textcolor=paneLabelColor, size=size.small)
+        nameL4 := label.new(xTag, 70.0, layerName(l4), style=label.style_label_left, color=color(na), textcolor=paneLabelColor, size=size.small)
+        nameL5 := label.new(xTag, 90.0, layerName(l5), style=label.style_label_left, color=color(na), textcolor=paneLabelColor, size=size.small)
+    else
+        label.set_xy(nameL1, xTag, 10.0)
+        label.set_text(nameL1, layerName(l1))
+        label.set_xy(nameL2, xTag, 30.0)
+        label.set_text(nameL2, layerName(l2))
+        label.set_xy(nameL3, xTag, 50.0)
+        label.set_text(nameL3, layerName(l3))
+        label.set_xy(nameL4, xTag, 70.0)
+        label.set_text(nameL4, layerName(l4))
+        label.set_xy(nameL5, xTag, 90.0)
+        label.set_text(nameL5, layerName(l5))
+
+// =============================================================================
+// 5. Overlay Chart Utama (force_overlay = true)
+// =============================================================================
+isNewQtDay   = qtSecOfDay < qtSecOfDay[1]
+isTrueDayBar = nySecOfDay >= 0 and (bar_index == 0 or nySecOfDay[1] > nySecOfDay or (nyHour == 0 and nyMin == 0 and (nyHour[1] != 0 or nyMin[1] != 0)))
+isNewSession = qDay != qDay[1]
+
+// Garis vertikal pembatas di chart harga atas
+drawMainVLine = false
+if showMainVLines and bar_index > 0
+    if vLineScope == "Hari Trading (18:00 NY)"
+        drawMainVLine := isNewQtDay
+    else if vLineScope == "True Day Open (00:00 NY)"
+        drawMainVLine := isTrueDayBar
+    else
+        drawMainVLine := isNewSession
+
+if drawMainVLine
+    isMajor = isNewQtDay or isTrueDayBar
+    tickStep = na(syminfo.mintick) or syminfo.mintick <= 0 ? math.max(math.abs(close) * 0.0001, 0.0001) : syminfo.mintick
+    vTop = high > low ? high : high + tickStep
+    line.new(bar_index, low, bar_index, vTop, extend=extend.both, color=isMajor ? color.new(color.gray, 35) : color.new(color.gray, 68), style=line.style_dashed, width=1, force_overlay=true)
+
+// Label pembatas hari (Q1, Q2, Q3, Q4, Friday) pada garis vertikal hari QT di chart utama
+if showDayLabelsMain and showMainVLines and bar_index > 0 and isNewQtDay
+    dayTxt = qWeek > 0 ? "Q" + str.tostring(qWeek) : (monIdx == 4 ? "Friday" : "")
+    if dayTxt != ""
+        label.new(bar_index, low, dayTxt, style=label.style_none, textcolor=color.new(color.gray, 25), size=size.small, force_overlay=true)
+
+// Reset level harian setiap pergantian hari QT (18:00 NY)
+var float twoPrice   = na
+var float taoPrice   = na
+var float ny830Price = na
+var float ny930Price = na
+var float tpmoPrice  = na
+var float tmoPrice   = na
+var float tyoPrice   = na
+var float lonHigh    = na
+var float lonLow     = na
+var float nyAmHigh   = na
+var float nyAmLow    = na
+
+// Pelacakan True Opens (00:00 NY, 01:30 NY, 07:30 NY)
+var line  tdoLine = na
+var label tdoLbl  = na
+var line  tloLine = na
+var label tloLbl  = na
+var line  tnoLine = na
+var label tnoLbl  = na
+
+var float tdoPrice = na
+var float tloPrice = na
+var float tnoPrice = na
+
+if bar_index > 0 and isNewQtDay
+    tdoPrice   := na
+    tloPrice   := na
+    tnoPrice   := na
+    taoPrice   := na
+    ny830Price := na
+    ny930Price := na
+    tpmoPrice  := na
+    lonHigh    := na
+    lonLow     := na
+    nyAmHigh   := na
+    nyAmLow    := na
+
+// True Day Open: 00:00 NY (aktif sampai 18:00 NY / pergantian hari QT)
+inTrueDayWindow = nyMinOfDay >= 0 and nyMinOfDay < 1080
+startTrueDay    = inTrueDayWindow and (bar_index == 0 or not inTrueDayWindow[1] or isNewQtDay)
+
+if startTrueDay
+    tdoPrice := open
+
+if showTrueOpens
+    if startTrueDay
+        tdoLine := line.new(bar_index, tdoPrice, bar_index + 1, tdoPrice, color=color.new(#2962FF, 15), style=line.style_dotted, width=2, force_overlay=true)
+        if showTrueLabels
+            tdoLbl := label.new(bar_index + 1, tdoPrice, "TDO (00:00)", style=label.style_label_left, color=color.new(#2962FF, 85), textcolor=#2962FF, size=size.small, force_overlay=true)
+    else if inTrueDayWindow and not na(tdoLine)
+        line.set_x2(tdoLine, bar_index)
+        if not na(tdoLbl)
+            label.set_x(tdoLbl, bar_index + 1)
+
+// True London Open: 01:30 NY (aktif 01:30 - 06:00 NY) - Blind Mode Oranye
+inTrueLonWindow = nyMinOfDay >= 90 and nyMinOfDay < 360
+startTrueLon    = inTrueLonWindow and (bar_index == 0 or not inTrueLonWindow[1])
+
+if startTrueLon
+    tloPrice := open
+
+if showTrueOpens
+    if startTrueLon
+        tloLine := line.new(bar_index, tloPrice, bar_index + 1, tloPrice, color=color.new(#FF6D00, 20), style=line.style_dotted, width=1, force_overlay=true)
+        if showTrueLabels
+            tloLbl := label.new(bar_index + 1, tloPrice, "True London (01:30)", style=label.style_label_left, color=color.new(#FF6D00, 85), textcolor=#FF6D00, size=size.small, force_overlay=true)
+    else if inTrueLonWindow and not na(tloLine)
+        line.set_x2(tloLine, bar_index)
+        if not na(tloLbl)
+            label.set_x(tloLbl, bar_index + 1)
+
+// True NY Session Open: 07:30 NY (aktif 07:30 - 12:00 NY) - Blind Mode Cyan
+inTrueNyWindow = nyMinOfDay >= 450 and nyMinOfDay < 720
+startTrueNy    = inTrueNyWindow and (bar_index == 0 or not inTrueNyWindow[1])
+
+if startTrueNy
+    tnoPrice := open
+
+if showTrueOpens
+    if startTrueNy
+        tnoLine := line.new(bar_index, tnoPrice, bar_index + 1, tnoPrice, color=color.new(#00BCD4, 15), style=line.style_dotted, width=2, force_overlay=true)
+        if showTrueLabels
+            tnoLbl := label.new(bar_index + 1, tnoPrice, "True NY (07:30)", style=label.style_label_left, color=color.new(#00BCD4, 85), textcolor=#00BCD4, size=size.small, force_overlay=true)
+    else if inTrueNyWindow and not na(tnoLine)
+        line.set_x2(tnoLine, bar_index)
+        if not na(tnoLbl)
+            label.set_x(tnoLbl, bar_index + 1)
+
+// Pelacakan & Proyeksi Asia Q1 High/Low (18:00-00:00 NY -> diproyeksikan selama 00:00-18:00 NY)
+// Status per sisi (independen): "forming" -> "untested" -> "wick_sweep" | "body_break"
+var float  asiaHigh          = na
+var float  asiaLow           = na
+var line   asiaHiLine        = na
+var line   asiaLoLine        = na
+var label  asiaHiLbl         = na
+var label  asiaLoLbl         = na
+var bool   asiaHighSwept     = false
+var bool   asiaLowSwept      = false
+var string asiaHighStatus    = "forming"
+var string asiaLowStatus     = "forming"
+var bool   asiaHighAlertSent = false
+var bool   asiaLowAlertSent  = false
+
+asiaSweepSessionTag(int mins) =>
+    if mins >= 120 and mins < 300
+        "London KZ"
+    else if mins >= 420 and mins < 600
+        "NY Open KZ"
+    else if mins >= 600 and mins < 720
+        "London Close KZ"
+    else if (mins >= 0 and mins < 120) or (mins >= 300 and mins < 420)
+        "Dead Zone"
+    else
+        "NY PM"
+
+styleAsiaUntested(line ln, label lb, color col, string txt) =>
+    if showAsiaRange and not na(ln)
+        line.set_color(ln, col)
+        line.set_style(ln, line.style_solid)
+        line.set_width(ln, 2)
+    if showAsiaRange and showTrueLabels and not na(lb)
+        label.set_text(lb, txt)
+        label.set_color(lb, color.new(col, 82))
+        label.set_textcolor(lb, col)
+
+styleAsiaSwept(line ln, label lb, int xBar, float yPrice, color col, string txt, string lbStyle) =>
+    if showAsiaRange and not na(ln)
+        line.set_x2(ln, xBar)
+        line.set_color(ln, col)
+        line.set_style(ln, line.style_dashed)
+        line.set_width(ln, 1)
+    if showAsiaRange and showTrueLabels and not na(lb)
+        label.set_xy(lb, xBar, yPrice)
+        label.set_style(lb, lbStyle)
+        label.set_text(lb, txt)
+        label.set_color(lb, color.new(col, 80))
+        label.set_textcolor(lb, color.new(col, 10))
+
+inAsiaQ1   = qDay == 1
+startAsia  = inAsiaQ1 and (bar_index == 0 or not inAsiaQ1[1] or isNewQtDay)
+sessTagNow = asiaSweepSessionTag(nyMinOfDay)
+inActiveKz = sessTagNow == "London KZ" or sessTagNow == "NY Open KZ"
+
+// Reset penuh pada pergantian hari QT agar level hari sebelumnya tidak terbawa jika pasar melompati jendela Asia Q1
+if bar_index > 0 and isNewQtDay
+    asiaHigh          := na
+    asiaLow           := na
+    asiaHiLine        := na
+    asiaLoLine        := na
+    asiaHiLbl         := na
+    asiaLoLbl         := na
+    asiaHighSwept     := false
+    asiaLowSwept      := false
+    asiaHighStatus    := "forming"
+    asiaLowStatus     := "forming"
+    asiaHighAlertSent := false
+    asiaLowAlertSent  := false
+
+if startAsia
+    asiaHigh          := high
+    asiaLow           := low
+    asiaHighSwept     := false
+    asiaLowSwept      := false
+    asiaHighStatus    := "forming"
+    asiaLowStatus     := "forming"
+    asiaHighAlertSent := false
+    asiaLowAlertSent  := false
+else if inAsiaQ1 and not na(asiaHigh)
+    asiaHigh := math.max(asiaHigh, high)
+    asiaLow  := math.min(asiaLow, low)
+
+// Gambar / perbarui garis & label selama fase Forming (18:00-00:00 NY)
+if showAsiaRange
+    if startAsia
+        asiaHiLine := line.new(bar_index, asiaHigh, bar_index + 1, asiaHigh, color=colAsiaForming, style=line.style_dotted, width=1, force_overlay=true)
+        asiaLoLine := line.new(bar_index, asiaLow, bar_index + 1, asiaLow, color=colAsiaForming, style=line.style_dotted, width=1, force_overlay=true)
+        if showTrueLabels
+            asiaHiLbl := label.new(bar_index + 1, asiaHigh, "Asia H (Forming)", style=label.style_label_left, color=color.new(colAsiaForming, 85), textcolor=color.new(colAsiaForming, 10), size=size.small, force_overlay=true)
+            asiaLoLbl := label.new(bar_index + 1, asiaLow, "Asia L (Forming)", style=label.style_label_left, color=color.new(colAsiaForming, 85), textcolor=color.new(colAsiaForming, 10), size=size.small, force_overlay=true)
+        else
+            asiaHiLbl := na
+            asiaLoLbl := na
+    else if inAsiaQ1 and not na(asiaHigh)
+        if not na(asiaHiLine)
+            line.set_y1(asiaHiLine, asiaHigh)
+            line.set_y2(asiaHiLine, asiaHigh)
+            line.set_x2(asiaHiLine, bar_index)
+        if not na(asiaLoLine)
+            line.set_y1(asiaLoLine, asiaLow)
+            line.set_y2(asiaLoLine, asiaLow)
+            line.set_x2(asiaLoLine, bar_index)
+        if not na(asiaHiLbl)
+            label.set_xy(asiaHiLbl, bar_index + 1, asiaHigh)
+        if not na(asiaLoLbl)
+            label.set_xy(asiaLoLbl, bar_index + 1, asiaLow)
+
+// Evaluasi pasca-Asia Q1 (>= 00:00 NY): transisi Forming -> Untested -> Swept
+bool highSweepNow = false
+bool lowSweepNow  = false
+
+if not inAsiaQ1 and not na(asiaHigh) and not na(asiaLow)
+    // Transisi awal dari Forming ke Untested begitu sesi Asia Q1 selesai
+    if asiaHighStatus == "forming"
+        asiaHighStatus := "untested"
+        styleAsiaUntested(asiaHiLine, asiaHiLbl, colAsiaHighUntested, "Asia H • UNTESTED")
+
+    if asiaLowStatus == "forming"
+        asiaLowStatus := "untested"
+        styleAsiaUntested(asiaLoLine, asiaLoLbl, colAsiaLowUntested, "Asia L • UNTESTED")
+
+    canFinalizeSweep = asiaAlertTiming == "Realtime Intrabar" or barstate.isconfirmed
+
+    // Deteksi sweep Asia High (independen dari Asia Low)
+    if not asiaHighSwept and high > asiaHigh and canFinalizeSweep
+        isWickH        = close <= asiaHigh
+        asiaHighSwept  := true
+        asiaHighStatus := isWickH ? "wick_sweep" : "body_break"
+        highSweepNow   := true
+        sweepKindH      = isWickH ? "Wick" : "Break"
+        styleAsiaSwept(asiaHiLine, asiaHiLbl, bar_index, asiaHigh, colAsiaSwept, "Asia H ✓ SWEPT (" + sweepKindH + " · " + sessTagNow + ")", label.style_label_down)
+    else if not asiaHighSwept and showAsiaRange
+        if not na(asiaHiLine)
+            line.set_x2(asiaHiLine, bar_index)
+        if not na(asiaHiLbl)
+            label.set_x(asiaHiLbl, bar_index + 1)
+
+    // Deteksi sweep Asia Low (independen dari Asia High)
+    if not asiaLowSwept and low < asiaLow and canFinalizeSweep
+        isWickL       = close >= asiaLow
+        asiaLowSwept  := true
+        asiaLowStatus := isWickL ? "wick_sweep" : "body_break"
+        lowSweepNow   := true
+        sweepKindL     = isWickL ? "Wick" : "Break"
+        styleAsiaSwept(asiaLoLine, asiaLoLbl, bar_index, asiaLow, colAsiaSwept, "Asia L ✓ SWEPT (" + sweepKindL + " · " + sessTagNow + ")", label.style_label_up)
+    else if not asiaLowSwept and showAsiaRange
+        if not na(asiaLoLine)
+            line.set_x2(asiaLoLine, bar_index)
+        if not na(asiaLoLbl)
+            label.set_x(asiaLoLbl, bar_index + 1)
+
+// Pemicu Alert Sweep Asia Q1 (alertcondition untuk dropdown TradingView + 1 panggilan alert() gabungan agar sweep ganda di 1 bar tidak terbuang)
+kzFilterPass      = not asiaAlertKzOnly or inActiveKz
+trigAsiaHighSweep = highSweepNow and kzFilterPass
+trigAsiaLowSweep  = lowSweepNow and kzFilterPass
+trigAsiaAnySweep  = trigAsiaHighSweep or trigAsiaLowSweep
+
+alertcondition(trigAsiaHighSweep, title="Asia Q1 High Swept", message="Asia Q1 High Swept on {{ticker}} ({{interval}})")
+alertcondition(trigAsiaLowSweep,  title="Asia Q1 Low Swept",  message="Asia Q1 Low Swept on {{ticker}} ({{interval}})")
+alertcondition(trigAsiaAnySweep,  title="Asia Q1 High or Low Swept", message="Asia Q1 Liquidity Swept on {{ticker}} ({{interval}})")
+
+if enableAsiaSweepAlert
+    string combinedAlertMsg = ""
+    if trigAsiaHighSweep and not asiaHighAlertSent
+        asiaHighAlertSent := true
+        kindLabelH = asiaHighStatus == "wick_sweep" ? "Wick Sweep" : "Body Break"
+        combinedAlertMsg := "[QT Asia Sweep] " + syminfo.ticker + " (" + timeframe.period + ") | Asia Q1 HIGH Swept @ " + str.tostring(asiaHigh, "#.##########") + " | Tipe: " + kindLabelH + " | Sesi: " + sessTagNow
+    if trigAsiaLowSweep and not asiaLowAlertSent
+        asiaLowAlertSent := true
+        kindLabelL = asiaLowStatus == "wick_sweep" ? "Wick Sweep" : "Body Break"
+        msgL = "[QT Asia Sweep] " + syminfo.ticker + " (" + timeframe.period + ") | Asia Q1 LOW Swept @ " + str.tostring(asiaLow, "#.##########") + " | Tipe: " + kindLabelL + " | Sesi: " + sessTagNow
+        combinedAlertMsg := combinedAlertMsg == "" ? msgL : combinedAlertMsg + " || " + msgL
+    if combinedAlertMsg != ""
+        if asiaAlertTiming == "On Bar Close"
+            alert(combinedAlertMsg, alert.freq_once_per_bar_close)
+        else
+            alert(combinedAlertMsg, alert.freq_once_per_bar)
+
+// =============================================================================
+// 6. Pelacakan State Bridge Tambahan & Ekspor JSON (smc_qt_state.v1)
+// =============================================================================
+if monIdx == 0 and (bar_index == 0 or (isNewQtDay and monIdx[1] != 0))
+    twoPrice := open
+
+inTaoWindow = nyMinOfDay >= 1170
+if inTaoWindow and (bar_index == 0 or not inTaoWindow[1] or isNewQtDay)
+    taoPrice := open
+
+inNy830Window = nyMinOfDay >= 510 and nyMinOfDay < 1080
+if inNy830Window and (bar_index == 0 or not inNy830Window[1] or isNewQtDay)
+    ny830Price := open
+
+inNy930Window = nyMinOfDay >= 570 and nyMinOfDay < 1080
+if inNy930Window and (bar_index == 0 or not inNy930Window[1] or isNewQtDay)
+    ny930Price := open
+
+inTpmoWindow = nyMinOfDay >= 810 and nyMinOfDay < 1080
+if inTpmoWindow and (bar_index == 0 or not inTpmoWindow[1] or isNewQtDay)
+    tpmoPrice := open
+
+// TMO (Senin ke-2 tiap bulan, 00:00 NY) & TYO (Senin pertama April, 00:00 NY): level bertahan lintas hari, tanpa reset harian
+nyDow       = dayofweek(time, tzStr)
+nyDom       = dayofmonth(time, tzStr)
+nyMonth     = month(time, tzStr)
+isNewNyDay  = bar_index == 0 or dayofmonth(time[1], tzStr) != nyDom
+if isNewNyDay and nyDow == 2 and nyDom >= 8 and nyDom <= 14
+    tmoPrice := open
+if isNewNyDay and nyDow == 2 and nyMonth == 4 and nyDom <= 7
+    tyoPrice := open
+
+if qDay == 2
+    lonHigh := na(lonHigh) ? high : math.max(lonHigh, high)
+    lonLow  := na(lonLow)  ? low  : math.min(lonLow, low)
+
+if qDay == 3
+    nyAmHigh := na(nyAmHigh) ? high : math.max(nyAmHigh, high)
+    nyAmLow  := na(nyAmLow)  ? low  : math.min(nyAmLow, low)
+
+pad2(int n) =>
+    n < 10 ? "0" + str.tostring(n) : str.tostring(n)
+
+// Format angka eksplisit agar tidak dibulatkan ke mintick oleh str.tostring default
+fmtJsonStrNum(float val) =>
+    na(val) ? "null" : "\"" + str.tostring(val, "#.##########") + "\""
+
+fmtJsonStrOpt(string val, bool isValid) =>
+    isValid ? "\"" + val + "\"" : "null"
+
+fmtCycleQ(int qVal, bool allowFri) =>
+    qVal > 0 ? "\"Q" + str.tostring(qVal) + "\"" : (allowFri and monIdx == 4 ? "\"Jumat (Non-Q)\"" : "\"Akhir Pekan\"")
+
+buildQtStateJson() =>
+    utcTs = str.tostring(year(time, "UTC")) + "-" + pad2(month(time, "UTC")) + "-" + pad2(dayofmonth(time, "UTC")) + "T" + pad2(hour(time, "UTC")) + ":" + pad2(minute(time, "UTC")) + ":" + pad2(second(time, "UTC")) + "Z"
+    weekStr = fmtCycleQ(qWeek, true)
+    opensJson = "{\"TWO\":" + fmtJsonStrNum(twoPrice) + ",\"TDO\":" + fmtJsonStrNum(tdoPrice) + ",\"TLO\":" + fmtJsonStrNum(tloPrice) + ",\"TNYO\":" + fmtJsonStrNum(tnoPrice) + ",\"TAO\":" + fmtJsonStrNum(taoPrice) + ",\"NY0830\":" + fmtJsonStrNum(ny830Price) + ",\"NY0930\":" + fmtJsonStrNum(ny930Price) + ",\"TPMO\":" + fmtJsonStrNum(tpmoPrice) + ",\"TMO\":" + fmtJsonStrNum(tmoPrice) + ",\"TYO\":" + fmtJsonStrNum(tyoPrice) + "}"
+    hasAsiaRange = not na(asiaHigh) and not na(asiaLow)
+    asiaJson = "{\"high\":" + fmtJsonStrNum(asiaHigh) + ",\"low\":" + fmtJsonStrNum(asiaLow) + ",\"high_status\":" + fmtJsonStrOpt(asiaHighStatus, hasAsiaRange) + ",\"low_status\":" + fmtJsonStrOpt(asiaLowStatus, hasAsiaRange) + "}"
+    sessJson = "{\"london_q2\":{\"high\":" + fmtJsonStrNum(lonHigh) + ",\"low\":" + fmtJsonStrNum(lonLow) + "},\"ny_am_q3\":{\"high\":" + fmtJsonStrNum(nyAmHigh) + ",\"low\":" + fmtJsonStrNum(nyAmLow) + "}}"
+    cyclesJson = "{\"yearly\":\"Q" + str.tostring(qYear) + "\",\"quarterly\":\"Q" + str.tostring(qQuart) + "\",\"monthly\":\"Q" + str.tostring(qMonth) + "\",\"weekly\":" + weekStr + ",\"daily\":\"Q" + str.tostring(qDay) + "\",\"cycle_90m\":\"Q" + str.tostring(q90m) + "\",\"micro\":\"Q" + str.tostring(qMicro) + "\"}"
+    "{\"schema_version\":\"smc_qt_state.v1\",\"source\":\"QuarterlyTheory.pine\",\"symbol\":\"" + syminfo.ticker + "\",\"timeframe\":\"" + timeframe.period + "\",\"generated_at_utc\":\"" + utcTs + "\",\"ny_tz_mode\":\"" + tzMode + "\",\"cycles\":" + cyclesJson + ",\"in_macro\":" + (inMacro ? "true" : "false") + ",\"true_opens\":" + opensJson + ",\"asia_q1_range\":" + asiaJson + ",\"session_ranges\":" + sessJson + "}"
+
+// Panel salin cepat memakai table (label Pine dibatasi ~500 karakter, payload JSON lebih panjang)
+var table bridgeTbl = na
+if enableBridgeJson and barstate.islast
+    qtPayload = buildQtStateJson()
+    if emitBridgeAlert
+        alert(qtPayload, alert.freq_once_per_bar_close)
+    if showBridgePanel
+        if na(bridgeTbl)
+            bridgeTbl := table.new(position.top_right, 1, 1, bgcolor=color.new(#111827, 10), border_width=1, force_overlay=true)
+        table.cell(bridgeTbl, 0, 0, qtPayload, text_color=color.white, text_size=size.tiny, text_halign=text.align_left)
 `,
   },
 ];
