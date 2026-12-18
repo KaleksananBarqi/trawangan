@@ -4,9 +4,9 @@
 
 <p align="center">
   <strong>🌐 Pilih Bahasa / Language:</strong>
-  &nbsp;<a href="README.md">🔥 Basa Jawa Arekan (Default)</a>&nbsp; ·
+  &nbsp;<a href="README.md">🇬🇧 English (Default)</a>&nbsp; ·
   &nbsp;🇮🇩 <strong>Bahasa Indonesia</strong>&nbsp; ·
-  &nbsp;<a href="README.en.md">🇬🇧 English</a>
+  &nbsp;<a href="README.jv.md">🔥 Basa Jawa Arekan</a>
 </p>
 
 # ꦠꦿꦮꦔꦤ꧀ · trawangan
@@ -53,6 +53,7 @@ Di tengah platform charting komersial yang membatasi jumlah indikator, layout mu
 | **Manajemen Trading Plan** | **Tab `Plan` (`Preview` \| `Form` \| `Teks` \| `Riwayat`), Dual-Entry & Edit In-Place** | Wajib tarik kotak & hitung R manual |
 | **Docked Thesis Preview** | **Terintegrasi rapi di sub-tab `Preview` (Kanvas bebas halangan)** | Tidak tersedia |
 | **Opt-In Execution Bridge** | **Opsional (Default OFF): Binance, Bitunix & Local MT5 CFD + Tutorial Lengkap** | Terikat broker afiliasi tertentu |
+| **Local MCP Bridge (AI Agent)** | **27 Tool, 13 Resource, 8 Prompt, Push SSE, Snapshot + Otonom Kanvas (`Default OFF`)** | Tidak ada MCP lokal / fitur berbayar |
 | **Tutorial Start-Up & Multi-Bahasa** | **Interactive Spotlight Tour + 3 Bahasa (`Jawa Arekan Default`, `ID`, `EN`)** | Statis |
 | **Eksekusi Pine Script v6** | **CodeMirror 6 IDE + Web Worker PineTS lokal** | Dibatasi antrean & kompilasi server |
 | **Ekspor Tangkapan Layar** | **Ultra HD 2x - 6x + Dedicated Thesis Side Panel** | Resolusi standar 1x |
@@ -76,6 +77,16 @@ Secara bawaan nonaktif total (*zero UI footprint*). Saat diaktifkan melalui **Pe
 
 ### 3. Startup Spotlight Tour & Lokalisasi 3 Bahasa (`jv` Default, `id`, `en`)
 Tur interaktif 6 langkah menyambut pengguna saat peluncuran pertama (dan dapat diputar ulang kapan saja dari tombol **Tutorial** di Header), disertai dukungan tiga bahasa reaktif: **Basa Jawa Ngoko Arekan (Default)**, **Bahasa Indonesia**, dan **English**.
+
+### 4. Local MCP Bridge: Integrasi AI Agent Lokal (`ADR-0034`)
+Hubungkan **Claude Desktop**, **Cursor**, atau klien **Model Context Protocol (MCP)** lokal lainnya langsung ke terminal `trawangan` tanpa paywall:
+- **Transport Hibrida Aman (`Default OFF`):** Endpoint **Streamable HTTP** loopback eksklusif `127.0.0.1:47840/mcp` (mendukung `2026-07-28` & `2025-11-25`) dengan penolakan `Origin` browser (`403`) & **Bearer Token 256-bit** (`401`), dilengkapi biner proxy ringan **`trawangan-mcp`** (`stdio`).
+- **Konteks Lengkap & Real-Time:** 16 *Read-Only Tools*, 13 *Resources*, 8 *Prompts*, *push subscription* `subscriptions/listen` (ter-*coalesce* 500 ms), **OHLCV Multi-Timeframe**, validasi *dry-run* **Pine Script v6**, dan **Clean Vision Snapshot** PNG (tanpa watermark profil secara default).
+- **Mode Mutasi Otonom Opt-In (`allowMutations`, Default OFF):** Sakelar terpisah yang mengizinkan agen menavigasi simbol/timeframe/viewport, mengelola indikator, menggambar hingga 20 coretan kanvas dalam 1 transaksi Undo (`source: 'mcp'`), menyusun & memproyeksikan **Trade Plan** (`saveToVault: false` default), serta membuat **Price Alert** (`[MCP]`, maks. 10 aktif). Karya manual trader tetap dilindungi dan eksekusi order broker **diblokir mutlak (`ADR-0031`)**.
+- **Panduan Koneksi Cepat:**
+  1. Buka **Pengaturan → Local MCP**, aktifkan **Server MCP Lokal** (dan aktifkan **Izinkan Mutasi** secara terpisah hanya jika ingin AI menggambar dan memplot Trade Plan).
+  2. Gunakan tombol **Salin Config Claude Desktop (`stdio`)** atau **Salin Config Streamable HTTP** lalu tempel ke konfigurasi klien MCP Anda.
+  3. Klik **Self-Test (`server/discover`)** untuk memverifikasi endpoint dan pantau panggilan secara langsung pada panel *Aktivitas MCP Terbaru*.
 
 ---
 

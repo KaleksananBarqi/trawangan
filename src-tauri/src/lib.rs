@@ -4,6 +4,7 @@ pub mod db;
 pub mod dukascopy;
 pub mod logger;
 pub mod market;
+pub mod mcp;
 pub mod commands;
 pub mod updater;
 
@@ -47,6 +48,7 @@ pub fn run() {
             mt5_bridge_state.set_app_handle(app.handle().clone());
             app.manage(mt5_bridge_state);
             bridge::spawn_loopback_bridge(app.handle().clone());
+            mcp::init_and_maybe_start_mcp(app.handle());
 
             Ok(())
         })
@@ -124,8 +126,21 @@ pub fn run() {
             logger::read_recent_diagnostic_logs,
             logger::get_diagnostic_log_directory,
             logger::open_diagnostic_log_folder,
-            logger::clear_diagnostic_logs
+            logger::clear_diagnostic_logs,
+            mcp::commands::get_mcp_status,
+            mcp::commands::set_mcp_config,
+            mcp::commands::regenerate_mcp_token,
+            mcp::commands::sync_mcp_live_state,
+            mcp::commands::resolve_mcp_frontend_response,
+            mcp::commands::emit_mcp_domain_event,
+            mcp::commands::get_mcp_activity_log,
+            mcp::commands::test_mcp_self_check
         ])
-        .run(tauri::generate_context!())
-        .expect("Terjadi error saat menjalankan aplikasi desktop trawangan");
+        .build(tauri::generate_context!())
+        .expect("Terjadi error saat membangun aplikasi desktop trawangan")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                mcp::cleanup_runtime_file(app_handle);
+            }
+        });
 }

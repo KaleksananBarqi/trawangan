@@ -348,6 +348,22 @@ _Avoid_: Box-in-box borders, 1px hairline everywhere, Retro wireframe UI, Heavy 
 Registri terpusat dan terketik (`src/lib/constants/attributions.ts`) yang mencatat seluruh engine inti, pustaka open-source, kurator aset visual, tipografi terbuka, serta sumber data publik yang digunakan oleh `trawangan` beserta lisensi dan tautan proyek aslinya untuk ditampilkan secara konsisten di menu Tentang Aplikasi, berkas `NOTICE`, dokumentasi README, dan landing page.
 _Avoid_: Hardcoded scattered credits, Unattributed third-party assets, Hidden upstream notices
 
+**Local MCP Bridge**:
+Subsistem Model Context Protocol lokal yang bersifat *opt-in* (bawaan nonaktif), memadukan server loopback Streamable HTTP tertanam dan binari proxy `stdio` ringan agar agen AI eksternal dapat membaca konteks charting tanpa menyentuh `Opt-In Execution Bridge` maupun bridge browser eksternal.
+_Avoid_: Always-on AI bridge, Shared TV bridge port, Auto-trading MCP
+
+**MCP Live State Mirror**:
+Mekanisme sinkronisasi state ter-throttle dan jembatan *request-reply* yang memproyeksikan konteks grafik aktif, indikator, strategi, telemetri derivatif, serta rencana perdagangan dari frontend ke inti Rust untuk dikonsumsi secara aman oleh agen AI.
+_Avoid_: Direct SQLite-only live state, Unthrottled tick stream
+
+**MCP Mutation Gate**:
+Sakelar *opt-in* independen pada `Local MCP Bridge` (nonaktif secara bawaan meskipun akses baca MCP telah menyala) yang mengizinkan agen AI melakukan mutasi ruang kerja analitis secara otonom—navigasi grafik, pengelolaan indikator, coretan kanvas, rencana perdagangan, dan pengingat harga—sambil tetap mempertahankan pemisahan mutlak dari `Opt-In Execution Bridge`.
+_Avoid_: Read-only toggle reuse, Auto-trading switch, Broker order permission
+
+**MCP-Authored Annotation**:
+Coretan teknikal pada kanvas grafik, rencana perdagangan aktif, maupun pengingat harga yang dibuat oleh agen AI melalui `Local MCP Bridge` dan ditandai secara eksplisit kepemilikannya (`source: 'mcp'` atau penanda `[MCP]`), sehingga dapat dibatalkan lewat Undo, dibersihkan sekaligus, serta diisolasi agar tidak menimpa karya manual trader.
+_Avoid_: Unattributed AI drawings, Overwritable manual annotations, Silent vault mutation
+
 
 
 

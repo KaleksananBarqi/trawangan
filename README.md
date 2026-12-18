@@ -3,16 +3,16 @@
 </p>
 
 <p align="center">
-  <strong>🌐 Pilih Basa / Language:</strong>
-  &nbsp;🔥 <strong>Basa Jawa Arekan (Default)</strong>&nbsp; ·
+  <strong>🌐 Language / Pilih Basa:</strong>
+  &nbsp;🇬🇧 <strong>English (Default)</strong>&nbsp; ·
   &nbsp;<a href="README.id.md">🇮🇩 Bahasa Indonesia</a>&nbsp; ·
-  &nbsp;<a href="README.en.md">🇬🇧 English</a>
+  &nbsp;<a href="README.jv.md">🔥 Basa Jawa Arekan</a>
 </p>
 
 # ꦠꦿꦮꦔꦤ꧀ · trawangan
 
-> **Terminal Charting Desktop Multi-Aset & Kripto, Gratis Pol Selawase (Zero Paywall)**  
-> Dibangun nganggo **Tauri v2 (Rust Core)**, **Svelte 5 (Runes)**, **LuxAlgo Vela (WebGL2 Engine 120 FPS)**, lan **PineTS v6**.
+> **Native Multi-Asset & Crypto Desktop Charting Terminal, Zero Paywall Forever**  
+> Built with **Tauri v2 (Rust Core)**, **Svelte 5 (Runes)**, **LuxAlgo Vela (120 FPS WebGL2 Engine)**, and **PineTS v6**.
 
 <p align="center">
   <a href="https://github.com/KaleksananBarqi/trawangan/releases/latest"><img src="https://img.shields.io/github/v/release/KaleksananBarqi/trawangan?color=FF69B4&label=Latest%20Release&style=flat-square&logo=github&logoColor=white" alt="Latest Release"></a>
@@ -25,87 +25,90 @@
 </p>
 
 <p align="center">
-  <strong>Landing Page Resmi:</strong> <a href="https://kaleksananbarqi.github.io/trawangan/">https://kaleksananbarqi.github.io/trawangan/</a>
+  <strong>Official Website:</strong> <a href="https://kaleksananbarqi.github.io/trawangan/">https://kaleksananbarqi.github.io/trawangan/</a>
 </p>
 
 ---
 
-## Filosofi & Karakter `trawangan`
+## Philosophy & Scope
 
-Jeneng **trawangan** asale teko kosakata Jawa *penerawangan* (ꦠꦿꦮꦔꦤ꧀), mata sing tajem nembus kabut ilusi, manipulasi bandar, lan rame-rame sing gak mutu nang market.
+The name **trawangan** comes from the Javanese concept *penerawangan* (ꦠꦿꦮꦔꦤ꧀), sharp clarity piercing through market noise and manipulation.
 
-Nang tengah-tengah platform charting komersial sing matok sewa wulanan larang mek gawe nambah indikator utawa mbukak multi-chart, **trawangan** mbalikno kendali meja analisa 100% nang tanganmu, Rek! Kabeh grafik WebGL2 120 FPS, indikator Pine Script v6 tanpa wates kuota, multi-watchlist, indeks makro (`TOTAL`, `BTC.D`), saham IDX (`BBCA.JK`), emas COMEX (`GC=F` / `XAUUSD`), sampek **Trade Plan Vault** mlaku lokal nang laptop/PC-mu tanpa paywall blas!
+While commercial charting platforms lock multi-chart layouts, indicator counts, and custom scripting behind recurring monthly subscriptions, **trawangan** puts full analytical sovereignty back on your local machine. Every WebGL2 chart, Pine Script v6 study, watchlist, macro index, stock/commodity feed, and Trade Plan Vault runs locally with zero paywalls.
 
 > [!IMPORTANT]
-> **Charting Murni Default + Opt-In Execution Bridge (`ADR-0031`):**  
-> Secara default, `trawangan` mlaku murni gawe charting & riset ben koen gak kakehan FOMO pencet Buy/Sell ngawur, Cok! **TAPI** nek koen wis siap tempur, saiki ono fitur **Opt-In Execution Bridge (100% Opsional, Default OFF)** gawe konek nang **1. Binance**, **2. Bitunix**, lan **3. Broker CFD / MetaTrader 5 (MT5)** lewat gerbang keamanan 3 tahap. Eksekusi order dipisah tegas teko Trade Plan lan wajib koen input **MANUAL** liwat tab **Order**.
+> **Pure Charting by Default + Opt-In Execution Bridge (`ADR-0031`):**  
+> Out of the box, `trawangan` runs with zero Buy/Sell buttons to keep your chart analysis free from impulsive execution. Advanced traders who want manual order routing can unlock the **Opt-In Execution Bridge (100% Optional, Default OFF)** for **1. Binance**, **2. Bitunix**, and **3. CFD Brokers / MetaTrader 5 (MT5)** through a 3-step local security gate. Order execution is **strictly decoupled** from Trade Plans and requires explicit manual entry in the **Order** tab.
 
 ---
 
-## Adu Mekanik: Zero-Paywall Parity
+## Feature Comparison: Zero-Paywall Parity
 
-Kabeh fitur cadas iki langsung kebukak gratis pol tanpa tier Pro/Premium abal-abal:
-
-| Fitur / Kapabilitas | `trawangan` (Desktop Native) | Platform Komersial Gratisan |
+| Capability | `trawangan` (Native Desktop) | Commercial Free Tiers |
 | :--- | :---: | :---: |
-| **Indikator Simultan** | **Sak karepmu tanpa wates kuota!** | Dibatasi pelit (2 - 3 indikator tok) |
-| **Alat Gambar Teknikal** | **76 varian komplit + Gesture Inking multi-pane** | Sebagian dikunci nang paket bayar |
-| **Gesture Drawing Engine** | **Draw by Holding (`Shift+D` / `~`) & Scribble Erase** | Gak ono blas |
-| **Multi-Chart Grid Layout** | **Bebas pol (1, 2, 2H, 4 sel) + kloning `Save As`** | Dikunci langganan wulanan |
-| **Manajemen Trading Plan** | **Tab `Plan` (`Preview` \| `Form` \| `Teks` \| `Riwayat`), Dual-Entry & Edit In-Place** | Nggaris kotak & ngitung R manual kesuwen |
-| **Docked Thesis Preview** | **Rapi nang jero Tab `Plan` (Chart resik gak ketutupan overlay!)** | Gak ono |
-| **Opt-In Execution Bridge** | **Opsional (Default OFF): Binance, Bitunix & Local MT5 CFD + Tutorial Komplit** | Terikat broker afiliasi tertentu |
-| **Tutorial Start-Up & Multi-Basa** | **Spotlight Tour Interaktif + 3 Basa (`Jawa Arekan Default`, `ID`, `EN`)** | Statis |
-| **Eksekusi Pine Script v6** | **CodeMirror 6 Side-by-Side + Web Worker PineTS lokal** | Antri server cloud |
-| **Ekspor Snapshot Gambar** | **Ultra HD 2x - 6x + Dedicated Thesis Side Panel** | Resolusi standar 1x burem |
-| **Sistem Tema & Kontras** | **37 preset resmi (31 tema Jawa + Warta Abang) & Studio 9D** | Tema standar tok |
-| **Cakupan Pasar & Makro** | **Binance, Indodax IDR, Bitunix, Hyperliquid, Coinbase, Yahoo Finance (IDX, COMEX, US), & Makro (`TOTAL` 1-3, `OTHERS`, `BTC.D`)** | Data ekstra kudu mbayar maneh |
-| **Konsumsi Memori (RAM)** | **Entheng pol ~30 - 50 MB (Rust Native)** | 500 MB - 1.5 GB (Electron / Browser lemot) |
-| **Biaya & Lisensi** | **Rp 0 / \$0 Selawase (Apache 2.0 + Wajib Kredit `NOTICE`)** | \$14.95 - \$59.95 / wulan |
+| **Simultaneous Indicators** | **Unlimited per canvas** | Restricted (typically 2 - 3 max) |
+| **Technical Drawing Suite** | **76 complete tools + Multi-pane Gesture Inking** | Partially paywalled |
+| **Gesture Drawing Engine** | **Draw by Holding (`Shift+D` / `~`) & Scribble Erase** | Unavailable |
+| **Multi-Chart Grid Layouts** | **Full 1, 2, 2H, 4 cells + `Save As` cloning** | Locked behind paid plans |
+| **Trade Plan Management** | **Docked `Plan` Tab (`Preview` \| `Form` \| `Markdown` \| `Vault`), Dual-Entry & In-Place Edit** | Manual box dragging & manual R math |
+| **Docked Thesis Preview** | **Cleanly docked inside `Plan` tab (Zero canvas clutter)** | Unavailable |
+| **Opt-In Execution Bridge** | **Optional (Default OFF): Binance, Bitunix & Local MT5 CFD + Complete Setup Guides** | Broker lock-in |
+| **Local MCP Bridge (AI Agents)** | **27 Tools, 13 Resources, 8 Prompts, Push SSE, Snapshots & Autonomous Canvas (`Default OFF`)** | No local MCP / paid tiers |
+| **Startup Tour & i18n** | **Interactive Spotlight Tour + 3 Languages (`Javanese Arekan Default`, `ID`, `EN`)** | Static |
+| **Pine Script v6 Runtime** | **Side-by-Side CodeMirror 6 IDE + Local PineTS Web Worker** | Cloud server limits |
+| **Snapshot Export** | **Ultra HD 2x - 6x + Dedicated Thesis Side Panel** | Standard 1x only |
+| **Themes & Accessibility** | **37 official presets (31 Javanese cultural themes + Warta Abang) & 9D Studio** | Basic dark/light only |
+| **Multi-Asset & Macro Feeds** | **Binance, Indodax IDR, Bitunix, Hyperliquid, Coinbase, Yahoo Finance (IDX, COMEX, US), & Macro (`TOTAL` 1-3, `OTHERS`, `BTC.D`)** | Extra market data fees |
+| **Memory Footprint (RAM)** | **Ultra-light ~30 - 50 MB (Native Rust)** | 500 MB - 1.5 GB (Electron / Browser tabs) |
+| **Cost & License** | **\$0 Forever (Apache 2.0 + Mandatory `NOTICE` Credit)** | \$14.95 - \$59.95 / month |
 
 ---
 
-## Kapabilitas Utama Cadas
+## Core Highlights
 
-### 1. Docked Thesis Preview nang Tab `Plan` & Dual-Entry (`ADR-0014` - `ADR-0032`)
-Lali karo kartu tesis melayang sing nutupi candlestick! Saiki kabeh pratinjau kartu tesis pindah rapi nang sub-tab **`Preview`** nang jero tab **`Plan`** panel tengen (`Preview | Form | Teks | Riwayat`). Begitu koen ngetik plan nang `Form` utawa paste tabel Markdown (`Ctrl+V` -> `Ctrl+Enter`), sub-tab `Preview` langsung nampilno kartu tesis lengkap karo badge `[FAKTA]`, `[INFERENSI]`, `[SPEKULASI]`, bobot **Dual-Entry (`E1` & `E2` + `Blended Entry`)**, **POI Context Zones** (`FVG`, `OB`, `IDM`), lan jarak rega live. Pas diekspor snapshot (`Ctrl+Shift+S`), kartu tesis otomatis tampil nang **Side Panel** sebelah tengen chart!
+### 1. Docked Thesis Preview & Dual-Entry Trade Plans (`ADR-0014` - `ADR-0032`)
+Thesis cards never float over your candlesticks. The **`Preview`** sub-tab inside the right-hand **`Plan`** dock (`Preview | Form | Markdown | Vault`) renders epistemic badges (`[FAKTA]`, `[INFERENSI]`, `[SPEKULASI]`), weighted **Dual-Entry (`E1` & `E2` + `Blended Entry`)**, **POI Context Zones**, and live market distance. Exporting via `Ctrl+Shift+S` composites your chart alongside a clean **Dedicated Thesis Side Panel**.
 
 ### 2. Opt-In Execution Bridge: Binance, Bitunix, & MT5 CFD (`ADR-0031`)
-Default-e **OFF total** (nol tombol Buy/Sell nang layar). Nek koen butuh eksekusi langsung teko terminal:
-1. Bukak **Setelan → Broker & Eksekusi**, lewati gerbang persetujuan risiko mandiri.
-2. Woco **Tutorial Setup Komplit** sing wis disediakno nang jero aplikasi gawe **Binance** (Spot/Futures `HMAC-SHA256`), **Bitunix** (Perpetual `SHA256`), utawa **Broker CFD / MetaTrader 5** (download 1-klik file EA resmi `TrawanganMT5Bridge.mq5` sing mlaku 100% gratis & lokal nang `127.0.0.1:15555`).
-3. Klik **Tes Koneksi & Verifikasi**, terus nyalakno Master Switch. Tab **`Order` (`Manual Order Ticket`)** bakal muncul nang dock tengen, **terpisah tegas teko Trade Plan** ben saben order bener-bener koen ketik lan konfirmasi secara manual!
+Disabled by default (*zero UI footprint*). Unlock via **Settings → Brokers & Execution**:
+- Complete **in-app step-by-step setup tutorials** for **Binance** (Spot & USDⓈ-M Futures `HMAC-SHA256`), **Bitunix** (Perpetual `SHA256`), and **MetaTrader 5 CFD Brokers** (1-click download of `TrawanganMT5Bridge.mq5` communicating locally over `127.0.0.1:15555` with zero cloud relays).
+- Reveals a dedicated **`Order` (`Manual Order Ticket`)** tab in the Right Dock Rail, strictly separated from Trade Plans so every order requires manual input and confirmation.
 
-### 3. Startup Spotlight Tour & Lokalisasi 3 Basa (`Jawa Arekan Default`, `ID`, `EN`)
-Pas pertama mbukak aplikasi, **Startup Spotlight Tour** langsung nuntun koen milih basa, tema werna, cara golek simbol (`Ctrl+K`), nggambar kilat *Draw by Holding* (`Shift+D` / `~`), sampek Pine IDE. Isok diputer maneh kapan wae teko tombol **Tutorial** nang Header! Ganti basa sak klik antarane **Basa Jawa Ngoko Arekan Cadas (Default)**, **Bahasa Indonesia**, lan **English**.
+### 3. Startup Spotlight Tour & 3-Language Support (`jv` Default, `id`, `en`)
+An interactive 6-step onboarding tour guides first-time users (and can be replayed anytime from the **Tutorial** button in the Header), paired with instant language switching across **Javanese Ngoko Arekan (Default)**, **Indonesian**, and **English**.
 
-### 4. Data Multi-Aset Gratis & Crypto Macro Index (`ADR-0021` & `ADR-0024`)
-- **Kripto Spot & Perp:** Binance, Indodax (IDR asli), Bitunix, Hyperliquid, Coinbase, plus Custom Node.
-- **Crypto Macro Index Tanpa API Key:** Pantau `TOTAL`, `TOTAL2`, `TOTAL3`, `OTHERS`, `BTC.D`, `ETH.D`, lan `USDT.D` teko basket sintetis lokal kanthi kebijakan **Beban Latar Nol** (mek mlaku pas chart-e dibukak).
-- **Saham IDX, Emas COMEX & Indeks AS:** Gratis lewat Yahoo Finance (`BBCA.JK`, `BBRI.JK`, `GC=F` / alias `XAUUSD` & `GOLD`, `^IXIC`) lengkap karo resampling `2H`/`4H` lan label jujur `DELAYED 15M`.
+### 4. Local MCP Bridge: Local AI Agent Integration (`ADR-0034`)
+Connect **Claude Desktop**, **Cursor**, or any local **Model Context Protocol (MCP)** client directly to your `trawangan` desktop terminal with zero paywalls:
+- **Hardened Hybrid Transport (`Default OFF`):** Loopback-exclusive **Streamable HTTP** endpoint at `127.0.0.1:47840/mcp` (negotiates `2026-07-28` & `2025-11-25`) with strict browser `Origin` rejection (`403`) & **256-bit Bearer Token** auth (`401`), plus a lightweight companion **`trawangan-mcp`** `stdio` proxy binary.
+- **Full Live & Real-Time Context:** 16 *Read-Only Tools*, 13 *Resources*, 8 *Prompts*, `subscriptions/listen` push updates (500 ms coalesced), **Multi-Timeframe OHLCV**, **Pine Script v6** dry-run validation, and privacy-first **Clean Vision Snapshots** (PNG, profile watermark stripped by default).
+- **Opt-In Autonomous Mutations (`allowMutations`, Default OFF):** A separate safety toggle lets AI agents move freely across symbols, timeframes, viewports, indicators, canvas drawings (up to 20 per single Undo step, tagged `source: 'mcp'`), live **Trade Plans** (`saveToVault: false` by default), and **Price Alerts** (`[MCP]`, max 10 active). Manual trader drawings and alerts stay protected, while broker order execution remains **strictly blocked (`ADR-0031`)**.
+- **Quick Setup Guide:**
+  1. Open **Settings → Local MCP**, toggle on **Local MCP Server** (and enable **Allow Mutations** separately only if you want AI annotations and Trade Plan plotting).
+  2. Click **Copy Claude Desktop Config (`stdio`)** or **Copy Streamable HTTP Config** and paste it into your MCP client config.
+  3. Run **Self-Test (`server/discover`)** and audit every tool call in the *Recent MCP Activity* panel.
 
 ---
 
-## Galeri Tampilan Nyata (8 Permukaan Kerja)
+## Interface Gallery (8 Desktop Workspaces)
 
-### 1. Terminal Charting Utama & WebGL2 Vela Engine
+### 1. Main Charting Terminal & WebGL2 Vela Engine
 <p align="center">
-  <img src="docs/assets/screenshots/home.png" alt="Terminal charting utama trawangan" width="95%">
+  <img src="docs/assets/screenshots/home.png" alt="Main charting terminal" width="95%">
 </p>
 
-### 2. Panel Watchlist Lintas Bursa & Multi-Watchlist
+### 2. Multi-Exchange Watchlist Dock
 <p align="center">
-  <img src="docs/assets/screenshots/watchlist.png" alt="Panel Watchlist lintas bursa" width="95%">
+  <img src="docs/assets/screenshots/watchlist.png" alt="Multi-exchange watchlist dock" width="95%">
 </p>
 
-### 3. Tab Trade Plan, Dual-Entry & Proyeksi Multi-Target
+### 3. Trade Plan Tab, Dual-Entry & Multi-Target Projection
 <p align="center">
-  <img src="docs/assets/screenshots/trade-plan.png" alt="Tab Trade Plan lan proyeksi multi-target" width="95%">
+  <img src="docs/assets/screenshots/trade-plan.png" alt="Trade Plan tab and multi-target projection" width="95%">
 </p>
 
 ### 4. Gesture Engine: Draw by Holding (`Shift+D` / `~`) & Scribble Erase
 <p align="center">
-  <img src="docs/assets/screenshots/gesture-draw.png" alt="Gesture Draw by Holding" width="95%">
+  <img src="docs/assets/screenshots/gesture-draw.png" alt="Draw by Holding gesture engine" width="95%">
 </p>
 
 ### 5. Side-by-Side Pine Script v6 IDE (CodeMirror 6 + Web Worker)
@@ -113,133 +116,115 @@ Pas pertama mbukak aplikasi, **Startup Spotlight Tour** langsung nuntun koen mil
   <img src="docs/assets/screenshots/ide-editor.png" alt="Side-by-Side Pine Script v6 IDE" width="95%">
 </p>
 
-### 6. Manajemen Price Alert, Draggable Line & Background Engine
+### 6. Price Alerts, Draggable Lines & Background Alert Engine
 <p align="center">
-  <img src="docs/assets/screenshots/alert.png" alt="Manajemen Price Alert" width="95%">
+  <img src="docs/assets/screenshots/alert.png" alt="Price alerts management" width="95%">
 </p>
 
-### 7. Setelan Terminal, Basa, Audio Chime & Broker Bridge
+### 7. Terminal Settings, Language, Audio Chime & Broker Bridge
 <p align="center">
-  <img src="docs/assets/screenshots/setting.png" alt="Modal Setelan Terminal" width="95%">
+  <img src="docs/assets/screenshots/setting.png" alt="Terminal settings modal" width="95%">
 </p>
 
-### 8. Dual-Theme Decoupling & 37 Preset Tema (31 Tema Jawa + Warta Abang)
+### 8. Dual-Theme Decoupling & 37 Official Theme Presets
 <p align="center">
-  <img src="docs/assets/screenshots/tema.png" alt="Galeri 37 Preset Tema" width="95%">
+  <img src="docs/assets/screenshots/tema.png" alt="37 Official Theme Presets" width="95%">
 </p>
 
 ---
 
-## Cheatsheet Pintasan Keyboard
+## Quick Installation Guide (End Users)
 
-| Pintasan Keyboard | Fungsi nang Terminal |
-| :--- | :--- |
-| <kbd>Ctrl + K</kbd> utawa Ketik Huruf | Bukak modal golek simbol (kripto, makro `TOTAL`/`BTC.D`, IDX, COMEX, US). |
-| Ketik Angka (<kbd>1</kbd>, <kbd>15</kbd>, <kbd>240</kbd>...) | Ganti timeframe kilat langsung nang ndhuwur kanvas (`2H`/`4H` didukung). |
-| <kbd>Shift + D</kbd> utawa tahan <kbd>~</kbd> | **Draw by Holding:** Goresno kursor dadi Trendline, Box, Fib; zig-zag gawe mbusek! |
-| <kbd>Ctrl + Shift + P</kbd> | Bukak tab `Plan` nang panel tengen (`Preview`, `Form`, `Teks`, `Riwayat`). |
-| <kbd>Ctrl + Enter</kbd> | Pasang trade plan anyar utawa simpen oprekan *in-place* nang tab `Plan`. |
-| <kbd>Ctrl + V</kbd> (nang Kanvas) | Paste draf tabel Markdown trading plan langsung mlebu editor tab `Plan`. |
-| <kbd>Ctrl + Shift + S</kbd> | Salin snapshot Ultra HD (sampek 6x) lengkap karo Thesis Side Panel. |
-| <kbd>Alt + W</kbd> / <kbd>Alt + O</kbd> / <kbd>Alt + E</kbd> | Toggle **Watchlist** (`Alt+W`), **Object Tree** (`Alt+O`), utawa **Pine IDE** (`Alt+E`). |
-| <kbd>Alt + A</kbd> | Gawe Price Alert kilat pas nang rega kursor saiki. |
-| <kbd>Shift + R</kbd> | Mlebu/metu mode simulasi **Bar Replay** (`Space` play/pause). |
-| <kbd>F1</kbd> / <kbd>?</kbd> | Bukak Pusat Pintasan Keyboard & Bantuan. |
+`trawangan` is a **100% free (Zero-Paywall) local native desktop application**, not a web service, so you do **not** need a VPS, web hosting, or external database setup. Simply download the official installer from [GitHub Releases](https://github.com/KaleksananBarqi/trawangan/releases/latest) or the [Official Landing Page](https://kaleksananbarqi.github.io/trawangan/):
 
----
-
-## Instalasi Gawe Pengguna Umum (Non-Developer)
-
-`trawangan` iku **aplikasi desktop native lokal sing 100% gratis (Zero-Paywall)**, dudu web sing kudu disewakno VPS/hosting utawa nyetel database dhewe. Langsung undhuh installer resmi teko [GitHub Releases](https://github.com/KaleksananBarqi/trawangan/releases/latest) utawa lewat [Landing Page Resmi](https://kaleksananbarqi.github.io/trawangan/):
-
-- **Windows:** Undhuh file `.exe` (NSIS installer) utawa `.msi`, klik loro (*double-click*) terus tututi langkah instalasi kaya aplikasi biasa.
-- **macOS (Apple Silicon / seri M · Rekomendasi via Homebrew, bebas `xattr` manual):**
-  Bukak **Terminal** (`Command + Space`, ketik `Terminal`, pencet `Enter`), terus jalanno perintah siji baris iki:
+- **Windows:** Download the `.exe` (NSIS installer) or `.msi`, double-click, and follow the standard installer prompts.
+- **macOS (Apple Silicon / M-series · Recommended via Homebrew, no manual `xattr` needed):**
+  Open **Terminal** (`Command + Space`, type `Terminal`, press `Enter`), and run this single command:
   ```bash
   brew install --cask KaleksananBarqi/tap/trawangan
   ```
-  - *Durung duwe Homebrew?* Pasang dhisik lewat [brew.sh](https://brew.sh), terus jalanno maneh perintah nang ndhuwur.
-  - *Update & copot aplikasi:* `brew upgrade --cask trawangan` · `brew uninstall --cask trawangan`
-  - *Opsi manual (cadangan):* Undhuh file `.dmg` (`aarch64.dmg`), bukak, terus seret ikon `trawangan` mlebu folder `Applications`. Nek metu peringatan *"damaged"* mergo durung mlebu Mac App Store, tututi langkah nang **FAQ #4** ing ngisor iki.
-- **Linux:** Undhuh `.AppImage` (wenehi izin eksekusi `chmod +x` banjur langsung jalanno), `.deb` (Ubuntu/Debian), `.rpm` (Fedora/RHEL), utawa `.pkg.tar.zst` (Arch Linux).
+  - *Don't have Homebrew yet?* Install it from [brew.sh](https://brew.sh) first, then run the command above.
+  - *Upgrade & uninstall:* `brew upgrade --cask trawangan` · `brew uninstall --cask trawangan`
+  - *Manual fallback:* Download the `.dmg` image (`aarch64.dmg`), open it, and drag `trawangan` into your `Applications` folder. If macOS displays a *"damaged"* Gatekeeper warning, follow **FAQ #4** below.
+- **Linux:** Download `.AppImage` (run `chmod +x` then execute), `.deb` (Ubuntu/Debian), `.rpm` (Fedora/RHEL), or `.pkg.tar.zst` (Arch Linux).
 
 ---
 
-## FAQ (Pitakonan sing Kerep Ditakokno)
+## Frequently Asked Questions (FAQ)
 
 <details>
-<summary><strong>1. Apa skrip indikator Pine Script teko TradingView isok langsung digawe nang trawangan?</strong></summary>
+<summary><strong>1. Can TradingView Pine Script indicators be used or edited directly in trawangan?</strong></summary>
 
-`trawangan` nggunakno engine **PineTS** (ndukung Pine Script v6 lan sebagiyan v5) sing mlaku lokal nang jero **Dedicated Web Worker**, dudu server cloud TradingView.
-- Skrip indikator standar (`ta.sma`, `ta.ema`, `ta.rsi`, `ta.vwap`, `plot`, `fill`, `input`, `request.security`, lan strategi backtest dasar) isok langsung dipasang utawa diedit nang Side-by-Side Pine IDE (`Alt+E`).
-- Skrip *invite-only*/tertutup utawa fungsi khusus cloud TradingView tertentu mungkin butuh penyesuaian cilik nang Pine IDE.
-- Selain Pine Script, wis tersedia **76 indikator native WebGL2** bawaan sing langsung mlaku mulus nang GPU tanpa perlu ngetik kode.
+`trawangan` executes Pine Script v6 (and most v5 conventions) locally inside a **Dedicated Web Worker** powered by **PineTS**, rather than TradingView's cloud servers.
+- Standard indicators and open scripts (`ta.sma`, `ta.ema`, `ta.rsi`, `ta.vwap`, `plot`, `fill`, `input`, `request.security`, and core strategy backtesting) can be applied or edited directly in the Side-by-Side Pine IDE (`Alt+E`).
+- Invite-only scripts or proprietary TradingView cloud-only builtins may require minor syntax adaptation to run on PineTS.
+- In addition to custom scripting, **76 native WebGL2 indicators** ship built-in on the GPU with zero scripting required.
 </details>
 
 <details>
-<summary><strong>2. Teko endi sumber data feed, apa real-time utawa delay, lan piro batas load bar-e?</strong></summary>
+<summary><strong>2. Where do market data feeds come from, are they real-time or delayed, and what are the bar/history limits?</strong></summary>
 
-- **Kripto (Binance, Indodax IDR, Bitunix, Hyperliquid, Coinbase):** Langsung teko REST & WebSocket publik bursa (**Real-Time**).
-- **Saham IDX (`.JK`), Emas COMEX (`GC=F`), & Indeks AS (`^IXIC`, `^NDX`, `NQ=F`):** Lewat Yahoo Finance (**Delayed 15 Menit**, ditandani label `DELAYED 15M`).
-- **Indeks Makro Kripto (`TOTAL`, `TOTAL2`, `TOTAL3`, `OTHERS`, `BTC.D`, `ETH.D`, `USDT.D`):** Basket sintetis lokal sing mung mlaku pas chart-e dibukak.
-- **Batas Load Bar & Riwayat:** Sesi awal narik ~500 bar per request (lan isok narik riwayat mundur bertahap pas chart digeser ngiri sesuai ketersediaan histori API publik masing-masing bursa). Khusus Yahoo Finance, jangkauan historis sing ditarik yaiku `1m` = 7 dina, `2m`/`5m`/`15m`/`30m` = 60 dina, `1h`/`2h`/`4h` = 730 dina, `1d` = 5-10 taun, lan `1wk`/`1mo` = maksimal. Kabeh bar sing wis dimuat disimpen lokal nang database **SQLite** terkompresi ben isok dibukak cepet lan *offline*.
+- **Crypto Exchanges (Binance, Indodax IDR, Bitunix, Hyperliquid, Coinbase):** Connected directly to each exchange's public REST & WebSocket APIs (**Real-Time**).
+- **IDX Equities (`.JK`), COMEX Commodities (`GC=F`), & US Indices (`^IXIC`, `^NDX`, `NQ=F`):** Sourced via Yahoo Finance (**15-Minute Delayed**, transparently tagged `DELAYED 15M`).
+- **Crypto Macro Indices (`TOTAL`, `TOTAL2`, `TOTAL3`, `OTHERS`, `BTC.D`, `ETH.D`, `USDT.D`):** Computed locally via synthetic baskets only while their charts are open.
+- **Max Bar Load & Historical Depth:** Initial chart loads request ~500 bars per batch and progressively fetch older historical candles as you pan back, bounded by each provider's public history retention. For Yahoo Finance specifically, fetched history spans `1m` = 7 days, `2m`/`5m`/`15m`/`30m` = 60 days, `1h`/`2h`/`4h` = 730 days, `1d` = 5-10 years, and `1wk`/`1mo` = max available. Loaded candles are cached in a local compressed **SQLite** database for fast offline access.
 </details>
 
 <details>
-<summary><strong>3. Kenapa gak nggunakno server hosting/database cloud terpusat?</strong></summary>
+<summary><strong>3. Why doesn't trawangan rely on paid cloud hosting or a centralized backend database?</strong></summary>
 
-Sesuai `ADR-0003` (*Direct-to-Exchange, Zero Middleware*) lan `ADR-0025`, `trawangan` sengaja mlaku **100% local-first** nganggo SQLite lokal nang perangkatmu dhewe supaya:
-- Tetep **Rp 0 selawase (Zero-Paywall)** tanpa beban biaya sewa server bulanan.
-- Privasi terjaga: API key eksekusi, daftar pantau, lan Trade Plan Vault gak tau dikirim metu nang server pihak ketiga.
-- Gak ana ketergantungan backend sing gampang *down* (*single point of failure*). Nek mbesuk ana fitur sinkronisasi/layanan tambahan, sifatnya tetep **opsional** lan gak bakal ngurangi mode lokal gratis.
+Per [ADR-0003](docs/adr/0003-core-architecture-and-lightweight-guardrails.md) (*Direct-to-Exchange, Zero Middleware*) and [ADR-0025](docs/adr/0025-normalized-sqlite-persistence-and-typed-seam.md), `trawangan` is intentionally **100% local-first** with embedded SQLite so that:
+- **Zero-Paywall Parity** stays sustainable forever without recurring server hosting bills.
+- User privacy and security remain intact: execution API keys, watchlists, and the Trade Plan Vault never leave your machine.
+- There is no central server single point of failure. Any future cloud/sync capability would remain strictly **opt-in** without gating the free local desktop terminal.
 </details>
 
 <details>
-<summary><strong>4. Yok opo cara pasang trawangan nang macOS ben gak metu peringatan "is damaged and can't be opened"?</strong></summary>
+<summary><strong>4. How do I install trawangan on macOS without hitting the "is damaged and can't be opened" warning?</strong></summary>
 
-Mergo `trawangan` dibagikno gratis secara *open-source* nang njaba Mac App Store (durung nganggo *notarization* Apple Developer berbayar), macOS otomatis ngekeki atribut karantina (`com.apple.quarantine`) nang file `.dmg` utawa `.app` hasil undhuhan browser.
+Because `trawangan` is distributed free and open-source outside the Mac App Store (without paid Apple Developer notarization), macOS automatically attaches a `com.apple.quarantine` attribute to browser-downloaded `.dmg` and `.app` files.
 
-**Cara paling gampang (Rekomendasi): Pasang lewat Homebrew**
+**Easiest method (Recommended): Install via Homebrew**
 
-Tap resmi `KaleksananBarqi/homebrew-tap` otomatis ngresiki atribut karantina pas instalasi rampung (`postflight`), dadi sampeyan **gak perlu ngetik `xattr` manual maneh**:
+Our official `KaleksananBarqi/homebrew-tap` Cask automatically clears the quarantine attribute right after installation (`postflight`), so you **never have to run `xattr` manually**:
 
-1. Bukak **Terminal** (`Command + Space`, ketik `Terminal`, pencet `Enter`). *(Nek durung duwe Homebrew, pasang dhisik teko [brew.sh](https://brew.sh).)*
-2. Jalanake perintah iki:
+1. Open **Terminal** (`Command + Space`, type `Terminal`, and hit `Enter`). *(If you don't have Homebrew yet, install it from [brew.sh](https://brew.sh) first.)*
+2. Run:
    ```bash
    brew install --cask KaleksananBarqi/tap/trawangan
    ```
-3. Gawe nganyari (*update*) nang versi paling anyar: `brew upgrade --cask trawangan` · Gawe mbusak: `brew uninstall --cask trawangan`.
+3. To update later run `brew upgrade --cask trawangan`; to remove run `brew uninstall --cask trawangan`.
 
 ---
 
-**Cara cadangan (nek wis kadung undhuh file `.dmg` manual):**
+**Manual fallback (if you already downloaded the `.dmg` directly):**
 
-**Opsi A (Cepet: nek `trawangan` wis diseret mlebu folder `Applications`):**
-1. Bukak **Terminal** (pencet `Command + Space`, ketik `Terminal`, terus `Enter`).
-2. Jalanake perintah iki:
+**Option A (Quick: after dragging `trawangan` into `Applications`):**
+1. Open **Terminal** (press `Command + Space`, type `Terminal`, and hit `Enter`).
+2. Run:
    ```bash
    xattr -cr /Applications/trawangan.app
    ```
-   *(Alternatif khusus karantina: `xattr -d com.apple.quarantine /Applications/trawangan.app`)*
-3. Bukak `trawangan` kaya biasa teko folder `Applications`.
+   *(Quarantine-only alternative: `xattr -d com.apple.quarantine /Applications/trawangan.app`)*
+3. Open `trawangan` normally from your `Applications` folder.
 
-**Opsi B (Drag & Drop: isok gawe file `.dmg` utawa `.app` nang folder ngendi wae):**
-1. Bukak **Terminal** (`Command + Space`, ketik `Terminal`, tekan `Enter`).
-2. Ketik perintah iki nganggo **spasi nang mburi**, tapi **ojo dipencet Enter dhisik**:
+**Option B (Drag & Drop: works for any `.dmg` installer or `.app` bundle):**
+1. Open **Terminal** (`Command + Space`, type `Terminal`, press `Enter`).
+2. Type the following command with a **trailing space**, but **do not press Enter yet**:
    ```bash
    xattr -cr 
    ```
-   *(Nek metu error izin / permission error, ganti nganggo `sudo xattr -rd com.apple.quarantine `)*
-3. Seret (*drag & drop*) file `.dmg` utawa ikon `trawangan.app` teko folder `Applications` langsung mlebu jendela Terminal ben path-e keisi otomatis.
-4. Pencet `Enter` (ketik password Mac nek dijaluk pas nganggo `sudo`; karakter password pancen gak ketok nang layar).
-5. Klik loro file `.dmg` utawa aplikasi `trawangan` gawe mbukak kaya biasa.
+   *(If you get a permission error, use `sudo xattr -rd com.apple.quarantine ` instead.)*
+3. Drag and drop the `.dmg` file (or `trawangan.app` from your `Applications` folder) directly into the Terminal window to auto-fill its path.
+4. Press `Enter` (type your Mac password if prompted by `sudo`; characters won't appear as you type).
+5. Double-click the `.dmg` or `trawangan` app to open it normally.
 
-> **Catatan keamanan:** Perintah `xattr` (lan `postflight` nang Cask Homebrew resmi kita) mung mbusak tanda karantina nang file `trawangan.app` tok, gak mateni keamanan Gatekeeper macOS secara global.
+> **Security note:** `xattr` (and our Cask `postflight` hook) only removes the quarantine attribute on `trawangan.app` itself and does not disable macOS Gatekeeper globally.
 </details>
 
 ---
 
-## Oprek Lokal & Build Multi-Platform
+## Local Development & Build
 
 ```bash
 git clone https://github.com/KaleksananBarqi/trawangan.git
@@ -248,67 +233,60 @@ npm ci
 npm run tauri dev
 ```
 
-Gawe mbangun installer rilis native (`.exe` / `.msi` Windows, `.AppImage` / `.deb` / `.rpm` Linux, `.dmg` macOS):
+Build native release installers:
 ```bash
 npm run tauri build
 ```
 
-*(Catetan Peta Jalan Mobile: Kelayakan kompilasi ke **iOS & Android** nganggo Tauri v2 Mobile + Adaptive Touch Shell wis didokumentasikno nang [ADR-0030](docs/adr/0030-tauri-v2-mobile-readiness-and-adaptive-touch-shell.md)).*
+*(Mobile Roadmap Note: iOS & Android cross-compilation feasibility via Tauri v2 Mobile + Adaptive Touch Shell is documented in [ADR-0030](docs/adr/0030-tauri-v2-mobile-readiness-and-adaptive-touch-shell.md)).*
 
 ---
 
-## Keputusan Arsitektur (ADR)
+## Credits, Open-Source Engines & Asset Attributions
 
-Kabeh putusan arsitektur lan desain domain `trawangan` kacatet lengkap nang folder `docs/adr/`:
-- [ADR 0001: Brand Identity & Signature Theme](docs/adr/0001-brand-identity-and-theming-system.md) · [ADR 0002: Landing Page & Distribution](docs/adr/0002-distribution-and-landing-page-strategy.md) · [ADR 0003: Core Architecture Guardrails](docs/adr/0003-core-architecture-and-lightweight-guardrails.md) · [ADR 0004: Docked Structural Shell](docs/adr/0004-docked-structural-shell-and-side-by-side-ide.md) · [ADR 0007: Unified Object Tree](docs/adr/0007-unified-object-tree-and-browser-deep-link-bridge.md) · [ADR 0014: Deterministic Trading Plan](docs/adr/0014-deterministic-trading-plan-ingestion-and-multi-target-positions.md) · [ADR 0019: Thesis Surface & Trade Plan Vault](docs/adr/0019-chart-mode-preset-memory-chart-dominant-thesis-trade-plan-vault-and-auto-alerts.md) · [ADR 0021: Yahoo Finance Multi-Asset](docs/adr/0021-yahoo-finance-provider-and-dynamic-feeder-routing.md) · [ADR 0024: Crypto Macro Index](docs/adr/0024-crypto-macro-index-and-synthetic-basket-feeder.md) · [ADR 0030: Tauri v2 Mobile Readiness (iOS & Android)](docs/adr/0030-tauri-v2-mobile-readiness-and-adaptive-touch-shell.md) · [ADR 0031: Opt-In Execution Bridge & Manual Order Ticket](docs/adr/0031-opt-in-execution-bridge-and-decoupled-manual-order-ticket.md) · [ADR 0032: Docked Thesis Preview, Arekan i18n, Onboarding & Apache-2.0](docs/adr/0032-docked-thesis-preview-arekan-i18n-onboarding-and-apache2-license.md) · [ADR 0033: Upstream Engine & Asset Attribution Governance](docs/adr/0033-upstream-engine-and-asset-attribution-governance.md)
+`trawangan` stands on the shoulders of the following open-source engines, visual asset curators, open typefaces, and public data feeds. Attribution governance is formally recorded in [ADR-0033](docs/adr/0033-upstream-engine-and-asset-attribution-governance.md):
 
----
-
-## Kredit, Atribusi Engine, Pustaka & Aset Open-Source
-
-`trawangan` dibangun nganggo dedikasi teko akeh proyek open-source, kurator aset visual, pencipta huruf terbuka, lan penyedia data publik. Maturnuwun sak gedhe-gedhene gawe kabeh kreator lan kontributor ing ngisor iki:
-
-### 1. Core Engines, Scripting & Runtime Native
-| Komponen / Paket | Pembuat / Maintainer | Lisensi | Peran nang `trawangan` |
+### 1. Core Engines, Scripting & Native Runtime
+| Component / Package | Author / Maintainer | License | Role in `trawangan` |
 | :--- | :--- | :---: | :--- |
-| **[Vela](https://velacharts.dev)** (`@luxalgo/vela`) | **LuxAlgo** ([GitHub](https://github.com/luxalgo/vela)) | `Apache-2.0 + NOTICE` | Kanvas charting WebGL2 120 FPS, multi-chart workspace, alat gambar teknikal, lan overlay native |
-| **[PineTS](https://github.com/LuxAlgo/PineTS)** (`pinets`, `@luxalgo/vela-pinets`) | **LuxAlgo** ([Vela-PineTS](https://github.com/LuxAlgo/Vela-pinets)) | `AGPL-3.0-only` | Transpiler AST lan runtime Pine Script v6 sing mlaku nang Web Worker lokal |
-| **[Acorn](https://github.com/acornjs/acorn)** & **[Astring](https://github.com/davidbonnet/astring)** | Marijn Haverbeke, Ingvar Stepanyan, David Bonnet | `MIT` | Parser AST JavaScript, walker, lan code generator pendukung PineTS |
-| **[Tauri v2](https://v2.tauri.app/)** & Official Plugins | The Tauri Programme (Commons Conservancy) | `Apache-2.0 / MIT` | Host desktop native lintas OS super entheng (~45 MB RAM) tanpa Electron |
-| **[Rust Core](https://www.rust-lang.org/)** & Crates (`tokio`, `reqwest`, `serde`, `sha2`, `chrono`, `rfd`) | The Rust Project Developers & Crate Authors | `MIT / Apache-2.0` | Runtime asinkron, koneksi HTTP/WebSocket langsung, enkripsi HMAC/SHA256, dialog OS |
-| **[SQLite](https://sqlite.org/)** & **[Rusqlite](https://github.com/rusqlite/rusqlite)** | D. Richard Hipp & Rusqlite Developers | `Public Domain / MIT` | Database lokal 100% offline gawe cache candle, workspace, lan Trade Plan Vault |
-| **[Svelte 5](https://svelte.dev/)**, **[SvelteKit](https://svelte.dev/docs/kit)** & **[Vite](https://vite.dev/)** | Rich Harris, Evan You & Contributors | `MIT` | UI compiler reaktif zero-VDOM berbasis Runes lan build toolchain |
-| **[CodeMirror 6](https://codemirror.net/)** | Marijn Haverbeke & Contributors | `MIT` | Editor kode modular gawe Side-by-Side Pine Script v6 IDE |
+| **[Vela](https://velacharts.dev)** (`@luxalgo/vela`) | **LuxAlgo** ([GitHub](https://github.com/luxalgo/vela)) | `Apache-2.0 + NOTICE` | 120 FPS WebGL2 financial charting canvas, multi-chart workspace, drawing tools, and native overlays |
+| **[PineTS](https://github.com/LuxAlgo/PineTS)** (`pinets`, `@luxalgo/vela-pinets`) | **LuxAlgo** ([Vela-PineTS](https://github.com/LuxAlgo/Vela-pinets)) | `AGPL-3.0-only` | Pine Script v6 AST transpiler and runtime executed locally inside an isolated Web Worker |
+| **[Acorn](https://github.com/acornjs/acorn)** & **[Astring](https://github.com/davidbonnet/astring)** | Marijn Haverbeke, Ingvar Stepanyan, David Bonnet | `MIT` | JavaScript AST parser, walker, and code generator supporting PineTS transpilation |
+| **[Tauri v2](https://v2.tauri.app/)** & Official Plugins | The Tauri Programme (Commons Conservancy) | `Apache-2.0 / MIT` | Ultra-lightweight cross-platform native desktop host (~45 MB RAM) without Electron bloat |
+| **[Rust Core](https://www.rust-lang.org/)** & Crates (`tokio`, `reqwest`, `serde`, `sha2`, `chrono`, `rfd`) | The Rust Project Developers & Crate Authors | `MIT / Apache-2.0` | Memory-safe async runtime, direct HTTP/WebSocket networking, HMAC/SHA256 signing, OS file dialogs |
+| **[SQLite](https://sqlite.org/)** & **[Rusqlite](https://github.com/rusqlite/rusqlite)** | D. Richard Hipp & Rusqlite Developers | `Public Domain / MIT` | 100% offline embedded database for historical candle caches, workspaces, and Trade Plan Vault |
+| **[Svelte 5](https://svelte.dev/)**, **[SvelteKit](https://svelte.dev/docs/kit)** & **[Vite](https://vite.dev/)** | Rich Harris, Evan You & Contributors | `MIT` | Zero-VDOM reactive UI compiler (Runes) and modern frontend build toolchain |
+| **[CodeMirror 6](https://codemirror.net/)** | Marijn Haverbeke & Contributors | `MIT` | Extensible code editor powering the Side-by-Side Pine Script v6 IDE |
 
-### 2. Aset Visual, Ikonografi, Logo Multi-Aset & Tipografi
-| Aset / Pustaka | Pembuat / Kurator | Lisensi | Cakupan nang `trawangan` |
+### 2. Visual Assets, Iconography, Multi-Asset Logos & Typography
+| Asset / Library | Author / Curator | License | Coverage in `trawangan` |
 | :--- | :--- | :---: | :--- |
-| **[Lucide Icons](https://lucide.dev/)** (`@lucide/svelte`) | Lucide Contributors (fork Feather Icons) | `ISC / MIT` | Ikonografi antarmuka terminal, toolbar gambar, dock, lan modal setelan |
-| **[Web3Icons](https://github.com/0xa3k5/web3icons)** (`@0xa3k5/web3icons`) | 0xa3k5 & Contributors | `MIT` | Ikon SVG koin & token kripto utama (`static/icons/coins/` + CDN) |
-| **[Cryptocurrency Icons](https://github.com/spothq/cryptocurrency-icons)** | SpotHQ & Contributors | `MIT / CC0-1.0` | Ikon SVG token kripto cadangan tingkat loro |
-| **[Circle Flags](https://github.com/HatScripts/circle-flags)** | HatScripts & Contributors | `MIT` | Bendera negara & mata uang fiat bundar (`static/icons/flags/`, `IDR`/`USD`/`EUR`) |
-| **[Global Stock Logos](https://github.com/MrChartist/global-stock-logos)** | MrChartist | `Open Curated (Fair Use)` | Logo SVG perusahaan saham global & AS (`static/icons/stocks/`) |
-| **[Ticker Logos](https://github.com/davidepalazzo/ticker-logos)**, **[NVSTly Icons](https://github.com/nvstly/icons)**, **[ShaadyEmad Ticker Logos](https://github.com/ShaadyEmad/ticker-logos)** & **IDX Issuer Favicons (`IDX_COMPANY_DOMAINS`)** | Davide Palazzo, NVSTly, Shaady Emad & Emiten IDX | `MIT / Open Curated / Fair Use` | Logo cadangan saham AS, ETF, koin kripto, lan favicon domain resmi emiten IDX |
-| **[Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans)** | Gumpita Rahayu / Tokotype | `OFL-1.1` | Huruf geometris wordmark lowercase `trawangan` lan antarmuka UI |
-| **[JetBrains Mono](https://www.jetbrains.com/lp/mono/)** | JetBrains s.r.o. (Philipp Nurullin & Konstantin Bulenkov) | `OFL-1.1` | Huruf monospasi tabular gawe sumbu rega, R-multiple, telemetri, lan kode Pine |
-| **Aset Orisinal `trawangan`** | Kaleksanan Barqi Aji Massani | `Apache-2.0` | Ikon komoditas (`GOLD`, `SILVER`, `OIL`, `NATGAS`, `COPPER`), ikon makro (`TOTAL`..`USDT.D`), logo monogram, 37 preset tema, & audio Web Audio API |
+| **[Lucide Icons](https://lucide.dev/)** (`@lucide/svelte`) | Lucide Contributors (fork of Feather Icons) | `ISC / MIT` | Clean vector iconography across drawing toolbars, docks, headers, and settings modals |
+| **[Web3Icons](https://github.com/0xa3k5/web3icons)** (`@0xa3k5/web3icons`) | 0xa3k5 & Contributors | `MIT` | Primary curated SVG cryptocurrency & token icon set (`static/icons/coins/` + CDN) |
+| **[Cryptocurrency Icons](https://github.com/spothq/cryptocurrency-icons)** | SpotHQ & Contributors | `MIT / CC0-1.0` | Secondary SVG cryptocurrency icon fallback set |
+| **[Circle Flags](https://github.com/HatScripts/circle-flags)** | HatScripts & Contributors | `MIT` | Circular SVG country & fiat currency flags (`static/icons/flags/`, `IDR`/`USD`/`EUR`) |
+| **[Global Stock Logos](https://github.com/MrChartist/global-stock-logos)** | MrChartist | `Open Curated (Fair Use)` | Vector SVG corporate logos for global & US equities (`static/icons/stocks/`) |
+| **[Ticker Logos](https://github.com/davidepalazzo/ticker-logos)**, **[NVSTly Icons](https://github.com/nvstly/icons)**, **[ShaadyEmad Ticker Logos](https://github.com/ShaadyEmad/ticker-logos)** & **IDX Issuer Favicons (`IDX_COMPANY_DOMAINS`)** | Davide Palazzo, NVSTly, Shaady Emad & IDX Issuers | `MIT / Open Curated / Fair Use` | Multi-tier fallback icons for US equities, ETFs, crypto tokens, and official IDX issuer domain favicons |
+| **[Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans)** | Gumpita Rahayu / Tokotype | `OFL-1.1` | Primary geometric humanist typeface for the lowercase `trawangan` wordmark and UI |
+| **[JetBrains Mono](https://www.jetbrains.com/lp/mono/)** | JetBrains s.r.o. (Philipp Nurullin & Konstantin Bulenkov) | `OFL-1.1` | Tabular monospace typeface for price axes, R-multiples, telemetry, and Pine Script code |
+| **`trawangan` Original Assets** | Kaleksanan Barqi Aji Massani | `Apache-2.0` | Commodity SVGs (`GOLD`, `SILVER`, `OIL`, `NATGAS`, `COPPER`), macro SVGs (`TOTAL`..`USDT.D`), brand mark, 37 theme presets, & Web Audio synthesizer |
 
-### 3. Sumber Data Pasar, Makro & Kalender Publik
-- **Bursa Kripto (Direct REST/WebSocket):** Binance, Indodax, Bitunix, Hyperliquid, lan Coinbase Exchange.
-- **Kalibrasi Indeks Makro Lokal (`Crypto Macro Index`):** [CoinGecko Public API](https://www.coingecko.com/) lan [DefiLlama Stablecoins API](https://defillama.com/).
-- **Saham IDX, Komoditas COMEX & Indeks AS:** Yahoo Finance (`DELAYED 15M`).
-- **Forex & Logam Mulia Spot:** Feed data historis publik [Dukascopy](https://www.dukascopy.com) (tanpa API key).
-- **Kalender Makroekonomi Mingguan:** Fair Economy / ForexFactory Public Calendar Feed.
+### 3. Public Market Data, Macro Calibration & Economic Calendar Sources
+- **Crypto Exchanges (Direct REST/WebSocket):** Binance, Indodax, Bitunix, Hyperliquid, and Coinbase Exchange.
+- **Local Macro Index Calibration (`Crypto Macro Index`):** [CoinGecko Public API](https://www.coingecko.com/) and [DefiLlama Stablecoins API](https://defillama.com/).
+- **IDX Stocks, COMEX Commodities & US Indices:** Yahoo Finance (`DELAYED 15M`).
+- **Forex & Spot Metals:** Public historical data feed from [Dukascopy](https://www.dukascopy.com) (no API key).
+- **Weekly Macroeconomic Calendar:** Fair Economy / ForexFactory Public Calendar Feed.
 
 > [!NOTE]
-> **Sanggahan Merek Dagang (Nominative Fair Use):** Kabeh jeneng bursa, ticker saham, logo token kripto, lan logo perusahaan emiten (kalebu saham IDX lan AS) tetep dadi hak cipta lan merek dagang pemilik asline masing-masing, lan mung digawe kanggo identifikasi instrumen analisis.
+> **Trademark & Nominative Fair-Use Disclaimer:** All exchange names, equity tickers, cryptocurrency logos, and corporate issuer marks (including IDX and US equities) remain the trademarks and copyrights of their respective owners and are used strictly for nominative instrument identification.
 
 ---
 
-## Lisensi & Atribusi Wajib (Apache 2.0 + `NOTICE`)
+## License & Mandatory Attribution (Apache 2.0 + `NOTICE`)
 
-Proyek **trawangan** dirilis nang ngisore **Apache License, Version 2.0** (deloken berkas [LICENSE](LICENSE) lan [NOTICE](NOTICE)).
+Distributed under the **Apache License, Version 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
 > [!WARNING]
-> **ATURAN WAJIB KREDIT JELAS & KLIR (Klausul 4d Apache 2.0):**  
-> Koen bebas nggawe, ngoprek, utawa nge-fork kode sumber iki, **TAPI WAJIB HUKUME** nyantumno kredit pembuat asli (**Kaleksanan Barqi Aji Massani, `https://github.com/KaleksananBarqi/trawangan`**) secara **JELAS lan KETOK MATA** nang jero berkas `NOTICE`, dokumentasi/README, lan nang tampilan menu **"Tentang Aplikasi / About"** nang aplikasi turunanmu. Ojok mbusek kredit wong sing rekoso mbangun teko nol, Cok!
+> **Mandatory Clear Attribution (Apache License 2.0, Section 4d):**  
+> Any fork, modification, or redistribution of this software (in source or binary form) **MUST** prominently retain and display explicit credit to the original author (**Kaleksanan Barqi Aji Massani, `https://github.com/KaleksananBarqi/trawangan`**) inside the `NOTICE` file, documentation/README, and the user-facing **"About / Tentang Aplikasi"** UI screen of any derivative work.

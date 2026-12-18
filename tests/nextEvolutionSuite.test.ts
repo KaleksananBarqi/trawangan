@@ -76,7 +76,7 @@ describe('Next Evolution Suite (ADR-0030, ADR-0031, ADR-0032)', () => {
 
     assert.ok(fs.existsSync(path.resolve('README.md')));
     assert.ok(fs.existsSync(path.resolve('README.id.md')));
-    assert.ok(fs.existsSync(path.resolve('README.en.md')));
+    assert.ok(fs.existsSync(path.resolve('README.jv.md')));
 
     const landingHtml = fs.readFileSync(path.resolve('docs/index.html'), 'utf8');
     assert.ok(!landingHtml.includes('v0.45'), 'Landing page tidak boleh mencantumkan nomor versi statis');
@@ -98,7 +98,7 @@ describe('Next Evolution Suite (ADR-0030, ADR-0031, ADR-0032)', () => {
       'NOTICE',
       'README.md',
       'README.id.md',
-      'README.en.md',
+      'README.jv.md',
       'docs/index.html',
       'docs/app.js'
     ];

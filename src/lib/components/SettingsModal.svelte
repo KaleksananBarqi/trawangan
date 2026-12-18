@@ -11,7 +11,8 @@
     UserShield,
     Check,
     Type,
-    Zap
+    Zap,
+    Plug
   } from '@lucide/svelte';
   import { onDestroy } from 'svelte';
   import type { AppSettings } from '../types/market';
@@ -28,6 +29,7 @@
   import ProfileTab from './settings/ProfileTab.svelte';
   import FeedTab from './settings/FeedTab.svelte';
   import BrokerExecutionTab from './settings/BrokerExecutionTab.svelte';
+  import McpTab from './settings/McpTab.svelte';
   import SystemTab from './settings/SystemTab.svelte';
   import AboutTab from './settings/AboutTab.svelte';
   import HelpTab from './settings/HelpTab.svelte';
@@ -36,7 +38,7 @@
     isOpen: boolean;
     settings: AppSettings;
     activeProviderId?: string;
-    initialTab?: 'general' | 'appearance' | 'typography' | 'chart' | 'profile' | 'feed' | 'broker' | 'system' | 'about' | 'help';
+    initialTab?: 'general' | 'appearance' | 'typography' | 'chart' | 'profile' | 'feed' | 'broker' | 'mcp' | 'system' | 'about' | 'help';
     onClose: () => void;
     onUpdateSettings: (newSettings: Partial<AppSettings>) => void;
     onProviderChange?: (providerId: string) => void | Promise<void>;
@@ -66,7 +68,7 @@
     onSetSession
   }: Props = $props();
 
-  let activeTab = $state<'general' | 'appearance' | 'typography' | 'chart' | 'profile' | 'feed' | 'broker' | 'system' | 'about' | 'help'>('general');
+  let activeTab = $state<'general' | 'appearance' | 'typography' | 'chart' | 'profile' | 'feed' | 'broker' | 'mcp' | 'system' | 'about' | 'help'>('general');
   let updateState = $state<UpdateState>(updateService.getSnapshot());
   let unsubUpdate: (() => void) | null = null;
 
@@ -183,6 +185,14 @@
           </button>
 
           <button
+            class="nav-tab {activeTab === 'mcp' ? 'active' : ''}"
+            onclick={() => (activeTab = 'mcp')}
+          >
+            <Plug size={14} />
+            <span class="nav-tab-label">{$t('settings.navMcp')}</span>
+          </button>
+
+          <button
             class="nav-tab {activeTab === 'system' ? 'active' : ''}"
             title="Sistem & Telemetri"
             onclick={() => (activeTab = 'system')}
@@ -245,6 +255,8 @@
             <FeedTab {activeProviderId} {onProviderChange} />
           {:else if activeTab === 'broker'}
             <BrokerExecutionTab {settings} {onUpdateSettings} />
+          {:else if activeTab === 'mcp'}
+            <McpTab />
           {:else if activeTab === 'system'}
             <SystemTab />
           {:else if activeTab === 'about'}
