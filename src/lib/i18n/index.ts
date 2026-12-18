@@ -86,6 +86,7 @@ const dictionaries: Record<AppLanguage, Record<string, string>> = {
     'settings.navProfile': 'Profil & Watermark',
     'settings.navFeed': 'Data Feed Pasar',
     'settings.navBroker': 'Broker & Eksekusi',
+    'settings.navMcp': 'Local MCP Bridge',
     'settings.navSystem': 'Sistem & Telemetri',
     'settings.navAbout': 'Tentang & Lisensi',
     'settings.navHelp': 'Bantuan & Shortcut',
@@ -130,7 +131,25 @@ const dictionaries: Record<AppLanguage, Record<string, string>> = {
     'broker.masterSwitchLabel': 'Aktifno Tab Manual Order Ticket nang Dock Kanan',
     'broker.masterSwitchDesc': 'Nek dipateni, kabeh tombol Buy/Sell lan ikon tab Order ilang resik teko layar.',
     'broker.orderTabTitle': 'MANUAL ORDER TICKET',
-    'broker.planSeparatedNotice': 'Terpisah tegas teko Trade Plan: kabeh angka order wajib koen lebokno manual!'
+    'broker.planSeparatedNotice': 'Terpisah tegas teko Trade Plan: kabeh angka order wajib koen lebokno manual!',
+    // Local MCP Bridge
+    'mcp.tabTitle': 'Local MCP Bridge (Konteks & Kanvas AI Lokal)',
+    'mcp.tabSubtitle': '100% Opsional (Default OFF). Secara bawaan Read-Only; mutasi kanvas kudu diidini dewe lan nul akses order broker.',
+    'mcp.enableLabel': 'Aktifno Server MCP Lokal (127.0.0.1)',
+    'mcp.enableDesc': 'Ngebukak endpoint Streamable HTTP lokal + nulis berkas runtime gawe proxy stdio `trawangan-mcp`.',
+    'mcp.readOnlyGuard': '27 Tool (16 Baca + 11 Mutasi Opt-In), 13 Resource, 8 Prompt + Push Subscriptions. Terisolasi mutlak teko Opt-In Execution Bridge.',
+    'mcp.allowMutationsLabel': 'Idini Mutasi Chart, Indikator, Coretan, Plan & Alert (Otonom)',
+    'mcp.allowMutationsDesc': 'Default OFF. Nek murup, agen AI isok pindah pair, coret kanvas (`source: mcp`), masang indikator, gawe Trade Plan, & pasang Price Alert langsung tanpa popup.',
+    'mcp.mutationsWarning': 'Mode Otonom Urup: Agen isok gerak bebas nang kanvas, tapi eksekusi order broker/MT5 tetep DIBLOKIR total (`ADR-0031`).',
+    'mcp.portLabel': 'Port Loopback Streamable HTTP',
+    'mcp.applyPort': 'Simpen Port',
+    'mcp.tokenLabel': 'Bearer Token Lokal (256-bit)',
+    'mcp.regenerateToken': 'Gawe Token Anyar',
+    'mcp.copyClaudeConfig': 'Salin Config Claude Desktop (stdio)',
+    'mcp.copyHttpConfig': 'Salin Config Streamable HTTP',
+    'mcp.selfTest': 'Self-Test (server/discover)',
+    'mcp.recentActivity': 'Aktivitas MCP Keri Dewe (20 Terakhir)',
+    'mcp.subscribersLabel': 'Subscriber Aktif'
   },
   id: {
     // Common
@@ -191,6 +210,7 @@ const dictionaries: Record<AppLanguage, Record<string, string>> = {
     'settings.navProfile': 'Profil & Watermark',
     'settings.navFeed': 'Data Feed',
     'settings.navBroker': 'Broker & Eksekusi',
+    'settings.navMcp': 'Local MCP Bridge',
     'settings.navSystem': 'Sistem & Telemetri',
     'settings.navAbout': 'Tentang Aplikasi',
     'settings.navHelp': 'Bantuan & Shortcut',
@@ -235,7 +255,25 @@ const dictionaries: Record<AppLanguage, Record<string, string>> = {
     'broker.masterSwitchLabel': 'Aktifkan Tab Manual Order Ticket di Dock Kanan',
     'broker.masterSwitchDesc': 'Saat dimatikan, seluruh antarmuka eksekusi order disembunyikan sepenuhnya.',
     'broker.orderTabTitle': 'MANUAL ORDER TICKET',
-    'broker.planSeparatedNotice': 'Terpisah tegas dari Trade Plan: setiap parameter order wajib diisi manual.'
+    'broker.planSeparatedNotice': 'Terpisah tegas dari Trade Plan: setiap parameter order wajib diisi manual.',
+    // Local MCP Bridge
+    'mcp.tabTitle': 'Local MCP Bridge (Konteks & Kanvas AI Lokal)',
+    'mcp.tabSubtitle': '100% Opsional (Default OFF). Default Read-Only; izin mutasi workspace terpisah dan tetap nol akses order broker.',
+    'mcp.enableLabel': 'Aktifkan Server MCP Lokal (127.0.0.1)',
+    'mcp.enableDesc': 'Membuka endpoint Streamable HTTP lokal dan berkas runtime privat untuk proxy stdio `trawangan-mcp`.',
+    'mcp.readOnlyGuard': '27 Tool (16 Baca + 11 Mutasi Opt-In), 13 Resource, 8 Prompt + Push Subscriptions. Terisolasi total dari Opt-In Execution Bridge.',
+    'mcp.allowMutationsLabel': 'Izinkan Mutasi Chart, Indikator, Coretan, Plan & Alert (Otonom)',
+    'mcp.allowMutationsDesc': 'Default OFF. Jika aktif, agen AI dapat menavigasi chart, menggambar (`source: mcp`), memasang indikator, menyusun Trade Plan, & membuat Price Alert secara langsung.',
+    'mcp.mutationsWarning': 'Mode Otonom Aktif: Agen bebas memodifikasi analisis kanvas, sedangkan eksekusi order broker/MT5 tetap DIBLOKIR mutlak (`ADR-0031`).',
+    'mcp.portLabel': 'Port Loopback Streamable HTTP',
+    'mcp.applyPort': 'Terapkan Port',
+    'mcp.tokenLabel': 'Bearer Token Lokal (256-bit)',
+    'mcp.regenerateToken': 'Buat Ulang Token',
+    'mcp.copyClaudeConfig': 'Salin Config Claude Desktop (stdio)',
+    'mcp.copyHttpConfig': 'Salin Config Streamable HTTP',
+    'mcp.selfTest': 'Self-Test (server/discover)',
+    'mcp.recentActivity': 'Aktivitas MCP Terbaru (20 Terakhir)',
+    'mcp.subscribersLabel': 'Subscriber Aktif'
   },
   en: {
     // Common
@@ -296,6 +334,7 @@ const dictionaries: Record<AppLanguage, Record<string, string>> = {
     'settings.navProfile': 'Profile & Watermark',
     'settings.navFeed': 'Market Data Feed',
     'settings.navBroker': 'Brokers & Execution',
+    'settings.navMcp': 'Local MCP Bridge',
     'settings.navSystem': 'System & Telemetry',
     'settings.navAbout': 'About & License',
     'settings.navHelp': 'Help & Shortcuts',
@@ -340,7 +379,25 @@ const dictionaries: Record<AppLanguage, Record<string, string>> = {
     'broker.masterSwitchLabel': 'Enable Manual Order Ticket Tab in Right Dock',
     'broker.masterSwitchDesc': 'When turned OFF, all order entry controls and dock icons are completely hidden.',
     'broker.orderTabTitle': 'MANUAL ORDER TICKET',
-    'broker.planSeparatedNotice': 'Strictly decoupled from Trade Plans: all order fields require explicit manual entry.'
+    'broker.planSeparatedNotice': 'Strictly decoupled from Trade Plans: all order fields require explicit manual entry.',
+    // Local MCP Bridge
+    'mcp.tabTitle': 'Local MCP Bridge (Local AI Context & Canvas)',
+    'mcp.tabSubtitle': '100% Optional (Default OFF). Read-Only by default; workspace mutations require a separate gate with zero broker execution access.',
+    'mcp.enableLabel': 'Enable Local MCP Server (127.0.0.1)',
+    'mcp.enableDesc': 'Starts the local Streamable HTTP endpoint and writes private runtime info for the `trawangan-mcp` stdio proxy.',
+    'mcp.readOnlyGuard': '27 Tools (16 Read-Only + 11 Opt-In Mutations), 13 Resources, 8 Prompts + Push Subscriptions. Completely isolated from Opt-In Execution Bridge.',
+    'mcp.allowMutationsLabel': 'Allow Chart, Indicator, Drawing, Plan & Alert Mutations (Autonomous)',
+    'mcp.allowMutationsDesc': 'Default OFF. When enabled, AI agents can navigate charts, annotate (`source: mcp`), manage indicators, plot Trade Plans, and set Price Alerts autonomously.',
+    'mcp.mutationsWarning': 'Autonomous Mode Active: Agents may edit canvas analysis freely, while broker/MT5 order execution remains strictly BLOCKED (`ADR-0031`).',
+    'mcp.portLabel': 'Loopback Streamable HTTP Port',
+    'mcp.applyPort': 'Apply Port',
+    'mcp.tokenLabel': 'Local Bearer Token (256-bit)',
+    'mcp.regenerateToken': 'Regenerate Token',
+    'mcp.copyClaudeConfig': 'Copy Claude Desktop Config (stdio)',
+    'mcp.copyHttpConfig': 'Copy Streamable HTTP Config',
+    'mcp.selfTest': 'Self-Test (server/discover)',
+    'mcp.recentActivity': 'Recent MCP Activity (Last 20)',
+    'mcp.subscribersLabel': 'Active Subscribers'
   }
 };
 

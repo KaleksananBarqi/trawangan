@@ -100,6 +100,10 @@
   } from '../lib/services/persistence/uiPreferencesHelper';
   import { chartTabsService, type ChartTabItem } from '../lib/services/chartTabsService';
   import { macroEventsService } from '../lib/services/macroEventsService';
+  import { derivativesTelemetryService } from '../lib/services/market/derivativesTelemetryService';
+  import { validateAndDryRunPineScript } from '../lib/services/pineValidationService';
+  import { mcpBridge } from '../lib/services/mcpBridgeService';
+  import { clearMcpDrawingsOnCanvas, createMcpBridgeHost } from '../lib/services/mcpHostAdapter';
   import { timelineMarksController } from '../lib/services/timelineMarksController';
   import {
     parseTradingViewUrl,
@@ -255,6 +259,43 @@
     }
   });
 
+  // Sinkronisasi ter-throttle konteks live terminal ke Rust MCP Live State Mirror
+  let mcpLastChartKey = '';
+  let mcpLastPlansSig = '';
+  let mcpLastWorkspaceId = '';
+  let mcpLastClosedBarTime: number | null = null;
+  $effect(() => {
+    const bars = sessionController ? sessionController.getActiveBars() : [];
+    const activeCellIndex = sessionController ? sessionController.getActiveCellIndex() : 0;
+    const closedBarTime = bars.length >= 2 ? (bars[bars.length - 2]?.time ?? null) : null;
+    const chartKey = `${activeCellIndex}:${activeProviderId}:${activeSymbol}:${activeTimeframe}`;
+    if (chartKey !== mcpLastChartKey || (closedBarTime !== null && closedBarTime !== mcpLastClosedBarTime)) {
+      mcpLastChartKey = chartKey;
+      mcpLastClosedBarTime = closedBarTime;
+      mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
+    }
+
+    const plansSig = JSON.stringify((currentActivePlans || []).map((p: any) => `${p?.id}:${p?.entry}:${p?.stopLoss}`));
+    if (plansSig !== mcpLastPlansSig) {
+      mcpLastPlansSig = plansSig;
+      mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/plan');
+    }
+
+    const wsId = workspaceState.activeWorkspace?.id || '';
+    if (wsId !== mcpLastWorkspaceId) {
+      mcpLastWorkspaceId = wsId;
+      mcpBridge.emitDomainEvent('resources_list_changed');
+    }
+
+    void activePriceStyle;
+    void currentLayout;
+    void activeIndicators;
+    void activeDrawings;
+    void ticker?.price;
+    void appSettings.timezone;
+    mcpBridge.scheduleSync();
+  });
+
 
   // Panels & Modals Visibility State
   let isSettingsModalOpen = $state(false);
@@ -269,7 +310,7 @@
   let isStartupTutorialOpen = $state(false);
   let planActivationRequest = $state<TradePlanActivationRequest | null>(null);
   let nextPlanActivationNonce = 0;
-  let settingsInitialTab = $state<'general' | 'appearance' | 'chart' | 'feed' | 'broker' | 'system' | 'about' | 'help'>('general');
+  let settingsInitialTab = $state<'general' | 'appearance' | 'chart' | 'feed' | 'broker' | 'mcp' | 'system' | 'about' | 'help'>('general');
   let isConsoleDrawerOpen = $state(false);
 
   // Docked Structural Shell Reactive States (Unified WorkspaceShell Deep Module)
@@ -371,6 +412,29 @@
   let snapshotToast = $state<SnapshotToastData | null>(null);
   let isSnapshotPreviewOpen = $state(false);
   let isSnapshotProcessing = $state(false);
+
+  // Toast non-blocking saat agen MCP melakukan mutasi chart/plan/alert (Fase 3)
+  let mcpMutationToast = $state<{ message: string; hasAiDrawings: boolean } | null>(null);
+  let mcpMutationToastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function showMcpMutationToast(message: string) {
+    const hasAiDrawings = (chartDrawingController.getSnapshot().activeDrawings || []).some(
+      (d: any) => d?.metadata?.source === 'mcp'
+    );
+    mcpMutationToast = { message, hasAiDrawings };
+    if (mcpMutationToastTimer) {
+      clearTimeout(mcpMutationToastTimer);
+      pageManagedTimers.delete(mcpMutationToastTimer);
+    }
+    mcpMutationToastTimer = schedulePageTimeout(() => {
+      mcpMutationToast = null;
+      mcpMutationToastTimer = null;
+    }, 6000);
+  }
+
+  function clearAiDrawingsFromCanvas(): number {
+    return clearMcpDrawingsOnCanvas();
+  }
 
   function handleRequestCreateAlert(
     sym?: string,
@@ -624,6 +688,7 @@
 
       unsubAlertsList = alertService.subscribe((list) => {
         allAlerts = list;
+        mcpBridge.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
       });
 
       // Muat preferensi aplikasi tersimpan dari cache sinkron PersistenceService pasca-bootstrap
@@ -723,6 +788,7 @@
 
       // Dengarkan event saat Price Alert / Pine Script Alert terpicu secara real-time
       unsubAlertTrigger = alertService.onTrigger((alert, actualPrice) => {
+        mcpBridge.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
         triggeredAlertsToasts = [alert, ...triggeredAlertsToasts.filter((a) => a.id !== alert.id).slice(0, 3)];
         if (alert.planRole === 'pine_alert') {
           addSystemLog(`🔔 Pine Alert Terpicu: ${alert.symbol} — ${alert.label || 'Script Alert'}`, 'warn');
@@ -751,6 +817,7 @@
         if (current) {
           watchlistSymbols = [...current.items];
         }
+        mcpBridge.emitDomainEvent('resources_list_changed');
       });
       watchlistRegistry.load().catch((err) => {
         console.warn('[Page] Gagal memuat multi-watchlist:', err);
@@ -779,6 +846,43 @@
         unlistenTvBridge = unsub;
       })
       .catch(() => {});
+
+    void mcpBridge.attach(
+      createMcpBridgeHost({
+        getSessionController: () => sessionController,
+        getChartView: () => chartView,
+        getWorkspaceMeta: () => ({
+          id: workspaceState.activeWorkspace?.id || 'default_workspace',
+          name: workspaceState.activeWorkspace?.name || 'Workspace',
+          layout: currentLayout,
+        }),
+        getActiveContext: () => ({
+          symbol: activeSymbol,
+          providerId: activeProviderId,
+          timeframe: activeTimeframe,
+          priceStyle: activePriceStyle,
+          indicators: activeIndicators,
+          ticker: ticker ?? null,
+          appSettings,
+        }),
+        getQuickSnapshotOptions,
+        handleSymbolChange,
+        handleTimeframeChange,
+        syncActiveIndicators,
+        openRightPlanTab,
+        showMutationToast: showMcpMutationToast,
+        clearAiDrawingsFromCanvas,
+        afterDomTick: tick,
+      })
+    );
+
+    let lastDerivUpdatedAt = 0;
+    const unsubDerivativesMcp = derivativesTelemetryService.subscribe((snap) => {
+      if (snap.updatedAt && snap.updatedAt !== lastDerivUpdatedAt) {
+        lastDerivUpdatedAt = snap.updatedAt;
+        mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/derivatives');
+      }
+    });
 
     // Auto-Flush gambar dan simpan pending backup + workspace sebelum aplikasi ditutup (beforeunload & Tauri onCloseRequested)
     const runExitFlush = () => workspaceSession.exitFlush();
@@ -1249,6 +1353,8 @@
 
     return () => {
       isPageActive = false;
+      unsubDerivativesMcp();
+      mcpBridge.dispose();
       teardownDiagnostics();
       unsubPersistenceError();
       clearPageManagedTimers();
@@ -2595,6 +2701,43 @@
     </div>
   {/if}
 
+  {#if mcpMutationToast}
+    <div class="mcp-mutation-toast obsidian-panel mono-nums" role="status" aria-live="polite">
+      <span class="mcp-toast-badge">MCP</span>
+      <span class="mcp-toast-msg">{mcpMutationToast.message}</span>
+      <button
+        type="button"
+        class="mcp-toast-action"
+        onclick={() => {
+          chartDrawingController.undo();
+          mcpMutationToast = null;
+        }}
+      >
+        Undo
+      </button>
+      {#if mcpMutationToast.hasAiDrawings}
+        <button
+          type="button"
+          class="mcp-toast-action danger"
+          onclick={() => {
+            clearAiDrawingsFromCanvas();
+            mcpMutationToast = null;
+          }}
+        >
+          {$tr('Resik AI', 'Bersihkan AI', 'Clear AI')}
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="mcp-toast-close"
+        aria-label="Tutup notifikasi MCP"
+        onclick={() => (mcpMutationToast = null)}
+      >
+        <X size={12} />
+      </button>
+    </div>
+  {/if}
+
   <!-- Snapshot Quick Toast Feedback (#94) -->
   <SnapshotToast
     toast={snapshotToast}
@@ -2725,6 +2868,62 @@
   .broker-exec-toast.kind-loss { border-color: var(--bear-color); }
   .broker-exec-toast.kind-protection { border-color: var(--status-warn, #f59e0b); }
   .broker-exec-toast button {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .mcp-mutation-toast {
+    position: fixed;
+    right: 54px;
+    bottom: 84px;
+    z-index: 1625;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: var(--bg-surface);
+    border: 1px solid var(--brand-pink, #ff69b4);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    font-size: 11px;
+    color: var(--text-main);
+  }
+  .mcp-toast-badge {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--brand-pink) 16%, transparent);
+    color: var(--brand-pink);
+    font-weight: 700;
+    font-size: 10px;
+  }
+  .mcp-toast-msg {
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mcp-toast-action {
+    border: 1px solid var(--border-subtle, color-mix(in srgb, var(--text-main) 14%, transparent));
+    background: color-mix(in srgb, var(--text-main) 6%, transparent);
+    color: var(--text-main);
+    border-radius: 4px;
+    padding: 2px 7px;
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mcp-toast-action:hover {
+    border-color: var(--brand-cyan);
+    color: var(--brand-cyan);
+  }
+  .mcp-toast-action.danger:hover {
+    border-color: var(--bear-color);
+    color: var(--bear-color);
+  }
+  .mcp-toast-close {
     border: none;
     background: transparent;
     color: var(--text-muted);

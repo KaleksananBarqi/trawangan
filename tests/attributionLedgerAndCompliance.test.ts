@@ -80,7 +80,7 @@ describe('Upstream Attribution Ledger & Compliance (ADR-0033)', () => {
     const notice = readRepoFile('NOTICE');
     assert.match(notice, /lzma-rs/);
     assert.match(notice, /dukascopy\.com/i);
-    for (const f of ['README.md', 'README.id.md', 'README.en.md']) {
+    for (const f of ['README.md', 'README.id.md', 'README.jv.md']) {
       assert.match(readRepoFile(f), /dukascopy\.com/i, `${f} wajib menyebut Dukascopy`);
     }
   });
@@ -110,7 +110,7 @@ describe('Upstream Attribution Ledger & Compliance (ADR-0033)', () => {
   });
 
   test('Ketiga README (jv, id, en) mencantumkan atribusi engine, aset, font, dan data publik', () => {
-    for (const file of ['README.md', 'README.id.md', 'README.en.md']) {
+    for (const file of ['README.md', 'README.id.md', 'README.jv.md']) {
       const content = readRepoFile(file);
       assert.match(content, /velacharts\.dev/, `${file} wajib menautkan Vela`);
       assert.match(content, /PineTS/, `${file} wajib menyebut PineTS`);

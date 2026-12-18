@@ -1,6 +1,6 @@
 /**
  * trawangan: Logika Interaktif Etalase Web Multi-Bahasa (Tanpa Versi Statis)
- * Default Bahasa: `jv` (Basa Jawa Ngoko Arekan Cadas), mendukung `id` dan `en`.
+ * Default Bahasa: `en` (English), mendukung `id` dan `jv`.
  */
 
 const I18N_LANDING = {
@@ -70,6 +70,8 @@ const I18N_LANDING = {
     cRow5T: 'Opsional (OFF): Binance, Bitunix & Local MT5 CFD',
     cRow5C: 'Terikat broker mitra tertentu',
     cRow6C: 'Data bursa ekstra sering bayar maneh',
+    cRow6bT: '27 Tool, 13 Resource, 8 Prompt, SSE, Snapshot + Otonom Kanvas (OFF)',
+    cRow6bC: 'Gak ono MCP lokal / mbayar maneh',
     cRow7Title: 'Biaya & Lisensi',
     cRow7T: 'Rp 0 / $0 Selawase',
     cRow7C: 'Sewa wulanan terus-terusan',
@@ -82,6 +84,9 @@ const I18N_LANDING = {
     mod2Title: 'Koneksi Opsional Binance, Bitunix & MT5 CFD Lokal',
     mod2Desc:
       '100% opsional lan mati secara default. Yen diaktifno liwat gerbang keamanan 3 tahap nang Setelan (lengkap karo tutorial langkah-demi-langkah), koen isok eksekusi order manual nang Binance, Bitunix, utawa broker CFD MT5 opo wae lewat TrawanganMT5Bridge.mq5 (127.0.0.1), terpisah tegas teko Trade Plan!',
+    mcpModTitle: 'Integrasi AI Agent Lokal: Baca Konteks & Otonom Kanvas',
+    mcpModDesc:
+      'Sambungno Claude Desktop, Cursor, utawa klien MCP lokal nang terminal desktop lewat Streamable HTTP (127.0.0.1:47840/mcp) lan proxy stdio trawangan-mcp. Dilengkapi 16 Read-Only Tools, Push SSE 500 ms, Clean Vision Snapshot, lan sakelar terpisah allowMutations (Default OFF) ben agent isok pindah chart, coret-coret kanvas, plot Trade Plan, lan pasang Price Alert tanpa nyentuh order broker (ADR-0031).',
     mod3Desc: 'Tahan Shift+D utawa ~ terus goresno kursor nang chart gawe nggawe Trendline, Ray, Box, utawa Fibonacci otomatis. Coret zig-zag gawe mbusek objek sak detik!',
     mod4Desc: 'Bukak editor CodeMirror 6 nang sebelah chart (Alt+E) lengkap karo Console & Strategy Backtester sing mlaku terisolasi nang Web Worker lokal.',
     mod5Desc: 'Dilengkapi tutorial interaktif pas pertama mbukak aplikasi lan pilihan 3 basa instan: Jawa Ngoko Arekan Cadas (Default), Bahasa Indonesia, lan English.',
@@ -96,6 +101,8 @@ const I18N_LANDING = {
     faqA1: 'Iyo rek, 100% gratis selawase! Gak ono akun Pro/Premium bayaran, indikator bebas pasang sak karepmu, lan multi-chart 1-4 sel kebukak kabeh.',
     faqQ2: 'Yok opo cara kerjane koneksi Broker Opsional (Binance, Bitunix, MT5 CFD)?',
     faqA2: 'Default-e OFF total ben chart-mu resik. Nek butuh, bukak Setelan -> Broker & Eksekusi, woco tutorial setup komplit nang jero app, lebokno API Key (dienkripsi lokal nang Rust SQLite) utawa download EA TrawanganMT5Bridge.mq5 gawe MetaTrader 5 lokal. Order wajib diketik MANUAL nang tab Order, terpisah tegas teko Trade Plan!',
+    faqQ5: 'Yok opo cara nyambungno Claude Desktop utawa AI Agent lewat Local MCP Bridge?',
+    faqA5: 'Bukak Setelan -> Local MCP, urupno Server MCP Lokal (lan sakelar Mutasi Otonom yen pengin agen nggambar utawa gawe Trade Plan), banjur klik "Salin Config Claude Desktop (stdio)" utawa "Salin Config Streamable HTTP" lan uji nganggo Self-Test. Akses broker & kredensial tetep diblokir total sesuai ADR-0031.',
     faqQ3: 'Opo aturan lisensi Apache 2.0 + NOTICE nek aplikasi iki di-fork?',
     faqA3: 'Kode sumber terbuka lan bebas dioprek, TAPI sesuai Klausul 4(d) Apache License 2.0 lan berkas NOTICE, saben fork utawa distribusi ulang WAJIB nyantumno kredit pembuat asli (Kaleksanan Barqi Aji Massani) secara jelas lan ketok mata nang dokumentasi lan tampilan Tentang Aplikasi!',
     faqQ4: 'Yok opo cara pasang trawangan nang macOS ben gak metu peringatan "damaged" utawa gak isok dibukak?',
@@ -216,6 +223,8 @@ const I18N_LANDING = {
     cRow5T: 'Opsional (OFF): Binance, Bitunix & Local MT5 CFD',
     cRow5C: 'Terikat broker afiliasi tertentu',
     cRow6C: 'Data tambahan sering berbayar',
+    cRow6bT: '27 Tool, 13 Resource, 8 Prompt, SSE, Snapshot + Otonom Kanvas (OFF)',
+    cRow6bC: 'Tidak ada MCP lokal / berbayar',
     cRow7Title: 'Biaya & Lisensi',
     cRow7T: 'Rp 0 / $0 Selamanya',
     cRow7C: 'Langganan berulang tiap bulan',
@@ -228,6 +237,9 @@ const I18N_LANDING = {
     mod2Title: 'Koneksi Opsional Binance, Bitunix & MT5 CFD Lokal',
     mod2Desc:
       '100% opsional dan mati secara bawaan. Setelah melewati gerbang keamanan 3 tahap beserta tutorial lengkap di Pengaturan, gunakan tab Order untuk mengirim order manual ke Binance, Bitunix, atau MT5 CFD via TrawanganMT5Bridge.mq5, terpisah tegas dari Trade Plan.',
+    mcpModTitle: 'Integrasi AI Agent Lokal: Baca Konteks & Otonom Kanvas',
+    mcpModDesc:
+      'Hubungkan Claude Desktop, Cursor, atau klien MCP lokal ke terminal desktop lewat Streamable HTTP (127.0.0.1:47840/mcp) dan proxy stdio trawangan-mcp. Dilengkapi 16 Read-Only Tools, Push SSE 500 ms, Clean Vision Snapshot, serta sakelar terpisah allowMutations (Default OFF) agar agen bisa menavigasi chart, menggambar, memplot Trade Plan, dan membuat Price Alert tanpa menyentuh order broker (ADR-0031).',
     mod3Desc: 'Tahan Shift+D atau ~ dan goreskan kursor di kanvas untuk menggambar Trendline, Ray, Box, atau Fibonacci instan; coret zig-zag untuk menghapus.',
     mod4Desc: 'Buka editor CodeMirror 6 berdampingan dengan grafik (Alt+E) beserta Console & Backtester di dalam Web Worker lokal.',
     mod5Desc: 'Dilengkapi tur orientasi interaktif saat peluncuran awal dan dukungan tiga bahasa instan (Jawa Arekan Default, Indonesia, Inggris).',
@@ -242,6 +254,8 @@ const I18N_LANDING = {
     faqA1: 'Ya, 100% gratis selamanya tanpa tier berbayar, tanpa batasan jumlah indikator per kanvas, dan bebas memakai grid 1 hingga 4 sel.',
     faqQ2: 'Bagaimana cara kerja Opt-In Execution Bridge (Binance, Bitunix, MT5 CFD)?',
     faqA2: 'Secara bawaan fitur ini OFF total. Anda dapat membukanya di Pengaturan -> Broker & Eksekusi dengan mengikuti tutorial lengkap di dalam aplikasi. Order wajib diinput manual melalui tab Order yang terpisah tegas dari Trade Plan.',
+    faqQ5: 'Bagaimana cara menghubungkan Claude Desktop atau AI Agent melalui Local MCP Bridge?',
+    faqA5: 'Buka Pengaturan -> Local MCP, aktifkan Server MCP Lokal (serta sakelar Izinkan Mutasi secara terpisah bila ingin AI menggambar dan menyusun Trade Plan), lalu salin snippet Config Claude Desktop (stdio) atau Streamable HTTP dan uji lewat tombol Self-Test. Akses broker & kredensial tetap diblokir mutlak sesuai ADR-0031.',
     faqQ3: 'Apa kewajiban lisensi Apache 2.0 + NOTICE jika proyek ini di-fork?',
     faqA3: 'Sesuai Klausul 4(d) Apache License 2.0 dan berkas NOTICE, setiap fork atau distribusi ulang WAJIB mencantumkan atribusi pembuat asli (Kaleksanan Barqi Aji Massani) secara jelas dan terlihat pada dokumentasi dan dialog Tentang Aplikasi.',
     faqQ4: 'Bagaimana cara memasang trawangan di macOS agar bebas peringatan "damaged" atau tidak bisa dibuka?',
@@ -362,6 +376,8 @@ const I18N_LANDING = {
     cRow5T: 'Optional (OFF): Binance, Bitunix & Local MT5 CFD',
     cRow5C: 'Tied to specific partner brokers',
     cRow6C: 'Extra exchange feeds often paid',
+    cRow6bT: '27 Tools, 13 Resources, 8 Prompts, SSE, Snapshots + Autonomous Canvas (OFF)',
+    cRow6bC: 'No local MCP / paid plans',
     cRow7Title: 'Cost & License',
     cRow7T: '$0 Forever',
     cRow7C: 'Recurring monthly subscription',
@@ -374,6 +390,9 @@ const I18N_LANDING = {
     mod2Title: 'Optional Binance, Bitunix & Local MT5 CFD Execution',
     mod2Desc:
       '100% optional and OFF by default. Unlock via a 3-step security gate with complete step-by-step tutorials in Settings to send manual orders to Binance, Bitunix, or any MT5 CFD broker via TrawanganMT5Bridge.mq5, strictly separated from Trade Plans.',
+    mcpModTitle: 'Local AI Agent Bridge: Live Context & Autonomous Canvas',
+    mcpModDesc:
+      'Connect Claude Desktop, Cursor, or any local MCP client over loopback Streamable HTTP (127.0.0.1:47840/mcp) and the lightweight trawangan-mcp stdio proxy. Ships with 16 Read-Only Tools, 500 ms coalesced Push SSE, Clean Vision Snapshots, and a separate allowMutations toggle (Default OFF) so agents can navigate charts, annotate, plot Trade Plans, and set Price Alerts with zero broker access (ADR-0031).',
     mod3Desc: 'Hold Shift+D or ~ and sketch on the canvas to create Trendlines, Boxes, or Fibs automatically; scribble zig-zag to erase.',
     mod4Desc: 'Open the side-by-side CodeMirror 6 IDE (Alt+E) with Console & Strategy Backtester running in an isolated Web Worker.',
     mod5Desc: 'Includes a 6-step interactive first-run Spotlight Tour and instant switching across Javanese Arekan (Default), Indonesian, and English.',
@@ -388,6 +407,8 @@ const I18N_LANDING = {
     faqA1: 'Yes, 100% free forever with no Pro/Premium tiers, unlimited indicators per chart, and full 1-to-4 multi-chart grid layouts.',
     faqQ2: 'How does the Opt-In Execution Bridge (Binance, Bitunix, MT5 CFD) work?',
     faqA2: 'It is completely OFF by default. You can unlock it in Settings -> Brokers & Execution with step-by-step tutorials, local Rust credential encryption, and 1-click TrawanganMT5Bridge.mq5 generation. Every order is entered manually in the Order tab, strictly decoupled from Trade Plans.',
+    faqQ5: 'How do I connect Claude Desktop or an AI Agent via Local MCP Bridge?',
+    faqA5: 'Open Settings -> Local MCP, enable Local MCP Server (and optionally toggle Allow Mutations if you want AI annotations and Trade Plan plotting), copy the Claude Desktop (stdio) or Streamable HTTP config snippet, and verify with Self-Test. Broker execution and credentials remain strictly blocked under ADR-0031.',
     faqQ3: 'What are the Apache 2.0 + NOTICE requirements if I fork this app?',
     faqA3: 'Under Apache License 2.0 Section 4(d) and our NOTICE file, any fork or redistribution MUST prominently retain and display explicit credit to the original author (Kaleksanan Barqi Aji Massani) in documentation and the About UI screen.',
     faqQ4: 'How do I install trawangan on macOS without hitting the "damaged" warning?',
@@ -467,7 +488,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ctaBtn.removeAttribute('rel');
   }
 
-  let activeLang = 'jv';
+  let activeLang = 'en';
   try {
     const saved = localStorage.getItem('trawangan_landing_lang');
     if (saved === 'jv' || saved === 'id' || saved === 'en') {
@@ -478,7 +499,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const langButtons = Array.from(document.querySelectorAll('.lang-btn'));
 
   function applyLanguage(lang) {
-    const dict = I18N_LANDING[lang] || I18N_LANDING.jv;
+    const dict = I18N_LANDING[lang] || I18N_LANDING.en;
     activeLang = lang;
     document.documentElement.lang = lang;
 
@@ -506,7 +527,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   langButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      const next = btn.getAttribute('data-lang') || 'jv';
+      const next = btn.getAttribute('data-lang') || 'en';
       applyLanguage(next);
     });
   });
@@ -634,7 +655,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btn.addEventListener('click', async () => {
       const commandText = cmdEl.textContent?.trim() || '';
       if (!commandText) return;
-      const dict = I18N_LANDING[activeLang] || I18N_LANDING.jv;
+      const dict = I18N_LANDING[activeLang] || I18N_LANDING.en;
       const copiedLabel = dict.copiedCmdBtn || 'Copied!';
       try {
         await navigator.clipboard.writeText(commandText);
@@ -653,7 +674,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   setupCopyCommand('copy-brew-cmd', 'brew-cmd-text', () => {
-    const dict = I18N_LANDING[activeLang] || I18N_LANDING.jv;
+    const dict = I18N_LANDING[activeLang] || I18N_LANDING.en;
     return dict.copyCmdBtn || 'Salin';
   });
   setupCopyCommand('copy-build-cmd', 'build-cmd-text', () => 'Salin Perintah');

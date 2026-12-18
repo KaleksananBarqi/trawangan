@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="jv">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>trawangan: Terminal Charting Desktop Multi-Aset & Kripto Zero Paywall</title>
+  <title>trawangan: Native Multi-Asset & Crypto Desktop Charting Terminal (Zero Paywall)</title>
 
-  <meta name="description" content="trawangan adalah terminal charting desktop native (Tauri v2 & Rust Core) untuk analisis teknikal kripto, indeks makro (TOTAL, BTC.D), saham IDX, emas COMEX, dan indeks AS dengan WebGL2 120 FPS, Pine Script v6 lokal, Docked Thesis Preview, dan Opt-In Broker Bridge tanpa paywall.">
+  <meta name="description" content="trawangan is a native desktop charting terminal (Tauri v2 & Rust Core) for crypto, macro indices (TOTAL, BTC.D), IDX equities, COMEX gold, and US indices with 120 FPS WebGL2, local Pine Script v6, Docked Thesis Preview, and Opt-In Broker Bridge with zero paywall.">
   <meta name="keywords" content="trawangan, desktop charting terminal, tradingview alternative open source, zero paywall charting, pine script v6 lokal, webgl2 120 fps chart, tauri v2 rust, indodax idr chart, crypto macro index, total market cap, btc.d, saham idx yahoo finance, emas comex gc=f, draw by holding, mt5 bridge">
   <meta name="author" content="KaleksananBarqi">
   <meta name="robots" content="index, follow">
@@ -14,15 +14,15 @@
 
   <!-- OpenGraph -->
   <meta property="og:type" content="website">
-  <meta property="og:title" content="trawangan: Terminal Charting Desktop Multi-Aset Zero Paywall">
-  <meta property="og:description" content="Charting native WebGL2 120 FPS untuk kripto, indeks makro (TOTAL, BTC.D), saham IDX, komoditas COMEX, dan indeks AS. Pine Script v6 lokal, Docked Thesis Preview, Opt-In Broker Bridge, dan 37 preset tema di bawah lisensi Apache 2.0.">
+  <meta property="og:title" content="trawangan: Native Multi-Asset Desktop Charting Terminal (Zero Paywall)">
+  <meta property="og:description" content="120 FPS WebGL2 native charting for crypto, macro indices (TOTAL, BTC.D), IDX equities, COMEX commodities, and US indices. Local Pine Script v6, Docked Thesis Preview, Opt-In Broker Bridge, and 37 theme presets under Apache 2.0.">
   <meta property="og:image" content="https://kaleksananbarqi.github.io/trawangan/assets/banner.png">
   <meta property="og:url" content="https://kaleksananbarqi.github.io/trawangan/">
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="trawangan: Zero-Paywall Multi-Asset Charting Terminal">
-  <meta name="twitter:description" content="Terminal desktop native Tauri v2 (~45 MB RAM) untuk kripto, makro kripto (TOTAL/BTC.D), saham IDX, emas COMEX, Pine Script v6 Web Worker, dan SQLite offline.">
+  <meta name="twitter:description" content="Native Tauri v2 desktop terminal (~45 MB RAM) for crypto, crypto macro (TOTAL/BTC.D), IDX equities, COMEX gold, local Pine Script v6 Web Worker, and offline SQLite.">
   <meta name="twitter:image" content="https://kaleksananbarqi.github.io/trawangan/assets/banner.png">
 
   <!-- Schema.org SoftwareApplication -->
@@ -39,7 +39,7 @@
       "price": "0",
       "priceCurrency": "USD"
     },
-    "description": "Terminal charting desktop native Tauri v2 dan Rust Core untuk kripto multi-bursa (Binance, Indodax IDR, Bitunix, Hyperliquid, Coinbase), Crypto Macro Index lokal (TOTAL, TOTAL2, TOTAL3, OTHERS, BTC.D), Yahoo Finance gratis (IDX, COMEX, US Indices), WebGL2 120 FPS, Pine Script v6 lokal, Docked Thesis Preview, dan Opt-In Execution Bridge.",
+    "description": "Native desktop charting terminal built with Tauri v2 and Rust Core for multi-exchange crypto (Binance, Indodax IDR, Bitunix, Hyperliquid, Coinbase), local Crypto Macro Index (TOTAL, TOTAL2, TOTAL3, OTHERS, BTC.D), free Yahoo Finance feeds (IDX, COMEX, US Indices), 120 FPS WebGL2, local Pine Script v6, Docked Thesis Preview, and Opt-In Execution Bridge.",
     "url": "https://kaleksananbarqi.github.io/trawangan/",
     "image": "https://kaleksananbarqi.github.io/trawangan/assets/banner.png",
     "author": {
@@ -87,10 +87,10 @@
       </nav>
 
       <div class="header-actions">
-        <div class="lang-switcher" role="group" aria-label="Pilih Bahasa / Language">
-          <button type="button" class="lang-btn active" data-lang="jv" title="Basa Jawa Ngoko Arekan (Default)">ꦗꦮ JV</button>
+        <div class="lang-switcher" role="group" aria-label="Language / Pilih Bahasa">
+          <button type="button" class="lang-btn active" data-lang="en" title="English (Default)">EN</button>
           <button type="button" class="lang-btn" data-lang="id" title="Bahasa Indonesia">ID</button>
-          <button type="button" class="lang-btn" data-lang="en" title="English">EN</button>
+          <button type="button" class="lang-btn" data-lang="jv" title="Basa Jawa Ngoko Arekan">ꦗꦮ JV</button>
         </div>
 
         <a href="https://github.com/KaleksananBarqi/trawangan" target="_blank" rel="noopener noreferrer" class="btn-github" id="header-github-btn">
@@ -315,6 +315,11 @@
                 <td class="status-trawangan"><span class="val-accent">Binance, Indodax, Bitunix, IDX, COMEX, TOTAL & BTC.D</span></td>
                 <td class="status-competitor" data-i18n="cRow6C">Data bursa ekstra sering bayar maneh</td>
               </tr>
+              <tr>
+                <th scope="row" class="feature-name"><strong>Local MCP Bridge (AI Agent)</strong></th>
+                <td class="status-trawangan"><span class="val-accent" data-i18n="cRow6bT">27 Tool, 13 Resource, 8 Prompt, SSE, Snapshot + Otonom Kanvas (OFF)</span></td>
+                <td class="status-competitor" data-i18n="cRow6bC">Gak ono MCP lokal / mbayar maneh</td>
+              </tr>
               <tr class="highlight-row">
                 <th scope="row" class="feature-name"><strong data-i18n="cRow7Title">Biaya & Lisensi</strong></th>
                 <td class="status-trawangan price-free">
@@ -379,6 +384,25 @@
               <div class="module-spec-row"><span>CFD / Forex / Gold</span><strong>Local MT5 EA Socket Bridge</strong></div>
               <div class="module-spec-row"><span>Keamanan</span><strong>Enkripsi Lokal SQLite</strong></div>
               <div class="module-spec-row"><span>Disiplin</span><strong>Manual Order Ticket Terpisah</strong></div>
+            </div>
+          </article>
+
+          <article class="flagship-module">
+            <div>
+              <div class="module-meta">
+                <span class="module-index">03 · Local MCP Bridge</span>
+                <span class="module-release-tag">Default OFF · Claude &amp; HTTP</span>
+              </div>
+              <h3 class="module-title" data-i18n="mcpModTitle">Integrasi AI Agent Lokal: Baca Konteks &amp; Otonom Kanvas</h3>
+              <p class="module-desc" data-i18n="mcpModDesc">
+                Sambungno Claude Desktop, Cursor, utawa klien MCP lokal nang terminal desktop lewat Streamable HTTP (127.0.0.1:47840/mcp) lan proxy stdio trawangan-mcp. Dilengkapi 16 Read-Only Tools, Push SSE 500 ms, Clean Vision Snapshot, lan sakelar terpisah allowMutations (Default OFF) ben agent isok pindah chart, coret-coret kanvas, plot Trade Plan, lan pasang Price Alert tanpa nyentuh order broker (ADR-0031).
+              </p>
+            </div>
+            <div class="module-specs-list">
+              <div class="module-spec-row"><span>Katalog MCP</span><strong>27 Tools · 13 Resources · 8 Prompts</strong></div>
+              <div class="module-spec-row"><span>Transport</span><strong>Loopback HTTP &amp; trawangan-mcp stdio</strong></div>
+              <div class="module-spec-row"><span>Keamanan</span><strong>Bearer 256-bit · Tolak Origin · No Broker</strong></div>
+              <div class="module-spec-row"><span>Kendali Kanvas</span><strong>source: mcp · Batch Undo · Clear AI</strong></div>
             </div>
           </article>
         </div>
@@ -576,6 +600,18 @@
             <div class="faq-answer" id="faq-ans-2" role="region" aria-labelledby="faq-q-2">
               <div class="faq-answer-inner" data-i18n="faqA2">
                 Default-e OFF total ben chart-mu resik. Nek butuh, bukak Setelan -> Broker & Eksekusi, woco tutorial setup komplit nang jero app, lebokno API Key (dienkripsi lokal nang Rust SQLite) utawa download EA TrawanganMT5Bridge.mq5 gawe MetaTrader 5 lokal. Order wajib diketik MANUAL nang tab Order, terpisah tegas teko Trade Plan!
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-question" aria-expanded="false" aria-controls="faq-ans-5" id="faq-q-5">
+              <span data-i18n="faqQ5">Yok opo cara nyambungno Claude Desktop utawa AI Agent lewat Local MCP Bridge?</span>
+              <span class="faq-icon" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-answer" id="faq-ans-5" role="region" aria-labelledby="faq-q-5">
+              <div class="faq-answer-inner" data-i18n="faqA5">
+                Bukak Setelan -> Local MCP, urupno Server MCP Lokal (lan sakelar Mutasi Otonom yen pengin agen nggambar utawa gawe Trade Plan), banjur klik "Salin Config Claude Desktop (stdio)" utawa "Salin Config Streamable HTTP" lan uji nganggo Self-Test. Akses broker &amp; kredensial tetep diblokir total sesuai ADR-0031.
               </div>
             </div>
           </div>
@@ -871,10 +907,10 @@
 
       <div class="footer-links">
         <div class="links-col">
-          <h3 class="footer-col-title">README Multi-Basa</h3>
-          <a href="https://github.com/KaleksananBarqi/trawangan/blob/main/README.md" target="_blank" rel="noopener noreferrer">🔥 Basa Jawa Arekan (Default)</a>
+          <h3 class="footer-col-title">Multi-Language README</h3>
+          <a href="https://github.com/KaleksananBarqi/trawangan/blob/main/README.md" target="_blank" rel="noopener noreferrer">🇬🇧 English (Default)</a>
           <a href="https://github.com/KaleksananBarqi/trawangan/blob/main/README.id.md" target="_blank" rel="noopener noreferrer">🇮🇩 Bahasa Indonesia</a>
-          <a href="https://github.com/KaleksananBarqi/trawangan/blob/main/README.en.md" target="_blank" rel="noopener noreferrer">🇬🇧 English</a>
+          <a href="https://github.com/KaleksananBarqi/trawangan/blob/main/README.jv.md" target="_blank" rel="noopener noreferrer">🔥 Basa Jawa Arekan</a>
         </div>
         <div class="links-col">
           <h3 class="footer-col-title">Kode Sumber & Lisensi</h3>
