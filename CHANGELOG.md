@@ -5,6 +5,25 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.72.0] - 2026-12-18
+
+### 🚀 Ditambahkan (Added)
+- **3 Indikator Bawaan Baru Siap Pakai dengan Palet Ramah Buta Warna (*Blind Mode*):**
+  - **Quarterly Theory (SMC Prompt):** Otomatis membuka panel terpisah di bagian bawah grafik untuk menampilkan 5 baris strip siklus kuartal beserta kode fraktalnya dengan palet warna Okabe-Ito (Biru, Amber, Cyan, Magenta), lengkap dengan pembatas sesi New York, *True Opens*, dan *Asia Q1 Range* pada grafik utama.
+  - **All-in-One PDH/PDL, FVG/IFVG & Multi-TF VWAP:** Menggabungkan level *Previous Day High/Low*, detektor FVG & Inverse FVG otomatis, serta VWAP harian, mingguan, dan bulanan beserta level hari/minggu/bulan sebelumnya dalam satu indikator.
+  - **Stochastic 5,3,3:** Osilator momentum cepat dengan garis `%K` (Biru) dan `%D` (Oranye) serta batas 20/50/80 yang bersih dari konflik merah-hijau.
+
+### 🔄 Diubah (Changed)
+- **Palet *Blind Mode* & Zona Premium/Discount Otomatis pada Indikator Bawaan:**
+  - **Smart Money Concepts (LuxAlgo)** kini menggunakan palet *Blind Mode* (Biru/Cyan untuk struktur naik dan Oranye/Magenta untuk struktur turun) serta otomatis mengaktifkan **Premium, Equilibrium, dan Discount Zones** sejak pertama kali dipasang ke grafik.
+  - **Double EMA 13/21** kini memakai warna Biru dan Oranye termasuk pada area isian (*cloud*) di antara kedua garis rata-rata.
+
+### 🐛 Diperbaiki (Fixed)
+- **Angka OHLC Tetap Terbaca pada Candle Bullish Berongga (*Hollow Candles*) & Warna Gelap:**
+  - Memperbaiki masalah angka **Open, High, Low, Close** dan persentase perubahan di baris status grafik yang sebelumnya menghilang atau menyatu dengan latar belakang saat memakai gaya *Hollow Candles* atau warna isi lilin gelap; sistem kini otomatis beralih ke warna garis tepi lilin atau warna teks tema yang kontras.
+- **Penempatan Panel Bawah Otomatis untuk Indikator Campuran:**
+  - Memperbaiki deteksi penempatan panel agar indikator yang berjalan di panel bawah namun ikut menggambar level di grafik utama (seperti *Quarterly Theory*) tetap membuka panel bawahnya sendiri dengan benar.
+
 ## [0.71.0] - 2026-12-13
 
 ### 🚀 Ditambahkan (Added)
