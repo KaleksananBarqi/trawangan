@@ -1122,20 +1122,71 @@ pub async fn validate_pine_script_data(
 // Fase 3: Opt-In Autonomous Workspace Mutations (Strict ADR-0031 Isolation)
 // ============================================================================
 
-/// Memastikan sakelar opt-in `allowMutations` aktif dan kuota rate limiter mutasi mencukupi.
-pub fn ensure_mutation_allowed(ctx: &McpContext) -> Result<(), String> {
-    if !ctx.is_mutations_allowed() {
-        return Err(
-            "MCP Mutation Gate nonaktif (allowMutations = false). Aktifkan izin mutasi di Settings -> MCP terlebih dahulu."
-                .to_string(),
-        );
+/// Sumber pemanggil tool untuk memisahkan kebijakan izin & penanda kepemilikan anotasi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolSource {
+    Mcp,
+    Chat,
+}
+
+/// Kebijakan akses pemanggilan tool (memisahkan `MCP Mutation Gate` dari `Rembug Mutation Policy`).
+#[derive(Debug, Clone, Copy)]
+pub struct ToolCallerPolicy {
+    pub allow_mutations: bool,
+    pub source_tag: ToolSource,
+}
+
+impl ToolCallerPolicy {
+    /// Kebijakan bawaan untuk `Local MCP Bridge` eksternal (membaca `ctx.is_mutations_allowed()`).
+    pub fn mcp(ctx: &McpContext) -> Self {
+        Self {
+            allow_mutations: ctx.is_mutations_allowed(),
+            source_tag: ToolSource::Mcp,
+        }
     }
-    if let Err(retry_ms) = ctx.mutation_rate_limiter.try_acquire("mcp_mutations") {
+
+    /// Kebijakan baca-saja mutlak untuk `Rembug` V1 (independen penuh dari `Local MCP Bridge`).
+    pub fn rembug_read_only() -> Self {
+        Self {
+            allow_mutations: false,
+            source_tag: ToolSource::Chat,
+        }
+    }
+}
+
+/// Memastikan kebijakan mutasi pemanggil aktif dan kuota rate limiter mutasi mencukupi.
+pub fn ensure_mutation_allowed_with_policy(
+    ctx: &McpContext,
+    policy: ToolCallerPolicy,
+) -> Result<(), String> {
+    if !policy.allow_mutations {
+        let msg = match policy.source_tag {
+            ToolSource::Mcp => {
+                "MCP Mutation Gate nonaktif (allowMutations = false). Aktifkan izin mutasi di Settings -> MCP terlebih dahulu."
+            }
+            ToolSource::Chat => {
+                "Rembug beroperasi dalam mode Read-Only pada V1. Mutasi ruang kerja belum diizinkan."
+            }
+        };
+        return Err(msg.to_string());
+    }
+    let limiter_key = match policy.source_tag {
+        ToolSource::Mcp => "mcp_mutations",
+        ToolSource::Chat => "rembug_mutations",
+    };
+    if let Err(retry_ms) = ctx.mutation_rate_limiter.try_acquire(limiter_key) {
         return Err(format!(
-            "Rate limit mutasi MCP tercapai (maks. 30 aksi/menit). Coba lagi dalam {retry_ms} ms."
+            "Rate limit mutasi tercapai (maks. 30 aksi/menit). Coba lagi dalam {retry_ms} ms."
         ));
     }
     Ok(())
+}
+
+/// Memastikan sakelar opt-in `allowMutations` aktif dan kuota rate limiter mutasi mencukupi.
+pub fn ensure_mutation_allowed(ctx: &McpContext) -> Result<(), String> {
+    // Konteks terskop `Rembug` membawa kebijakan sendiri; default tetap `Local MCP Bridge`.
+    let policy = ctx.caller_policy.unwrap_or_else(|| ToolCallerPolicy::mcp(ctx));
+    ensure_mutation_allowed_with_policy(ctx, policy)
 }
 
 /// Memvalidasi konsistensi arah harga Trading Plan (`LONG`: SL < Entry < TP, `SHORT`: SL > Entry > TP).

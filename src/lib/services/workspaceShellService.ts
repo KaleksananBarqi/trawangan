@@ -2,7 +2,7 @@ import type { WorkspaceMode } from '../types/market';
 import { storage } from './persistence';
 import type { IPersistenceService } from './persistence/types';
 
-export type RightDockTab = 'watchlist' | 'alerts' | 'objects' | 'plan' | 'datawindow' | 'events' | 'order';
+export type RightDockTab = 'watchlist' | 'alerts' | 'objects' | 'plan' | 'datawindow' | 'events' | 'order' | 'chat';
 export type BottomTradingTab = 'positions' | 'orders' | 'history';
 export type { WorkspaceMode };
 
@@ -32,6 +32,7 @@ const VALID_RIGHT_DOCK_TABS: ReadonlySet<RightDockTab> = new Set([
   'datawindow',
   'events',
   'order',
+  'chat',
 ]);
 
 function isValidRightDockTab(tab: unknown): tab is RightDockTab {

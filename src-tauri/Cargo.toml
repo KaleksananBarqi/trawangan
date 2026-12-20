@@ -1,6 +1,6 @@
 [package]
 name = "tauri-app"
-version = "0.73.0"
+version = "0.74.0"
 description = "A Tauri App"
 authors = ["Kaleksanan Barqi Aji Massani"]
 license = "Apache-2.0"
@@ -42,6 +42,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 schemars = "1"
 tokio-util = "0.7"
 getrandom = "0.2"
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

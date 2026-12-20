@@ -420,13 +420,6 @@ struct DeletePriceAlertArgs {
     id: String,
 }
 
-fn schema_for<T: JsonSchema>() -> Arc<JsonObject> {
-    let schema = schemars::schema_for!(T);
-    let value = serde_json::to_value(schema).unwrap_or_else(|_| json!({ "type": "object" }));
-    let obj = value.as_object().cloned().unwrap_or_default();
-    Arc::new(obj)
-}
-
 fn parse_args<T: for<'de> Deserialize<'de>>(
     arguments: Option<JsonObject>,
 ) -> Result<T, McpError> {
@@ -466,24 +459,6 @@ fn mutation_annotations(destructive: bool, idempotent: bool) -> ToolAnnotations 
         .open_world(false)
 }
 
-fn make_tool<T: JsonSchema>(
-    name: &'static str,
-    description: &'static str,
-    open_world: bool,
-) -> Tool {
-    Tool::new(name, description, schema_for::<T>()).with_annotations(readonly_annotations(open_world))
-}
-
-fn make_mutation_tool<T: JsonSchema>(
-    name: &'static str,
-    description: &'static str,
-    destructive: bool,
-    idempotent: bool,
-) -> Tool {
-    Tool::new(name, description, schema_for::<T>())
-        .with_annotations(mutation_annotations(destructive, idempotent))
-}
-
 fn make_resource(uri: &str, name: &str, description: &str) -> Resource {
     Resource::new(uri, name)
         .with_description(description)
@@ -491,154 +466,18 @@ fn make_resource(uri: &str, name: &str, description: &str) -> Resource {
 }
 
 fn build_catalog_tools() -> Vec<Tool> {
-    vec![
-        make_tool::<EmptyArgs>(
-            "get_terminal_context",
-            "Read active trawangan workspace, active cell, symbol, providerId, timeframe, priceStyle, timezone, and multi-chart cells.",
-            false,
-        ),
-        make_tool::<GetOhlcvArgs>(
-            "get_ohlcv_candles",
-            "Fetch OHLCV candlestick series (max 1000 bars) from live exchange feed or local SQLite cache.",
-            true,
-        ),
-        make_tool::<CellIndexArgs>(
-            "list_active_indicators",
-            "List active native Vela and Pine Script indicators on the active or specified chart cell.",
-            false,
-        ),
-        make_tool::<StrategyReportArgs>(
-            "get_pine_strategy_report",
-            "Read active Pine Script strategy backtest summary (netProfit, winRate, profitFactor, maxDrawdown, optional recent trades).",
-            false,
-        ),
-        make_tool::<ListDrawingsArgs>(
-            "list_chart_drawings",
-            "List technical drawings and annotations scoped by workspace, provider, symbol, and timeframe.",
-            false,
-        ),
-        make_tool::<ListAlertsArgs>(
-            "list_price_alerts",
-            "List price and trendline alerts from local SQLite (excluding private notification webhooks/tokens).",
-            false,
-        ),
-        make_tool::<ListWatchlistsArgs>(
-            "list_watchlists",
-            "List Multi-Watchlist Registry entries with parsed providerId and symbol.",
-            false,
-        ),
-        make_tool::<ListPlanVaultArgs>(
-            "list_trading_plan_vault",
-            "List archived Trading Plans from the local SQLite Trade Plan Vault (max 50).",
-            false,
-        ),
-        make_tool::<CellIndexArgs>(
-            "get_active_trading_plans",
-            "Read authoritative Active Trading Plans projected on the chart canvas (_trawangan_meta & live lifecycle).",
-            false,
-        ),
-        make_tool::<DerivativesArgs>(
-            "get_derivatives_telemetry",
-            "Read Perpetual derivatives telemetry: Open Interest (USD), Funding Rate, 24H Volume, and funding countdown.",
-            true,
-        ),
-        make_tool::<MacroEventsArgs>(
-            "list_macro_events",
-            "List upcoming and recent macro/economic calendar events filtered by scope, category, and impact.",
-            true,
-        ),
-        make_tool::<SearchSymbolsArgs>(
-            "search_symbols",
-            "Search canonical symbols and aliases across supported exchanges using trawangan's Symbol Aliasing Engine.",
-            true,
-        ),
-        make_tool::<GetPineScriptArgs>(
-            "get_pine_script",
-            "List saved custom Pine Script v6 metadata, or fetch the full source code for a specific script id.",
-            false,
-        ),
-        make_tool::<CaptureSnapshotArgs>(
-            "capture_chart_snapshot",
-            "Capture a PNG visual snapshot of the live WebGL2 chart canvas (clean mode & scale 1 by default, max 2 MB).",
-            false,
-        ),
-        make_tool::<GetMultiTimeframeOhlcvArgs>(
-            "get_multi_timeframe_ohlcv",
-            "Fetch up to 4 timeframes of OHLCV candles for top-down analysis in a single call (total max 1000 bars).",
-            true,
-        ),
-        make_tool::<ValidatePineScriptArgs>(
-            "validate_pine_script",
-            "Dry-run validate Pine Script v6 syntax and runtime against sample bars without saving or plotting on the chart.",
-            false,
-        ),
-        make_mutation_tool::<FocusChartSymbolArgs>(
-            "focus_chart_symbol",
-            "Requires allowMutations: true. Switch the active (or specified multi-chart cell) symbol, timeframe, and optional provider.",
-            false,
-            true,
-        ),
-        make_mutation_tool::<SetChartViewportArgs>(
-            "set_chart_viewport",
-            "Requires allowMutations: true. Pan, zoom (barSpacing), set time range or horizon preset, fitContent, or scrollToRealtime.",
-            false,
-            true,
-        ),
-        make_mutation_tool::<ManageChartIndicatorsArgs>(
-            "manage_chart_indicators",
-            "Requires allowMutations: true. Add, remove, toggle visibility, or update inputs of chart indicators.",
-            false,
-            false,
-        ),
-        make_mutation_tool::<AddChartDrawingsArgs>(
-            "add_chart_drawings",
-            "Requires allowMutations: true. Draw up to 20 MCP-authored technical annotations on the canvas in 1 Undo transaction.",
-            false,
-            false,
-        ),
-        make_mutation_tool::<UpdateChartDrawingArgs>(
-            "update_chart_drawing",
-            "Requires allowMutations: true. Update coordinates, style, text, or visibility of an MCP-authored drawing.",
-            false,
-            false,
-        ),
-        make_mutation_tool::<RemoveChartDrawingsArgs>(
-            "remove_chart_drawings",
-            "Requires allowMutations: true. Remove MCP-authored drawings by id or clearAiOnly: true (manual drawings stay protected).",
-            true,
-            false,
-        ),
-        make_mutation_tool::<CreateTradingPlanArgs>(
-            "create_trading_plan",
-            "Requires allowMutations: true. Plot a validated structured or Markdown Trading Plan onto the canvas and Plan tab (saveToVault: false default).",
-            false,
-            false,
-        ),
-        make_mutation_tool::<UpdateTradingPlanArgs>(
-            "update_trading_plan",
-            "Requires allowMutations: true. Revise levels, targets, thesis, or confluences of the active Trading Plan.",
-            false,
-            false,
-        ),
-        make_mutation_tool::<RemoveTradingPlanArgs>(
-            "remove_trading_plan",
-            "Requires allowMutations: true. Remove an active MCP-authored Trading Plan from the chart canvas.",
-            true,
-            false,
-        ),
-        make_mutation_tool::<CreatePriceAlertArgs>(
-            "create_price_alert",
-            "Requires allowMutations: true. Create an active [MCP]-labeled price alert in SQLite (max 10 concurrent MCP alerts).",
-            false,
-            false,
-        ),
-        make_mutation_tool::<DeletePriceAlertArgs>(
-            "delete_price_alert",
-            "Requires allowMutations: true. Delete an [MCP]-labeled price alert (manual user alerts stay protected).",
-            true,
-            false,
-        ),
-    ]
+    crate::mcp::catalog::all_tool_definitions()
+        .into_iter()
+        .map(|def| {
+            let schema_obj = def.parameters.as_object().cloned().unwrap_or_default();
+            let annotations = if def.is_mutation {
+                mutation_annotations(def.destructive, def.idempotent)
+            } else {
+                readonly_annotations(def.open_world)
+            };
+            Tool::new(def.name, def.description, Arc::new(schema_obj)).with_annotations(annotations)
+        })
+        .collect()
 }
 
 fn build_catalog_resources() -> (Vec<Resource>, Vec<ResourceTemplate>) {
@@ -714,93 +553,68 @@ fn build_catalog_resources() -> (Vec<Resource>, Vec<ResourceTemplate>) {
 }
 
 fn build_catalog_prompts() -> Vec<Prompt> {
-    vec![
-        Prompt::new(
-            "analyze_active_chart_setup",
-            Some("Susun analisis teknikal terstruktur dari chart aktif trawangan tanpa mengarang level harga."),
-            Some(vec![
-                PromptArgument::new("focus_style")
-                    .with_description("Gaya analisis (mis. smc, price_action, orderflow)")
-                    .with_required(false),
-                PromptArgument::new("lookback_bars")
-                    .with_description("Jumlah candle referensi (mis. 200)")
-                    .with_required(false),
-            ]),
-        ),
-        Prompt::new(
-            "review_active_trading_plan",
-            Some("Evaluasi Active Trading Plan (entry, SL, TP, R-multiple, dan kelengkapan alert) terhadap harga terbaru."),
-            Some(vec![PromptArgument::new("plan_id")
-                .with_description("ID plan spesifik (opsional)")
-                .with_required(false)]),
-        ),
-        Prompt::new(
-            "audit_pine_strategy_performance",
-            Some("Audit metrik backtest strategi Pine aktif (profit factor, drawdown, win rate, dan distribusi trade)."),
-            Some(vec![PromptArgument::new("cell_index")
-                .with_description("Indeks sel multi-chart (opsional)")
-                .with_required(false)]),
-        ),
-        Prompt::new(
-            "macro_event_risk_check",
-            Some("Cek risiko event kalender makro dan kondisi funding/OI terhadap setup trading yang sedang aktif."),
-            Some(vec![
-                PromptArgument::new("scope")
-                    .with_description("Filter kalender: us_crypto, major, atau all")
-                    .with_required(false),
-                PromptArgument::new("symbol")
-                    .with_description("Simbol target (opsional, default ke chart aktif)")
-                    .with_required(false),
-            ]),
-        ),
-        Prompt::new(
-            "review_pine_script_code",
-            Some("Audit kode Pine Script v6 tersimpan untuk mendeteksi repainting, lookahead bias, dan peluang optimasi."),
-            Some(vec![PromptArgument::new("script_id")
-                .with_description("ID skrip Pine yang akan diaudit")
-                .with_required(true)]),
-        ),
-        Prompt::new(
-            "visual_chart_audit",
-            Some("Evaluasi struktur visual candlestick, zona likuiditas, dan Trade Plan menggunakan snapshot PNG chart aktif."),
-            Some(vec![PromptArgument::new("focus_style")
-                .with_description("Gaya analisis visual (mis. smc, price_action, breakout)")
-                .with_required(false)]),
-        ),
-        Prompt::new(
-            "annotate_market_structure",
-            Some("Analisis struktur multi-timeframe, coret struktur teknikal/SMC ke kanvas, lalu verifikasi hasilnya lewat snapshot visual."),
-            Some(vec![
-                PromptArgument::new("symbol")
-                    .with_description("Simbol target (opsional, default ke chart aktif)")
-                    .with_required(false),
-                PromptArgument::new("timeframes")
-                    .with_description("Daftar timeframe analisis (mis. '4h,1h,15m')")
-                    .with_required(false),
-                PromptArgument::new("style")
-                    .with_description("Pendekatan anotasi (mis. smc, sr, price_action)")
-                    .with_required(false),
-            ]),
-        ),
-        Prompt::new(
-            "build_and_plot_trade_plan",
-            Some("Susun analisis menyeluruh, pasang indikator konfirmasi bila diperlukan, proyeksikan Trade Plan ke kanvas, dan buat Price Alert entry/invalidation."),
-            Some(vec![
-                PromptArgument::new("symbol")
-                    .with_description("Simbol target (opsional, default ke chart aktif)")
-                    .with_required(false),
-                PromptArgument::new("timeframe")
-                    .with_description("Timeframe eksekusi (mis. 15m, 1h, 4h)")
-                    .with_required(false),
-                PromptArgument::new("risk_percent")
-                    .with_description("Persentase risiko modal per setup (default 1)")
-                    .with_required(false),
-                PromptArgument::new("setup_bias")
-                    .with_description("Preferensi arah atau kondisi (opsional: auto, long, short)")
-                    .with_required(false),
-            ]),
-        ),
-    ]
+    crate::mcp::prompts::all_builtin_prompts()
+        .iter()
+        .map(|def| {
+            let args = match def.mcp_name {
+                "analyze_active_chart_setup" => Some(vec![
+                    PromptArgument::new("focus_style")
+                        .with_description("Gaya analisis (mis. smc, price_action, orderflow)")
+                        .with_required(false),
+                    PromptArgument::new("lookback_bars")
+                        .with_description("Jumlah candle referensi (mis. 200)")
+                        .with_required(false),
+                ]),
+                "review_active_trading_plan" => Some(vec![PromptArgument::new("plan_id")
+                    .with_description("ID plan spesifik (opsional)")
+                    .with_required(false)]),
+                "audit_pine_strategy_performance" => Some(vec![PromptArgument::new("cell_index")
+                    .with_description("Indeks sel multi-chart (opsional)")
+                    .with_required(false)]),
+                "macro_event_risk_check" => Some(vec![
+                    PromptArgument::new("scope")
+                        .with_description("Filter kalender: us_crypto, major, atau all")
+                        .with_required(false),
+                    PromptArgument::new("symbol")
+                        .with_description("Simbol target (opsional, default ke chart aktif)")
+                        .with_required(false),
+                ]),
+                "review_pine_script_code" => Some(vec![PromptArgument::new("script_id")
+                    .with_description("ID skrip Pine yang akan diaudit")
+                    .with_required(true)]),
+                "visual_chart_audit" => Some(vec![PromptArgument::new("focus_style")
+                    .with_description("Gaya analisis visual (mis. smc, price_action, breakout)")
+                    .with_required(false)]),
+                "annotate_market_structure" => Some(vec![
+                    PromptArgument::new("symbol")
+                        .with_description("Simbol target (opsional, default ke chart aktif)")
+                        .with_required(false),
+                    PromptArgument::new("timeframes")
+                        .with_description("Daftar timeframe analisis (mis. '4h,1h,15m')")
+                        .with_required(false),
+                    PromptArgument::new("style")
+                        .with_description("Pendekatan anotasi (mis. smc, sr, price_action)")
+                        .with_required(false),
+                ]),
+                "build_and_plot_trade_plan" => Some(vec![
+                    PromptArgument::new("symbol")
+                        .with_description("Simbol target (opsional, default ke chart aktif)")
+                        .with_required(false),
+                    PromptArgument::new("timeframe")
+                        .with_description("Timeframe eksekusi (mis. 15m, 1h, 4h)")
+                        .with_required(false),
+                    PromptArgument::new("risk_percent")
+                        .with_description("Persentase risiko modal per setup (default 1)")
+                        .with_required(false),
+                    PromptArgument::new("setup_bias")
+                        .with_description("Preferensi arah atau kondisi (opsional: auto, long, short)")
+                        .with_required(false),
+                ]),
+                _ => None,
+            };
+            Prompt::new(def.mcp_name, Some(def.description_id), args)
+        })
+        .collect()
 }
 
 impl TrawanganMcpHandler {

@@ -102,7 +102,7 @@
   import { macroEventsService } from '../lib/services/macroEventsService';
   import { derivativesTelemetryService } from '../lib/services/market/derivativesTelemetryService';
   import { validateAndDryRunPineScript } from '../lib/services/pineValidationService';
-  import { mcpBridge } from '../lib/services/mcpBridgeService';
+  import { mcpBridge, type McpSourceTag } from '../lib/services/mcpBridgeService';
   import { clearMcpDrawingsOnCanvas, createMcpBridgeHost } from '../lib/services/mcpHostAdapter';
   import { timelineMarksController } from '../lib/services/timelineMarksController';
   import {
@@ -310,7 +310,7 @@
   let isStartupTutorialOpen = $state(false);
   let planActivationRequest = $state<TradePlanActivationRequest | null>(null);
   let nextPlanActivationNonce = 0;
-  let settingsInitialTab = $state<'general' | 'appearance' | 'chart' | 'feed' | 'broker' | 'mcp' | 'system' | 'about' | 'help'>('general');
+  let settingsInitialTab = $state<'general' | 'appearance' | 'chart' | 'feed' | 'broker' | 'mcp' | 'rembug' | 'system' | 'about' | 'help'>('general');
   let isConsoleDrawerOpen = $state(false);
 
   // Docked Structural Shell Reactive States (Unified WorkspaceShell Deep Module)
@@ -413,15 +413,20 @@
   let isSnapshotPreviewOpen = $state(false);
   let isSnapshotProcessing = $state(false);
 
-  // Toast non-blocking saat agen MCP melakukan mutasi chart/plan/alert (Fase 3)
-  let mcpMutationToast = $state<{ message: string; hasAiDrawings: boolean } | null>(null);
+  // Toast non-blocking saat agen AI (MCP eksternal atau Rembug in-app) melakukan mutasi chart/plan/alert
+  let mcpMutationToast = $state<{
+    message: string;
+    source: McpSourceTag;
+    hasMcpDrawings: boolean;
+    hasChatDrawings: boolean;
+  } | null>(null);
   let mcpMutationToastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function showMcpMutationToast(message: string) {
-    const hasAiDrawings = (chartDrawingController.getSnapshot().activeDrawings || []).some(
-      (d: any) => d?.metadata?.source === 'mcp'
-    );
-    mcpMutationToast = { message, hasAiDrawings };
+  function showMcpMutationToast(message: string, source: McpSourceTag = 'mcp') {
+    const drawings = (chartDrawingController.getSnapshot().activeDrawings || []) as any[];
+    const hasMcpDrawings = drawings.some((d) => d?.metadata?.source === 'mcp');
+    const hasChatDrawings = drawings.some((d) => d?.metadata?.source === 'chat');
+    mcpMutationToast = { message, source, hasMcpDrawings, hasChatDrawings };
     if (mcpMutationToastTimer) {
       clearTimeout(mcpMutationToastTimer);
       pageManagedTimers.delete(mcpMutationToastTimer);
@@ -432,8 +437,8 @@
     }, 6000);
   }
 
-  function clearAiDrawingsFromCanvas(): number {
-    return clearMcpDrawingsOnCanvas();
+  function clearAiDrawingsFromCanvas(source: McpSourceTag | 'all' = 'mcp'): number {
+    return clearMcpDrawingsOnCanvas(source);
   }
 
   function handleRequestCreateAlert(
@@ -1862,6 +1867,15 @@
     addSystemLog(`Membuka "${title}" di Pine Script IDE.`, 'info');
   }
 
+  function handleOpenPineDraft(code: string, title: string) {
+    workspaceMode = 'pine';
+    schedulePageTimeout(() => {
+      pineEditorComponent?.openDraft(code, title);
+      window.dispatchEvent(new Event('resize'));
+    }, 40);
+    addSystemLog(`Membuka draf "${title}" di Pine Script IDE.`, 'info');
+  }
+
   function handleOpenIndicatorInPine(id: string, source?: string) {
     const found = activeIndicators.find((i) => i.id === id);
     const code = source || found?.source || '// Kode indikator tidak tersedia';
@@ -2415,6 +2429,7 @@
           activeTab={shellState.activeRightDockTab || shellState.lastOpenedRightDockTab}
           {activeSymbol}
           {activeProviderId}
+          {activeTimeframe}
           timezone={appSettings.timezone}
           {watchlistSymbols}
           {activeIndicators}
@@ -2439,6 +2454,12 @@
           onBulkHideDrawings={(hidden) => chartDrawingController.bulkHideDrawings(hidden)}
           onBulkLockDrawings={(locked) => chartDrawingController.bulkLockDrawings(locked)}
           onBulkDeleteDrawings={() => chartDrawingController.bulkDeleteDrawings()}
+          onClearRembugDrawings={() => {
+            clearAiDrawingsFromCanvas('chat');
+          }}
+          onClearAllAiDrawings={() => {
+            clearAiDrawingsFromCanvas('all');
+          }}
           activePlans={currentActivePlans}
           {showThesisCards}
           onToggleThesisCards={() => chartDrawingController.toggleThesisCardsVisible()}
@@ -2468,6 +2489,14 @@
             settingsInitialTab = 'broker';
             isSettingsModalOpen = true;
           }}
+          onOpenRembugSettings={() => {
+            settingsInitialTab = 'rembug';
+            isSettingsModalOpen = true;
+          }}
+          onPreviewPlanFromRembug={(rawText) =>
+            openRightPlanTab({ subMode: 'preview', initialText: rawText })}
+          onOpenPineDraftFromRembug={(code) =>
+            handleOpenPineDraft(code, `Rembug_Draft_${new Date().toISOString().slice(11, 16).replace(':', '')}.pine`)}
           onLog={(msg, level) => addSystemLog(msg, level || 'info')}
           onRequestCreateAlert={() => handleRequestCreateAlert(activeSymbol)}
           onRequestEditAlert={(alert) => handleRequestCreateAlert(alert.symbol, alert.targetPrice, alert)}
@@ -2703,7 +2732,7 @@
 
   {#if mcpMutationToast}
     <div class="mcp-mutation-toast obsidian-panel mono-nums" role="status" aria-live="polite">
-      <span class="mcp-toast-badge">MCP</span>
+      <span class="mcp-toast-badge">{mcpMutationToast.source === 'chat' ? 'REMBUG' : 'MCP'}</span>
       <span class="mcp-toast-msg">{mcpMutationToast.message}</span>
       <button
         type="button"
@@ -2715,16 +2744,28 @@
       >
         Undo
       </button>
-      {#if mcpMutationToast.hasAiDrawings}
+      {#if mcpMutationToast.hasChatDrawings}
         <button
           type="button"
           class="mcp-toast-action danger"
           onclick={() => {
-            clearAiDrawingsFromCanvas();
+            clearAiDrawingsFromCanvas('chat');
             mcpMutationToast = null;
           }}
         >
-          {$tr('Resik AI', 'Bersihkan AI', 'Clear AI')}
+          {$tr('Resik Rembug', 'Bersihkan Coretan Rembug', 'Clear Rembug')}
+        </button>
+      {/if}
+      {#if mcpMutationToast.hasMcpDrawings || mcpMutationToast.hasChatDrawings}
+        <button
+          type="button"
+          class="mcp-toast-action danger"
+          onclick={() => {
+            clearAiDrawingsFromCanvas('all');
+            mcpMutationToast = null;
+          }}
+        >
+          {$tr('Resik Kabeh AI', 'Bersihkan Semua AI', 'Clear All AI')}
         </button>
       {/if}
       <button

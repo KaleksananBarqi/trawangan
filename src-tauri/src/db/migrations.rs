@@ -2,7 +2,7 @@
 use rusqlite::{params, Connection, Result};
 use serde_json::Value;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 5;
+pub const CURRENT_SCHEMA_VERSION: i64 = 8;
 
 fn table_exists(conn: &Connection, table_name: &str) -> Result<bool> {
     let count: i64 = conn.query_row(
@@ -251,6 +251,25 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         if version < 5 {
             super::providers::create_table(conn)?;
             super::providers::ensure_mt5_provider(conn)?;
+        }
+
+        if version < 6 {
+            super::ai_chat::create_tables(conn)?;
+        }
+
+        if version < 7 {
+            super::ai_chat::create_commands_table(conn)?;
+        }
+
+        if version < 8 {
+            if table_exists(conn, "ai_profiles")?
+                && !table_has_column(conn, "ai_profiles", "context_window")?
+            {
+                conn.execute(
+                    "ALTER TABLE ai_profiles ADD COLUMN context_window INTEGER",
+                    [],
+                )?;
+            }
         }
 
         conn.execute_batch(&format!("PRAGMA user_version = {};", CURRENT_SCHEMA_VERSION))?;

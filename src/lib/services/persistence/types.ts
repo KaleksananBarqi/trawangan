@@ -16,6 +16,7 @@ export type UiPreferenceKey =
   | 'pine_panel_width'
   | 'right_panel_width'
   | 'right_plan_width'
+  | 'right_chat_width'
   | 'drawings_last_used'
   | 'drawings_favorites'
   | 'drawings_fav_pos'
@@ -27,7 +28,8 @@ export type UiPreferenceKey =
   | 'macro_events_cache'
   | 'macro_marks_high_impact_only'
   | 'muted_indicator_alerts'
-  | 'bottom_trading_drawer_state';
+  | 'bottom_trading_drawer_state'
+  | 'rembug_default_mutation_mode';
 
 export type AppPreferenceKey =
   | 'app_settings'

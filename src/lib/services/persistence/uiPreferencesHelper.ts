@@ -6,7 +6,7 @@ import type { IPersistenceService, UiPreferenceKey } from './types';
 
 type WidthPreferenceKey = Extract<
   UiPreferenceKey,
-  'pine_panel_width' | 'right_panel_width' | 'right_plan_width'
+  'pine_panel_width' | 'right_panel_width' | 'right_plan_width' | 'right_chat_width'
 >;
 
 const MAX_RECENT_SEARCHES = 5;

@@ -1,4 +1,5 @@
 // Modul Database SQLite Lokal untuk Caching Candle & Persistensi trawangan
+pub mod ai_chat;
 pub mod alerts;
 pub mod candles;
 pub mod drawing_templates;
@@ -930,7 +931,7 @@ mod tests {
 
         init_connection(&conn).unwrap();
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(user_ver, 5);
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
         let list = get_providers(&conn).unwrap();
         assert!(list.iter().any(|p| p.id == "mt5" && !p.is_active));

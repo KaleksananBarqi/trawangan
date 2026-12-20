@@ -90,6 +90,12 @@
   let scriptTitle = $state(initialTitle || 'Trawangan_Alpha_v6.pine');
   let saveFeedback = $state(false);
   let isReadOnly = $state(false);
+  let stashedActiveScript = $state<{
+    code: string;
+    title: string;
+    id: string | null;
+    isReadOnly: boolean;
+  } | null>(null);
 
   // Status & Telemetry
   let isCompiling = $state(false);
@@ -330,6 +336,32 @@ plot(slowEMA, "EMA Slow", color=#3B82F6, linewidth=2)
     compileStatus = 'ready';
     lastErrorMessage = null;
     addLog(`Skrip "${scriptTitle}" dimuat ke Pine Editor.`, 'info');
+  }
+
+  /**
+   * Membuka draf baru (mis. dari `Rembug`) tanpa menimpa skrip aktif sebelumnya.
+   * Skrip aktif dicadangkan ke `stashedActiveScript` agar dapat dipulihkan 1-klik.
+   */
+  export function openDraft(code: string, title: string) {
+    const existingCode = getCode();
+    if (existingCode.trim().length > 0 && existingCode.trim() !== code.trim()) {
+      stashedActiveScript = {
+        code: existingCode,
+        title: scriptTitle || 'Untitled.pine',
+        id: currentScriptId,
+        isReadOnly,
+      };
+    }
+    loadScript(code, title, undefined);
+    addLog(`Draf baru "${title}" dibuka tanpa menimpa skrip aktif.`, 'info');
+  }
+
+  function restoreStashedScript() {
+    if (!stashedActiveScript) return;
+    const prev = stashedActiveScript;
+    stashedActiveScript = null;
+    loadScript(prev.code, prev.title, prev.id || undefined);
+    isReadOnly = prev.isReadOnly;
   }
 
   function getCode(): string {
@@ -583,6 +615,17 @@ plot(slowEMA, "EMA Slow", color=#3B82F6, linewidth=2)
           placeholder="Nama Skrip..."
         />
       </div>
+
+      {#if stashedActiveScript}
+        <button
+          type="button"
+          class="status-pill status-btn"
+          title={$tr('Bali menyang skrip sadurunge', 'Kembali ke skrip sebelumnya', 'Restore previous script')}
+          onclick={restoreStashedScript}
+        >
+          <span>{$tr('Bali:', 'Kembali:', 'Back:')} {stashedActiveScript.title}</span>
+        </button>
+      {/if}
 
       <!-- Status Pill (dapat diklik untuk membuka dialog pemeriksaan kode) -->
       {#if isCompiling}

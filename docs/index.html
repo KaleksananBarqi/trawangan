@@ -320,6 +320,11 @@
                 <td class="status-trawangan"><span class="val-accent" data-i18n="cRow6bT">27 Tool, 13 Resource, 8 Prompt, SSE, Snapshot + Otonom Kanvas (OFF)</span></td>
                 <td class="status-competitor" data-i18n="cRow6bC">Gak ono MCP lokal / mbayar maneh</td>
               </tr>
+              <tr>
+                <th scope="row" class="feature-name"><strong>Rembug (AI Chat In-App)</strong></th>
+                <td class="status-trawangan"><span class="val-accent" data-i18n="cRow6cT">BYOM/BYOK, 5 Persona, Vision, Slash Workflows, Ask Before Mutate</span></td>
+                <td class="status-competitor" data-i18n="cRow6cC">Bayar add-on AI / terkunci vendor</td>
+              </tr>
               <tr class="highlight-row">
                 <th scope="row" class="feature-name"><strong data-i18n="cRow7Title">Biaya & Lisensi</strong></th>
                 <td class="status-trawangan price-free">
@@ -403,6 +408,25 @@
               <div class="module-spec-row"><span>Transport</span><strong>Loopback HTTP &amp; trawangan-mcp stdio</strong></div>
               <div class="module-spec-row"><span>Keamanan</span><strong>Bearer 256-bit · Tolak Origin · No Broker</strong></div>
               <div class="module-spec-row"><span>Kendali Kanvas</span><strong>source: mcp · Batch Undo · Clear AI</strong></div>
+            </div>
+          </article>
+
+          <article class="flagship-module">
+            <div>
+              <div class="module-meta">
+                <span class="module-index">04 · Rembug (In-App AI Chat)</span>
+                <span class="module-release-tag">BYOM / BYOK · Local &amp; Cloud</span>
+              </div>
+              <h3 class="module-title" data-i18n="rembugModTitle">Ruang Rembug AI Nang Dock Tengen Tanpa Server Tengah</h3>
+              <p class="module-desc" data-i18n="rembugModDesc">
+                Diskusi chart langsung nganggo Ollama, LM Studio, llama.cpp, OpenRouter, DeepSeek, Groq, OpenAI, Anthropic (Prompt Caching), Google Gemini, utawa URL kustom. Dilengkapi 5 persona (Kresna default, Titen, Bedah, Cangkruk, Bagong), 8 /slash command bawaan, Vision privat (&lt; 25 KB thumbnail lokal), konfirmasi batch Ask Before Mutate, ekspor Markdown, metrik token/cache, lan Context Budget Guard gawe model lokal 8K-16K. API key dienkripsi lokal ChaCha20-Poly1305 lan tetep nol akses order broker (ADR-0031).
+              </p>
+            </div>
+            <div class="module-specs-list">
+              <div class="module-spec-row"><span>Protokol</span><strong>OpenAI · Anthropic · Gemini Native</strong></div>
+              <div class="module-spec-row"><span>Persona &amp; Flow</span><strong>5 Built-In + Custom · 8 /slash</strong></div>
+              <div class="module-spec-row"><span>Keamanan</span><strong>ChaCha20-Poly1305 · Ask Before Mutate</strong></div>
+              <div class="module-spec-row"><span>Optimasi Lokal</span><strong>Compact Schema · Context Guard 75%</strong></div>
             </div>
           </article>
         </div>
@@ -612,6 +636,18 @@
             <div class="faq-answer" id="faq-ans-5" role="region" aria-labelledby="faq-q-5">
               <div class="faq-answer-inner" data-i18n="faqA5">
                 Bukak Setelan -> Local MCP, urupno Server MCP Lokal (lan sakelar Mutasi Otonom yen pengin agen nggambar utawa gawe Trade Plan), banjur klik "Salin Config Claude Desktop (stdio)" utawa "Salin Config Streamable HTTP" lan uji nganggo Self-Test. Akses broker &amp; kredensial tetep diblokir total sesuai ADR-0031.
+              </div>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-question" aria-expanded="false" aria-controls="faq-ans-6" id="faq-q-6">
+              <span data-i18n="faqQ6">Bedane Rembug karo Local MCP Bridge iku opo?</span>
+              <span class="faq-icon" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-answer" id="faq-ans-6" role="region" aria-labelledby="faq-q-6">
+              <div class="faq-answer-inner" data-i18n="faqA6">
+                Local MCP Bridge nyambungno aplikasi eksternal (Claude Desktop, Cursor) menyang terminal lewat localhost. Rembug iku AI Chat langsung nang jero dock tengen trawangan nganggo model lokal (Ollama/LM Studio) utawa API key dhewe (BYOK). Kekarone duwe kebijakan mutasi lan label coretan dhewe-dhewe ([MCP] vs [Rembug]) supaya karya manual tetep aman lan nol akses order broker (ADR-0031).
               </div>
             </div>
           </div>

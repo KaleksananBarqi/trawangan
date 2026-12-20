@@ -50,6 +50,8 @@
     onBulkHideDrawings?: (hidden: boolean) => void;
     onBulkLockDrawings?: (locked: boolean) => void;
     onBulkDeleteDrawings?: () => void;
+    onClearRembugDrawings?: () => void;
+    onClearAllAiDrawings?: () => void;
     onToggleThesisCards?: () => void;
     onRemovePlan?: (id: string) => void;
     onTogglePlanVisibility?: (id: string) => void;
@@ -77,6 +79,8 @@
     onBulkHideDrawings,
     onBulkLockDrawings,
     onBulkDeleteDrawings,
+    onClearRembugDrawings,
+    onClearAllAiDrawings,
     onToggleThesisCards,
     onRemovePlan,
     onTogglePlanVisibility,
@@ -115,6 +119,12 @@
 
   const uniqueIndicators = $derived(dedupeByKey(activeIndicators, (i) => i.id));
   const uniqueDrawings = $derived(dedupeByKey(activeDrawings, (d) => d.id));
+  const rembugDrawingsCount = $derived(
+    uniqueDrawings.filter((d) => d?.metadata?.source === 'chat').length
+  );
+  const allAiDrawingsCount = $derived(
+    uniqueDrawings.filter((d) => d?.metadata?.source === 'chat' || d?.metadata?.source === 'mcp').length
+  );
   const scopedPlans = $derived(
     dedupeByKey(
       filterPlansByContractSymbol(activePlans, activeSymbol),
@@ -468,6 +478,30 @@
 
     {#if isDrawingsGroupOpen}
       <div class="tree-group-content">
+        {#if allAiDrawingsCount > 0 && (onClearRembugDrawings || onClearAllAiDrawings)}
+          <div class="ai-cleanup-bar">
+            {#if rembugDrawingsCount > 0 && onClearRembugDrawings}
+              <button
+                type="button"
+                class="ai-cleanup-btn"
+                onclick={() => onClearRembugDrawings?.()}
+                title={$tr('Resiki coretan Rembug', 'Bersihkan coretan Rembug', 'Clear Rembug drawings')}
+              >
+                {$tr('Bersihkan Coretan Rembug', 'Bersihkan Coretan Rembug', 'Clear Rembug')} ({rembugDrawingsCount})
+              </button>
+            {/if}
+            {#if onClearAllAiDrawings}
+              <button
+                type="button"
+                class="ai-cleanup-btn all"
+                onclick={() => onClearAllAiDrawings?.()}
+                title={$tr('Resiki kabeh coretan AI (MCP + Rembug)', 'Bersihkan semua coretan AI (MCP + Rembug)', 'Clear all AI drawings (MCP + Rembug)')}
+              >
+                {$tr('Bersihkan Semua AI', 'Bersihkan Semua AI', 'Clear All AI')} ({allAiDrawingsCount})
+              </button>
+            {/if}
+          </div>
+        {/if}
         {#each uniqueDrawings as drawing (drawing.id)}
           {@const meta = getDrawingMeta(drawing)}
           {@const isSelected = selectedDrawingId === drawing.id}
@@ -593,6 +627,33 @@
     background-color: var(--bg-container);
     border-bottom: 1px solid var(--border-hairline);
     user-select: none;
+  }
+
+  .ai-cleanup-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 6px 8px;
+    background-color: var(--bg-container);
+  }
+
+  .ai-cleanup-btn {
+    flex: 1 1 auto;
+    border: none;
+    border-radius: var(--radius-xs, 4px);
+    padding: 3px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    background-color: color-mix(in srgb, var(--brand-cyan) 14%, var(--bg-elevated));
+    color: var(--brand-cyan);
+  }
+  .ai-cleanup-btn.all {
+    background-color: color-mix(in srgb, var(--bear-color) 14%, var(--bg-elevated));
+    color: var(--bear-color);
+  }
+  .ai-cleanup-btn:focus-visible {
+    outline: 1.5px solid var(--border-focus);
   }
 
   .tree-group-title {

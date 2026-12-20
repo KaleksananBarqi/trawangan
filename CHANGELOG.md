@@ -5,6 +5,29 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.74.0] - 2026-12-20
+
+### 🚀 Ditambahkan (Added)
+- **Rembug — Ruang Diskusi AI di Dalam Aplikasi (BYOM / BYOK):**
+  - Kini Anda dapat berdiskusi langsung mengenai grafik, struktur pasar, strategi, maupun kode *Pine Script* lewat tab **Rembug** di dock kanan tanpa harus membuka aplikasi luar, tanpa server perantara, dan tanpa biaya langganan tambahan.
+  - **Dukung Model Lokal & Cloud Bebas Pilih:** Tersedia 10 preset 1-klik untuk **Ollama**, **LM Studio**, **llama.cpp**, **OpenRouter**, **DeepSeek**, **Groq**, **OpenAI**, **Anthropic Claude** (dengan *Prompt Caching* otomatis agar hemat biaya), **Google Gemini**, maupun endpoint kustom. Seluruh API key disimpan terenkripsi lokal di perangkat Anda dengan peringatan keamanan eksplisit untuk URL publik tanpa enkripsi TLS.
+  - **5 Persona Bawaan + Persona Kustom:** Ganti model kapan saja di tengah percakapan tanpa mengubah karakter analis (**Kresna** sebagai bawaan, **Titen**, **Bedah**, **Cangkruk**, dan **Bagong**), atau buat serta duplikasi persona sesuai gaya analisa Anda.
+  - **Vision Privat & 8 Perintah `/slash` Cepat:** Lampirkan tangkapan layar grafik bersih (tanpa watermark profil) atau unggah/tempel gambar langsung ke kotak pesan (maksimal 3 gambar per pesan). Ketik `/` untuk menjalankan `/analyze`, `/review-plan`, `/audit-strategy`, `/macro-risk`, `/review-pine`, `/visual-audit` (otomatis melampirkan snapshot grafik), `/annotate`, `/build-plan`, atau buat perintah `/slash` buatan sendiri.
+  - **Kontrol Mutasi Kanvas Bertahap (`RO` / `ASK` / `AUTO`):** Kebijakan izin **Rembug** terpisah penuh dari *Local MCP Bridge*. Secara bawaan setiap aksi gambar, *Trade Plan*, atau *Price Alert* tampil dulu dalam kartu konfirmasi *batch* lengkap dengan kotak centang per aksi, tombol tolak, dan perlindungan mutlak atas coretan manual trader maupun akses order broker.
+  - **Kartu Aksi Aman (Plan & Pine Editor):** Setup *Trade Plan* yang terdeteksi dapat langsung dipratinjau di **Tab Plan (Preview)** tanpa mengacak kanvas. Blok kode *Pine Script* dilengkapi tombol **Uji Dry-Run** dan **Buka di Pine Editor** sebagai draf baru aman dengan tombol 1-klik untuk kembali ke skrip sebelumnya.
+  - **Pencarian Riwayat, Ekspor Markdown & Metrik Token:** Cari percakapan lama berdasarkan judul, simbol, maupun isi pesan; salin atau ekspor seluruh riwayat ke berkas Markdown rapi (lengkap dengan bagian proses berpikir dan ringkasan *tool* terlipat); pantau pemakaian token serta rasio *cache hit* per pesan maupun per percakapan; serta jaga model lokal 8K-16K tetap lancar lewat pemadatan skema dan konteks otomatis yang tidak menghapus riwayat tersimpan.
+  - **Utilitas Percakapan & Pembersihan Terpisah:** Tersedia tombol **Salin Pesan** pada setiap jawaban dan **Ulangi (Regenerate)** pada jawaban terakhir (memakai model, persona, serta mode izin yang sedang aktif). Panel *Object Tree* dan notifikasi kini menyediakan dua tombol terpisah: **Bersihkan Coretan Rembug** dan **Bersihkan Semua AI**.
+
+### 🔄 Diubah (Changed)
+- **Pembaruan Dokumentasi & Halaman Pengenalan:**
+  - Memperbarui dokumentasi dalam tiga bahasa (Inggris, Indonesia, dan Jawa Arekan) serta halaman web resmi dengan bagian fitur **Rembug** dan FAQ perbandingan antara **Rembug** dan *Local MCP Bridge*.
+
+### 🐛 Diperbaiki (Fixed)
+- **Perlindungan Coretan & Trade Plan Manual:**
+  - Menutup celah yang sebelumnya memungkinkan agen AI mengubah atau menghapus *Trade Plan* manual milik pengguna, serta memperjelas pesan penolakan antara karya manual dan karya agen AI lain (`[MCP]` vs `[Rembug]`).
+- **Riwayat Pemanggilan Tool Lintas Giliran:**
+  - Memastikan riwayat pemanggilan *tool* dan alur berpikir model tersimpan dan dikirim ulang dengan benar pada percakapan panjang multi-giliran.
+
 ## [0.73.0] - 2026-12-18
 
 ### 🚀 Ditambahkan (Added)

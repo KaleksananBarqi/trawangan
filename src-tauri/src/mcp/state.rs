@@ -355,9 +355,26 @@ pub struct McpContext {
     pub activity_log: Arc<Mutex<VecDeque<McpActivityEntry>>>,
     pub http_client: reqwest::Client,
     pub app_handle: Option<AppHandle>,
+    /// Kebijakan pemanggil terskop (`None` = `Local MCP Bridge` eksternal, `Some` = `Rembug` in-process).
+    pub caller_policy: Option<crate::mcp::data::ToolCallerPolicy>,
 }
 
 impl McpContext {
+    /// Membuat salinan konteks terskop dengan kebijakan pemanggil tertentu (murah: hanya `Arc` clone).
+    pub fn with_policy(&self, policy: crate::mcp::data::ToolCallerPolicy) -> Self {
+        let mut scoped = self.clone();
+        scoped.caller_policy = Some(policy);
+        scoped
+    }
+
+    /// Label sumber pemanggil untuk penanda kepemilikan anotasi (`'mcp'` atau `'chat'`).
+    pub fn source_tag_label(&self) -> &'static str {
+        match self.caller_policy.map(|p| p.source_tag) {
+            Some(crate::mcp::data::ToolSource::Chat) => "chat",
+            _ => "mcp",
+        }
+    }
+
     pub fn new(app_data_dir: PathBuf, db_path: PathBuf, app_handle: Option<AppHandle>) -> Self {
         let http_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
@@ -384,6 +401,7 @@ impl McpContext {
             activity_log: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_MCP_ACTIVITY_LOG))),
             http_client,
             app_handle,
+            caller_policy: None,
         }
     }
 
@@ -453,6 +471,15 @@ impl McpContext {
                 .lock()
                 .map_err(|_| "Kunci pending_requests MCP rusak".to_string())?;
             pending.insert(req_id.clone(), tx);
+        }
+
+        // Sisipkan penanda sumber pemanggil agar frontend menegakkan isolasi `'chat'` vs `'mcp'`
+        let mut params = params;
+        if let Value::Object(map) = &mut params {
+            map.insert(
+                "sourceTag".to_string(),
+                Value::String(self.source_tag_label().to_string()),
+            );
         }
 
         let payload = McpFrontendRequestEvent {

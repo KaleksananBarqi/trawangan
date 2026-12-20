@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { isSectionToken } from "../services/watchlistUtils";
   import TradePlanTab from "./TradePlanTab.svelte";
+  import RembugTab from "./rembug/RembugTab.svelte";
   import WatchlistTab from "./right-dock/WatchlistTab.svelte";
   import AlertsTab from "./right-dock/AlertsTab.svelte";
   import LayersTab from "./right-dock/LayersTab.svelte";
@@ -37,6 +38,7 @@
     activeTab?: RightDockTab;
     activeSymbol: string;
     activeProviderId?: string;
+    activeTimeframe?: string;
     timezone?: string;
     watchlistSymbols?: string[];
     activeIndicators?: {
@@ -63,6 +65,8 @@
     onBulkHideDrawings?: (hidden: boolean) => void;
     onBulkLockDrawings?: (locked: boolean) => void;
     onBulkDeleteDrawings?: () => void;
+    onClearRembugDrawings?: () => void;
+    onClearAllAiDrawings?: () => void;
     onWatchlistChange?: (symbols: string[]) => void;
     onRequestCreateAlert?: () => void;
     onRequestEditAlert?: (alert: PriceAlert) => void;
@@ -110,6 +114,9 @@
     }) => void;
     onSelectBroker?: (brokerId: BrokerId) => void;
     onOpenBrokerSettings?: () => void;
+    onOpenRembugSettings?: () => void;
+    onPreviewPlanFromRembug?: (rawText: string) => void;
+    onOpenPineDraftFromRembug?: (code: string) => void;
     onLog?: (msg: string, level?: "info" | "success" | "warn") => void;
   }
 
@@ -118,6 +125,7 @@
     activeTab: propActiveTab,
     activeSymbol,
     activeProviderId = "binance",
+    activeTimeframe = "1h",
     timezone,
     watchlistSymbols: propSymbols,
     activeIndicators = [],
@@ -137,6 +145,8 @@
     onBulkHideDrawings,
     onBulkLockDrawings,
     onBulkDeleteDrawings,
+    onClearRembugDrawings,
+    onClearAllAiDrawings,
     onWatchlistChange,
     onRequestCreateAlert,
     onRequestEditAlert,
@@ -170,24 +180,38 @@
     onUpdateBrokerPrefs,
     onSelectBroker,
     onOpenBrokerSettings,
+    onOpenRembugSettings,
+    onPreviewPlanFromRembug,
+    onOpenPineDraftFromRembug,
     onLog,
   }: Props = $props();
 
   const PREF_KEY_STANDARD_WIDTH = "right_panel_width" as const;
   const PREF_KEY_PLAN_WIDTH = "right_plan_width" as const;
+  const PREF_KEY_CHAT_WIDTH = "right_chat_width" as const;
   const STANDARD_BOUNDS = { min: 270, max: 620 };
   const PLAN_BOUNDS = { min: 310, max: 680 };
+  const CHAT_BOUNDS = { min: 320, max: 720 };
 
   const activeTab = $derived<RightDockTab>(propActiveTab ?? "watchlist");
   const activeBounds = $derived(
-    activeTab === "plan" ? PLAN_BOUNDS : STANDARD_BOUNDS,
+    activeTab === "plan"
+      ? PLAN_BOUNDS
+      : activeTab === "chat"
+        ? CHAT_BOUNDS
+        : STANDARD_BOUNDS,
   );
 
   let standardPanelWidth = $state(300);
   let planPanelWidth = $state(360);
+  let chatPanelWidth = $state(380);
   let isResizingPanel = $state(false);
   const effectivePanelWidth = $derived(
-    activeTab === "plan" ? planPanelWidth : standardPanelWidth,
+    activeTab === "plan"
+      ? planPanelWidth
+      : activeTab === "chat"
+        ? chatPanelWidth
+        : standardPanelWidth,
   );
 
   let lastTrackedWidthForResize: number | null = null;
@@ -225,12 +249,15 @@
     };
   });
 
-  function persistPanelWidth(isPlan: boolean, width: number) {
+  function persistPanelWidth(tabKind: 'std' | 'plan' | 'chat', width: number) {
+    const key =
+      tabKind === 'plan'
+        ? PREF_KEY_PLAN_WIDTH
+        : tabKind === 'chat'
+          ? PREF_KEY_CHAT_WIDTH
+          : PREF_KEY_STANDARD_WIDTH;
     void storage
-      .setUiPreference(
-        isPlan ? PREF_KEY_PLAN_WIDTH : PREF_KEY_STANDARD_WIDTH,
-        width,
-      )
+      .setUiPreference(key, width)
       .catch(() => {});
   }
 
@@ -252,6 +279,15 @@
     );
     if (savedPlan !== null) {
       planPanelWidth = savedPlan;
+    }
+    const savedChat = readClampedPanelWidth(
+      PREF_KEY_CHAT_WIDTH,
+      CHAT_BOUNDS.min,
+      CHAT_BOUNDS.max,
+      storage,
+    );
+    if (savedChat !== null) {
+      chatPanelWidth = savedChat;
     }
   }
 
@@ -287,11 +323,20 @@
     if (e.button !== 0) return;
     e.preventDefault();
     activeResizeSession?.cancel();
-    const isPlan = activeTab === "plan";
-    const bounds = isPlan ? PLAN_BOUNDS : STANDARD_BOUNDS;
-    const preferenceKey = isPlan
-      ? PREF_KEY_PLAN_WIDTH
-      : PREF_KEY_STANDARD_WIDTH;
+    const tabKind: 'std' | 'plan' | 'chat' =
+      activeTab === "plan" ? "plan" : activeTab === "chat" ? "chat" : "std";
+    const bounds =
+      tabKind === "plan"
+        ? PLAN_BOUNDS
+        : tabKind === "chat"
+          ? CHAT_BOUNDS
+          : STANDARD_BOUNDS;
+    const preferenceKey =
+      tabKind === "plan"
+        ? PREF_KEY_PLAN_WIDTH
+        : tabKind === "chat"
+          ? PREF_KEY_CHAT_WIDTH
+          : PREF_KEY_STANDARD_WIDTH;
     isResizingPanel = true;
 
     activeResizeSession = startEdgeResizeSession({
@@ -303,8 +348,10 @@
       edge: "left-edge",
       preferenceKey,
       onResize: (nextWidth) => {
-        if (isPlan) {
+        if (tabKind === "plan") {
           planPanelWidth = nextWidth;
+        } else if (tabKind === "chat") {
+          chatPanelWidth = nextWidth;
         } else {
           standardPanelWidth = nextWidth;
         }
@@ -318,8 +365,14 @@
   }
 
   function handleResizerKeyDown(e: KeyboardEvent) {
-    const isPlan = activeTab === "plan";
-    const bounds = isPlan ? PLAN_BOUNDS : STANDARD_BOUNDS;
+    const tabKind: 'std' | 'plan' | 'chat' =
+      activeTab === "plan" ? "plan" : activeTab === "chat" ? "chat" : "std";
+    const bounds =
+      tabKind === "plan"
+        ? PLAN_BOUNDS
+        : tabKind === "chat"
+          ? CHAT_BOUNDS
+          : STANDARD_BOUNDS;
 
     const nextWidth = adjustPanelWidthByKeyboard(
       e.key,
@@ -334,12 +387,14 @@
     if (nextWidth === null) return;
     e.preventDefault();
 
-    if (isPlan) {
+    if (tabKind === "plan") {
       planPanelWidth = nextWidth;
+    } else if (tabKind === "chat") {
+      chatPanelWidth = nextWidth;
     } else {
       standardPanelWidth = nextWidth;
     }
-    persistPanelWidth(isPlan, nextWidth);
+    persistPanelWidth(tabKind, nextWidth);
     lastTrackedWidthForResize = nextWidth;
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("resize"));
@@ -476,6 +531,8 @@
         {onBulkHideDrawings}
         {onBulkLockDrawings}
         {onBulkDeleteDrawings}
+        {onClearRembugDrawings}
+        {onClearAllAiDrawings}
         {onToggleThesisCards}
         {onRemovePlan}
         {onTogglePlanVisibility}
@@ -523,6 +580,22 @@
         {onRemovePlan}
         {onTogglePlanVisibility}
         {onLog}
+      />
+    </div>
+
+    <!-- Rembug (AI Chat) tetap ter-mount agar stream dan draf tidak terputus saat pindah tab dock -->
+    <div class="rembug-tab-host" class:hidden={activeTab !== "chat"}>
+      <RembugTab
+        isActive={isOpen && activeTab === "chat"}
+        {activeSymbol}
+        {activeProviderId}
+        {activeTimeframe}
+        {currentPrice}
+        indicatorsCount={activeIndicators.length}
+        plansCount={activePlans.length}
+        onOpenSettings={onOpenRembugSettings}
+        onPreviewPlan={onPreviewPlanFromRembug}
+        onOpenPineDraft={onOpenPineDraftFromRembug}
       />
     </div>
   </aside>
@@ -584,6 +657,18 @@
   }
 
   .plan-tab-host.hidden {
+    display: none;
+  }
+
+  .rembug-tab-host {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .rembug-tab-host.hidden {
     display: none;
   }
 </style>

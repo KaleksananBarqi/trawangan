@@ -2,10 +2,12 @@
 //! Menyediakan server MCP Streamable HTTP lokal (`127.0.0.1`) yang bersifat *opt-in*
 //! (Default OFF) dengan isolasi mutlak dari `bridge.rs` (`47831`) dan `Opt-In Execution Bridge`.
 
+pub mod catalog;
 pub mod commands;
 pub mod config;
 pub mod data;
 pub mod handler;
+pub mod prompts;
 pub mod security;
 pub mod state;
 

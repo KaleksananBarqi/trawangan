@@ -54,6 +54,7 @@ Di tengah platform charting komersial yang membatasi jumlah indikator, layout mu
 | **Docked Thesis Preview** | **Terintegrasi rapi di sub-tab `Preview` (Kanvas bebas halangan)** | Tidak tersedia |
 | **Opt-In Execution Bridge** | **Opsional (Default OFF): Binance, Bitunix & Local MT5 CFD + Tutorial Lengkap** | Terikat broker afiliasi tertentu |
 | **Local MCP Bridge (AI Agent)** | **27 Tool, 13 Resource, 8 Prompt, Push SSE, Snapshot + Otonom Kanvas (`Default OFF`)** | Tidak ada MCP lokal / fitur berbayar |
+| **`Rembug` (AI Chat In-App)** | **BYOM/BYOK (Ollama, LM Studio, OpenAI, Anthropic, Gemini, Custom), 5 Persona, Vision, Slash Workflows, `Ask Before Mutate`** | Biaya add-on AI / terkunci satu vendor |
 | **Tutorial Start-Up & Multi-Bahasa** | **Interactive Spotlight Tour + 3 Bahasa (`Jawa Arekan Default`, `ID`, `EN`)** | Statis |
 | **Eksekusi Pine Script v6** | **CodeMirror 6 IDE + Web Worker PineTS lokal** | Dibatasi antrean & kompilasi server |
 | **Ekspor Tangkapan Layar** | **Ultra HD 2x - 6x + Dedicated Thesis Side Panel** | Resolusi standar 1x |
@@ -87,6 +88,13 @@ Hubungkan **Claude Desktop**, **Cursor**, atau klien **Model Context Protocol (M
   1. Buka **Pengaturan → Local MCP**, aktifkan **Server MCP Lokal** (dan aktifkan **Izinkan Mutasi** secara terpisah hanya jika ingin AI menggambar dan memplot Trade Plan).
   2. Gunakan tombol **Salin Config Claude Desktop (`stdio`)** atau **Salin Config Streamable HTTP** lalu tempel ke konfigurasi klien MCP Anda.
   3. Klik **Self-Test (`server/discover`)** untuk memverifikasi endpoint dan pantau panggilan secara langsung pada panel *Aktivitas MCP Terbaru*.
+
+### 5. `Rembug`: AI Chat In-App & Custom LLM Hub (`ADR-0035`)
+Pasangan internal dari Local MCP Bridge: diskusikan chart langsung dari dock kanan **`Rembug`** memakai model atau API key pilihan Anda sendiri (**BYOM / BYOK**), tanpa server perantara dan tanpa telemetri:
+- **3 Protokol Native & 10 Preset 1-Klik:** Dukung model lokal (**Ollama**, **LM Studio**, **llama.cpp**, lencana `LOCAL`) maupun cloud (**OpenRouter**, **DeepSeek**, **Groq**, **OpenAI**, **Anthropic Messages** dengan *Prompt Caching* otomatis, **Google Gemini Native**, serta URL kustom). API key tidak pernah keluar ke JavaScript dan dienkripsi lokal memakai **ChaCha20-Poly1305 AEAD**.
+- **5 Persona Ortogonal & 8 `/slash` Command Bawaan:** Ganti model di tengah thread tanpa mengubah karakter persona (`Kresna` default, `Titen`, `Bedah`, `Cangkruk`, `Bagong`, plus *fork* kustom). Gunakan `/analyze`, `/review-plan`, `/audit-strategy`, `/macro-risk`, `/review-pine`, `/visual-audit` (otomatis melampirkan snapshot chart *clean*), `/annotate`, `/build-plan`, atau buat `/slash` command buatan sendiri.
+- **Vision Privat & Mutasi Kanvas Terkendali:** Lampirkan snapshot chart bersih atau unggah/paste gambar (maks. 3 gambar per pesan, thumbnail lokal `< 25 KB` di luar SQLite). **`Rembug Mutation Policy`** independen (`Read-Only`, `Ask Before Mutate` dengan checkbox batch inline, `Autonomous`) memisahkan coretan `[Rembug]` dari karya manual maupun `[MCP]`, dengan blokir mutlak eksekusi order broker (`ADR-0031`).
+- **Kartu Aksi Aman, Penjaga Konteks & Ekspor Markdown:** Pratinjau setup ke **Docked Thesis Preview**, buka kode Pine sebagai draf aman tanpa menimpa skrip aktif, cari riwayat lintas judul & pesan, ekspor/salin thread ke Markdown ramah Obsidian, pantau metrik token & *cache hit* (`in / out / cache %`), serta jaga model lokal 8K-16K lewat **Compact Tool Schema** dan **Context Budget Guard** otomatis.
 
 ---
 

@@ -91,6 +91,29 @@ export interface McpFrontendRequestPayload {
   params: Record<string, any>;
 }
 
+/** Sumber pemanggil mutasi: `'mcp'` (Local MCP Bridge eksternal) atau `'chat'` (Rembug in-app). */
+export type McpSourceTag = 'mcp' | 'chat';
+
+/** Label tampilan pemilik anotasi untuk toast & prefix alert. */
+export function sourceTagLabel(tag: McpSourceTag): string {
+  return tag === 'chat' ? 'Rembug' : 'MCP';
+}
+
+/** Prefix label Price Alert sesuai pemilik (`[MCP]` atau `[Rembug]`). */
+export function sourceTagAlertPrefix(tag: McpSourceTag): string {
+  return `[${sourceTagLabel(tag)}]`;
+}
+
+/** Prefix ID Trading Plan sesuai pemilik (`mcp_plan_` atau `chat_plan_`). */
+export function sourceTagPlanPrefix(tag: McpSourceTag): string {
+  return `${tag}_plan_`;
+}
+
+/** Normalisasi `sourceTag` dari payload IPC (default aman ke `'mcp'`). */
+export function resolveSourceTag(raw: unknown): McpSourceTag {
+  return raw === 'chat' ? 'chat' : 'mcp';
+}
+
 export interface McpBridgeHostPort {
   readLiveSnapshot: () => McpLiveSnapshotPayload;
   fetchOhlcv?: (
@@ -122,6 +145,7 @@ export interface McpBridgeHostPort {
     timeframe?: string;
     providerId?: string;
     cellIndex?: number;
+    sourceTag?: McpSourceTag;
   }) => Promise<unknown>;
   setChartViewport?: (params: {
     action: string;
@@ -130,6 +154,7 @@ export interface McpBridgeHostPort {
     preset?: string;
     barSpacing?: number;
     cellIndex?: number;
+    sourceTag?: McpSourceTag;
   }) => Promise<unknown>;
   manageChartIndicators?: (params: {
     action: string;
@@ -138,11 +163,13 @@ export interface McpBridgeHostPort {
     inputs?: Record<string, any>;
     visible?: boolean;
     cellIndex?: number;
+    sourceTag?: McpSourceTag;
   }) => Promise<unknown>;
   addChartDrawings?: (params: {
     drawings: Array<Record<string, any>>;
     tag?: string;
     cellIndex?: number;
+    sourceTag?: McpSourceTag;
   }) => Promise<unknown>;
   updateChartDrawing?: (params: {
     id: string;
@@ -151,16 +178,19 @@ export interface McpBridgeHostPort {
     style?: Record<string, any>;
     text?: unknown;
     visible?: boolean;
+    sourceTag?: McpSourceTag;
   }) => Promise<unknown>;
   removeChartDrawings?: (params: {
     ids?: string[];
     clearAiOnly?: boolean;
+    sourceTag?: McpSourceTag;
   }) => Promise<unknown>;
   createTradingPlan?: (params: Record<string, any>) => Promise<unknown>;
   updateTradingPlan?: (params: Record<string, any>) => Promise<unknown>;
   removeTradingPlan?: (params: {
     planId?: string;
     aiOnly?: boolean;
+    sourceTag?: McpSourceTag;
   }) => Promise<unknown>;
   createPriceAlert?: (params: {
     symbol: string;
@@ -170,8 +200,9 @@ export interface McpBridgeHostPort {
     label?: string;
     planId?: string;
     planRole?: string;
+    sourceTag?: McpSourceTag;
   }) => Promise<unknown>;
-  deletePriceAlert?: (params: { id: string }) => Promise<unknown>;
+  deletePriceAlert?: (params: { id: string; sourceTag?: McpSourceTag }) => Promise<unknown>;
 }
 
 type InvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -279,7 +310,7 @@ const DRAWING_TYPE_ALIAS_MAP: Record<string, string> = {
  */
 export function normalizeMcpDrawingSpec(
   rawSpec: Record<string, any>,
-  options?: { tag?: string; fallbackTime?: number }
+  options?: { tag?: string; fallbackTime?: number; source?: McpSourceTag }
 ): Record<string, any> {
   const rawType = String(rawSpec?.type || '').trim();
   const lowerType = rawType.toLowerCase();
@@ -290,7 +321,7 @@ export function normalizeMcpDrawingSpec(
     type: canonicalType,
     metadata: {
       ...(rawSpec?.metadata && typeof rawSpec.metadata === 'object' ? rawSpec.metadata : {}),
-      source: 'mcp',
+      source: options?.source === 'chat' ? 'chat' : 'mcp',
       mcpTag: options?.tag || rawSpec?.metadata?.mcpTag || 'ai',
     },
   };
@@ -382,7 +413,7 @@ function assertValidMcpPlan(plan: ParsedTradingPlan): void {
 export function buildMcpTradingPlanObject(
   params: Record<string, any>,
   defaults: { symbol: string; providerId?: string; timeframe?: string }
-): ParsedTradingPlan & { source: 'mcp' } {
+): ParsedTradingPlan & { source: McpSourceTag } {
   const targetSymbol = String(params.symbol || defaults.symbol || 'BTCUSDT')
     .trim()
     .toUpperCase();
@@ -398,8 +429,8 @@ export function buildMcpTradingPlanObject(
     return {
       ...parsed,
       symbol: parsed.symbol || targetSymbol,
-      source: 'mcp',
-    } as ParsedTradingPlan & { source: 'mcp' };
+      source: resolveSourceTag(params.sourceTag),
+    } as ParsedTradingPlan & { source: McpSourceTag };
   }
 
   const draft = createEmptyPlanFormDraft(targetSymbol);
@@ -448,8 +479,8 @@ export function buildMcpTradingPlanObject(
   return {
     ...built,
     symbol: targetSymbol,
-    source: 'mcp',
-  } as ParsedTradingPlan & { source: 'mcp' };
+    source: resolveSourceTag(params.sourceTag),
+  } as ParsedTradingPlan & { source: McpSourceTag };
 }
 
 /**
@@ -458,7 +489,7 @@ export function buildMcpTradingPlanObject(
 export function mergeMcpTradingPlanRevision(
   existingPlan: ParsedTradingPlan,
   params: Record<string, any>
-): ParsedTradingPlan & { source: 'mcp' } {
+): ParsedTradingPlan & { source: McpSourceTag } {
   const draft = planToFormDraft(existingPlan, existingPlan.symbol || 'BTCUSDT');
 
   if (typeof params.direction === 'string' && params.direction.trim()) {
@@ -494,8 +525,8 @@ export function mergeMcpTradingPlanRevision(
     ...rebuilt,
     id: (existingPlan as any).id,
     symbol: existingPlan.symbol,
-    source: 'mcp',
-  } as ParsedTradingPlan & { source: 'mcp' };
+    source: resolveSourceTag(params.sourceTag),
+  } as ParsedTradingPlan & { source: McpSourceTag };
 }
 
 /**
@@ -822,6 +853,7 @@ export class McpBridgeController {
           timeframe: params.timeframe ? String(params.timeframe).trim() : undefined,
           providerId: params.providerId ? String(params.providerId).trim() : undefined,
           cellIndex: typeof params.cellIndex === 'number' ? params.cellIndex : undefined,
+          sourceTag: resolveSourceTag(params.sourceTag),
         });
       }
 
@@ -836,6 +868,7 @@ export class McpBridgeController {
           preset: params.preset ? String(params.preset).trim() : undefined,
           barSpacing: typeof params.barSpacing === 'number' ? params.barSpacing : undefined,
           cellIndex: typeof params.cellIndex === 'number' ? params.cellIndex : undefined,
+          sourceTag: resolveSourceTag(params.sourceTag),
         });
       }
 
@@ -853,6 +886,7 @@ export class McpBridgeController {
               : undefined,
           visible: typeof params.visible === 'boolean' ? params.visible : undefined,
           cellIndex: typeof params.cellIndex === 'number' ? params.cellIndex : undefined,
+          sourceTag: resolveSourceTag(params.sourceTag),
         });
       }
 
@@ -868,6 +902,7 @@ export class McpBridgeController {
           drawings,
           tag: params.tag ? String(params.tag).trim() : undefined,
           cellIndex: typeof params.cellIndex === 'number' ? params.cellIndex : undefined,
+          sourceTag: resolveSourceTag(params.sourceTag),
         });
       }
 
@@ -885,6 +920,7 @@ export class McpBridgeController {
               : undefined,
           text: params.text,
           visible: typeof params.visible === 'boolean' ? params.visible : undefined,
+          sourceTag: resolveSourceTag(params.sourceTag),
         });
       }
 
@@ -895,6 +931,7 @@ export class McpBridgeController {
         return await host.removeChartDrawings({
           ids: Array.isArray(params.ids) ? params.ids.map(String) : undefined,
           clearAiOnly: Boolean(params.clearAiOnly),
+          sourceTag: resolveSourceTag(params.sourceTag),
         });
       }
 
@@ -919,6 +956,7 @@ export class McpBridgeController {
         return await host.removeTradingPlan({
           planId: params.planId ? String(params.planId).trim() : undefined,
           aiOnly: params.aiOnly !== false,
+          sourceTag: resolveSourceTag(params.sourceTag),
         });
       }
 
@@ -934,6 +972,7 @@ export class McpBridgeController {
           label: params.label ? String(params.label).trim() : undefined,
           planId: params.planId ? String(params.planId).trim() : undefined,
           planRole: params.planRole ? String(params.planRole).trim() : undefined,
+          sourceTag: resolveSourceTag(params.sourceTag),
         });
       }
 
@@ -943,6 +982,7 @@ export class McpBridgeController {
         }
         return await host.deletePriceAlert({
           id: String(params.id || '').trim(),
+          sourceTag: resolveSourceTag(params.sourceTag),
         });
       }
 

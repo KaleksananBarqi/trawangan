@@ -1,5 +1,7 @@
+pub mod ai;
 pub mod bridge;
 pub mod broker_bridge;
+pub mod crypto_vault;
 pub mod db;
 pub mod dukascopy;
 pub mod logger;
@@ -49,6 +51,7 @@ pub fn run() {
             app.manage(mt5_bridge_state);
             bridge::spawn_loopback_bridge(app.handle().clone());
             mcp::init_and_maybe_start_mcp(app.handle());
+            app.manage(ai::AiChatState::new());
 
             Ok(())
         })
@@ -134,7 +137,36 @@ pub fn run() {
             mcp::commands::resolve_mcp_frontend_response,
             mcp::commands::emit_mcp_domain_event,
             mcp::commands::get_mcp_activity_log,
-            mcp::commands::test_mcp_self_check
+            mcp::commands::test_mcp_self_check,
+            ai::commands::ai_get_presets,
+            ai::commands::ai_classify_endpoint,
+            ai::commands::ai_list_profiles,
+            ai::commands::ai_save_profile,
+            ai::commands::ai_delete_profile,
+            ai::commands::ai_test_profile,
+            ai::commands::ai_fetch_models,
+            ai::commands::ai_list_personas,
+            ai::commands::ai_save_persona,
+            ai::commands::ai_delete_persona,
+            ai::commands::ai_list_commands,
+            ai::commands::ai_save_command,
+            ai::commands::ai_delete_command,
+            ai::commands::ai_capture_clean_snapshot,
+            ai::commands::ai_save_thumbnail,
+            ai::commands::ai_read_thumbnail,
+            ai::commands::ai_resolve_mutation_batch,
+            ai::commands::ai_list_threads,
+            ai::commands::ai_search_threads,
+            ai::commands::ai_create_thread,
+            ai::commands::ai_update_thread,
+            ai::commands::ai_delete_thread,
+            ai::commands::ai_get_messages,
+            ai::commands::ai_render_thread_markdown,
+            ai::commands::ai_export_thread_markdown,
+            ai::commands::ai_estimate_toolset_tokens,
+            ai::commands::ai_send_message,
+            ai::commands::ai_regenerate_last_response,
+            ai::commands::ai_cancel_stream
         ])
         .build(tauri::generate_context!())
         .expect("Terjadi error saat membangun aplikasi desktop trawangan")

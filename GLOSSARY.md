@@ -361,8 +361,28 @@ Sakelar *opt-in* independen pada `Local MCP Bridge` (nonaktif secara bawaan mesk
 _Avoid_: Read-only toggle reuse, Auto-trading switch, Broker order permission
 
 **MCP-Authored Annotation**:
-Coretan teknikal pada kanvas grafik, rencana perdagangan aktif, maupun pengingat harga yang dibuat oleh agen AI melalui `Local MCP Bridge` dan ditandai secara eksplisit kepemilikannya (`source: 'mcp'` atau penanda `[MCP]`), sehingga dapat dibatalkan lewat Undo, dibersihkan sekaligus, serta diisolasi agar tidak menimpa karya manual trader.
+Varian **AI-Authored Annotation** yang dibuat oleh agen AI eksternal melalui `Local MCP Bridge` dan ditandai secara eksplisit kepemilikannya (`source: 'mcp'` atau penanda `[MCP]`), sehingga dapat dibatalkan lewat Undo, dibersihkan terpisah dari anotasi `Rembug`, serta diisolasi agar tidak menimpa karya manual trader.
 _Avoid_: Unattributed AI drawings, Overwritable manual annotations, Silent vault mutation
+
+**AI-Authored Annotation**:
+Kategori payung untuk coretan kanvas grafik, rencana perdagangan aktif, dan pengingat harga yang dihasilkan oleh AI—baik melalui `Local MCP Bridge` maupun `Rembug`—dengan penanda asal eksplisit per sumber agar dapat dibersihkan terpisah maupun serentak tanpa pernah menimpa karya manual trader.
+_Avoid_: Unattributed AI drawings, Mixed untagged AI shapes, Overwritable manual annotations
+
+**Rembug**:
+Ruang diskusi analisis teknikal, Pine Script, dan tinjauan rencana perdagangan bawaan di dalam `Right Dock Rail` `trawangan` yang terhubung bebas (*Bring Your Own Model / Bring Your Own Key*) ke provider LLM lokal maupun cloud tanpa server perantara dan terpisah mutlak dari `Opt-In Execution Bridge`.
+_Avoid_: AI Assistant, Copilot, TrawanganGPT, Oracle AI, Floating chat widget
+
+**Rembug Persona**:
+Profil karakter dan lensa analitis bawaan maupun kustom di dalam `Rembug`—dengan `Kresna` sebagai penasihat default yang mencerminkan etika kusir non-eksekutor—untuk mengarahkan gaya diskusi dan sudut pandang evaluasi tanpa melampaui batas izin mutasi.
+_Avoid_: Raw unnamed system prompt, Signal bot persona, Auto-trader advisor
+
+**Rembug Mutation Policy**:
+Tingkat izin mutasi ruang kerja khusus `Rembug` (`Read-Only`, `Ask Before Mutate` sebagai bawaan, atau `Autonomous`) yang berdiri sepenuhnya independen dari `MCP Mutation Gate` milik `Local MCP Bridge` dan tetap melarang total eksekusi order broker.
+_Avoid_: Shared MCP mutation switch, Auto-trading permission, Silent canvas overwrite
+
+**Rembug Slash Command**:
+Perintah alur kerja terstruktur satu kali di dalam composer `Rembug` (8 perintah bawaan seperti `/analyze` dan `/visual-audit` plus perintah kustom buatan pengguna) yang memandu struktur tugas dan pemanggilan tool tanpa mengganti `Rembug Persona` aktif.
+_Avoid_: Persona override, Hardcoded chat macro, Unscoped raw prompt paste
 
 
 

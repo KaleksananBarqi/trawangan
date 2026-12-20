@@ -6,6 +6,7 @@
     TableProperties,
     Sparkles,
     Calendar,
+    MessageSquareText,
     Code,
     Zap,
     ChevronRight,
@@ -119,6 +120,17 @@
       onclick={() => onToggleTab('events')}
     >
       <Calendar size={16} class="dock-icon" />
+    </button>
+
+    <!-- 7. Rembug (In-App AI Chat) -->
+    <button
+      type="button"
+      class="dock-btn {isOpen && activeTab === 'chat' && workspaceMode !== 'pine' ? 'active' : ''}"
+      aria-label={$t('dock.chat')}
+      use:tooltip={{ label: $t('dock.chat'), commandId: 'toggle-rembug-dock', placement: 'left' }}
+      onclick={() => onToggleTab('chat')}
+    >
+      <MessageSquareText size={16} class="dock-icon" />
     </button>
 
     <!-- 7. Opt-In Manual Order Ticket (Hanya muncul saat Broker Execution Bridge ON) -->

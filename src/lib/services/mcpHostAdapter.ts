@@ -17,7 +17,12 @@ import {
   mcpBridge,
   mergeMcpTradingPlanRevision,
   normalizeMcpDrawingSpec,
+  resolveSourceTag,
+  sourceTagAlertPrefix,
+  sourceTagLabel,
+  sourceTagPlanPrefix,
   type McpBridgeHostPort,
+  type McpSourceTag,
 } from './mcpBridgeService';
 import { validateAndDryRunPineScript } from './pineValidationService';
 import type {
@@ -53,22 +58,38 @@ export interface McpBridgeHostDeps {
   handleTimeframeChange: (tf: Timeframe) => void;
   syncActiveIndicators: () => void;
   openRightPlanTab: (opts: { subMode: 'preview' | 'form' | 'text' | 'history'; planId?: string | null; initialText?: string }) => void;
-  showMutationToast: (message: string) => void;
-  clearAiDrawingsFromCanvas: () => number;
+  showMutationToast: (message: string, source?: McpSourceTag) => void;
+  clearAiDrawingsFromCanvas: (source?: McpSourceTag | 'all') => number;
   afterDomTick: () => Promise<void>;
 }
 
-/** Menghapus seluruh coretan buatan MCP (`metadata.source === 'mcp'`) di kanvas aktif. */
-export function clearMcpDrawingsOnCanvas(): number {
+/**
+ * Menghapus coretan AI di kanvas aktif sesuai pemilik:
+ * `'mcp'` (default, Local MCP Bridge), `'chat'` (Rembug), atau `'all'` (keduanya).
+ * Coretan manual trader tidak pernah tersentuh.
+ */
+export function clearMcpDrawingsOnCanvas(source: McpSourceTag | 'all' = 'mcp'): number {
   const active = chartDrawingController.getSnapshot().activeDrawings || [];
   const aiIds = active
-    .filter((d: any) => d?.metadata?.source === 'mcp' && typeof d?.id === 'string')
+    .filter((d: any) => {
+      const owner = d?.metadata?.source;
+      if (typeof d?.id !== 'string') return false;
+      if (source === 'all') return owner === 'mcp' || owner === 'chat';
+      return owner === source;
+    })
     .map((d: any) => d.id as string);
   if (aiIds.length > 0) {
     chartDrawingController.handleDrawingRemoved(aiIds);
     mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
   }
   return aiIds.length;
+}
+
+/** Menentukan pemilik Trading Plan aktif berdasarkan penanda `source` atau prefix ID. */
+function resolvePlanOwner(plan: { id: string; source?: unknown }): McpSourceTag | 'manual' {
+  if (plan.source === 'chat' || plan.id.startsWith(sourceTagPlanPrefix('chat'))) return 'chat';
+  if (plan.source === 'mcp' || plan.id.startsWith(sourceTagPlanPrefix('mcp'))) return 'mcp';
+  return 'manual';
 }
 
 function focusMultiChartCellByIndex(
@@ -174,7 +195,8 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       });
     },
 
-    focusChartSymbol: async ({ symbol, timeframe, providerId, cellIndex }) => {
+    focusChartSymbol: async ({ symbol, timeframe, providerId, cellIndex, sourceTag }) => {
+      const owner = resolveSourceTag(sourceTag);
       const sessionController = deps.getSessionController();
       focusMultiChartCellByIndex(sessionController, cellIndex);
       await deps.handleSymbolChange(symbol, providerId);
@@ -185,7 +207,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       await deps.afterDomTick();
       const after = deps.getActiveContext();
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-      deps.showMutationToast(`MCP fokus ke ${after.symbol} (${after.timeframe})`);
+      deps.showMutationToast(`${sourceTagLabel(owner)} fokus ke ${after.symbol} (${after.timeframe})`, owner);
       return {
         ok: true,
         symbol: after.symbol,
@@ -195,7 +217,8 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       };
     },
 
-    setChartViewport: async ({ action, from, to, preset, barSpacing, cellIndex }) => {
+    setChartViewport: async ({ action, from, to, preset, barSpacing, cellIndex, sourceTag }) => {
+      const owner = resolveSourceTag(sourceTag);
       const sessionController = deps.getSessionController();
       if (!sessionController) {
         throw new Error('ChartSessionController belum siap.');
@@ -238,7 +261,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       }
 
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-      deps.showMutationToast(`MCP atur viewport: ${action}`);
+      deps.showMutationToast(`${sourceTagLabel(owner)} atur viewport: ${action}`, owner);
       return {
         ok: true,
         action,
@@ -254,7 +277,9 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       inputs,
       visible,
       cellIndex,
+      sourceTag,
     }) => {
+      const owner = resolveSourceTag(sourceTag);
       const sessionController = deps.getSessionController();
       if (!sessionController) {
         throw new Error('ChartSessionController belum siap.');
@@ -283,7 +308,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
         }
         deps.syncActiveIndicators();
         mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-        deps.showMutationToast(`MCP pasang indikator ${catalogMatch?.title || indicatorType}`);
+        deps.showMutationToast(`${sourceTagLabel(owner)} pasang indikator ${catalogMatch?.title || indicatorType}`, owner);
         return {
           ok: true,
           action: 'add',
@@ -296,7 +321,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
         sessionController.removeIndicator(indicatorId);
         deps.syncActiveIndicators();
         mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-        deps.showMutationToast(`MCP hapus indikator ${indicatorId}`);
+        deps.showMutationToast(`${sourceTagLabel(owner)} hapus indikator ${indicatorId}`, owner);
         return {
           ok: true,
           action: 'remove',
@@ -316,7 +341,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
           deps.syncActiveIndicators();
         }
         mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-        deps.showMutationToast(`MCP ubah tampilan indikator ${existing.title}`);
+        deps.showMutationToast(`${sourceTagLabel(owner)} ubah tampilan indikator ${existing.title}`, owner);
         return {
           ok: true,
           action: 'toggle',
@@ -333,7 +358,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
         }
         deps.syncActiveIndicators();
         mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-        deps.showMutationToast(`MCP perbarui parameter indikator ${indicatorId}`);
+        deps.showMutationToast(`${sourceTagLabel(owner)} perbarui parameter indikator ${indicatorId}`, owner);
         return {
           ok: true,
           action: 'update_inputs',
@@ -345,7 +370,8 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       throw new Error(`Aksi indikator "${action}" tidak dikenal.`);
     },
 
-    addChartDrawings: async ({ drawings, tag, cellIndex }) => {
+    addChartDrawings: async ({ drawings, tag, cellIndex, sourceTag }) => {
+      const owner = resolveSourceTag(sourceTag);
       const sessionController = deps.getSessionController();
       focusMultiChartCellByIndex(sessionController, cellIndex);
       const bars = sessionController ? sessionController.getActiveBars() : [];
@@ -353,7 +379,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
         bars.length > 0 ? Number(bars[bars.length - 1]?.time || Date.now()) : Date.now();
       const createdItems: any[] = [];
       for (const rawItem of drawings) {
-        const spec = normalizeMcpDrawingSpec(rawItem, { tag, fallbackTime });
+        const spec = normalizeMcpDrawingSpec(rawItem, { tag, fallbackTime, source: owner });
         const created = chartDrawingController.createDrawing(spec as any);
         if (created && created.id) {
           createdItems.push(created);
@@ -364,7 +390,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       }
       chartDrawingController.pushUndoAction({ action: 'create', drawings: createdItems });
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-      deps.showMutationToast(`MCP menambahkan ${createdItems.length} coretan`);
+      deps.showMutationToast(`${sourceTagLabel(owner)} menambahkan ${createdItems.length} coretan`, owner);
       return {
         ok: true,
         count: createdItems.length,
@@ -372,14 +398,20 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       };
     },
 
-    updateChartDrawing: async ({ id, anchors, price, style, text, visible }) => {
+    updateChartDrawing: async ({ id, anchors, price, style, text, visible, sourceTag }) => {
+      const owner = resolveSourceTag(sourceTag);
       const existing = chartDrawingController.getDrawingById(id) as any;
       if (!existing) {
         throw new Error(`Objek coretan "${id}" tidak ditemukan di chart aktif.`);
       }
-      if (existing?.metadata?.source !== 'mcp') {
+      const existingOwner = existing?.metadata?.source;
+      if (existingOwner !== owner) {
+        const reason =
+          existingOwner === 'mcp' || existingOwner === 'chat'
+            ? `milik agen AI lain ([${sourceTagLabel(existingOwner)}])`
+            : 'coretan manual user';
         throw new Error(
-          `Akses ditolak: coretan "${id}" dibuat secara manual oleh user dan dilindungi.`
+          `Akses ditolak: coretan "${id}" adalah ${reason} dan dilindungi.`
         );
       }
       const activeCell = deps.getSessionController()?.getActiveCell();
@@ -416,46 +448,58 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       }
       chartDrawingController.handleDrawingMutated();
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-      deps.showMutationToast(`MCP memperbarui coretan ${id}`);
+      deps.showMutationToast(`${sourceTagLabel(owner)} memperbarui coretan ${id}`, owner);
       return { ok: true, id };
     },
 
-    removeChartDrawings: async ({ ids, clearAiOnly }) => {
+    removeChartDrawings: async ({ ids, clearAiOnly, sourceTag }) => {
+      const owner = resolveSourceTag(sourceTag);
       if (clearAiOnly) {
-        const removedCount = deps.clearAiDrawingsFromCanvas();
-        deps.showMutationToast(`MCP membersihkan ${removedCount} coretan AI`);
+        const removedCount = deps.clearAiDrawingsFromCanvas(owner);
+        deps.showMutationToast(`${sourceTagLabel(owner)} membersihkan ${removedCount} coretan AI`, owner);
         return { ok: true, clearAiOnly: true, removedCount };
       }
       const requested = Array.isArray(ids) ? ids : [];
       const allowedIds: string[] = [];
       const blockedManualIds: string[] = [];
+      const blockedOtherAiIds: string[] = [];
       for (const id of requested) {
         const target = chartDrawingController.getDrawingById(id) as any;
         if (!target) continue;
-        if (target?.metadata?.source === 'mcp') {
+        const tOwner = target?.metadata?.source;
+        if (tOwner === owner) {
           allowedIds.push(id);
+        } else if (tOwner === 'mcp' || tOwner === 'chat') {
+          blockedOtherAiIds.push(id);
         } else {
           blockedManualIds.push(id);
         }
       }
-      if (allowedIds.length === 0 && blockedManualIds.length > 0) {
-        throw new Error(
-          `Penghapusan ditolak: ID (${blockedManualIds.join(', ')}) adalah coretan manual user.`
-        );
+      if (allowedIds.length === 0 && (blockedManualIds.length > 0 || blockedOtherAiIds.length > 0)) {
+        const details: string[] = [];
+        if (blockedManualIds.length > 0) {
+          details.push(`coretan manual user (${blockedManualIds.join(', ')})`);
+        }
+        if (blockedOtherAiIds.length > 0) {
+          details.push(`coretan agen AI lain (${blockedOtherAiIds.join(', ')})`);
+        }
+        throw new Error(`Penghapusan ditolak: ${details.join(' dan ')}.`);
       }
       if (allowedIds.length > 0) {
         chartDrawingController.handleDrawingRemoved(allowedIds);
         mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-        deps.showMutationToast(`MCP menghapus ${allowedIds.length} coretan AI`);
+        deps.showMutationToast(`${sourceTagLabel(owner)} menghapus ${allowedIds.length} coretan AI`, owner);
       }
       return {
         ok: true,
         removedIds: allowedIds,
         blockedManualIds,
+        blockedOtherAiIds,
       };
     },
 
     createTradingPlan: async (params) => {
+      const owner = resolveSourceTag(params.sourceTag);
       const ctx = deps.getActiveContext();
       const plan = buildMcpTradingPlanObject(params, {
         symbol: ctx.symbol,
@@ -468,7 +512,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
 
       if (previewOnly) {
         deps.openRightPlanTab({ subMode: 'text', initialText: plan.rawText || '' });
-        deps.showMutationToast(`MCP membuka draf Trade Plan ${targetSymbol}`);
+        deps.showMutationToast(`${sourceTagLabel(owner)} membuka draf Trade Plan ${targetSymbol}`, owner);
         return {
           ok: true,
           previewOnly: true,
@@ -485,7 +529,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
         };
       }
 
-      const mcpPlanId = `mcp_plan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const mcpPlanId = `${sourceTagPlanPrefix(owner)}${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const applied = await chartDrawingController.applyTradingPlan(
         { ...plan, id: mcpPlanId },
         {
@@ -502,7 +546,8 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/plan');
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
       deps.showMutationToast(
-        `MCP memplot Trade Plan ${plan.bias.toUpperCase()} (${targetSymbol})`
+        `${sourceTagLabel(owner)} memplot Trade Plan ${plan.bias.toUpperCase()} (${targetSymbol})`,
+        owner
       );
       return {
         ok: true,
@@ -522,6 +567,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
     },
 
     updateTradingPlan: async (params) => {
+      const owner = resolveSourceTag(params.sourceTag);
       const ctx = deps.getActiveContext();
       const activePlansList = chartDrawingController.getAllActivePlans();
       if (activePlansList.length === 0) {
@@ -534,6 +580,14 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       if (!target) {
         throw new Error(`Trading Plan "${targetId}" tidak ditemukan di kanvas aktif.`);
       }
+      const planOwner = resolvePlanOwner(target as any);
+      if (planOwner !== owner) {
+        const reason =
+          planOwner === 'manual'
+            ? 'dibuat secara manual oleh user'
+            : `milik agen AI lain ([${sourceTagLabel(planOwner)}])`;
+        throw new Error(`Akses ditolak: plan "${target.id}" ${reason} dan dilindungi.`);
+      }
       const saveToVault = Boolean(params.saveToVault);
       const merged = mergeMcpTradingPlanRevision(target, params);
       const updated = await chartDrawingController.updateTradingPlan(target.id, merged, {
@@ -545,7 +599,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       }
       deps.openRightPlanTab({ subMode: 'preview', planId: target.id });
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/plan');
-      deps.showMutationToast(`MCP merevisi Trade Plan ${target.symbol || ctx.symbol}`);
+      deps.showMutationToast(`${sourceTagLabel(owner)} merevisi Trade Plan ${target.symbol || ctx.symbol}`, owner);
       return {
         ok: true,
         savedToVault: saveToVault,
@@ -562,7 +616,8 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       };
     },
 
-    removeTradingPlan: async ({ planId, aiOnly }) => {
+    removeTradingPlan: async ({ planId, aiOnly, sourceTag }) => {
+      const owner = resolveSourceTag(sourceTag);
       const activePlansList = chartDrawingController.getAllActivePlans();
       const targetId = planId ? String(paramsClean(planId)).trim() : '';
       const target = targetId
@@ -571,14 +626,18 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       if (!target) {
         throw new Error('Active Trading Plan target tidak ditemukan.');
       }
-      const isMcpPlan = (target as any).source === 'mcp' || target.id.startsWith('mcp_plan_');
-      if (aiOnly !== false && !isMcpPlan) {
-        throw new Error(`Penghapusan ditolak: plan "${target.id}" dibuat secara manual oleh user.`);
+      const planOwner = resolvePlanOwner(target as any);
+      if (planOwner !== owner) {
+        const reason =
+          planOwner === 'manual'
+            ? 'dibuat secara manual oleh user'
+            : `milik agen AI lain ([${sourceTagLabel(planOwner)}])`;
+        throw new Error(`Penghapusan ditolak: plan "${target.id}" ${reason} dan dilindungi.`);
       }
       chartDrawingController.removePlan(target.id);
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/plan');
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
-      deps.showMutationToast(`MCP menghapus Trade Plan ${target.id}`);
+      deps.showMutationToast(`${sourceTagLabel(owner)} menghapus Trade Plan ${target.id}`, owner);
       return { ok: true, removedPlanId: target.id };
     },
 
@@ -590,20 +649,23 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       label,
       planId,
       planRole,
+      sourceTag,
     }) => {
+      const owner = resolveSourceTag(sourceTag);
+      const prefix = sourceTagAlertPrefix(owner);
       const currentAlerts = alertService.getAlerts();
-      const activeMcpAlerts = currentAlerts.filter(
-        (a) => a.active && !a.triggered && a.label.startsWith('[MCP]')
+      const activeOwnAlerts = currentAlerts.filter(
+        (a) => a.active && !a.triggered && a.label.startsWith(prefix)
       );
-      if (activeMcpAlerts.length >= MAX_MCP_ACTIVE_ALERTS) {
+      if (activeOwnAlerts.length >= MAX_MCP_ACTIVE_ALERTS) {
         throw new Error(
-          `Batas anti-spam tercapai: maksimal ${MAX_MCP_ACTIVE_ALERTS} Price Alert aktif buatan MCP.`
+          `Batas anti-spam tercapai: maksimal ${MAX_MCP_ACTIVE_ALERTS} Price Alert aktif buatan ${sourceTagLabel(owner)}.`
         );
       }
       const cleanBody = (label || `${symbol.toUpperCase()} @ ${targetPrice}`)
-        .replace(/^\[MCP\]\s*/i, '')
+        .replace(/^\[(MCP|Rembug)\]\s*/i, '')
         .trim();
-      const mcpLabel = `[MCP] ${cleanBody}`;
+      const mcpLabel = `${prefix} ${cleanBody}`;
       const created = await alertService.addAlert({
         symbol,
         targetPrice,
@@ -614,26 +676,27 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
         planRole,
       });
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
-      deps.showMutationToast(`MCP membuat Price Alert ${created.symbol} @ ${created.targetPrice}`);
+      deps.showMutationToast(`${sourceTagLabel(owner)} membuat Price Alert ${created.symbol} @ ${created.targetPrice}`, owner);
       return {
         ok: true,
         alert: created,
       };
     },
 
-    deletePriceAlert: async ({ id }) => {
+    deletePriceAlert: async ({ id, sourceTag }) => {
+      const owner = resolveSourceTag(sourceTag);
       const existing = alertService.getAlerts().find((a) => a.id === id);
       if (!existing) {
         throw new Error(`Price Alert "${id}" tidak ditemukan.`);
       }
-      if (!existing.label.startsWith('[MCP]')) {
+      if (!existing.label.startsWith(sourceTagAlertPrefix(owner))) {
         throw new Error(
-          `Penghapusan ditolak: Price Alert "${id}" dibuat secara manual oleh user dan dilindungi.`
+          `Penghapusan ditolak: Price Alert "${id}" bukan milik ${sourceTagLabel(owner)} (manual atau milik agen AI lain) dan dilindungi.`
         );
       }
       await alertService.deleteAlert(id);
       mcpBridge.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
-      deps.showMutationToast(`MCP menghapus Price Alert ${existing.symbol}`);
+      deps.showMutationToast(`${sourceTagLabel(owner)} menghapus Price Alert ${existing.symbol}`, owner);
       return { ok: true, deletedId: id };
     },
   };
