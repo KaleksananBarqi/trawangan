@@ -32,6 +32,12 @@
     resolveEffectiveThemePreset,
     resolveEffectiveChartThemePreset
   } from '../constants/themes';
+  import {
+    buildSnapshotCaptionText,
+    composeSnapshotWithCropInfo,
+    resolveEffectiveSnapshotTheme,
+    resolveSnapshotRequest,
+  } from '../services/snapshotComposer';
   import type {
     AppSettings,
     SnapshotScaleMultiplier,
@@ -184,7 +190,7 @@
   let captionCopyTimer: any = null;
 
   function buildCaptionForCurrentSelection(): string {
-    return buildSetupCaption(
+    return buildSnapshotCaptionText(
       getSelectedPlan(),
       { symbol: activeSymbol, timeframe: activeTimeframe },
       { includeThesis: captionIncludeThesis, includeHashtags: captionIncludeHashtags }
@@ -371,87 +377,37 @@
   }
 
   function getEffectiveChartThemeConfig() {
-    const systemIsDark = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : true;
-    const effectiveAppPreset = resolveEffectiveThemePreset(
-      appSettings.colorModePreference ?? 'system',
-      systemIsDark,
-      appSettings.themePreset ?? 'signature',
-      appSettings.activeDarkPreset ?? 'signature',
-      appSettings.activeLightPreset ?? 'red_folder'
-    );
-    const effectiveChartPreset = resolveEffectiveChartThemePreset(
-      appSettings.syncChartWithAppTheme ?? true,
-      effectiveAppPreset,
-      appSettings.chartThemePreset ?? 'signature',
-      appSettings.colorModePreference ?? 'system',
-      systemIsDark,
-      appSettings.activeDarkChartPreset,
-      appSettings.activeLightChartPreset
-    );
-    return resolveThemeConfig(effectiveChartPreset, appSettings.savedUserThemes);
+    return resolveEffectiveSnapshotTheme(appSettings);
   }
 
   function buildCurrentSnapshotOptions(overrideScale?: SnapshotScaleMultiplier): SnapshotOptions {
     const isMobile = orientation === 'mobile';
-    const isMulti = !isMobile && snapshotScope === 'all';
-    const layoutLabel = formatMultiChartLayoutLabel(currentLayout);
-
-    const metadata: SnapshotMetadata = isMulti ? {
-      symbol: 'MULTI-CHART GRID',
-      timeframe: layoutLabel,
-      providerId: activeProviderId,
-      lastPrice: null,
-      timezone: appSettings.timezone || 'Asia/Jakarta',
-      timestamp: capturedAt,
-      layout: currentLayout,
-      scope: 'all',
-    } : {
+    const selectedPlan = getSelectedPlan();
+    return resolveSnapshotRequest({
+      appSettings,
       symbol: activeSymbol,
       timeframe: activeTimeframe,
       providerId: activeProviderId,
       lastPrice: capturedPrice,
-      timezone: appSettings.timezone || 'Asia/Jakarta',
       timestamp: capturedAt,
       layout: currentLayout,
-      scope: 'active',
-    };
-
-    const activeTheme = getEffectiveChartThemeConfig();
-    const backgroundColor = activeTheme?.chart?.background || activeTheme?.tokens?.bgDarkest || '#0F0F0F';
-    // Di mode Mobile, Trade Plan aktif selalu tersedia untuk blok Thesis meskipun Floating Card di live chart disembunyikan
-    const selectedPlan = getSelectedPlan();
-    const activePlan = isMobile
-      ? selectedPlan
-      : (hasActivePlans ? selectedPlan : null);
-
-    return {
-      mode: includeFrame ? 'branded' : 'clean',
+      scope: snapshotScope,
       scaleMultiplier: overrideScale ?? scaleMultiplier,
-      backgroundColor,
-      customBackground: appSettings.customChartBackground,
+      includeFrame,
       includePrice,
       includeTimestamp,
-      metadata,
-      userProfile: appSettings.userProfile,
-      watermark: {
-        ...(appSettings.securityWatermark || { text: '', opacity: 0.10, showOnLiveCanvas: false }),
-        enabled: includeWatermark,
-      },
-      thesisLayout: isMobile ? 'hidden' : (hasActivePlans ? thesisLayout : 'hidden'),
-      activePlans: isMobile
-        ? (activePlan ? [activePlan] : [])
-        : (hasActivePlans ? effectivePlans : []),
-      tradingPlan: activePlan,
-      themeConfig: activeTheme,
-      ...(isMobile ? {
-        orientation: 'mobile' as const,
-        mobileAspect,
-        mobileCropMode,
-        mobileShowThesis: Boolean(activePlan && mobileShowThesis),
-        chartGeometry: cachedGeometry,
-        mobileCropTransform: cropTransform,
-      } : {}),
-    };
+      includeWatermark,
+      thesisLayout,
+      activePlans: effectivePlans,
+      selectedPlan,
+      showThesisCards: isMobile ? false : hasActivePlans,
+      orientation,
+      mobileAspect,
+      mobileCropMode,
+      mobileShowThesis,
+      chartGeometry: cachedGeometry,
+      mobileCropTransform: cropTransform,
+    });
   }
 
   /**
@@ -465,18 +421,11 @@
     if (!sourceCanvas) return null;
 
     const options = buildCurrentSnapshotOptions(overrideScale);
-    if (options.orientation === 'mobile') {
-      const cropInfo = resolveMobileSnapshotCropInfo(sourceCanvas.width, sourceCanvas.height, options);
-      lastCropDim = cropInfo.dim;
-      lastCropResult = cropInfo.cropResult;
-      offScreenFallback = cropInfo.cropResult.offScreenFallback;
-    } else {
-      lastCropDim = null;
-      lastCropResult = null;
-      offScreenFallback = false;
-    }
-
-    return compositeSnapshot(sourceCanvas, options);
+    const composed = composeSnapshotWithCropInfo(sourceCanvas, options);
+    lastCropDim = composed.cropDim;
+    lastCropResult = composed.cropResult;
+    offScreenFallback = composed.offScreenFallback;
+    return composed.canvas;
   }
 
   /**

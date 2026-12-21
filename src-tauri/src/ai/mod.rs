@@ -10,10 +10,12 @@ pub mod commands;
 pub mod context_guard;
 pub mod export;
 pub mod personas;
+pub mod protocols;
 pub mod providers;
 pub mod slash_commands;
 pub mod sse;
 pub mod tool_loop;
+pub mod turn_runner;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

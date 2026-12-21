@@ -15,40 +15,22 @@
     Check,
   } from '@lucide/svelte';
   import {
-    aggregateThreadUsage,
     buildChartContextSummary,
-    cancelAiStream,
-    captureCleanChartSnapshot,
-    createAiThread,
-    createThumbnailDataUrl,
-    deleteAiThread,
-    estimateDraftTokens,
-    estimateToolsetTokens,
-    exportThreadMarkdown,
     formatTokenCount,
-    getAiMessages,
-    getDefaultRembugMutationMode,
-    listAiCommands,
-    listAiPersonas,
-    listAiProfiles,
-    listAiThreads,
     parseStoredToolCalls,
-    regenerateLastResponseStream,
-    renderThreadMarkdown,
-    resolveMutationBatch,
-    resolveProfileContextWindow,
-    saveRembugThumbnail,
-    sendAiMessageStream,
-    updateAiThread,
-    type ActiveToolCallItem,
-    type AiMessage,
-    type AiProfilePublic,
-    type AiThread,
-    type ImageAttachmentInput,
-    type PendingMutationBatch,
-    type RembugPersonaView,
-    type RembugSlashCommandView,
   } from '../../services/aiChatService';
+  import {
+    REMBUG_MAX_ATTACHMENTS,
+    RembugSessionController,
+    computeRembugContextMetrics,
+    createInitialRembugState,
+    filterRembugSlashCommands,
+    shouldShowSlashMutationHint,
+    validateRembugImageCandidate,
+    type RembugMutationMode,
+    type RembugSessionState,
+  } from '../../services/rembugSessionController';
+  import type { RembugSlashCommandView } from '../../services/aiChatService';
   import { currentLanguage, t, tr } from '../../i18n';
   import ContextPill from './ContextPill.svelte';
   import MessageBubble from './MessageBubble.svelte';
@@ -56,9 +38,6 @@
   import SlashCommandMenu from './SlashCommandMenu.svelte';
   import AttachmentStrip from './AttachmentStrip.svelte';
   import MutationConfirmCard from './MutationConfirmCard.svelte';
-
-  const MAX_ATTACHMENTS = 3;
-  const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
   interface Props {
     isActive?: boolean;
@@ -86,32 +65,33 @@
     onOpenPineDraft,
   }: Props = $props();
 
-  let profiles = $state<AiProfilePublic[]>([]);
-  let personas = $state<RembugPersonaView[]>([]);
-  let slashCommands = $state<RembugSlashCommandView[]>([]);
-  let threads = $state<AiThread[]>([]);
-  let messages = $state<AiMessage[]>([]);
+  const controller = new RembugSessionController();
+  let session = $state<RembugSessionState>(createInitialRembugState());
 
-  let activeThreadId = $state<string | null>(null);
-  let selectedProfileId = $state<string | null>(null);
-  let selectedPersonaId = $state<string>('kresna');
-  let selectedMutationMode = $state<'read_only' | 'ask' | 'autonomous'>('ask');
+  // Alias reaktif tipis agar template Svelte tetap ringkas & mudah dibaca
+  const profiles = $derived(session.profiles);
+  const personas = $derived(session.personas);
+  const slashCommands = $derived(session.slashCommands);
+  const threads = $derived(session.threads);
+  const messages = $derived(session.messages);
+  const activeThreadId = $derived(session.activeThreadId);
+  const selectedProfileId = $derived(session.selectedProfileId);
+  const selectedPersonaId = $derived(session.selectedPersonaId);
+  const selectedMutationMode = $derived(session.selectedMutationMode);
+  const attachments = $derived(session.attachments);
+  const isStreaming = $derived(session.isStreaming);
+  const streamText = $derived(session.streamText);
+  const streamReasoning = $derived(session.streamReasoning);
+  const streamTools = $derived(session.streamTools);
+  const pendingBatch = $derived(session.pendingBatch);
+  const streamError = $derived(session.streamError);
+  const lastFailedPrompt = $derived(session.lastFailedPrompt);
 
   let showThreads = $state(false);
   let includeAutoContext = $state(true);
   let draftInput = $state('');
-  let attachments = $state<ImageAttachmentInput[]>([]);
   let fileInputEl = $state<HTMLInputElement | null>(null);
-  let softHint = $state<string | null>(null);
-
-  let isStreaming = $state(false);
-  let streamText = $state('');
-  let streamReasoning = $state('');
-  let streamTools = $state<ActiveToolCallItem[]>([]);
-  let pendingBatch = $state<PendingMutationBatch | null>(null);
-  let streamError = $state<string | null>(null);
-  let lastFailedPrompt = $state<string | null>(null);
-  let compactedNotice = $state<string | null>(null);
+  let localError = $state<string | null>(null);
   let copiedMarkdown = $state(false);
   let showTokenPopover = $state(false);
   let toolSchemaTokens = $state(0);
@@ -120,47 +100,16 @@
   let slashMenuIndex = $state(0);
   let feedEl = $state<HTMLDivElement | null>(null);
 
-  function applyStreamEvent(
-    ev: import('../../services/aiChatService').AiStreamEvent,
-    retryPrompt?: string
-  ) {
-    if (ev.type === 'text_delta') {
-      streamText += ev.delta;
-      void scrollToBottom();
-    } else if (ev.type === 'reasoning_delta') {
-      streamReasoning += ev.delta;
-      void scrollToBottom();
-    } else if (ev.type === 'tool_call_start') {
-      streamTools = [
-        ...streamTools,
-        { id: ev.id, name: ev.name, arguments: ev.arguments, status: 'running' },
-      ];
-      void scrollToBottom();
-    } else if (ev.type === 'tool_call_result') {
-      streamTools = streamTools.map((tc) =>
-        tc.id === ev.id
-          ? { ...tc, status: ev.ok ? 'ok' : 'error', durationMs: ev.duration_ms, summary: ev.summary }
-          : tc
-      );
-    } else if (ev.type === 'mutation_approval_required') {
-      pendingBatch = { batchId: ev.batch_id, actions: ev.actions };
-      void scrollToBottom();
-    } else if (ev.type === 'mutation_batch_resolved') {
-      pendingBatch = null;
-      if (ev.escalated_autonomous) {
-        selectedMutationMode = 'autonomous';
-      }
-    } else if (ev.type === 'context_compacted') {
-      compactedNotice = $tr(
-        'Konteks lawas dipadhetke ben muat nang jendela model.',
-        'Konteks lama dipadatkan agar muat di jendela model.',
-        'Older context was compacted to fit the model window.'
-      );
-    } else if (ev.type === 'error') {
-      streamError = ev.message;
-      if (retryPrompt) lastFailedPrompt = retryPrompt;
-    }
-  }
+  const visibleError = $derived(localError ?? streamError);
+  const compactedNotice = $derived(
+    session.compactedEventCount > 0
+      ? $tr(
+          'Konteks lawas dipadhetke ben muat nang jendela model.',
+          'Konteks lama dipadatkan agar muat di jendela model.',
+          'Older context was compacted to fit the model window.'
+        )
+      : null
+  );
 
   const contextSummary = $derived(
     buildChartContextSummary({
@@ -181,24 +130,19 @@
     personas.find((p) => p.id === selectedPersonaId) ?? personas[0] ?? null
   );
 
-  const activeContextWindow = $derived(resolveProfileContextWindow(activeProfile));
-
-  const threadUsageSummary = $derived(aggregateThreadUsage(messages));
-
-  const estimatedContextTokens = $derived(
-    estimateDraftTokens({
+  const contextMetrics = $derived(
+    computeRembugContextMetrics({
+      profile: activeProfile,
       messages,
       draftText: draftInput,
       attachmentsCount: attachments.length,
       toolSchemaTokens,
     })
   );
-
-  const contextRatio = $derived(
-    activeContextWindow > 0 ? Math.min(1, estimatedContextTokens / activeContextWindow) : 0
-  );
-
-  const contextHighWarning = $derived(contextRatio >= 0.8);
+  const activeContextWindow = $derived(contextMetrics.activeContextWindow);
+  const threadUsageSummary = $derived(contextMetrics.threadUsageSummary);
+  const estimatedContextTokens = $derived(contextMetrics.estimatedContextTokens);
+  const contextHighWarning = $derived(contextMetrics.contextHighWarning);
 
   const lastAssistantMsgId = $derived.by<string | null>(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -212,117 +156,42 @@
     const prof = activeProfile;
     const mode = selectedMutationMode;
     const cw = activeContextWindow;
-    if (!prof) {
-      toolSchemaTokens = 0;
-      return;
-    }
-    void estimateToolsetTokens({
-      toolsetProfile: prof.toolsetProfile,
-      mutationMode: mode,
-      contextWindow: cw,
-      supportsTools: prof.supportsTools,
-    })
-      .then((res) => {
-        toolSchemaTokens = res.estimatedTokens;
-      })
-      .catch(() => {
-        toolSchemaTokens = 0;
+    void controller
+      .estimateToolset({ profile: prof, mutationMode: mode, contextWindow: cw })
+      .then((tokens) => {
+        toolSchemaTokens = tokens;
       });
   });
 
-  // Autocomplete `/` ketika user mengetik `/slug` di awal composer
-  const slashQuery = $derived.by<string | null>(() => {
-    const trimmed = draftInput.trimStart();
-    if (!trimmed.startsWith('/')) return null;
-    if (/\s/.test(trimmed)) return null;
-    return trimmed.slice(1).toLowerCase();
-  });
-
-  const filteredSlashCommands = $derived.by<RembugSlashCommandView[]>(() => {
-    if (slashQuery === null) return [];
-    return slashCommands.filter((c) => c.slug.toLowerCase().includes(slashQuery));
-  });
+  const filteredSlashCommands = $derived(filterRembugSlashCommands(draftInput, slashCommands));
 
   $effect(() => {
-    if (filteredSlashCommands.length === 0) {
-      slashMenuIndex = 0;
-    } else if (slashMenuIndex >= filteredSlashCommands.length) {
+    if (filteredSlashCommands.length === 0 || slashMenuIndex >= filteredSlashCommands.length) {
       slashMenuIndex = 0;
     }
   });
 
-  // Catatan ringan jika user memilih /annotate atau /build-plan saat thread masih Read-Only
-  $effect(() => {
-    const trimmed = draftInput.trimStart();
-    if (!trimmed.startsWith('/')) {
-      softHint = null;
-      return;
-    }
-    const slug = trimmed.split(/\s+/)[0].slice(1).toLowerCase();
-    const matched = slashCommands.find((c) => c.slug.toLowerCase() === slug);
-    if (matched?.prefersMutations && selectedMutationMode === 'read_only') {
-      softHint = $tr(
-        'Command iki butuh izin mutasi. Ganti mode nang header menyang Ask utawa Auto ben iso nggambar nang chart.',
-        'Command ini membutuhkan izin mutasi. Ubah mode di header ke Ask atau Auto agar dapat menggambar ke chart.',
-        'This command needs mutation permission. Switch the header mode to Ask or Auto to draw on the canvas.'
-      );
-    } else {
-      softHint = null;
-    }
-  });
-
-  async function refreshCatalogs() {
-    try {
-      const [profs, pers, cmds, ths] = await Promise.all([
-        listAiProfiles(),
-        listAiPersonas($currentLanguage),
-        listAiCommands($currentLanguage),
-        listAiThreads(),
-      ]);
-      profiles = profs;
-      personas = pers;
-      slashCommands = cmds;
-      threads = ths;
-      selectedMutationMode = getDefaultRembugMutationMode();
-
-      if (!selectedProfileId || !profs.some((p) => p.id === selectedProfileId)) {
-        const def = profs.find((p) => p.isDefault) ?? profs[0] ?? null;
-        selectedProfileId = def?.id ?? null;
-      }
-
-      if (activeThreadId && !ths.some((t) => t.id === activeThreadId)) {
-        activeThreadId = null;
-        messages = [];
-      }
-      if (!activeThreadId && ths.length > 0) {
-        await selectThread(ths[0].id);
-      }
-    } catch (err) {
-      streamError = String(err);
-    }
-  }
+  const softHint = $derived(
+    shouldShowSlashMutationHint(draftInput, slashCommands, selectedMutationMode)
+      ? $tr(
+          'Command iki butuh izin mutasi. Ganti mode nang header menyang Ask utawa Auto ben iso nggambar nang chart.',
+          'Command ini membutuhkan izin mutasi. Ubah mode di header ke Ask atau Auto agar dapat menggambar ke chart.',
+          'This command needs mutation permission. Switch the header mode to Ask or Auto to draw on the canvas.'
+        )
+      : null
+  );
 
   onMount(() => {
-    void refreshCatalogs();
+    const unsubscribe = controller.subscribe((next) => {
+      session = next;
+    });
+    void controller.refreshCatalogs($currentLanguage).then(() => scrollToBottom());
+    return unsubscribe;
   });
 
   $effect(() => {
     if (isActive) {
-      void Promise.all([
-        listAiProfiles(),
-        listAiPersonas($currentLanguage),
-        listAiCommands($currentLanguage),
-      ])
-        .then(([profs, pers, cmds]) => {
-          profiles = profs;
-          personas = pers;
-          slashCommands = cmds;
-          if (!selectedProfileId || !profs.some((p) => p.id === selectedProfileId)) {
-            const def = profs.find((p) => p.isDefault) ?? profs[0] ?? null;
-            selectedProfileId = def?.id ?? null;
-          }
-        })
-        .catch(() => {});
+      void controller.refreshActiveMetadata($currentLanguage);
     }
   });
 
@@ -334,55 +203,33 @@
   }
 
   async function selectThread(id: string) {
-    activeThreadId = id;
-    streamError = null;
-    pendingBatch = null;
-    compactedNotice = null;
+    localError = null;
     showTokenPopover = false;
-    const th = threads.find((t) => t.id === id);
-    if (th) {
-      if (th.profileId && profiles.some((p) => p.id === th.profileId)) {
-        selectedProfileId = th.profileId;
-      }
-      if (th.personaId) selectedPersonaId = th.personaId;
-      if (th.mutationMode) selectedMutationMode = th.mutationMode;
-    }
-    messages = await getAiMessages(id);
     showThreads = false;
+    await controller.selectThread(id);
     await scrollToBottom();
   }
 
   async function handleNewThread() {
-    const defaultMode = getDefaultRembugMutationMode();
-    const th = await createAiThread({
-      title: $tr('Rembug Anyar', 'Diskusi Baru', 'New Thread'),
-      profileId: selectedProfileId,
-      personaId: selectedPersonaId,
-      mutationMode: defaultMode,
-      symbolHint: activeSymbol || null,
-      timeframeHint: activeTimeframe || null,
-    });
-    threads = [th, ...threads];
-    activeThreadId = th.id;
-    selectedMutationMode = defaultMode;
-    messages = [];
-    attachments = [];
-    pendingBatch = null;
-    streamError = null;
-    compactedNotice = null;
+    localError = null;
     showTokenPopover = false;
     showThreads = false;
+    await controller.createNewThread({
+      title: $tr('Rembug Anyar', 'Diskusi Baru', 'New Thread'),
+      activeSymbol,
+      activeTimeframe,
+    });
   }
 
   async function handleCopyThreadMarkdown() {
     if (!activeThreadId) return;
     try {
-      const md = await renderThreadMarkdown(activeThreadId, $currentLanguage);
+      const md = await controller.renderMarkdown(activeThreadId, $currentLanguage);
       await navigator.clipboard.writeText(md);
       copiedMarkdown = true;
       setTimeout(() => (copiedMarkdown = false), 1500);
     } catch (err) {
-      streamError = String(err);
+      localError = String(err);
     }
   }
 
@@ -390,7 +237,7 @@
     const tid = targetId ?? activeThreadId;
     if (!tid) return;
     try {
-      const savedPath = await exportThreadMarkdown(tid, $currentLanguage);
+      const savedPath = await controller.exportMarkdown(tid, $currentLanguage);
       if (savedPath) {
         exportNotice = $tr(
           'Thread berhasil diekspor menyang Markdown.',
@@ -400,95 +247,26 @@
         setTimeout(() => (exportNotice = null), 2600);
       }
     } catch (err) {
-      streamError = String(err);
+      localError = String(err);
     }
   }
 
   async function handleRegenerateLast() {
-    if (!activeThreadId || !selectedProfileId || isStreaming) return;
-    streamError = null;
-    compactedNotice = null;
-    isStreaming = true;
-    streamText = '';
-    streamReasoning = '';
-    streamTools = [];
-    pendingBatch = null;
-
-    // Singkirkan sementara bubble assistant terakhir di tampilan lokal
-    const idx = messages.length - 1;
-    if (idx >= 0 && messages[idx].role === 'assistant') {
-      messages = messages.slice(0, idx);
-    }
-    await scrollToBottom();
-
-    const tid = activeThreadId;
-    try {
-      await regenerateLastResponseStream(
-        {
-          threadId: tid,
-          profileId: selectedProfileId,
-          personaId: selectedPersonaId,
-          mutationMode: selectedMutationMode,
-          lang: $currentLanguage,
-          includeAutoContext,
-          autoContextText: includeAutoContext ? contextSummary : null,
-        },
-        (ev) => applyStreamEvent(ev)
-      );
-      messages = await getAiMessages(tid);
-      threads = await listAiThreads();
-    } catch (err) {
-      streamError = String(err);
-      messages = await getAiMessages(tid);
-    } finally {
-      isStreaming = false;
-      pendingBatch = null;
-      streamText = '';
-      streamReasoning = '';
-      streamTools = [];
-      await scrollToBottom();
-    }
+    localError = null;
+    await controller.regenerateLast({
+      lang: $currentLanguage,
+      includeAutoContext,
+      contextSummary,
+      onAfterChunk: () => void scrollToBottom(),
+    });
   }
 
-  async function handleRenameThread(id: string, title: string) {
-    const updated = await updateAiThread({ id, title });
-    if (updated) threads = threads.map((th) => (th.id === id ? updated : th));
-  }
-
-  async function handleDeleteThread(id: string) {
-    await deleteAiThread(id);
-    threads = threads.filter((th) => th.id !== id);
-    if (activeThreadId === id) {
-      activeThreadId = null;
-      messages = [];
-      pendingBatch = null;
-      if (threads.length > 0) await selectThread(threads[0].id);
-    }
-  }
-
-  async function handleProfileSwitch(nextId: string) {
-    selectedProfileId = nextId;
-    if (activeThreadId) {
-      const updated = await updateAiThread({ id: activeThreadId, profileId: nextId });
-      if (updated) threads = threads.map((th) => (th.id === updated.id ? updated : th));
-    }
-  }
-
-  async function handlePersonaSwitch(nextId: string) {
-    selectedPersonaId = nextId;
-    if (activeThreadId) {
-      const updated = await updateAiThread({ id: activeThreadId, personaId: nextId });
-      if (updated) threads = threads.map((th) => (th.id === updated.id ? updated : th));
-    }
-  }
-
-  async function handleMutationModeSwitch(nextMode: 'read_only' | 'ask' | 'autonomous') {
-    selectedMutationMode = nextMode;
-    if (activeThreadId) {
-      const updated = await updateAiThread({ id: activeThreadId, mutationMode: nextMode });
-      if (updated) threads = threads.map((th) => (th.id === updated.id ? updated : th));
-    }
-  }
+  const handleRenameThread = (id: string, title: string) => controller.renameThread(id, title);
+  const handleDeleteThread = (id: string) => controller.deleteThread(id);
+  const handleProfileSwitch = (nextId: string) => controller.switchProfile(nextId);
+  const handlePersonaSwitch = (nextId: string) => controller.switchPersona(nextId);
+  const handleMutationModeSwitch = (nextMode: RembugMutationMode) =>
+    controller.switchMutationMode(nextMode);
 
   function applySlashCommand(cmd: RembugSlashCommandView) {
     draftInput = `/${cmd.slug} `;
@@ -496,51 +274,41 @@
   }
 
   async function handleAttachChartSnapshot() {
-    if (attachments.length >= MAX_ATTACHMENTS) {
-      streamError = $tr(
+    const res = await controller.attachChartSnapshot(`${activeSymbol} ${activeTimeframe}`);
+    if (res === 'max_count') {
+      localError = $tr(
         'Maksimal 3 lampiran gambar per pesan.',
         'Maksimal 3 lampiran gambar per pesan.',
         'Maximum 3 image attachments per message.'
       );
-      return;
-    }
-    try {
-      const snap = await captureCleanChartSnapshot();
-      const previewUrl = `data:${snap.mimeType};base64,${snap.dataBase64}`;
-      attachments = [
-        ...attachments,
-        {
-          mimeType: snap.mimeType,
-          dataBase64: snap.dataBase64,
-          label: `${activeSymbol} ${activeTimeframe}`,
-          previewDataUrl: previewUrl,
-        },
-      ];
-      streamError = null;
-    } catch (err) {
-      streamError = String(err);
+    } else if (res === 'ok') {
+      localError = null;
     }
   }
 
-  async function addImageFile(file: File) {
-    if (attachments.length >= MAX_ATTACHMENTS) {
-      streamError = $tr(
+  function addImageFile(file: File) {
+    const check = validateRembugImageCandidate(
+      { type: file.type, size: file.size },
+      attachments.length
+    );
+    if (check === 'max_count') {
+      localError = $tr(
         'Maksimal 3 lampiran gambar per pesan.',
         'Maksimal 3 lampiran gambar per pesan.',
         'Maximum 3 image attachments per message.'
       );
       return;
     }
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      streamError = $tr(
+    if (check === 'invalid_mime') {
+      localError = $tr(
         'Format gambar kudu PNG, JPEG, utawa WebP.',
         'Format gambar harus PNG, JPEG, atau WebP.',
         'Image format must be PNG, JPEG, or WebP.'
       );
       return;
     }
-    if (file.size > MAX_FILE_BYTES) {
-      streamError = $tr(
+    if (check === 'max_file_size') {
+      localError = $tr(
         'Ukuran gambar maksimal 2 MB.',
         'Ukuran gambar maksimal 2 MB.',
         'Maximum image size is 2 MB.'
@@ -552,15 +320,13 @@
       const dataUrl = String(reader.result || '');
       const b64 = dataUrl.split(',')[1] || '';
       if (!b64) return;
-      attachments = [
-        ...attachments,
-        {
-          mimeType: file.type,
-          dataBase64: b64,
-          label: file.name || 'image',
-          previewDataUrl: dataUrl,
-        },
-      ];
+      const res = controller.addValidatedAttachment({
+        mimeType: file.type,
+        dataBase64: b64,
+        label: file.name || 'image',
+        previewDataUrl: dataUrl,
+      });
+      if (res.ok) localError = null;
     };
     reader.readAsDataURL(file);
   }
@@ -573,7 +339,7 @@
         const f = item.getAsFile();
         if (f) {
           e.preventDefault();
-          void addImageFile(f);
+          addImageFile(f);
         }
       }
     }
@@ -584,161 +350,35 @@
     const files = input.files;
     if (files) {
       for (const f of Array.from(files)) {
-        void addImageFile(f);
+        addImageFile(f);
       }
     }
     input.value = '';
   }
 
-  async function handleResolveBatch(decision: {
+  const handleResolveBatch = (decision: {
     approvedIds: string[];
     approveThreadAutonomous: boolean;
     rejectedAll: boolean;
-  }) {
-    if (!pendingBatch) return;
-    const batchId = pendingBatch.batchId;
-    pendingBatch = null;
-    if (decision.approveThreadAutonomous && !decision.rejectedAll) {
-      selectedMutationMode = 'autonomous';
-    }
-    await resolveMutationBatch(batchId, decision);
-  }
+  }) => controller.resolveBatch(decision);
 
   async function handleSend(overrideText?: string) {
     const text = (overrideText ?? draftInput).trim();
     if ((!text && attachments.length === 0) || isStreaming || !selectedProfileId) return;
-
-    streamError = null;
-    lastFailedPrompt = null;
-    compactedNotice = null;
+    localError = null;
     if (!overrideText) draftInput = '';
-
-    // Khusus `/visual-audit`: auto-attach snapshot chart clean bila profil mendukung vision & belum ada lampiran
-    let sendAttachments = [...attachments];
-    if (
-      sendAttachments.length === 0 &&
-      activeProfile?.supportsVision &&
-      /^\/visual-audit(\s|$)/i.test(text)
-    ) {
-      try {
-        const snap = await captureCleanChartSnapshot();
-        sendAttachments.push({
-          mimeType: snap.mimeType,
-          dataBase64: snap.dataBase64,
-          label: `${activeSymbol} ${activeTimeframe}`,
-          previewDataUrl: `data:${snap.mimeType};base64,${snap.dataBase64}`,
-        });
-      } catch {
-        // Non-fatal: lanjut kirim teks bila snapshot gagal
-      }
-    }
-    attachments = [];
-
-    let threadId = activeThreadId;
-    if (!threadId) {
-      const created = await createAiThread({
-        title: (text || activeSymbol || 'Rembug').slice(0, 48),
-        profileId: selectedProfileId,
-        personaId: selectedPersonaId,
-        mutationMode: selectedMutationMode,
-        symbolHint: activeSymbol || null,
-        timeframeHint: activeTimeframe || null,
-      });
-      threads = [created, ...threads];
-      activeThreadId = created.id;
-      threadId = created.id;
-    }
-
-    // Simpan thumbnail JPEG kecil (< 25 KB, lebar <= 240px) di folder lokal non-SQLite
-    const preparedAttachments: Array<{
-      mimeType: string;
-      dataBase64: string;
-      thumbFile?: string | null;
-      label?: string | null;
-    }> = [];
-    for (let i = 0; i < sendAttachments.length; i++) {
-      const att = sendAttachments[i];
-      let thumbFile: string | null = null;
-      const sourceUrl = att.previewDataUrl || `data:${att.mimeType};base64,${att.dataBase64}`;
-      const thumbUrl = await createThumbnailDataUrl(sourceUrl, 240, 0.72);
-      if (thumbUrl) {
-        try {
-          thumbFile = await saveRembugThumbnail(threadId, `t_${Date.now()}_${i}`, thumbUrl);
-        } catch {
-          thumbFile = null;
-        }
-      }
-      preparedAttachments.push({
-        mimeType: att.mimeType,
-        dataBase64: att.dataBase64,
-        thumbFile,
-        label: att.label ?? null,
-      });
-    }
-
-    messages = [
-      ...messages,
-      {
-        id: `temp-${Date.now()}`,
-        threadId,
-        role: 'user',
-        content: text,
-        reasoningContent: null,
-        attachmentsJson: preparedAttachments.length
-          ? JSON.stringify(preparedAttachments.map((a) => ({ mimeType: a.mimeType, thumbFile: a.thumbFile, label: a.label })))
-          : null,
-        toolCallsJson: null,
-        toolResultsJson: null,
-        usageJson: null,
-        createdAt: Date.now(),
-      },
-    ];
-    isStreaming = true;
-    streamText = '';
-    streamReasoning = '';
-    streamTools = [];
-    pendingBatch = null;
-    await scrollToBottom();
-
-    try {
-      await sendAiMessageStream(
-        {
-          threadId,
-          content: text,
-          lang: $currentLanguage,
-          profileId: selectedProfileId,
-          personaId: selectedPersonaId,
-          mutationMode: selectedMutationMode,
-          includeAutoContext,
-          autoContextText: includeAutoContext ? contextSummary : null,
-          symbolHint: activeSymbol || null,
-          timeframeHint: activeTimeframe || null,
-          attachments: preparedAttachments,
-        },
-        (ev) => applyStreamEvent(ev, text)
-      );
-
-      messages = await getAiMessages(threadId);
-      threads = await listAiThreads();
-    } catch (err) {
-      streamError = String(err);
-      lastFailedPrompt = text;
-    } finally {
-      isStreaming = false;
-      pendingBatch = null;
-      streamText = '';
-      streamReasoning = '';
-      streamTools = [];
-      await scrollToBottom();
-    }
+    await controller.sendMessage({
+      content: text,
+      lang: $currentLanguage,
+      includeAutoContext,
+      contextSummary,
+      activeSymbol,
+      activeTimeframe,
+      onAfterChunk: () => void scrollToBottom(),
+    });
   }
 
-  async function handleStop() {
-    pendingBatch = null;
-    if (activeThreadId) {
-      await cancelAiStream(activeThreadId);
-    }
-  }
+  const handleStop = () => controller.stop();
 
   function handleKeydown(e: KeyboardEvent) {
     if (filteredSlashCommands.length > 0) {
@@ -960,9 +600,9 @@
       </div>
     {/if}
 
-    {#if streamError}
+    {#if visibleError}
       <div class="error-banner" role="alert">
-        <span class="error-text">{streamError}</span>
+        <span class="error-text">{visibleError}</span>
         {#if lastFailedPrompt}
           <button
             type="button"
@@ -996,7 +636,7 @@
     <AttachmentStrip
       {attachments}
       supportsVision={Boolean(activeProfile?.supportsVision)}
-      onRemove={(idx) => (attachments = attachments.filter((_, i) => i !== idx))}
+      onRemove={(idx) => controller.removeAttachment(idx)}
     />
 
     <div class="composer-top">

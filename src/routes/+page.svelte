@@ -42,16 +42,13 @@
   import type { MarketSession } from '../lib/services/marketSessionService';
   import { resolveInstrumentIdentity } from '../lib/services/instrumentIdentity';
   import {
-    compositeSnapshot,
-    captureSnapshot,
-    copySnapshotToClipboard,
-    downloadSnapshot,
-    saveSnapshotToFile,
-    generateSnapshotFilename,
-    createSnapshotThumbnail,
-    type SnapshotMetadata,
     type SnapshotOptions
   } from '../lib/services/chartSnapshotService';
+  import {
+    composeSnapshotAsync,
+    exportSnapshot,
+    resolveSnapshotRequest
+  } from '../lib/services/snapshotComposer';
   import {
     buildOhlcvCsv,
     buildCsvFilename,
@@ -1926,63 +1923,19 @@
   }
 
   // ─── Layanan Tangkapan Layar Grafik (Offline Branded Snapshot) (#94) ───
-  function getActiveSnapshotMetadata(scope: 'active' | 'all' = 'active'): SnapshotMetadata {
-    if (scope === 'all') {
-      const layoutLabel = formatMultiChartLayoutLabel(currentLayout);
-
-      return {
-        symbol: 'MULTI-CHART GRID',
-        timeframe: layoutLabel,
-        providerId: activeProviderId || 'binance',
-        lastPrice: null,
-        timezone: appSettings.timezone || 'Asia/Jakarta',
-        timestamp: Date.now(),
-        layout: currentLayout,
-        scope: 'all',
-      };
-    }
-
-    return {
+  function getQuickSnapshotOptions(scope: 'active' | 'all' = 'active'): SnapshotOptions {
+    return resolveSnapshotRequest({
+      appSettings,
       symbol: activeSymbol,
       timeframe: activeTimeframe,
       providerId: activeProviderId || 'binance',
       lastPrice: ticker?.price ?? null,
-      timezone: appSettings.timezone || 'Asia/Jakarta',
-      timestamp: Date.now(),
       layout: currentLayout,
-      scope: 'active',
-    };
-  }
-
-  /**
-   * Merangkum opsi snapshot lengkap untuk aksi cepat (quick copy & quick download) (#124, #125, #126, #127, #128)
-   */
-  function getQuickSnapshotOptions(scope: 'active' | 'all' = 'active'): SnapshotOptions {
-    const activeTheme = resolveThemeConfig(effectiveChartThemePreset, appSettings.savedUserThemes);
-    const backgroundColor = activeTheme?.chart?.background || activeTheme?.tokens?.bgDarkest || '#0F0F0F';
-    const metadata = getActiveSnapshotMetadata(scope);
-    const scaleMultiplier = appSettings.snapshotScaleMultiplier ?? 2;
-    const thesisLayout = appSettings.snapshotThesisLayout ?? 'side-panel';
-    const activePlans = showThesisCards
-      ? (currentActivePlans || []).filter((p) => !(p as { hidden?: boolean }).hidden)
-      : [];
-    const activePlan = activePlans.length > 0 ? activePlans[0] : null;
-
-    return {
-      mode: (appSettings.snapshotIncludeFrame ?? true) ? 'branded' : 'clean',
-      scaleMultiplier,
-      backgroundColor,
-      customBackground: appSettings.customChartBackground,
-      includePrice: appSettings.snapshotIncludePrice ?? true,
-      includeTimestamp: appSettings.snapshotIncludeTimestamp ?? true,
-      metadata,
-      userProfile: appSettings.userProfile,
-      watermark: appSettings.securityWatermark,
-      thesisLayout,
-      activePlans,
-      tradingPlan: activePlan,
-      themeConfig: activeTheme,
-    };
+      scope,
+      activePlans: currentActivePlans || [],
+      showThesisCards,
+      effectiveChartPresetOverride: effectiveChartThemePreset,
+    });
   }
 
   async function handleQuickCopySnapshot() {
@@ -2002,26 +1955,20 @@
       }
 
       const options = getQuickSnapshotOptions(scope);
-      const composite = await captureSnapshot(canvas, options);
-      const scaleMultiplier = options.scaleMultiplier ?? 2;
+      const composite = await composeSnapshotAsync(canvas, options);
+      const exportRes = await exportSnapshot(composite, 'clipboard', options, appSettings.snapshotDirectory);
 
-      const copyResult = await copySnapshotToClipboard(composite);
-      const thumbUrl = createSnapshotThumbnail(composite);
-
-      if (copyResult.success) {
+      if (exportRes.target === 'clipboard') {
         snapshotToast = {
           visible: true,
           type: 'copied',
-          message: `Snapshot disalin ke clipboard! (PNG, ${scaleMultiplier}x)`,
-          thumbnailUrl: thumbUrl,
+          message: `Snapshot disalin ke clipboard! (PNG, ${exportRes.scaleMultiplier}x)`,
+          thumbnailUrl: exportRes.thumbnailUrl,
           timestamp: Date.now(),
         };
-        addSystemLog(`Snapshot ${options.metadata.symbol} disalin ke clipboard (PNG ${scaleMultiplier}x)`, 'success');
+        addSystemLog(`Snapshot ${options.metadata.symbol} disalin ke clipboard (PNG ${exportRes.scaleMultiplier}x)`, 'success');
       } else {
-        // Fallback jika Clipboard API diblokir oleh browser/OS: simpan ke berkas
-        const filename = generateSnapshotFilename(options.metadata.symbol, options.metadata.timeframe, options.metadata.timestamp);
-        const saveRes = await saveSnapshotToFile(composite, filename, appSettings.snapshotDirectory);
-        notifySnapshotSaved(saveRes, filename, thumbUrl, true);
+        notifySnapshotSaved(exportRes, exportRes.filename, exportRes.thumbnailUrl, true);
       }
     } catch (err: any) {
       console.error('[Snapshot] Gagal menyalin snapshot:', err);
@@ -2084,12 +2031,11 @@
       }
 
       const options = getQuickSnapshotOptions(scope);
-      const composite = await captureSnapshot(canvas, options);
-
-      const filename = generateSnapshotFilename(options.metadata.symbol, options.metadata.timeframe, options.metadata.timestamp);
-      const saveRes = await saveSnapshotToFile(composite, filename, appSettings.snapshotDirectory);
-      const thumbUrl = createSnapshotThumbnail(composite);
-      notifySnapshotSaved(saveRes, filename, thumbUrl, false);
+      const composite = await composeSnapshotAsync(canvas, options);
+      const exportRes = await exportSnapshot(composite, 'file', options, appSettings.snapshotDirectory);
+      if (exportRes.target === 'file') {
+        notifySnapshotSaved(exportRes, exportRes.filename, exportRes.thumbnailUrl, false);
+      }
     } catch (err: any) {
       console.error('[Snapshot] Gagal mengunduh snapshot:', err);
       snapshotToast = {
@@ -2462,11 +2408,11 @@
           }}
           activePlans={currentActivePlans}
           {showThesisCards}
-          onToggleThesisCards={() => chartDrawingController.toggleThesisCardsVisible()}
+          onToggleThesisCards={() => chartDrawingController.planLifecycle.toggleThesisCardsVisible()}
           {showContextZones}
-          onToggleContextZones={() => chartDrawingController.toggleContextZonesVisible()}
+          onToggleContextZones={() => chartDrawingController.planLifecycle.toggleContextZonesVisible()}
           onRemovePlan={(id) => chartDrawingController.removePlan(id)}
-          onTogglePlanVisibility={(id) => chartDrawingController.togglePlanVisibility(id)}
+          onTogglePlanVisibility={(id) => chartDrawingController.planLifecycle.togglePlanVisibility(id)}
           currentPrice={ticker?.price ?? null}
           tickSize={ticker?.price ? getAdaptiveTickSize(ticker.price, undefined, activeSymbol) : undefined}
           {planActivationRequest}

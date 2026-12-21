@@ -84,13 +84,17 @@ describe('Next Evolution Suite (ADR-0030, ADR-0031, ADR-0032)', () => {
     assert.ok(landingHtml.includes('assets/screenshots/gesture-draw.png'));
   });
 
-  it('6. Lokalisasi Arekan ($tr), nonce v2 di broker_bridge.rs, dan bebas em-dash (DESIGN.md R-02)', () => {
+  it('6. Lokalisasi Arekan ($tr), enkripsi AEAD crypto_vault di broker_bridge, dan bebas em-dash (DESIGN.md R-02)', () => {
     const aboutSrc = fs.readFileSync(path.resolve('src/lib/components/settings/AboutTab.svelte'), 'utf8');
     assert.ok(aboutSrc.includes('$tr('), 'AboutTab harus memakai $tr untuk lokalisasi Arekan');
 
     const bridgeRs = fs.readFileSync(path.resolve('src-tauri/src/broker_bridge/mod.rs'), 'utf8');
-    assert.ok(bridgeRs.includes('v2:'), 'broker_bridge.rs harus memakai format enkripsi v2 dengan nonce acak per-write');
-    assert.ok(bridgeRs.includes('generate_nonce_16'), 'broker_bridge.rs harus membangkitkan nonce 16-byte acak');
+    assert.ok(bridgeRs.includes('crypto_vault::'), 'broker_bridge/mod.rs wajib memakai brankas AEAD crypto_vault');
+    assert.ok(!bridgeRs.includes('xor_sha256_stream'), 'broker_bridge/mod.rs tidak boleh menyimpan XOR cipher legacy');
+
+    const vaultRs = fs.readFileSync(path.resolve('src-tauri/src/crypto_vault.rs'), 'utf8');
+    assert.ok(vaultRs.includes('v3:'), 'crypto_vault.rs harus memakai format AEAD v3');
+    assert.ok(vaultRs.includes('getrandom::getrandom'), 'crypto_vault.rs harus membangkitkan nonce CSPRNG acak per-write');
 
     const filesNoEmDash = [
       'src/lib/i18n/index.ts',

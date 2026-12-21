@@ -83,6 +83,24 @@ pub enum ToolExecOutput {
     ImageAndJson { image_base64: String, mime_type: &'static str, meta: Value },
 }
 
+/// Kategori error eksekusi tool agar transport adapter (`rmcp`) dapat memetakan kode protokol secara presisi.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolExecError {
+    NotFound(String),
+    InvalidParams(String),
+    Execution(String),
+}
+
+impl std::fmt::Display for ToolExecError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(msg) | Self::InvalidParams(msg) | Self::Execution(msg) => {
+                f.write_str(msg)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct EmptyArgs {}
@@ -642,9 +660,33 @@ pub fn is_mutation_tool(name: &str) -> bool {
     )
 }
 
-fn parse_tool_args<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, String> {
+fn parse_tool_args<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, ToolExecError> {
     let val = if args.is_null() { json!({}) } else { args };
-    serde_json::from_value(val).map_err(|e| format!("Parameter tool tidak valid: {e}"))
+    serde_json::from_value(val)
+        .map_err(|e| ToolExecError::InvalidParams(format!("Parameter tool tidak valid: {e}")))
+}
+
+/// Menjalankan tool dengan penegakan `ToolCallerPolicy` dan mengembalikan kategori error terstruktur.
+/// Dipakai langsung oleh adapter `rmcp` (`handler.rs`) maupun `execute_tool_in_process` (`Rembug`).
+pub async fn execute_tool_with_policy(
+    ctx: &McpContext,
+    policy: ToolCallerPolicy,
+    name: &str,
+    args: Value,
+) -> Result<ToolExecOutput, ToolExecError> {
+    if is_mutation_tool(name) && !policy.allow_mutations {
+        let msg = match policy.source_tag {
+            ToolSource::Mcp => "MCP Mutation Gate nonaktif (allowMutations = false).",
+            ToolSource::Chat => {
+                "Rembug beroperasi dalam mode Read-Only pada V1. Mutasi ruang kerja ditolak."
+            }
+        };
+        return Err(ToolExecError::Execution(msg.to_string()));
+    }
+
+    // Konteks terskop: seluruh fungsi mutasi memakai kebijakan & penanda sumber pemanggil ini
+    let scoped_ctx = ctx.with_policy(policy);
+    dispatch_tool_raw(&scoped_ctx, name, args).await
 }
 
 /// Menjalankan tool secara *in-process* dengan batas waktu 10 detik dan penegakan kebijakan mutlak di Rust.
@@ -654,23 +696,9 @@ pub async fn execute_tool_in_process(
     name: &str,
     args: Value,
 ) -> Result<ToolExecOutput, String> {
-    if is_mutation_tool(name) && !policy.allow_mutations {
-        let msg = match policy.source_tag {
-            ToolSource::Mcp => {
-                "MCP Mutation Gate nonaktif (allowMutations = false)."
-            }
-            ToolSource::Chat => {
-                "Rembug beroperasi dalam mode Read-Only pada V1. Mutasi ruang kerja ditolak."
-            }
-        };
-        return Err(msg.to_string());
-    }
-
-    // Konteks terskop: seluruh fungsi mutasi memakai kebijakan & penanda sumber pemanggil ini
-    let scoped_ctx = ctx.with_policy(policy);
-    let fut = dispatch_tool_raw(&scoped_ctx, name, args);
+    let fut = execute_tool_with_policy(ctx, policy, name, args);
     match tokio::time::timeout(IN_PROCESS_TOOL_TIMEOUT, fut).await {
-        Ok(res) => res,
+        Ok(res) => res.map_err(|e| e.to_string()),
         Err(_) => Err(format!(
             "Eksekusi tool '{name}' melewati batas waktu ({} detik).",
             IN_PROCESS_TOOL_TIMEOUT.as_secs()
@@ -682,11 +710,14 @@ async fn dispatch_tool_raw(
     ctx: &McpContext,
     name: &str,
     args: Value,
-) -> Result<ToolExecOutput, String> {
+) -> Result<ToolExecOutput, ToolExecError> {
     match name {
         "get_terminal_context" => {
             let _: EmptyArgs = parse_tool_args(args)?;
-            get_terminal_context_data(ctx).await.map(ToolExecOutput::Json)
+            get_terminal_context_data(ctx)
+                .await
+                .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "get_ohlcv_candles" => {
             let a: GetOhlcvArgs = parse_tool_args(args)?;
@@ -701,18 +732,21 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "list_active_indicators" => {
             let a: CellIndexArgs = parse_tool_args(args)?;
             get_active_indicators_data(ctx, a.cell_index)
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "get_pine_strategy_report" => {
             let a: StrategyReportArgs = parse_tool_args(args)?;
             get_pine_strategy_report_data(ctx, a.cell_index, a.include_trades)
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "list_chart_drawings" => {
             let a: ListDrawingsArgs = parse_tool_args(args)?;
@@ -725,19 +759,24 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "list_price_alerts" => {
             let a: ListAlertsArgs = parse_tool_args(args)?;
-            let alerts = read_price_alerts(ctx, a.symbol.as_deref(), a.active_only)?;
+            let alerts = read_price_alerts(ctx, a.symbol.as_deref(), a.active_only)
+                .map_err(ToolExecError::Execution)?;
             Ok(ToolExecOutput::Json(json!({ "count": alerts.len(), "alerts": alerts })))
         }
         "list_watchlists" => {
             let a: ListWatchlistsArgs = parse_tool_args(args)?;
-            read_watchlists(ctx, a.watchlist_id.as_deref()).map(ToolExecOutput::Json)
+            read_watchlists(ctx, a.watchlist_id.as_deref())
+                .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "list_trading_plan_vault" => {
             let a: ListPlanVaultArgs = parse_tool_args(args)?;
-            let plans = read_trading_plan_vault(ctx, a.symbol.as_deref(), a.limit.unwrap_or(20))?;
+            let plans = read_trading_plan_vault(ctx, a.symbol.as_deref(), a.limit.unwrap_or(20))
+                .map_err(ToolExecError::Execution)?;
             Ok(ToolExecOutput::Json(json!({ "count": plans.len(), "plans": plans })))
         }
         "get_active_trading_plans" => {
@@ -745,12 +784,14 @@ async fn dispatch_tool_raw(
             get_active_trading_plans_data(ctx, a.cell_index)
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "get_derivatives_telemetry" => {
             let a: DerivativesArgs = parse_tool_args(args)?;
             get_derivatives_telemetry_data(ctx, a.symbol.as_deref(), a.provider_id.as_deref())
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "list_macro_events" => {
             let a: MacroEventsArgs = parse_tool_args(args)?;
@@ -762,16 +803,20 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "search_symbols" => {
             let a: SearchSymbolsArgs = parse_tool_args(args)?;
             search_symbols_data(ctx, &a.query, a.provider_id.as_deref(), a.limit.unwrap_or(20))
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "get_pine_script" => {
             let a: GetPineScriptArgs = parse_tool_args(args)?;
-            read_pine_scripts(ctx, a.id.as_deref()).map(ToolExecOutput::Json)
+            read_pine_scripts(ctx, a.id.as_deref())
+                .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "capture_chart_snapshot" => {
             let a: CaptureSnapshotArgs = parse_tool_args(args)?;
@@ -782,7 +827,8 @@ async fn dispatch_tool_raw(
                 a.branded,
                 a.scale,
             )
-            .await?;
+            .await
+            .map_err(ToolExecError::Execution)?;
             Ok(ToolExecOutput::ImageAndJson {
                 image_base64: b64,
                 mime_type: "image/png",
@@ -802,16 +848,19 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "validate_pine_script" => {
             let a: ValidatePineScriptArgs = parse_tool_args(args)?;
             validate_pine_script_data(ctx, &a.code, a.symbol.as_deref(), a.timeframe.as_deref())
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
-        "get_active_chart_state" => {
-            get_active_chart_state_data(ctx).await.map(ToolExecOutput::Json)
-        }
+        "get_active_chart_state" => get_active_chart_state_data(ctx)
+            .await
+            .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution),
         "focus_chart_symbol" => {
             let a: FocusChartSymbolArgs = parse_tool_args(args)?;
             focus_chart_symbol_data(
@@ -823,6 +872,7 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "set_chart_viewport" => {
             let a: SetChartViewportArgs = parse_tool_args(args)?;
@@ -837,6 +887,7 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "manage_chart_indicators" => {
             let a: ManageChartIndicatorsArgs = parse_tool_args(args)?;
@@ -851,6 +902,7 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "add_chart_drawings" => {
             let a: AddChartDrawingsArgs = parse_tool_args(args)?;
@@ -875,18 +927,21 @@ async fn dispatch_tool_raw(
             add_chart_drawings_data(ctx, drawing_values, a.tag.as_deref(), a.cell_index)
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "update_chart_drawing" => {
             let a: UpdateChartDrawingArgs = parse_tool_args(args)?;
             update_chart_drawing_data(ctx, &a.id, a.anchors, a.price, a.style, a.text, a.visible)
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "remove_chart_drawings" => {
             let a: RemoveChartDrawingsArgs = parse_tool_args(args)?;
             remove_chart_drawings_data(ctx, a.ids, a.clear_ai_only)
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "create_trading_plan" => {
             let a: CreateTradingPlanArgs = parse_tool_args(args)?;
@@ -913,6 +968,7 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "update_trading_plan" => {
             let a: UpdateTradingPlanArgs = parse_tool_args(args)?;
@@ -933,12 +989,14 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "remove_trading_plan" => {
             let a: RemoveTradingPlanArgs = parse_tool_args(args)?;
             remove_trading_plan_data(ctx, a.plan_id.as_deref(), a.ai_only)
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
         "create_price_alert" => {
             let a: CreatePriceAlertArgs = parse_tool_args(args)?;
@@ -954,14 +1012,16 @@ async fn dispatch_tool_raw(
             )
             .await
             .map(ToolExecOutput::Json)
+            .map_err(ToolExecError::Execution)
         }
         "delete_price_alert" => {
             let a: DeletePriceAlertArgs = parse_tool_args(args)?;
             delete_price_alert_data(ctx, &a.id)
                 .await
                 .map(ToolExecOutput::Json)
+                .map_err(ToolExecError::Execution)
         }
-        other => Err(format!("Tool tidak dikenali: '{other}'")),
+        other => Err(ToolExecError::NotFound(format!("Tool tidak dikenali: '{other}'"))),
     }
 }
 
@@ -1054,5 +1114,48 @@ mod tests {
         .await;
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("Read-Only"));
+    }
+
+    #[tokio::test]
+    async fn test_all_registered_tools_are_dispatched_by_catalog() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "trawangan_catalog_dispatch_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1)
+        ));
+        let ctx = McpContext::new(temp_dir.clone(), temp_dir.join("trawangan.db"), None);
+        ctx.set_allow_mutations(false);
+        let policy = ToolCallerPolicy::mcp(&ctx);
+
+        for def in all_tool_definitions() {
+            let res = execute_tool_with_policy(&ctx, policy, def.name, json!({})).await;
+            assert!(
+                !matches!(res, Err(ToolExecError::NotFound(_))),
+                "Tool terdaftar '{}' tidak memiliki cabang dispatch di catalog.rs",
+                def.name
+            );
+        }
+
+        let missing = execute_tool_with_policy(&ctx, policy, "nonexistent_tool_xyz", json!({})).await;
+        assert!(matches!(missing, Err(ToolExecError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn test_mcp_policy_blocks_mutation_when_gate_off() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "trawangan_catalog_mcp_gate_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1)
+        ));
+        let ctx = McpContext::new(temp_dir.clone(), temp_dir.join("trawangan.db"), None);
+        ctx.set_allow_mutations(false);
+
+        let err = execute_tool_with_policy(
+            &ctx,
+            ToolCallerPolicy::mcp(&ctx),
+            "focus_chart_symbol",
+            json!({ "symbol": "BTCUSDT" }),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, ToolExecError::Execution(msg) if msg.contains("MCP Mutation Gate")));
     }
 }

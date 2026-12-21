@@ -197,31 +197,44 @@ describe('Diagnosing Bugs Suite: Workspace Startup Crash, Chart Theme Decoupling
     });
 
     test('3. ChartSessionController.applyBackground menyuntikkan seluruh 26 token --vela-* via generateVelaThemeTokens ke container lokal chart', () => {
-      const applyBgMatch = controllerContent.match(/public applyBackground\(\):\s*void\s*\{([\s\S]*?)\n  \/\*\*/);
-      assert.ok(applyBgMatch, 'applyBackground harus ditemukan');
-      const applyBgBody = applyBgMatch[1];
+      const coordinatorContent = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/lib/services/chartVisualChromeCoordinator.ts'),
+        'utf-8'
+      );
+      assert.match(
+        controllerContent,
+        /public applyBackground\(\):\s*void\s*\{\s*applyContainerBackground\(/,
+        'applyBackground harus mendelegasikan ke applyContainerBackground di chartVisualChromeCoordinator.ts'
+      );
+      const applyBgMatch = coordinatorContent.match(/export function applyContainerBackground\([\s\S]*$/);
+      assert.ok(applyBgMatch, 'applyContainerBackground harus ditemukan');
+      const applyBgBody = applyBgMatch[0];
 
       assert.match(
         applyBgBody,
         /generateVelaThemeTokens\s*\(/,
-        'applyBackground wajib memanggil generateVelaThemeTokens untuk mengisolasi seluruh 26 token --vela-* pada kontainer grafik'
+        'applyContainerBackground wajib memanggil generateVelaThemeTokens untuk mengisolasi seluruh 26 token --vela-* pada kontainer grafik'
       );
       assert.match(
         applyBgBody,
         /Object\.entries\([^)]*\)/,
-        'applyBackground wajib mengiterasi seluruh entri token --vela-* dan menyuntikkannya ke container.style'
+        'applyContainerBackground wajib mengiterasi seluruh entri token --vela-* dan menyuntikkannya ke container.style'
       );
     });
 
     test('4. Internal wrappers Vela selalu transparent melalui helper forceTransparent tanpa duplikasi', () => {
-      const applyBgMatch = controllerContent.match(/public applyBackground\(\):\s*void\s*\{([\s\S]*?)\n  \/\*\*/);
-      assert.ok(applyBgMatch, 'applyBackground harus ditemukan');
-      const applyBgBody = applyBgMatch[1];
+      const coordinatorContent = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/lib/services/chartVisualChromeCoordinator.ts'),
+        'utf-8'
+      );
+      const applyBgMatch = coordinatorContent.match(/export function applyContainerBackground\([\s\S]*$/);
+      assert.ok(applyBgMatch, 'applyContainerBackground harus ditemukan');
+      const applyBgBody = applyBgMatch[0];
 
       assert.match(
         applyBgBody,
         /const\s+forceTransparent\s*=\s*\(\s*el:\s*Element\s*\)\s*=>/,
-        'applyBackground wajib mengekstrak helper lokal forceTransparent(el: Element)'
+        'applyContainerBackground wajib mengekstrak helper lokal forceTransparent(el: Element)'
       );
       assert.match(
         applyBgBody,

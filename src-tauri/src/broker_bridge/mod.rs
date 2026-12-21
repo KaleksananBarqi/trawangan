@@ -27,15 +27,13 @@ use adapter::{
 };
 use mt5::Mt5LoopbackAdapter;
 
+use crate::crypto_vault;
 use crate::db::DbState;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use tauri::{AppHandle, State};
-
-pub(crate) static NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Mt5CommandAck {
@@ -446,92 +444,6 @@ pub fn ensure_broker_table(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-fn derive_local_vault_key() -> [u8; 32] {
-    let host_hint = std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| "trawangan_local_host".to_string());
-    let user_hint = std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .unwrap_or_else(|_| "trader".to_string());
-    let mut hasher = Sha256::new();
-    hasher.update(b"trawangan_vault_v1::");
-    hasher.update(host_hint.as_bytes());
-    hasher.update(b"::");
-    hasher.update(user_hint.as_bytes());
-    let digest = hasher.finalize();
-    let mut key = [0u8; 32];
-    key.copy_from_slice(&digest);
-    key
-}
-
-fn generate_nonce_16() -> [u8; 16] {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let seq = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let mut h = Sha256::new();
-    h.update(nanos.to_le_bytes());
-    h.update(seq.to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    let digest = h.finalize();
-    let mut out = [0u8; 16];
-    out.copy_from_slice(&digest[..16]);
-    out
-}
-
-fn xor_sha256_stream(key: &[u8; 32], nonce: Option<&[u8]>, data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len());
-    for (idx, b) in data.iter().enumerate() {
-        let mut block_hasher = Sha256::new();
-        block_hasher.update(key);
-        if let Some(n) = nonce {
-            block_hasher.update(n);
-        }
-        block_hasher.update((idx as u64).to_le_bytes());
-        let stream_byte = block_hasher.finalize()[0];
-        out.push(b ^ stream_byte);
-    }
-    out
-}
-
-fn seal_secret(plain: &str) -> String {
-    if plain.is_empty() {
-        return String::new();
-    }
-    let key = derive_local_vault_key();
-    let nonce = generate_nonce_16();
-    let out = xor_sha256_stream(&key, Some(&nonce), plain.as_bytes());
-    format!("v2:{}:{}", hex::encode(nonce), BASE64.encode(out))
-}
-
-fn open_secret(encoded: &str) -> String {
-    if encoded.is_empty() {
-        return String::new();
-    }
-    let key = derive_local_vault_key();
-    if let Some(rest) = encoded.strip_prefix("v2:") {
-        let Some((nonce_hex, b64)) = rest.split_once(':') else {
-            return String::new();
-        };
-        let Ok(nonce) = hex::decode(nonce_hex) else {
-            return String::new();
-        };
-        let Ok(cipher) = BASE64.decode(b64) else {
-            return String::new();
-        };
-        let out = xor_sha256_stream(&key, Some(&nonce), &cipher);
-        return String::from_utf8(out).unwrap_or_default();
-    }
-
-    // Kompatibilitas mundur format v1 (tanpa nonce)
-    let Ok(cipher) = BASE64.decode(encoded) else {
-        return String::new();
-    };
-    let out = xor_sha256_stream(&key, None, &cipher);
-    String::from_utf8(out).unwrap_or_default()
-}
-
 fn mask_key(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.len() <= 8 {
@@ -582,7 +494,11 @@ pub(crate) fn sha256_hex(input: &str) -> String {
 }
 
 
-pub(crate) fn load_stored_broker(conn: &Connection, broker_id: &str) -> Result<StoredBrokerRow, String> {
+pub(crate) fn load_stored_broker(
+    conn: &Connection,
+    vault_dir: &Path,
+    broker_id: &str,
+) -> Result<StoredBrokerRow, String> {
     ensure_broker_table(conn).map_err(|e| e.to_string())?;
     conn.query_row(
         "SELECT market_mode, api_key, api_secret_enc, endpoint_url, is_verified FROM broker_credentials WHERE broker_id = ?1",
@@ -593,7 +509,8 @@ pub(crate) fn load_stored_broker(conn: &Connection, broker_id: &str) -> Result<S
             Ok(StoredBrokerRow {
                 market_mode: row.get(0)?,
                 api_key: row.get(1)?,
-                api_secret_plain: open_secret(&enc),
+                api_secret_plain: crypto_vault::open_secret_with_legacy_fallback(vault_dir, &enc)
+                    .unwrap_or_default(),
                 endpoint_url: row.get(3)?,
                 is_verified: verified_int != 0,
             })
@@ -659,6 +576,7 @@ pub fn list_broker_configs(db: State<'_, DbState>) -> Result<Vec<BrokerConfigPub
 
 pub(crate) fn save_broker_credentials_with_conn(
     conn: &Connection,
+    vault_dir: &Path,
     mt5_state: &Mt5BridgeState,
     input: SaveBrokerCredentialsInput,
 ) -> Result<BrokerConfigPublic, String> {
@@ -686,10 +604,22 @@ pub(crate) fn save_broker_credentials_with_conn(
         input.api_key.trim().to_string()
     };
 
-    let final_enc = if input.api_secret.trim().is_empty() {
-        existing_secret_enc.clone().unwrap_or_default()
+    let (plain_secret, final_enc) = if input.api_secret.trim().is_empty() {
+        let existing_enc = existing_secret_enc.unwrap_or_default();
+        let existing_plain = crypto_vault::open_secret_with_legacy_fallback(vault_dir, &existing_enc)
+            .unwrap_or_default();
+        // Lazy re-encrypt: jika secret lama masih format XOR legacy, naikkan ke AEAD v3 saat save berikutnya.
+        let upgraded_enc = if !existing_plain.is_empty() && !crypto_vault::is_aead_sealed(&existing_enc)
+        {
+            crypto_vault::seal_secret_in_dir(vault_dir, &existing_plain)?
+        } else {
+            existing_enc
+        };
+        (existing_plain, upgraded_enc)
     } else {
-        seal_secret(input.api_secret.trim())
+        let trimmed = input.api_secret.trim().to_string();
+        let sealed = crypto_vault::seal_secret_in_dir(vault_dir, &trimmed)?;
+        (trimmed, sealed)
     };
 
     let default_endpoint = default_broker_endpoint(input.broker_id.as_str());
@@ -701,14 +631,6 @@ pub(crate) fn save_broker_credentials_with_conn(
         .unwrap_or(default_endpoint)
         .to_string();
 
-    let plain_secret = if input.api_secret.trim().is_empty() {
-        existing_secret_enc
-            .as_deref()
-            .map(open_secret)
-            .unwrap_or_default()
-    } else {
-        input.api_secret.trim().to_string()
-    };
     prepare_bridge_on_credential_save(&input.broker_id, mt5_state, &plain_secret, &endpoint);
 
     let now = chrono::Utc::now().timestamp_millis();
@@ -747,7 +669,7 @@ pub fn save_broker_credentials(
 ) -> Result<BrokerConfigPublic, String> {
     mt5_state.set_app_handle(app);
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
-    save_broker_credentials_with_conn(&conn, mt5_state.inner(), input)
+    save_broker_credentials_with_conn(&conn, &db.app_data_dir, mt5_state.inner(), input)
 }
 
 #[tauri::command]

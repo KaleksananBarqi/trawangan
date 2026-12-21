@@ -569,7 +569,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
     updateTradingPlan: async (params) => {
       const owner = resolveSourceTag(params.sourceTag);
       const ctx = deps.getActiveContext();
-      const activePlansList = chartDrawingController.getAllActivePlans();
+      const activePlansList = chartDrawingController.planLifecycle.getAllActivePlans();
       if (activePlansList.length === 0) {
         throw new Error('Tidak ada Active Trading Plan untuk direvisi.');
       }
@@ -618,7 +618,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
 
     removeTradingPlan: async ({ planId, aiOnly, sourceTag }) => {
       const owner = resolveSourceTag(sourceTag);
-      const activePlansList = chartDrawingController.getAllActivePlans();
+      const activePlansList = chartDrawingController.planLifecycle.getAllActivePlans();
       const targetId = planId ? String(paramsClean(planId)).trim() : '';
       const target = targetId
         ? activePlansList.find((p) => p.id === targetId)

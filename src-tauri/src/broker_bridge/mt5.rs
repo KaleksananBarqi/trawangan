@@ -11,8 +11,10 @@ use super::{
     BrokerPartialTpSlItem, BrokerPositionItem, BrokerProtectionRule, BrokerTradeHistoryItem,
     CancelPartialTpSlInput, ManualOrderRequest, ManualOrderResponse, ModifyPartialTpSlPriceInput,
     ModifyPendingOrderInput, Mt5CommandAck, Mt5MarketWatchSymbol, Mt5TickPayload,
-    SetMt5ProtectionInput, StoredBrokerRow, UpsertPartialTpSlInput, NONCE_COUNTER,
+    SetMt5ProtectionInput, StoredBrokerRow, UpsertPartialTpSlInput,
 };
+
+static NONCE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 use crate::db::DbState;
 use rusqlite::Connection;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1145,9 +1147,10 @@ impl Mt5LoopbackAdapter {
     /// Membentuk adapter MT5 dari konfigurasi SQLite dengan jaminan mode loopback sudah terverifikasi.
     pub(crate) fn from_verified_loopback_conn(
         conn: &Connection,
+        vault_dir: &std::path::Path,
         mt5_state: &Mt5BridgeState,
     ) -> Result<Self, String> {
-        let cfg = load_stored_broker(conn, "mt5")?;
+        let cfg = load_stored_broker(conn, vault_dir, "mt5")?;
         if !cfg.is_verified || !is_local_mt5_loopback(&cfg.endpoint_url) {
             return Err("Local MT5 Bridge belum aktif/terverifikasi.".to_string());
         }
@@ -1160,7 +1163,7 @@ impl Mt5LoopbackAdapter {
         mt5_state: &Mt5BridgeState,
     ) -> Result<Self, String> {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        Self::from_verified_loopback_conn(&conn, mt5_state)
+        Self::from_verified_loopback_conn(&conn, &db.app_data_dir, mt5_state)
     }
 
     pub(crate) fn start_loopback_if_applicable(
@@ -1186,10 +1189,11 @@ impl Mt5LoopbackAdapter {
     /// Menyalakan loopback listener secara best-effort bila konfigurasi MT5 tersedia di SQLite.
     fn ensure_listener_best_effort_from_conn(
         conn: Option<&Connection>,
+        vault_dir: Option<&std::path::Path>,
         mt5_state: &Mt5BridgeState,
     ) {
-        if let Some(c) = conn {
-            if let Ok(cfg) = load_stored_broker(c, "mt5") {
+        if let (Some(c), Some(dir)) = (conn, vault_dir) {
+            if let Ok(cfg) = load_stored_broker(c, dir, "mt5") {
                 if is_local_mt5_loopback(&cfg.endpoint_url) {
                     ensure_mt5_loopback_listener(
                         mt5_state,
@@ -1203,7 +1207,7 @@ impl Mt5LoopbackAdapter {
 
     fn ensure_listener_best_effort_from_db(db: &DbState, mt5_state: &Mt5BridgeState) {
         if let Ok(conn) = db.conn.lock() {
-            Self::ensure_listener_best_effort_from_conn(Some(&conn), mt5_state);
+            Self::ensure_listener_best_effort_from_conn(Some(&conn), Some(&db.app_data_dir), mt5_state);
         }
     }
 
@@ -1386,9 +1390,10 @@ impl Mt5LoopbackAdapter {
 
     pub(crate) fn list_symbols_from_conn(
         conn: Option<&Connection>,
+        vault_dir: Option<&std::path::Path>,
         mt5_state: &Mt5BridgeState,
     ) -> Result<Vec<Mt5MarketWatchSymbol>, String> {
-        Self::ensure_listener_best_effort_from_conn(conn, mt5_state);
+        Self::ensure_listener_best_effort_from_conn(conn, vault_dir, mt5_state);
         let guard = mt5_state.cache.lock().map_err(|e| e.to_string())?;
         Ok(guard.symbols.clone())
     }
@@ -1398,7 +1403,7 @@ impl Mt5LoopbackAdapter {
         mt5_state: &Mt5BridgeState,
     ) -> Result<Vec<Mt5MarketWatchSymbol>, String> {
         let conn = db.conn.lock().ok();
-        Self::list_symbols_from_conn(conn.as_deref(), mt5_state)
+        Self::list_symbols_from_conn(conn.as_deref(), Some(&db.app_data_dir), mt5_state)
     }
 
     async fn fetch_candles_cleaned(
@@ -1421,12 +1426,13 @@ impl Mt5LoopbackAdapter {
     #[cfg(test)]
     pub(crate) async fn fetch_candles_from_conn(
         conn: Option<&Connection>,
+        vault_dir: Option<&std::path::Path>,
         mt5_state: &Mt5BridgeState,
         symbol: &str,
         timeframe: &str,
         limit: Option<usize>,
     ) -> Result<Vec<crate::db::Candle>, String> {
-        Self::ensure_listener_best_effort_from_conn(conn, mt5_state);
+        Self::ensure_listener_best_effort_from_conn(conn, vault_dir, mt5_state);
         Self::fetch_candles_cleaned(mt5_state, symbol, timeframe, limit).await
     }
 

@@ -2,23 +2,21 @@
 //! built-in & custom slash commands, thread global, thumbnail lokal, Vision snapshot,
 //! streaming via `tauri::ipc::Channel`, dan resolusi batch `Ask Before Mutate`).
 
-use crate::ai::context_guard::{
-    estimate_tools_tokens, resolve_context_window, COMPACT_SCHEMA_WINDOW_THRESHOLD,
-};
+use crate::ai::context_guard::estimate_tools_tokens;
 use crate::ai::export::{render_thread_markdown, suggested_export_filename};
-use crate::ai::personas::{compose_system_prompt, list_all_personas, resolve_persona, RembugPersonaView};
+use crate::ai::personas::{list_all_personas, resolve_persona, RembugPersonaView};
 use crate::ai::providers::{
     builtin_provider_presets, classify_endpoint_security, fetch_provider_models, test_connection,
-    ChatMessage, ChatToolCall, ChatToolResult, EndpointSecurity, ImageAttachment, ProviderPreset,
+    EndpointSecurity, ProviderPreset,
 };
 use crate::ai::slash_commands::{
     expand_slash_command, list_all_slash_commands, RembugSlashCommandView,
 };
-use crate::ai::tool_loop::run_tool_loop;
-use crate::ai::{
-    AiChatState, AiStreamEvent, MutationBatchDecision, MAX_ATTACHMENTS_PER_MESSAGE,
-    MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENTS_BYTES,
+use crate::ai::turn_runner::{
+    build_history_from_db, execute_rembug_turn, resolve_active_tools, validate_attachments,
+    ImageAttachmentInput,
 };
+use crate::ai::{AiChatState, AiStreamEvent, MutationBatchDecision};
 use crate::db::ai_chat::{
     create_thread_with_mode, decrypt_profile_api_key, delete_custom_command, delete_custom_persona,
     delete_last_assistant_message, delete_profile, delete_thread, get_profile_record, get_thread,
@@ -28,27 +26,15 @@ use crate::db::ai_chat::{
     AiCustomCommandInput, AiCustomPersona, AiCustomPersonaInput, AiMessage, AiProfilePublic,
     AiProfileUpsertInput, AiThread, AiThreadSearchHit,
 };
-use crate::db::DbState;
-use crate::mcp::catalog::{
-    all_tool_definitions, build_compact_chart_context_text, compact_tool_schema,
-    filter_tools_for_profile, ToolsetProfile, CORE_MUTATION_TOOLS,
-};
+use crate::db::{resolve_app_data_dir, DbState};
 use crate::mcp::data::capture_chart_snapshot_data;
 use crate::mcp::McpServerState;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::PathBuf;
 use tauri::ipc::Channel;
-use tauri::{Manager, State};
-
-fn resolve_app_data_dir(app_handle: &tauri::AppHandle) -> PathBuf {
-    app_handle
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-}
+use tauri::State;
 
 fn sanitize_path_token(raw: &str) -> String {
     raw.chars()
@@ -521,15 +507,6 @@ pub fn ai_cancel_stream(ai_state: State<'_, AiChatState>, thread_id: String) -> 
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ImageAttachmentInput {
-    pub mime_type: String,
-    pub data_base64: String,
-    pub thumb_file: Option<String>,
-    pub label: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SendMessageInput {
     pub thread_id: String,
     pub content: String,
@@ -548,191 +525,6 @@ pub struct SendMessageInput {
 
 fn default_true() -> bool {
     true
-}
-
-fn validate_attachments(inputs: &[ImageAttachmentInput]) -> Result<Vec<ImageAttachment>, String> {
-    if inputs.len() > MAX_ATTACHMENTS_PER_MESSAGE {
-        return Err(format!(
-            "Maksimal {MAX_ATTACHMENTS_PER_MESSAGE} lampiran gambar per pesan."
-        ));
-    }
-    let mut total_bytes: usize = 0;
-    let mut out = Vec::with_capacity(inputs.len());
-    for (idx, item) in inputs.iter().enumerate() {
-        let mime = item.mime_type.trim().to_lowercase();
-        if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp") {
-            return Err(format!(
-                "Lampiran #{} memakai format '{}' yang tidak didukung (gunakan PNG/JPEG/WebP).",
-                idx + 1,
-                mime
-            ));
-        }
-        let clean_b64 = item
-            .data_base64
-            .trim()
-            .split_once(",")
-            .map(|(_, rest)| rest)
-            .unwrap_or(item.data_base64.trim());
-        let decoded = BASE64
-            .decode(clean_b64)
-            .map_err(|e| format!("Data base64 lampiran #{} tidak valid: {e}", idx + 1))?;
-        if decoded.len() > MAX_ATTACHMENT_BYTES {
-            return Err(format!(
-                "Ukuran lampiran #{} melebihi batas maksimal 2 MB.",
-                idx + 1
-            ));
-        }
-        total_bytes += decoded.len();
-        if total_bytes > MAX_TOTAL_ATTACHMENTS_BYTES {
-            return Err("Total ukuran lampiran melebihi batas maksimal 4 MB per pesan.".to_string());
-        }
-        out.push(ImageAttachment {
-            mime_type: mime,
-            data_base64: clean_b64.to_string(),
-        });
-    }
-    Ok(out)
-}
-
-fn build_history_from_db(rows: &[AiMessage], active_attachments: Vec<ImageAttachment>) -> Vec<ChatMessage> {
-    let last_idx = rows.len().saturating_sub(1);
-    let mut history = Vec::with_capacity(rows.len());
-    for (idx, m) in rows.iter().enumerate() {
-        let tool_calls: Vec<ChatToolCall> = m
-            .tool_calls_json
-            .as_deref()
-            .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
-            .map(|arr| {
-                arr.into_iter()
-                    .filter_map(|v| {
-                        Some(ChatToolCall {
-                            id: v.get("id")?.as_str()?.to_string(),
-                            name: v.get("name")?.as_str()?.to_string(),
-                            arguments: v.get("arguments").cloned().unwrap_or_else(|| json!({})),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let tool_results: Vec<ChatToolResult> = m
-            .tool_results_json
-            .as_deref()
-            .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
-            .map(|arr| {
-                arr.into_iter()
-                    .filter_map(|v| {
-                        Some(ChatToolResult {
-                            tool_call_id: v.get("toolCallId")?.as_str()?.to_string(),
-                            name: v.get("name")?.as_str()?.to_string(),
-                            content: v.get("content")?.as_str()?.to_string(),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let attachments = if idx == last_idx && m.role == "user" {
-            active_attachments.clone()
-        } else {
-            Vec::new()
-        };
-
-        // Beri catatan placeholder ringan bila pesan user lama punya metadata lampiran
-        let content = if idx != last_idx && m.role == "user" && m.attachments_json.is_some() {
-            format!("{}\n[Lampiran gambar sebelumnya]", m.content)
-        } else {
-            m.content.clone()
-        };
-
-        // Untuk pesan assistant dengan riwayat tool calls, pertahankan `tool_calls`
-        // (dan `reasoning_content` untuk DeepSeek) lalu pisahkan `tool_results` ke pesan `role: "tool"`.
-        if m.role == "assistant" {
-            let has_paired_results = !tool_calls.is_empty() && !tool_results.is_empty();
-            history.push(ChatMessage {
-                role: m.role.clone(),
-                content,
-                reasoning_content: m.reasoning_content.clone(),
-                tool_calls: if has_paired_results {
-                    tool_calls
-                } else {
-                    Vec::new()
-                },
-                tool_results: Vec::new(),
-                attachments: Vec::new(),
-            });
-            if has_paired_results {
-                history.push(ChatMessage {
-                    role: "tool".to_string(),
-                    content: String::new(),
-                    reasoning_content: None,
-                    tool_calls: Vec::new(),
-                    tool_results,
-                    attachments: Vec::new(),
-                });
-            }
-        } else {
-            history.push(ChatMessage {
-                role: m.role.clone(),
-                content,
-                reasoning_content: m.reasoning_content.clone(),
-                tool_calls,
-                tool_results,
-                attachments,
-            });
-        }
-    }
-    history
-}
-
-/// Menentukan daftar tool aktif sesuai aturan Fase 2 Q7 & Fase 3 Q5:
-/// - `supports_tools = false` atau `toolset_profile = no_tools` → 0 tool
-/// - `core_read_only` + mode `ask`/`autonomous` → 8 core read-only + 5 core mutasi = 13 tool
-/// - `full_read_only` / `full_with_mutations` + mode `ask`/`autonomous` → seluruh 27 tool
-/// - Saat `context_window <= 16384`, aktifkan *Compact Tool Schema* otomatis.
-fn resolve_active_tools(
-    supports_tools: bool,
-    toolset_raw: &str,
-    mutation_mode: &str,
-    context_window: u32,
-) -> (Vec<crate::mcp::catalog::ToolDefinition>, bool) {
-    if !supports_tools {
-        return (Vec::new(), false);
-    }
-    let profile = ToolsetProfile::parse(toolset_raw);
-    if matches!(profile, ToolsetProfile::NoTools) {
-        return (Vec::new(), false);
-    }
-    let allow_mutations = mutation_mode == "ask" || mutation_mode == "autonomous";
-    let mut tools = filter_tools_for_profile(profile, allow_mutations);
-    if allow_mutations {
-        match profile {
-            ToolsetProfile::CoreReadOnly => {
-                for def in all_tool_definitions() {
-                    if def.is_mutation
-                        && CORE_MUTATION_TOOLS.contains(&def.name)
-                        && !tools.iter().any(|t| t.name == def.name)
-                    {
-                        tools.push(def);
-                    }
-                }
-            }
-            ToolsetProfile::FullReadOnly => {
-                for def in all_tool_definitions() {
-                    if def.is_mutation && !tools.iter().any(|t| t.name == def.name) {
-                        tools.push(def);
-                    }
-                }
-            }
-            ToolsetProfile::FullWithMutations | ToolsetProfile::NoTools => {}
-        }
-    }
-
-    let is_compact = context_window <= COMPACT_SCHEMA_WINDOW_THRESHOLD;
-    if is_compact {
-        tools = tools.iter().map(compact_tool_schema).collect();
-    }
-    (tools, is_compact)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -973,9 +765,9 @@ pub async fn ai_send_message(
     }
 
     execute_rembug_turn(
-        &db,
-        &ai_state,
-        &mcp_state,
+        db.inner(),
+        ai_state.inner(),
+        &mcp_state.ctx,
         &input.thread_id,
         &profile_rec,
         &api_key,
@@ -984,191 +776,11 @@ pub async fn ai_send_message(
         input.include_auto_context,
         input.auto_context_text.as_deref(),
         history,
-        on_event,
-    )
-    .await
-}
-
-/// Helper bersama untuk menjalankan satu giliran `Rembug` (dipakai oleh `ai_send_message`
-/// dan `ai_regenerate_last_response` tanpa duplikasi alur streaming/persistensi).
-#[allow(clippy::too_many_arguments)]
-async fn execute_rembug_turn(
-    db: &State<'_, DbState>,
-    ai_state: &State<'_, AiChatState>,
-    mcp_state: &State<'_, McpServerState>,
-    thread_id_str: &str,
-    profile_rec: &crate::db::ai_chat::AiProfileRecord,
-    api_key: &str,
-    persona: &RembugPersonaView,
-    effective_mode: &str,
-    include_auto_context: bool,
-    auto_context_text: Option<&str>,
-    history: Vec<ChatMessage>,
-    on_event: Channel<AiStreamEvent>,
-) -> Result<(), String> {
-    let auto_context = if include_auto_context {
-        if let Some(txt) = auto_context_text.filter(|s| !s.trim().is_empty()) {
-            Some(txt.to_string())
-        } else {
-            let live_txt = build_compact_chart_context_text(&mcp_state.ctx).await;
-            if live_txt.is_empty() {
-                None
-            } else {
-                Some(live_txt)
-            }
-        }
-    } else if !profile_rec.public.supports_tools {
-        let live_txt = build_compact_chart_context_text(&mcp_state.ctx).await;
-        if live_txt.is_empty() {
-            None
-        } else {
-            Some(live_txt)
-        }
-    } else {
-        None
-    };
-
-    let context_window = resolve_context_window(
-        profile_rec.public.context_window,
-        &profile_rec.public.protocol,
-        &profile_rec.public.base_url,
-    );
-
-    let (tools, _is_compact) = resolve_active_tools(
-        profile_rec.public.supports_tools,
-        &profile_rec.public.toolset_profile,
-        effective_mode,
-        context_window,
-    );
-
-    let system_prompt = compose_system_prompt(
-        persona,
-        auto_context.as_deref(),
-        profile_rec.public.supports_tools,
-        !tools.is_empty(),
-    );
-
-    let (stream_seq, cancel_token) = ai_state.begin_stream(thread_id_str);
-    let thread_id = thread_id_str.to_string();
-
-    let loop_res = run_tool_loop(
-        ai_state,
-        &thread_id,
-        &mcp_state.ctx,
-        &profile_rec.public.protocol,
-        &profile_rec.public.base_url,
-        &profile_rec.public.model,
-        api_key,
-        &system_prompt,
-        history,
-        &tools,
-        effective_mode,
-        profile_rec.public.temperature,
-        profile_rec.public.max_tokens,
-        context_window,
-        &cancel_token,
         |ev| {
             let _ = on_event.send(ev);
         },
     )
-    .await;
-
-    ai_state.finish_stream(&thread_id, stream_seq);
-
-    match loop_res {
-        Ok(outcome) => {
-            if outcome.escalated_autonomous {
-                if let Ok(conn) = db.conn.lock() {
-                    let _ = update_thread(
-                        &conn,
-                        &thread_id,
-                        None,
-                        None,
-                        None,
-                        Some("autonomous"),
-                        None,
-                        None,
-                    );
-                }
-            }
-
-            let tool_calls_json = if outcome.tool_calls_executed.is_empty() {
-                None
-            } else {
-                serde_json::to_string(
-                    &outcome
-                        .tool_calls_executed
-                        .iter()
-                        .map(|tc| json!({ "id": tc.id, "name": tc.name, "arguments": tc.arguments }))
-                        .collect::<Vec<_>>(),
-                )
-                .ok()
-            };
-            let tool_results_json = if outcome.tool_results_executed.is_empty() {
-                None
-            } else {
-                serde_json::to_string(
-                    &outcome
-                        .tool_results_executed
-                        .iter()
-                        .map(|tr| json!({ "toolCallId": tr.tool_call_id, "name": tr.name, "content": tr.content }))
-                        .collect::<Vec<_>>(),
-                )
-                .ok()
-            };
-            let usage_json = if outcome.usage.prompt_tokens > 0 || outcome.usage.completion_tokens > 0 {
-                serde_json::to_string(&outcome.usage).ok()
-            } else {
-                None
-            };
-
-            let saved_msg = if !outcome.final_content.is_empty()
-                || !outcome.final_reasoning.is_empty()
-                || !outcome.tool_calls_executed.is_empty()
-            {
-                let conn = db
-                    .conn
-                    .lock()
-                    .map_err(|_| "Kunci database SQLite sedang sibuk.".to_string())?;
-                Some(
-                    insert_message(
-                        &conn,
-                        &thread_id,
-                        "assistant",
-                        &outcome.final_content,
-                        if outcome.final_reasoning.is_empty() {
-                            None
-                        } else {
-                            Some(&outcome.final_reasoning)
-                        },
-                        None,
-                        tool_calls_json.as_deref(),
-                        tool_results_json.as_deref(),
-                        usage_json.as_deref(),
-                    )
-                    .map_err(|e| format!("Gagal menyimpan respons asisten: {e}"))?,
-                )
-            } else {
-                None
-            };
-
-            if outcome.cancelled {
-                let _ = on_event.send(AiStreamEvent::Cancelled);
-            } else {
-                let _ = on_event.send(AiStreamEvent::Done {
-                    message_id: saved_msg.map(|m| m.id).unwrap_or_default(),
-                    finish_reason: outcome.finish_reason,
-                });
-            }
-            Ok(())
-        }
-        Err(err) => {
-            let _ = on_event.send(AiStreamEvent::Error {
-                message: err.clone(),
-            });
-            Err(err)
-        }
-    }
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1289,9 +901,9 @@ pub async fn ai_regenerate_last_response(
     }
 
     execute_rembug_turn(
-        &db,
-        &ai_state,
-        &mcp_state,
+        db.inner(),
+        ai_state.inner(),
+        &mcp_state.ctx,
         &input.thread_id,
         &profile_rec,
         &api_key,
@@ -1300,69 +912,9 @@ pub async fn ai_regenerate_last_response(
         input.include_auto_context,
         input.auto_context_text.as_deref(),
         history,
-        on_event,
+        |ev| {
+            let _ = on_event.send(ev);
+        },
     )
     .await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_build_history_from_db_replays_tool_calls_and_reasoning() {
-        let rows = vec![
-            AiMessage {
-                id: "m1".to_string(),
-                thread_id: "t1".to_string(),
-                role: "user".to_string(),
-                content: "Cek BTC".to_string(),
-                reasoning_content: None,
-                attachments_json: None,
-                tool_calls_json: None,
-                tool_results_json: None,
-                usage_json: None,
-                created_at: 1,
-            },
-            AiMessage {
-                id: "m2".to_string(),
-                thread_id: "t1".to_string(),
-                role: "assistant".to_string(),
-                content: "BTC bullish.".to_string(),
-                reasoning_content: Some("Analisa struktur dulu.".to_string()),
-                attachments_json: None,
-                tool_calls_json: Some(
-                    r#"[{"id":"tc1","name":"get_terminal_context","arguments":{}}]"#.to_string(),
-                ),
-                tool_results_json: Some(
-                    r#"[{"toolCallId":"tc1","name":"get_terminal_context","content":"{\"ok\":true}"}]"#
-                        .to_string(),
-                ),
-                usage_json: None,
-                created_at: 2,
-            },
-            AiMessage {
-                id: "m3".to_string(),
-                thread_id: "t1".to_string(),
-                role: "user".to_string(),
-                content: "Lanjutkan".to_string(),
-                reasoning_content: None,
-                attachments_json: None,
-                tool_calls_json: None,
-                tool_results_json: None,
-                usage_json: None,
-                created_at: 3,
-            },
-        ];
-
-        let history = build_history_from_db(&rows, Vec::new());
-        assert_eq!(history.len(), 4);
-        assert_eq!(history[1].role, "assistant");
-        assert_eq!(history[1].tool_calls.len(), 1);
-        assert_eq!(history[1].reasoning_content.as_deref(), Some("Analisa struktur dulu."));
-        assert_eq!(history[2].role, "tool");
-        assert_eq!(history[2].tool_results.len(), 1);
-        assert_eq!(history[2].tool_results[0].tool_call_id, "tc1");
-        assert_eq!(history[3].role, "user");
-    }
 }

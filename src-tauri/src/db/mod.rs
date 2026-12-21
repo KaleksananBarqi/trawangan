@@ -25,6 +25,7 @@ pub use scripts::{delete_pine_script, get_pine_scripts, save_pine_script, PineSc
 
 pub struct DbState {
     pub conn: Mutex<Connection>,
+    pub app_data_dir: PathBuf,
 }
 
 /// Menjalankan operasi closure di dalam satu transaksi SQLite dengan rollback otomatis saat gagal
@@ -56,12 +57,17 @@ pub fn init_connection(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Inisialisasi basis data SQLite desktop pada app_data_dir
-pub fn init_db(app_handle: &tauri::AppHandle) -> Result<Connection, Box<dyn std::error::Error>> {
-    let mut db_path = match app_handle.path().app_data_dir() {
+/// Menentukan direktori `app_data_dir` utama untuk SQLite dan brankas kriptografi lokal.
+pub fn resolve_app_data_dir(app_handle: &tauri::AppHandle) -> PathBuf {
+    match app_handle.path().app_data_dir() {
         Ok(dir) => dir,
         Err(_) => PathBuf::from("."),
-    };
+    }
+}
+
+/// Inisialisasi basis data SQLite desktop pada app_data_dir
+pub fn init_db(app_handle: &tauri::AppHandle) -> Result<Connection, Box<dyn std::error::Error>> {
+    let mut db_path = resolve_app_data_dir(app_handle);
 
     if !db_path.exists() {
         let _ = fs::create_dir_all(&db_path);

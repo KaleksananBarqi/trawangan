@@ -18,6 +18,16 @@ import { CustomFeedProvider } from './customProvider';
 import { isMacroIndexSymbol } from './macroIndexCatalog';
 import { resolveMacroAxisMode, syncCellMacroVelaAxis } from './macroVelaAxisAdapter';
 import { attachMainPaneOpacityAdapter, clampMainPaneOpacity } from './mainPaneOpacityAdapter';
+import {
+  applyContainerBackground,
+  buildThemeCandleConfig as buildThemeCandleConfigFromVisual,
+  installHollowCandleChromeGuardOnCell,
+  installStatuslineContrastGuardOnCell,
+  resolveVisualThemeState,
+  syncCellStatuslineColorsSafe,
+  type ResolvedVisualThemeState,
+} from './chartVisualChromeCoordinator';
+import { ChartViewportScaleCoordinator } from './chartViewportScaleCoordinator';
 import { marketFeed } from './market';
 import {
   StreamGuardCoordinator,
@@ -553,8 +563,7 @@ export class ChartSessionController implements WorkspaceChartPort {
   private showCurrentPriceLine: boolean;
   private priceScaleCountdown: boolean;
   private wallClock: any = null;
-  private priceScaleCountdownByCell = new WeakMap<any, boolean>();
-  private scalePriceOnlyByCell = new WeakMap<any, boolean>();
+  private viewportScale: ChartViewportScaleCoordinator;
   private isSyncingPaneTopology = false;
   private showVolume: boolean;
   private showWatermark: boolean;
@@ -647,6 +656,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.session = options.session || 'regular';
     this.showCurrentPriceLine = options.showCurrentPriceLine ?? true;
     this.priceScaleCountdown = options.priceScaleCountdown ?? options.showPriceScaleCountdown ?? false;
+    this.viewportScale = new ChartViewportScaleCoordinator(this.priceScaleCountdown);
     this.wallClock = options.wallClock ?? getSharedTerminalWallClock();
     this.showVolume = options.showVolume ?? true;
     this.showWatermark = options.showWatermark ?? true;
@@ -1903,9 +1913,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.installEnsurePaneGuard(cell);
     this.interceptApplyConfig(cell);
     this.enforceCurrentPriceLine(cell);
-    if (!this.priceScaleCountdownByCell.has(cell)) {
-      this.priceScaleCountdownByCell.set(cell, this.priceScaleCountdown);
-    }
+    this.viewportScale.seedCell(cell);
     this.enforcePriceScaleCountdown(cell);
     this.syncNativeVolumeColors(cell);
     this.syncCellMacroState(cell);
@@ -1913,9 +1921,6 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.installStatuslineContrastGuard(cell);
     attachMainPaneOpacityAdapter(cell, this.mainPaneObjectsOpacity);
     attachPriceScaleInputGuard(cell);
-    if (!this.scalePriceOnlyByCell.has(cell)) {
-      this.scalePriceOnlyByCell.set(cell, DEFAULT_SCALE_PRICE_ONLY);
-    }
     attachMainPanePriceScalePolicy(cell, {
       getScalePriceOnly: () => this.isScalePriceOnlyEnabled(cell),
       onToggleScalePriceOnly: () => {
@@ -2216,8 +2221,8 @@ export class ChartSessionController implements WorkspaceChartPort {
   public isPriceScaleCountdownEnabled(cell?: any): boolean {
     try {
       const targetCell = this.resolveTargetCell(cell);
-      if (targetCell && this.priceScaleCountdownByCell.has(targetCell)) {
-        return Boolean(this.priceScaleCountdownByCell.get(targetCell));
+      if (targetCell && this.viewportScale.hasCountdownForCell(targetCell)) {
+        return this.viewportScale.isCountdownEnabledForCell(targetCell);
       }
       const native = resolveNativeRenderer(targetCell);
       if (typeof native?.scene?.showCountdown === 'boolean') {
@@ -2241,13 +2246,14 @@ export class ChartSessionController implements WorkspaceChartPort {
     const boolVal = Boolean(enabled);
     try {
       this.priceScaleCountdown = boolVal;
+      this.viewportScale.setDefaultCountdown(boolVal);
       const targetCells = cell ? [this.resolveTargetCell(cell)] : this.getAllCells();
 
       let anyChanged = false;
       for (const targetCell of targetCells) {
         if (!targetCell) continue;
         const current = this.isPriceScaleCountdownEnabled(targetCell);
-        this.priceScaleCountdownByCell.set(targetCell, boolVal);
+        this.viewportScale.setCountdownForCell(targetCell, boolVal);
         if (current !== boolVal) {
           anyChanged = true;
         }
@@ -3106,108 +3112,20 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.notify();
   }
 
-  private resolveActiveThemeVisualState() {
-    const cfg = resolveThemeConfig(this.themePreset);
-    const isCustomPaletteActive = Boolean(this.customPalette && this.customPalette.enabled !== false);
-    const cp = this.customPalette;
-
-    const effectiveUp = isCustomPaletteActive && cp?.candles?.bullBody
-      ? cp.candles.bullBody
-      : this.customCandleColors?.bullColor || cfg.chart.upColor;
-
-    const effectiveDown = isCustomPaletteActive && cp?.candles?.bearBody
-      ? cp.candles.bearBody
-      : this.customCandleColors?.bearColor || cfg.chart.downColor;
-
-    const effectiveWickUp = isCustomPaletteActive && cp?.candles?.bullWick
-      ? cp.candles.bullWick
-      : this.customCandleColors?.bullColor || cfg.chart.wickUpColor || cfg.chart.upColor;
-
-    const effectiveWickDown = isCustomPaletteActive && cp?.candles?.bearWick
-      ? cp.candles.bearWick
-      : this.customCandleColors?.bearColor || cfg.chart.wickDownColor || cfg.chart.downColor;
-
-    const effectiveBorderUp = isCustomPaletteActive && cp?.candles?.bullBorder
-      ? cp.candles.bullBorder
-      : this.customCandleColors?.bullColor
-        ? deriveBorderColor(this.customCandleColors.bullColor, 0.15)
-        : cfg.chart.borderUpColor || cfg.chart.upColor;
-
-    const effectiveBorderDown = isCustomPaletteActive && cp?.candles?.bearBorder
-      ? cp.candles.bearBorder
-      : this.customCandleColors?.bearColor
-        ? deriveBorderColor(this.customCandleColors.bearColor, 0.15)
-        : cfg.chart.borderDownColor || cfg.chart.downColor;
-
-    const solidUpColor = effectiveUp;
-    const candleUpColor = this.hollowCandles ? 'rgba(0, 0, 0, 0)' : effectiveUp;
-
-    const candleColors: ActiveThemeCandleColors = {
-      upColor: candleUpColor,
-      downColor: effectiveDown,
-      borderUpColor: effectiveBorderUp,
-      borderDownColor: effectiveBorderDown,
-      wickUpColor: effectiveWickUp,
-      wickDownColor: effectiveWickDown,
-    };
-
-    const { background: effectiveBg, textColor: effectiveText, isDark: dark } = resolveEffectiveThemeColors(this.themePreset, this.customPalette);
-    const effectiveGrid = this.resolveEffectiveGridColor(effectiveText, dark);
-    const effectiveBorder = dark ? withAlpha(effectiveText, 0.14) : withAlpha(effectiveText, 0.18);
-    const effectiveCrosshair = dark ? withAlpha(effectiveText, 0.45) : withAlpha(effectiveText, 0.55);
-    const isCustomBg = this.customChartBackground?.mode === 'solid' || this.customChartBackground?.mode === 'gradient';
-
-    const globalRendererPatch = {
-      layout: {
-        background: isCustomBg ? 'transparent' : effectiveBg,
-        textColor: effectiveText,
-        borderColor: effectiveBorder,
-      },
-      grid: {
-        vertLines: { visible: this.gridMode !== 'hidden', color: effectiveGrid },
-        horzLines: { visible: this.gridMode !== 'hidden', color: effectiveGrid },
-      },
-      crosshair: {
-        color: effectiveCrosshair,
-        labelBackground: effectiveText,
-      },
-      panes: {
-        separatorColor: effectiveBorder,
-      },
-      priceScale: {
-        borderColor: effectiveBorder,
-        currentPriceLine: this.showCurrentPriceLine !== false,
-        countdown: this.isPriceScaleCountdownEnabled(),
-      },
-      timeScale: {
-        timezone: this.timezone,
-      },
-    };
-
-    return {
-      candleColors,
-      solidUpColor,
-      effectiveBg,
-      effectiveText,
-      effectiveGrid,
-      effectiveBorder,
-      effectiveCrosshair,
-      isCustomBg,
-      themeObj: {
-        background: isCustomBg ? 'transparent' : effectiveBg,
-        surfaceBackground: effectiveBg,
-        textColor: effectiveText,
-        gridColor: effectiveGrid,
-        borderColor: effectiveBorder,
-        crosshair: effectiveCrosshair,
-        crosshairColor: effectiveCrosshair,
-        upColor: effectiveUp,
-        downColor: effectiveDown,
-        fontSize: Math.max(9, Math.min(32, Math.round(this.fontSize))),
-        fontFamily: "var(--font-sans, 'Plus Jakarta Sans', sans-serif)",
-      },
-      globalRendererPatch,
-    };
+  private resolveActiveThemeVisualState(): ResolvedVisualThemeState {
+    return resolveVisualThemeState({
+      themePreset: this.themePreset,
+      fontSize: this.fontSize,
+      hollowCandles: this.hollowCandles,
+      gridMode: this.gridMode,
+      timezone: this.timezone,
+      showCurrentPriceLine: this.showCurrentPriceLine !== false,
+      priceScaleCountdown: this.isPriceScaleCountdownEnabled(),
+      customCandleColors: this.customCandleColors,
+      customPalette: this.customPalette,
+      customChartBackground: this.customChartBackground,
+      resolveGridColor: (effectiveText, isDark) => this.resolveEffectiveGridColor(effectiveText, isDark),
+    });
   }
 
   private resolveActiveThemeCandleColors(): ActiveThemeCandleColors {
@@ -3227,101 +3145,20 @@ export class ChartSessionController implements WorkspaceChartPort {
     }
   }
 
-  /**
-   * Menjaga agar garis harga berjalan & label sumbu Y pada candle bullish tetap solid
-   * saat mode Hollow Candles membuat candles.upColor transparan.
-   */
   private installHollowCandleChromeGuard(cell: any): void {
-    const chart = cell?.chart || cell?.inner;
-    const renderer = chart?.renderer?.renderer || chart?.renderer;
-    const chrome = renderer?.chrome;
-    if (!chrome || typeof chrome.priceElementColor !== 'function') return;
-    if ((chrome.priceElementColor as any).__trawanganHollowGuard) return;
-
-    const orig = chrome.priceElementColor;
-    const controller = this;
-    const wrapped = function (this: any, scene: any, coords: any, theme: any, ...rest: any[]) {
-      const result = orig.call(this, scene, coords, theme, ...rest);
-      if (
-        controller.hollowCandles &&
-        (result === 'rgba(0, 0, 0, 0)' || result === 'rgba(0,0,0,0)' || result === 'transparent')
-      ) {
-        return controller.resolveActiveThemeVisualState().solidUpColor || result;
-      }
-      return result;
-    };
-    (wrapped as any).__trawanganHollowGuard = true;
-    chrome.priceElementColor = wrapped;
+    installHollowCandleChromeGuardOnCell(
+      cell,
+      () => this.hollowCandles,
+      () => this.resolveActiveThemeVisualState()
+    );
   }
 
-  /**
-   * Menyinkronkan ulang warna statusline pada satu sel dengan aman.
-   */
   private syncCellStatuslineColors(cell: any): void {
-    if (typeof cell?.syncStatuslineColors === 'function') {
-      try { cell.syncStatuslineColors(); } catch (_) { }
-    }
+    syncCellStatuslineColorsSafe(cell);
   }
 
-  /**
-   * Menjaga agar warna angka OHLC & persentase perubahan di statusline tetap terbaca
-   * saat mode Hollow Candles membuat upColor transparan atau saat warna lilin ber-kontras rendah.
-   * Urutan fallback: warna body -> warna border/wick -> warna teks utama tema.
-   */
   private installStatuslineContrastGuard(cell: any): void {
-    const statusline = cell?.statusline || cell?.chart?.statusline;
-    if (!statusline || typeof statusline.setDirectionColors !== 'function') return;
-    if ((statusline.setDirectionColors as any).__trawanganContrastGuard) {
-      this.syncCellStatuslineColors(cell);
-      return;
-    }
-
-    const origSetDirectionColors = statusline.setDirectionColors.bind(statusline);
-    const controller = this;
-    const wrapped = function (
-      up: string | null,
-      down: string | null,
-      isUp: ((bar: any) => boolean) | null = null,
-      readout: 'ohlc' | 'value' = 'ohlc'
-    ) {
-      const visual = controller.resolveActiveThemeVisualState();
-      const chart = cell?.chart || cell?.inner;
-      const renderer = chart?.renderer?.renderer || chart?.renderer;
-      const cfg = typeof renderer?.getConfig === 'function' ? renderer.getConfig() : null;
-      const bg = visual.effectiveBg || '#0F0F0F';
-      const fallbackText = visual.effectiveText || '#F7F7F7';
-
-      const upFallbackBorder =
-        cfg?.candles?.borderUpColor ||
-        cfg?.candles?.wickUpColor ||
-        visual.candleColors.borderUpColor ||
-        visual.candleColors.wickUpColor ||
-        visual.solidUpColor;
-      const downFallbackBorder =
-        cfg?.candles?.borderDownColor ||
-        cfg?.candles?.wickDownColor ||
-        visual.candleColors.borderDownColor ||
-        visual.candleColors.wickDownColor;
-
-      const safeUp = resolveReadableOhlcColor(
-        bg,
-        up ?? visual.candleColors.upColor,
-        upFallbackBorder,
-        fallbackText
-      );
-      const safeDown = resolveReadableOhlcColor(
-        bg,
-        down ?? visual.candleColors.downColor,
-        downFallbackBorder,
-        fallbackText
-      );
-
-      return origSetDirectionColors(safeUp, safeDown, isUp, readout);
-    };
-    (wrapped as any).__trawanganContrastGuard = true;
-    statusline.setDirectionColors = wrapped;
-
-    this.syncCellStatuslineColors(cell);
+    installStatuslineContrastGuardOnCell(cell, () => this.resolveActiveThemeVisualState());
   }
 
   /**
@@ -3353,30 +3190,16 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.applyBackground();
   }
 
-  private buildThemeCandleConfig(visual: ReturnType<ChartSessionController['resolveActiveThemeVisualState']>) {
-    const borderRestore =
-      !this.hollowCandles && this.pendingRestoreBorderVisible !== undefined
-        ? { borderVisible: this.pendingRestoreBorderVisible }
-        : {};
+  private buildThemeCandleConfig(visual: ResolvedVisualThemeState) {
+    const patch = buildThemeCandleConfigFromVisual(
+      visual,
+      this.hollowCandles,
+      this.pendingRestoreBorderVisible
+    );
     if (!this.hollowCandles) {
       this.pendingRestoreBorderVisible = undefined;
     }
-    return {
-      candles: {
-        upColor: visual.candleColors.upColor,
-        downColor: visual.candleColors.downColor,
-        borderUpColor: visual.candleColors.borderUpColor,
-        borderDownColor: visual.candleColors.borderDownColor,
-        wickUpColor: visual.candleColors.wickUpColor,
-        wickDownColor: visual.candleColors.wickDownColor,
-        ...(this.hollowCandles ? { borderVisible: true } : borderRestore),
-      },
-      bars: {
-        upColor: visual.solidUpColor,
-        downColor: visual.candleColors.downColor,
-      },
-      grid: visual.globalRendererPatch.grid,
-    };
+    return patch;
   }
 
   /**
@@ -3477,72 +3300,11 @@ export class ChartSessionController implements WorkspaceChartPort {
    * Menerapkan latar belakang kanvas kustom ke elemen container/wrapper grafik (#128)
    */
   public applyBackground(): void {
-    if (!this.container) return;
-    const cfg = resolveThemeConfig(this.themePreset);
-    const custom = this.customChartBackground;
-    const isCustom = custom?.mode === 'solid' || custom?.mode === 'gradient';
-
-    let backgroundValue = cfg.chart.background;
-    if (custom?.mode === 'gradient') {
-      const top = custom.gradientTop || '#0F0F0F';
-      const bottom = custom.gradientBottom || '#181A20';
-      backgroundValue = `linear-gradient(180deg, ${top}, ${bottom})`;
-    } else if (custom?.mode === 'solid') {
-      backgroundValue = custom.solidColor || '#0F0F0F';
-    } else {
-      backgroundValue = cfg.chart.background;
-    }
-
-    // Hitung warna latar belakang, teks, dan mode gelap efektif untuk grafik
-    const {
-      background: chartBg,
-      textColor: chartText,
-      isDark: chartIsDark
-    } = resolveEffectiveThemeColors(
-      this.themePreset,
-      this.customPalette
-    );
-    const effectiveChartBg = isCustom
-      ? (custom?.mode === 'solid' ? (custom.solidColor || '#0F0F0F') : '#0F0F0F')
-      : chartBg;
-
-    // Setel latar belakang dan isolasi penuh seluruh 26 token CSS Vela lokal (--vela-*) pada container grafik
-    if (this.container.style) {
-      this.container.style.background = backgroundValue;
-      if (typeof this.container.style.setProperty === 'function') {
-        const velaTokens = generateVelaThemeTokens(
-          effectiveChartBg,
-          chartText,
-          chartIsDark ? withAlpha(chartText, 0.14) : withAlpha(chartText, 0.18)
-        );
-        for (const [tokenKey, tokenVal] of Object.entries(velaTokens)) {
-          this.container.style.setProperty(tokenKey, tokenVal);
-        }
-      }
-    }
-
-    // Paksa seluruh elemen wrapper internal Vela menjadi transparan agar tidak menutupi kanvas WebGL2
-    const forceTransparent = (el: Element) => {
-      if (typeof (el as any)?.style?.setProperty === 'function') {
-        (el as HTMLElement).style.setProperty('background', 'transparent', 'important');
-      } else if ((el as HTMLElement)?.style) {
-        (el as HTMLElement).style.background = 'transparent';
-      }
-    };
-
-    try {
-      if (typeof this.container.querySelectorAll === 'function') {
-        const internalWrappers = this.container.querySelectorAll(
-          '.vela-container, .vela-container > div, [data-vela-wrapper], .vela-plot'
-        );
-        internalWrappers.forEach(forceTransparent);
-      }
-      if (this.container.children) {
-        for (const child of Array.from(this.container.children)) {
-          forceTransparent(child);
-        }
-      }
-    } catch (_) { }
+    applyContainerBackground(this.container, {
+      themePreset: this.themePreset,
+      customChartBackground: this.customChartBackground,
+      customPalette: this.customPalette,
+    });
   }
 
   /**
@@ -4311,10 +4073,7 @@ export class ChartSessionController implements WorkspaceChartPort {
    */
   public isScalePriceOnlyEnabled(cell?: any): boolean {
     const targetCell = this.resolveTargetCell(cell);
-    if (targetCell && this.scalePriceOnlyByCell.has(targetCell)) {
-      return Boolean(this.scalePriceOnlyByCell.get(targetCell));
-    }
-    return DEFAULT_SCALE_PRICE_ONLY;
+    return this.viewportScale.isScalePriceOnlyEnabled(targetCell);
   }
 
   /**
@@ -4329,9 +4088,7 @@ export class ChartSessionController implements WorkspaceChartPort {
   ): boolean {
     const targetCell = this.resolveTargetCell(cell);
     const nextValue = Boolean(enabled);
-    if (targetCell) {
-      this.scalePriceOnlyByCell.set(targetCell, nextValue);
-    }
+    this.viewportScale.setScalePriceOnlyForCell(targetCell, nextValue);
 
     const chart = targetCell?.chart || targetCell?.inner;
     const native = chart?.renderer?.renderer || chart?.renderer;

@@ -10,6 +10,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit},
     ChaCha20Poly1305, Nonce,
 };
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -145,6 +146,85 @@ pub fn open_secret_in_dir(app_data_dir: &Path, encoded: &str) -> Result<String, 
     open_aead(&key, encoded)
 }
 
+/// Menunjukkan apakah payload sudah memakai format AEAD `v3:` terbaru (atau kosong).
+pub fn is_aead_sealed(encoded: &str) -> bool {
+    encoded.is_empty() || encoded.starts_with(SEAL_V3_PREFIX)
+}
+
+/// Menurunkan kunci legacy `broker_bridge` (hanya untuk dekripsi migrasi mundur).
+fn derive_legacy_xor_key() -> [u8; 32] {
+    let host_hint = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| "trawangan_local_host".to_string());
+    let user_hint = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "trader".to_string());
+    let mut hasher = Sha256::new();
+    hasher.update(b"trawangan_vault_v1::");
+    hasher.update(host_hint.as_bytes());
+    hasher.update(b"::");
+    hasher.update(user_hint.as_bytes());
+    let digest = hasher.finalize();
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&digest);
+    key
+}
+
+fn xor_sha256_legacy_stream(key: &[u8; 32], nonce: Option<&[u8]>, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    for (idx, b) in data.iter().enumerate() {
+        let mut block_hasher = Sha256::new();
+        block_hasher.update(key);
+        if let Some(n) = nonce {
+            block_hasher.update(n);
+        }
+        block_hasher.update((idx as u64).to_le_bytes());
+        let stream_byte = block_hasher.finalize()[0];
+        out.push(b ^ stream_byte);
+    }
+    out
+}
+
+/// Dekoder privat format legacy `broker_bridge` (`v2:<nonce>:<b64>` maupun raw base64 `v1`).
+fn open_legacy_xor_secret(encoded: &str) -> Result<String, String> {
+    let key = derive_legacy_xor_key();
+    if let Some(rest) = encoded.strip_prefix("v2:") {
+        let (nonce_hex, b64) = rest
+            .split_once(':')
+            .ok_or_else(|| "Struktur ciphertext legacy v2 tidak valid.".to_string())?;
+        let nonce = hex::decode(nonce_hex)
+            .map_err(|e| format!("Nonce legacy v2 tidak valid: {e}"))?;
+        let cipher = BASE64
+            .decode(b64)
+            .map_err(|e| format!("Payload legacy v2 tidak valid: {e}"))?;
+        let out = xor_sha256_legacy_stream(&key, Some(&nonce), &cipher);
+        return String::from_utf8(out)
+            .map_err(|e| format!("Hasil dekripsi legacy v2 bukan UTF-8: {e}"));
+    }
+
+    // Kompatibilitas mundur format v1 (raw base64 tanpa nonce)
+    let cipher = BASE64
+        .decode(encoded)
+        .map_err(|e| format!("Payload legacy v1 tidak valid: {e}"))?;
+    let out = xor_sha256_legacy_stream(&key, None, &cipher);
+    String::from_utf8(out).map_err(|e| format!("Hasil dekripsi legacy v1 bukan UTF-8: {e}"))
+}
+
+/// Membuka secret dengan format AEAD `v3:` sebagai prioritas utama, lalu fallback transparan
+/// ke dekoder legacy XOR-SHA256 (`v2:`/raw `v1`) agar kredensial broker lama tetap terbaca.
+pub fn open_secret_with_legacy_fallback(
+    app_data_dir: &Path,
+    encoded: &str,
+) -> Result<String, String> {
+    if encoded.is_empty() {
+        return Ok(String::new());
+    }
+    if encoded.starts_with(SEAL_V3_PREFIX) {
+        return open_secret_in_dir(app_data_dir, encoded);
+    }
+    open_legacy_xor_secret(encoded)
+}
+
 /// Menyamarkan API key agar aman dikirim ke WebView (mis. `sk-••••abcd`).
 pub fn mask_api_key(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -228,5 +308,51 @@ mod tests {
         assert_eq!(mask_api_key(""), "");
         assert_eq!(mask_api_key("short"), "••••");
         assert_eq!(mask_api_key("sk-1234567890abcd"), "sk-••••abcd");
+    }
+
+    #[test]
+    fn test_legacy_v1_and_v2_fallback_plus_v3_aead_detection() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "trawangan_vault_legacy_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1)
+        ));
+
+        let plain = "legacy-broker-secret-42";
+        let legacy_key = derive_legacy_xor_key();
+
+        // Format legacy v1 (raw base64 tanpa nonce)
+        let v1_bytes = xor_sha256_legacy_stream(&legacy_key, None, plain.as_bytes());
+        let v1_encoded = BASE64.encode(v1_bytes);
+        assert!(!is_aead_sealed(&v1_encoded));
+        assert_eq!(
+            open_secret_with_legacy_fallback(&temp_dir, &v1_encoded).unwrap(),
+            plain
+        );
+
+        // Format legacy v2 (dengan nonce hex 16 byte)
+        let nonce = [7u8; 16];
+        let v2_bytes = xor_sha256_legacy_stream(&legacy_key, Some(&nonce), plain.as_bytes());
+        let v2_encoded = format!("v2:{}:{}", hex::encode(nonce), BASE64.encode(v2_bytes));
+        assert!(!is_aead_sealed(&v2_encoded));
+        assert_eq!(
+            open_secret_with_legacy_fallback(&temp_dir, &v2_encoded).unwrap(),
+            plain
+        );
+
+        // Format AEAD v3 (terbaru)
+        let v3_encoded = seal_secret_in_dir(&temp_dir, plain).unwrap();
+        assert!(is_aead_sealed(&v3_encoded));
+        assert_eq!(
+            open_secret_with_legacy_fallback(&temp_dir, &v3_encoded).unwrap(),
+            plain
+        );
+
+        // Pastikan ciphertext v3 yang dirusak tetap ditolak dan tidak jatuh ke legacy decoder
+        let mut tampered = v3_encoded;
+        let last = tampered.pop().unwrap();
+        tampered.push(if last == 'A' { 'B' } else { 'A' });
+        assert!(open_secret_with_legacy_fallback(&temp_dir, &tampered).is_err());
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

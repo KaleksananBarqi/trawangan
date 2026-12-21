@@ -8,8 +8,9 @@
 //! - Aksi yang ditolak/tidak dicentang dikembalikan sebagai `{ "rejectedByUser": true }`
 
 use crate::ai::context_guard::apply_context_budget_guard;
+use crate::ai::protocols::{adapter_for_protocol, LlmWireAdapter};
 use crate::ai::providers::{
-    prune_old_attachments, stream_chat_turn, ChatMessage, ChatToolCall, ChatToolResult, DeltaKind,
+    prune_old_attachments, ChatMessage, ChatToolCall, ChatToolResult, DeltaKind,
     ProviderCallConfig,
 };
 use crate::ai::{
@@ -43,10 +44,57 @@ fn gen_batch_id() -> String {
     format!("mb_{}_{}", chrono::Utc::now().timestamp_millis(), hex::encode(rnd))
 }
 
+/// Menjalankan loop streaming + tool-calling *in-process* menggunakan adapter protokol produksi.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_tool_loop<F>(
+    ai_state: &AiChatState,
+    thread_id: &str,
+    mcp_ctx: &McpContext,
+    protocol: &str,
+    base_url: &str,
+    model: &str,
+    api_key: &str,
+    system_prompt: &str,
+    history: Vec<ChatMessage>,
+    tools: &[ToolDefinition],
+    initial_mutation_mode: &str,
+    temperature: Option<f64>,
+    max_tokens: Option<u32>,
+    context_window: u32,
+    cancel: &CancellationToken,
+    emit: F,
+) -> Result<ToolLoopOutcome, String>
+where
+    F: FnMut(AiStreamEvent) + Send,
+{
+    let adapter = adapter_for_protocol(protocol);
+    run_tool_loop_with_adapter(
+        &adapter,
+        ai_state,
+        thread_id,
+        mcp_ctx,
+        protocol,
+        base_url,
+        model,
+        api_key,
+        system_prompt,
+        history,
+        tools,
+        initial_mutation_mode,
+        temperature,
+        max_tokens,
+        context_window,
+        cancel,
+        emit,
+    )
+    .await
+}
+
 /// Menjalankan loop streaming + tool-calling *in-process* hingga model selesai menjawab,
 /// user membatalkan stream, atau mencapai batas `MAX_TOOL_ITERATIONS`.
 #[allow(clippy::too_many_arguments)]
-pub async fn run_tool_loop<F>(
+pub async fn run_tool_loop_with_adapter<A, F>(
+    adapter: &A,
     ai_state: &AiChatState,
     thread_id: &str,
     mcp_ctx: &McpContext,
@@ -65,7 +113,8 @@ pub async fn run_tool_loop<F>(
     mut emit: F,
 ) -> Result<ToolLoopOutcome, String>
 where
-    F: FnMut(AiStreamEvent),
+    A: LlmWireAdapter,
+    F: FnMut(AiStreamEvent) + Send,
 {
     let mut agg_content = String::new();
     let mut agg_reasoning = String::new();
@@ -117,11 +166,13 @@ where
             max_tokens,
         };
 
-        let turn = stream_chat_turn(&ai_state.http_client, &cfg, cancel, |delta| match delta {
+        let mut on_delta = |delta: DeltaKind| match delta {
             DeltaKind::Text(d) => emit(AiStreamEvent::TextDelta { delta: d }),
             DeltaKind::Reasoning(d) => emit(AiStreamEvent::ReasoningDelta { delta: d }),
-        })
-        .await?;
+        };
+        let turn = adapter
+            .stream_turn(&ai_state.http_client, &cfg, cancel, &mut on_delta)
+            .await?;
 
         agg_usage.prompt_tokens += turn.usage.prompt_tokens;
         agg_usage.completion_tokens += turn.usage.completion_tokens;

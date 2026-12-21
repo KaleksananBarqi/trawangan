@@ -13,6 +13,7 @@ use crate::db::DbState;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -451,11 +452,12 @@ pub(crate) fn resolve_broker_adapter(
 /// Gerbang prasyarat terpusat berbasis koneksi SQLite (memudahkan pengujian unit tanpa `AppHandle`).
 pub(crate) fn prepare_adapter_from_conn(
     conn: &Connection,
+    vault_dir: &Path,
     mt5_state: &Mt5BridgeState,
     broker_id: &str,
     require_verified: bool,
 ) -> Result<ResolvedBrokerAdapter, String> {
-    let cfg = load_stored_broker(conn, broker_id)?;
+    let cfg = load_stored_broker(conn, vault_dir, broker_id)?;
     if require_verified && !cfg.is_verified {
         return Err(
             "Broker belum terverifikasi. Jalankan 'Tes Koneksi & Verifikasi' di Pengaturan terlebih dahulu."
@@ -473,7 +475,7 @@ pub(crate) fn prepare_verified_adapter(
     broker_id: &str,
 ) -> Result<ResolvedBrokerAdapter, String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
-    prepare_adapter_from_conn(&conn, mt5_state, broker_id, true)
+    prepare_adapter_from_conn(&conn, &db.app_data_dir, mt5_state, broker_id, true)
 }
 
 /// Varian gerbang untuk alur verifikasi koneksi sebelum `is_verified` ditandai aktif.
@@ -483,5 +485,5 @@ pub(crate) fn prepare_unverified_adapter(
     broker_id: &str,
 ) -> Result<ResolvedBrokerAdapter, String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
-    prepare_adapter_from_conn(&conn, mt5_state, broker_id, false)
+    prepare_adapter_from_conn(&conn, &db.app_data_dir, mt5_state, broker_id, false)
 }

@@ -40,6 +40,12 @@
     isBuiltInTheme,
   } from "../../constants/themes";
   import { transitionThemeState } from "../../services/themeEngine";
+  import {
+    beginThemeColorEdit,
+    commitInPlaceUserThemeEdit,
+    commitSaveAsUserTheme,
+    sanitizeHexColor,
+  } from "../../services/themeEditorController";
   import { isDarkColor } from "../../utils/colorUtils";
   import { tr, trInstant } from "../../i18n";
   import type {
@@ -183,27 +189,10 @@
 
   function handleStartEditThemeColors(preset: any, e?: MouseEvent) {
     e?.stopPropagation();
-    const isUser = savedUserThemes.some((t) => t.id === preset.id);
-    let targetPalette: CustomThemePalette;
-
-    if (isUser) {
-      const userTheme = savedUserThemes.find((t) => t.id === preset.id);
-      targetPalette = userTheme?.palette
-        ? JSON.parse(JSON.stringify(userTheme.palette))
-        : buildCustomPaletteFromPreset(preset.id as any, savedUserThemes);
-      editingUserThemeId = preset.id;
-      editingUserThemeName = preset.name;
-    } else {
-      targetPalette = buildCustomPaletteFromPreset(
-        preset.id as any,
-        savedUserThemes,
-      );
-      editingUserThemeId = null;
-      editingUserThemeName = null;
-    }
-
-    targetPalette.enabled = true;
-    onUpdateSettings({ customPalette: targetPalette });
+    const session = beginThemeColorEdit(preset, savedUserThemes);
+    editingUserThemeId = session.editingUserThemeId;
+    editingUserThemeName = session.editingUserThemeName;
+    onUpdateSettings({ customPalette: session.palette });
 
     if (typeof document !== "undefined") {
       const studioBox = document.querySelector(".custom-studio-box");
@@ -215,14 +204,12 @@
     if (!editingUserThemeId) return;
     const targetId = editingUserThemeId;
     const targetName = editingUserThemeName || "Tema";
-
-    const patch = transitionThemeState(settings, {
-      type: "UPDATE_USER_THEME_PALETTE",
-      themeId: targetId,
-      palette: currentPalette,
-      mode: isPaletteDark ? "dark" : "light",
-    });
-
+    const patch = commitInPlaceUserThemeEdit(
+      settings,
+      targetId,
+      currentPalette,
+      isPaletteDark,
+    );
     onUpdateSettings(patch);
 
     showToast(`Warna tema "${targetName}" berhasil diperbarui!`);
@@ -392,39 +379,22 @@
   }
 
   function handleConfirmSaveAs() {
-    const cleanName = saveAsThemeName.trim();
-    if (!cleanName) {
-      saveAsError = "Nama tema tidak boleh kosong.";
+    const result = commitSaveAsUserTheme(
+      settings,
+      saveAsThemeName,
+      saveAsThemeMode,
+      currentPalette,
+    );
+    if (!result.ok) {
+      saveAsError = result.error;
       return;
     }
-
-    const lowerName = cleanName.toLowerCase();
-    const isBuiltInDuplicate = Object.values(THEME_PRESETS).some(
-      (p) =>
-        p.name.trim().toLowerCase() === lowerName ||
-        p.id.toLowerCase() === lowerName,
-    );
-    const isUserDuplicate = savedUserThemes.some(
-      (t) => t.name.trim().toLowerCase() === lowerName,
-    );
-
-    if (isBuiltInDuplicate || isUserDuplicate) {
-      saveAsError = "Nama tema sudah digunakan, gunakan nama lain.";
-      return;
-    }
-
-    const patch = transitionThemeState(settings, {
-      type: "SAVE_USER_THEME",
-      name: cleanName,
-      mode: saveAsThemeMode,
-      palette: currentPalette,
-    });
-    onUpdateSettings(patch);
+    onUpdateSettings(result.patch);
 
     isSaveAsModalOpen = false;
     saveAsThemeName = "";
     saveAsError = null;
-    showToast(`Tema "${cleanName}" berhasil disimpan!`);
+    showToast(`Tema "${result.cleanName}" berhasil disimpan!`);
   }
 
   function handleOpenRename(

@@ -1,7 +1,7 @@
 use super::*;
 use super::adapter::{
     close_all_positions_with_adapter, modify_partial_tpsl_price_with_adapter,
-    modify_pending_order_with_adapter, prepare_adapter_from_conn, shared_http_client,
+    modify_pending_order_with_adapter, shared_http_client,
     upsert_partial_tpsl_with_adapter, BrokerAdapter, BrokerCapabilities,
 };
 use super::binance::BinanceAdapter;
@@ -15,6 +15,31 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
+
+fn test_vault_dir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("trawangan_broker_bridge_test_vault");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn seal_secret(plain: &str) -> String {
+    crate::crypto_vault::seal_secret_in_dir(&test_vault_dir(), plain).unwrap()
+}
+
+fn prepare_adapter_from_conn(
+    conn: &rusqlite::Connection,
+    mt5_state: &Mt5BridgeState,
+    broker_id: &str,
+    require_verified: bool,
+) -> Result<super::adapter::ResolvedBrokerAdapter, String> {
+    super::adapter::prepare_adapter_from_conn(
+        conn,
+        &test_vault_dir(),
+        mt5_state,
+        broker_id,
+        require_verified,
+    )
+}
 
 /// Helper tes: request sah EA MT5 (tanpa header Origin).
 fn call_mt5(
@@ -5069,7 +5094,7 @@ async fn test_t283_mt5_protection_commands_via_adapter_and_verified_gate() {
     let mt5_state = Mt5BridgeState::new();
 
     // 1. Belum ada config MT5 -> ditolak
-    let err_missing = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &mt5_state)
+    let err_missing = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &test_vault_dir(), &mt5_state)
         .err()
         .unwrap();
     assert!(err_missing.contains("belum dikonfigurasi"), "{}", err_missing);
@@ -5086,7 +5111,7 @@ async fn test_t283_mt5_protection_commands_via_adapter_and_verified_gate() {
         rusqlite::params![seal_secret("tok-prot"), loopback_url],
     )
     .unwrap();
-    let err_unverified = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &mt5_state)
+    let err_unverified = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &test_vault_dir(), &mt5_state)
         .err()
         .unwrap();
     assert!(
@@ -5101,7 +5126,7 @@ async fn test_t283_mt5_protection_commands_via_adapter_and_verified_gate() {
         [],
     )
     .unwrap();
-    let err_remote = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &mt5_state)
+    let err_remote = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &test_vault_dir(), &mt5_state)
         .err()
         .unwrap();
     assert!(
@@ -5116,7 +5141,7 @@ async fn test_t283_mt5_protection_commands_via_adapter_and_verified_gate() {
         rusqlite::params![loopback_url],
     )
     .unwrap();
-    let adapter = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &mt5_state).unwrap();
+    let adapter = Mt5LoopbackAdapter::from_verified_loopback_conn(&conn, &test_vault_dir(), &mt5_state).unwrap();
 
     let cache_set = Arc::clone(&mt5_state.cache);
     let ea_set = tokio::spawn(async move {
@@ -5273,7 +5298,7 @@ async fn test_t283_mt5_market_data_and_watch_symbols_via_adapter() {
     assert_eq!(protections.len(), 1);
     assert_eq!(protections[0].ticket, "40001");
 
-    let symbols_no_cfg = Mt5LoopbackAdapter::list_symbols_from_conn(Some(&conn), &mt5_state).unwrap();
+    let symbols_no_cfg = Mt5LoopbackAdapter::list_symbols_from_conn(Some(&conn), Some(&test_vault_dir()), &mt5_state).unwrap();
     assert_eq!(symbols_no_cfg.len(), 1);
     assert_eq!(symbols_no_cfg[0].symbol, "EURUSD");
 
@@ -5308,7 +5333,7 @@ async fn test_t283_mt5_market_data_and_watch_symbols_via_adapter() {
     .unwrap();
 
     // list_symbols_from_conn sinkronkan token ke cache via ensure_mt5_loopback_listener
-    let symbols_with_cfg = Mt5LoopbackAdapter::list_symbols_from_conn(Some(&conn), &mt5_state).unwrap();
+    let symbols_with_cfg = Mt5LoopbackAdapter::list_symbols_from_conn(Some(&conn), Some(&test_vault_dir()), &mt5_state).unwrap();
     assert_eq!(symbols_with_cfg.len(), 1);
     assert_eq!(mt5_state.cache.lock().unwrap().expected_token, "tok-candles");
 
@@ -5343,6 +5368,7 @@ async fn test_t283_mt5_market_data_and_watch_symbols_via_adapter() {
 
     let candles = Mt5LoopbackAdapter::fetch_candles_from_conn(
         Some(&conn),
+        Some(&test_vault_dir()),
         &mt5_state,
         " MT5:EURUSD ",
         "15m",
@@ -5376,6 +5402,7 @@ async fn test_t283_endpoint_defaults_save_hook_and_capabilities_alignment() {
 
     let saved_bx = save_broker_credentials_with_conn(
         &conn,
+        &test_vault_dir(),
         &mt5_state,
         SaveBrokerCredentialsInput {
             broker_id: "bitunix".to_string(),
@@ -5391,6 +5418,7 @@ async fn test_t283_endpoint_defaults_save_hook_and_capabilities_alignment() {
 
     let saved_mt5 = save_broker_credentials_with_conn(
         &conn,
+        &test_vault_dir(),
         &mt5_state,
         SaveBrokerCredentialsInput {
             broker_id: "mt5".to_string(),

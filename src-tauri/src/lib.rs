@@ -38,11 +38,13 @@ pub fn run() {
             app.manage(logger::LoggerState::new(log_dir));
 
             // Inisialisasi basis data SQLite
+            let app_data_dir = db::resolve_app_data_dir(app.handle());
             let conn = init_db(app.handle())
                 .expect("Gagal menginisialisasi basis data SQLite Trawangan");
             
             app.manage(DbState {
                 conn: Mutex::new(conn),
+                app_data_dir,
             });
             app.manage(MarketService::new());
             app.manage(bridge::BridgeState::new());

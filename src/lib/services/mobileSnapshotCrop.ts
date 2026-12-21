@@ -643,7 +643,7 @@ export function resolveLiveChartSnapshotGeometry(
     getPlotMetrics: () => priceScaleOverlayController.getPlotMetrics(),
     getTimeX: (t) => priceScaleOverlayController.getTimeX(t),
     getPriceY: (p) => priceScaleOverlayController.getPriceY(p),
-    getPlanDrawingIds: (pid) => chartDrawingController.getPlanDrawingIds(pid),
+    getPlanDrawingIds: (pid) => chartDrawingController.planLifecycle.getPlanDrawingIds(pid),
     getActiveDrawings: () => chartDrawingController.getSnapshot().activeDrawings || [],
   });
 }
