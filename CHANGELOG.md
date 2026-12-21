@@ -5,6 +5,24 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.75.0] - 2026-12-21
+
+### 🚀 Ditambahkan (Added)
+- **Skrip Bantu CLI untuk *Local MCP Bridge*:**
+  - Kini tersedia skrip bantu baris perintah siap pakai untuk memanggil fitur baca maupun mutasi *Local MCP Bridge* secara langsung dari terminal atau alur otomatisasi lokal dengan lebih praktis.
+
+### 🔄 Diubah (Changed)
+- **Peningkatan Keamanan Penyimpanan Kredensial Broker:**
+  - Seluruh rahasia akun pada *Opt-In Execution Bridge* (Binance, Bitunix, dan jembatan lokal MT5) kini dilindungi enkripsi terautentikasi modern yang setara dengan brankas kunci **Rembug**. Kredensial lama yang sudah tersimpan tetap terbaca otomatis tanpa perlu diisi ulang, dan otomatis diperbarui ke format keamanan terbaru saat Anda menyimpannya kembali.
+- **Perilaku *Local MCP Bridge*, **Rembug**, & *Snapshot* Lebih Konsisten:**
+  - Validasi parameter, batas izin mutasi, serta penandaan sumber aksi AI kini disatukan agar respons antara asisten eksternal dan **Rembug** selalu selaras.
+  - Jalur *Quick Snapshot* (`Ctrl+Shift+S`) dan jendela **Pratinjau Snapshot** kini berbagi satu mekanisme perakitan opsi sehingga warna tema kanvas, zona waktu, watermark, dan *Trade Plan* aktif selalu tampil identik di kedua jalur.
+  - Fondasi internal **Rembug**, pengendali tampilan dan skala grafik, serta editor warna tema dirapikan agar lebih mudah dirawat dan lebih stabil tanpa menambah ukuran aplikasi maupun dependensi baru.
+
+### 🐛 Diperbaiki (Fixed)
+- **Hitung Mundur (*Countdown*) Skala Harga Saat Awal Dibuka:**
+  - Memperbaiki kondisi ketika opsi hitung mundur penutupan *candle* sudah diaktifkan sejak awal namun sempat tampil nonaktif pada sel grafik yang baru dimuat.
+
 ## [0.74.0] - 2026-12-20
 
 ### 🚀 Ditambahkan (Added)
