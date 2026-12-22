@@ -5,6 +5,35 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.76.0] - 2026-12-23
+
+### 🚀 Ditambahkan (Added)
+- **Grafik Persamaan Matematika (*Synthetic Formula Chart*):**
+  - Kini Anda dapat mengetik persamaan matematika antar-simbol langsung di kolom pencarian (`Ctrl+K`) lalu menekan **Enter** untuk memplot grafik *candlestick* maupun garis interaktif secara instan — mendukung rasio lintas aset (`BTC/XAU`, `AAPL/VIX`, `GLD/BTCUSD`), *spread* (`SOL - ETH*0.05`), hingga *basket* bertanda kurung (`(AAPL + GOOGL + AMZN + FB)^4`) serta awalan bursa eksplisit seperti `BINANCE:BTCUSDT / YAHOO:GC=F`.
+  - Dilengkapi tombol **`fx`** di kolom pencarian untuk membuka bilah bantu operator cepat dan preset populer, kartu pratinjau langsung lengkap dengan petunjuk validasi saat mengetik, badge **`fx`** di *header* grafik beserta rincian harga tiap komponen saat disorot, serta klik langsung pada judul formula untuk mengedit persamaan dalam hitungan detik.
+  - Tetap mendukung *timeframe switching*, indikator *Pine Script*, coretan terisolasi per formula, *watchlist*, penyimpanan ruang kerja, dan peringatan harga lokal — sambil otomatis menonaktifkan eksekusi order manual, telemetri derivatif, serta volume sintetis agar analisis tetap aman dan bersih.
+  - Saat menggabungkan aset kripto 24/7 dengan instrumen jam bursa (saham, emas, indeks), sistem otomatis menyelaraskan waktu dan menahan harga penutupan terakhir selama pasar tutup sehingga grafik rasio tetap mulus tanpa celah.
+- **Katalog Lengkap Bitunix (Futures Kripto, TradFi Perpetual & Spot):**
+  - Pencarian simbol Bitunix kini memuat katalog pasar langsung secara dinamis — mencakup ratusan kontrak *Futures Perpetual* kripto serta aset *TradFi* (emas `XAUUSDT.P`, perak, saham AS `NVDAUSDT.P`, ETF `QQQUSDT.P`/`SPYUSDT.P`), dan pasangan *Spot* termasuk kuotasi `USDC` (`BTCUSDC`, `ETHUSDC`) maupun `USDT` dengan presisi angka harga yang sesuai bursa.
+  - Anda dapat menyimpan dan memantau pasangan *Futures* maupun *Spot* Bitunix bersamaan dalam satu daftar pantau; telemetri *Funding Rate* dan *Open Interest* hanya berjalan untuk kontrak perpetual (`.P`).
+- **Pintasan & Memori Bilah Alat Favorit (`Alt+Shift+F`):**
+  - Kini tersedia pintasan keyboard **`Alt+Shift+F`** untuk menampilkan atau menyembunyikan *Bilah Alat Favorit* melayang tanpa bentrok dengan tombol Fibonacci (`Alt+F`). Status tampil/sembunyi ikut tersimpan otomatis antar-sesi, dan bila daftar favorit masih kosong aplikasi akan menampilkan pemberitahuan singkat untuk menyematkan alat lewat ikon bintang.
+- **Pemulihan Otomatis Tampilan Linux WebKit:**
+  - Aplikasi desktop di Linux kini dilengkapi mekanisme pemulihan otomatis ketika mesin tampilan *WebKit* mengalami gangguan mendadak agar sesi kerja trader lebih tangguh.
+
+### 🔄 Diubah (Changed)
+- **Aplikasi Lebih Ringan, Cepat, & Hemat Memori:**
+  - Memperbarui arsitektur muat komponen secara bertahap, merapikan jadwal pengingat waktu di antarmuka, menyederhanakan dependensi, serta mengoptimalkan penyimpanan riwayat *candle* dan basis data lokal agar waktu buka aplikasi, perpindahan simbol, dan penggunaan memori lebih efisien.
+- **Audit Paritas Pintasan Alat Gambar:**
+  - Menyelaraskan seluruh label pintasan pada bilah alat gambar dengan fungsi keyboard yang benar-benar aktif (`Measure` di `Alt+M`, `Rectangle` di `Alt+B`, serta membersihkan label bentrok pada `Trend Line`, `Horizontal Ray`, `Cross Line`, `Arrow`, dan `Text Note`).
+- **Keamanan Log Telegram:**
+  - Menyaring token bot Telegram dari catatan log diagnostik sehingga rahasia bot Anda tidak pernah tercatat dalam teks biasa.
+
+### 🐛 Diperbaiki (Fixed)
+- **Status Sembunyi Indikator (Ikon Mata) Kini Tersimpan di Ruang Kerja:**
+  - Memperbaiki masalah ketika indikator yang disembunyikan lewat ikon mata di grafik maupun panel *Object Tree*, *Native Volume Overlay*, atau tombol sembunyikan massal kembali muncul sendiri setelah aplikasi dibuka ulang atau berpindah ruang kerja.
+  - Perubahan visibilitas kini juga tersinkronisasi penuh pada mode multi-grafik serta tetap akurat ketika terdapat dua indikator dengan judul yang sama (misalnya dua *EMA*).
+
 ## [0.75.0] - 2026-12-21
 
 ### 🚀 Ditambahkan (Added)
