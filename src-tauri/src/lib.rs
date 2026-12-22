@@ -12,8 +12,131 @@ pub mod updater;
 
 use db::{init_db, DbState};
 use market::MarketService;
+use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::Manager;
+
+/// Flag JavaScriptCore bawaan di Linux untuk mencegah crash `WebKitWebProcess`
+/// pada jalur DFG/FTL tier-up dan kompilasi JIT konkuren di dalam Web Worker.
+pub const LINUX_JSC_WORKAROUND_ENVS: &[(&str, &str)] = &[
+    ("JSC_useDFGJIT", "0"),
+    ("JSC_useConcurrentJIT", "0"),
+];
+
+const MAX_WEB_PROCESS_RELOADS: usize = 3;
+const WEB_PROCESS_RELOAD_WINDOW: Duration = Duration::from_secs(60);
+
+/// Pembatas laju pemulihan renderer agar crash berulang tidak memicu loop reload tanpa henti.
+struct WebProcessReloadGuard {
+    max_reloads: usize,
+    window: Duration,
+    reloads: VecDeque<Instant>,
+}
+
+impl WebProcessReloadGuard {
+    fn new(max_reloads: usize, window: Duration) -> Self {
+        Self {
+            max_reloads,
+            window,
+            reloads: VecDeque::new(),
+        }
+    }
+
+    fn try_record_reload(&mut self, now: Instant) -> bool {
+        while let Some(&oldest) = self.reloads.front() {
+            if now.saturating_duration_since(oldest) >= self.window {
+                self.reloads.pop_front();
+            } else {
+                break;
+            }
+        }
+        if self.reloads.len() >= self.max_reloads {
+            return false;
+        }
+        self.reloads.push_back(now);
+        true
+    }
+}
+
+/// Memasang handler `web-process-terminated` di Linux agar jendela tidak macet blank abu-abu
+/// ketika `WebKitWebProcess` berhenti mendadak.
+#[cfg(target_os = "linux")]
+fn install_webkit_recovery_handler(app_handle: &tauri::AppHandle, log_dir: std::path::PathBuf) {
+    use std::sync::Arc;
+    use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
+
+    let Some(window) = app_handle.get_webview_window("main") else {
+        return;
+    };
+
+    let guard = Arc::new(Mutex::new(WebProcessReloadGuard::new(
+        MAX_WEB_PROCESS_RELOADS,
+        WEB_PROCESS_RELOAD_WINDOW,
+    )));
+
+    let _ = window.with_webview(move |webview| {
+        let wv = webview.inner();
+        let guard = Arc::clone(&guard);
+        let log_dir = log_dir.clone();
+
+        wv.connect_web_process_terminated(move |view, reason| {
+            if reason == WebProcessTerminationReason::TerminatedByApi {
+                return;
+            }
+
+            let should_reload = guard
+                .lock()
+                .map(|mut g| g.try_record_reload(Instant::now()))
+                .unwrap_or(false);
+
+            let reason_label = match reason {
+                WebProcessTerminationReason::Crashed => "crashed",
+                WebProcessTerminationReason::ExceededMemoryLimit => "exceeded_memory_limit",
+                _ => "unknown",
+            };
+
+            let message = if should_reload {
+                format!(
+                    "WebKitWebProcess berhenti mendadak (reason={}). Memuat ulang webview secara otomatis.",
+                    reason_label
+                )
+            } else {
+                format!(
+                    "WebKitWebProcess berhenti mendadak berulang kali (reason={}). Auto-reload dihentikan untuk mencegah loop (batas {}x dalam {} detik).",
+                    reason_label,
+                    MAX_WEB_PROCESS_RELOADS,
+                    WEB_PROCESS_RELOAD_WINDOW.as_secs()
+                )
+            };
+
+            let now = chrono::Local::now();
+            let entry = logger::DiagnosticLogInput {
+                timestamp: now.to_rfc3339(),
+                level: "error".to_string(),
+                source: "webkit-process".to_string(),
+                message,
+                stack: None,
+                context: Some(serde_json::json!({
+                    "reason": reason_label,
+                    "autoReload": should_reload
+                })),
+                breadcrumbs: None,
+            };
+            let _ = logger::append_entries_to_dir(
+                &log_dir,
+                &[entry],
+                &now.format("%Y-%m-%d").to_string(),
+                logger::MAX_LOG_FILE_BYTES,
+                logger::MAX_LOG_FILES,
+            );
+
+            if should_reload {
+                view.reload();
+            }
+        });
+    });
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -35,7 +158,11 @@ pub fn run() {
             // Inisialisasi logger diagnostik & panic hook sedini mungkin
             let log_dir = logger::resolve_log_dir(app.handle());
             logger::install_panic_hook(log_dir.clone());
-            app.manage(logger::LoggerState::new(log_dir));
+            app.manage(logger::LoggerState::new(log_dir.clone()));
+
+            // Pasang auto-recovery WebKitWebProcess di Linux agar renderer crash tidak meninggalkan layar kosong
+            #[cfg(target_os = "linux")]
+            install_webkit_recovery_handler(app.handle(), log_dir);
 
             // Inisialisasi basis data SQLite
             let app_data_dir = db::resolve_app_data_dir(app.handle());
@@ -177,4 +304,24 @@ pub fn run() {
                 mcp::cleanup_runtime_file(app_handle);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_web_process_reload_guard_limits_and_resets() {
+        let mut guard = WebProcessReloadGuard::new(3, Duration::from_secs(60));
+        let t0 = Instant::now();
+
+        assert!(guard.try_record_reload(t0));
+        assert!(guard.try_record_reload(t0 + Duration::from_secs(10)));
+        assert!(guard.try_record_reload(t0 + Duration::from_secs(20)));
+        assert!(!guard.try_record_reload(t0 + Duration::from_secs(30)));
+
+        // Setelah entri tertua melewati jendela 60 detik, slot reload tersedia lagi
+        assert!(guard.try_record_reload(t0 + Duration::from_secs(61)));
+        assert!(!guard.try_record_reload(t0 + Duration::from_secs(65)));
+    }
 }

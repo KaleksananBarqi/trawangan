@@ -86,6 +86,33 @@ pub fn resolve_log_dir(app_handle: &tauri::AppHandle) -> PathBuf {
     dir
 }
 
+/// Menyensor segmen token bot Telegram (`https://api.telegram.org/bot<TOKEN>/...`)
+/// agar kredensial tidak pernah tersimpan plaintext di berkas log lokal.
+pub fn sanitize_log_text(input: &str) -> String {
+    const MARKER: &str = "api.telegram.org/bot";
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+
+    while let Some(rel) = input[cursor..].find(MARKER) {
+        let marker_end = cursor + rel + MARKER.len();
+        out.push_str(&input[cursor..marker_end]);
+
+        let token_len = input[marker_end..]
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != ':' && c != '_' && c != '-')
+            .unwrap_or(input.len() - marker_end);
+
+        if token_len > 0 && input[marker_end..marker_end + token_len].contains(':') {
+            out.push_str("<REDACTED>");
+            cursor = marker_end + token_len;
+        } else {
+            cursor = marker_end;
+        }
+    }
+
+    out.push_str(&input[cursor..]);
+    out
+}
+
 /// Memformat satu entri diagnostik menjadi blok teks yang rapi untuk berkas `.log`.
 pub fn format_log_entry(entry: &DiagnosticLogInput) -> String {
     let level = entry.level.trim().to_uppercase();
@@ -94,14 +121,14 @@ pub fn format_log_entry(entry: &DiagnosticLogInput) -> String {
     } else {
         entry.source.trim()
     };
-    let clean_msg = entry.message.replace('\r', "");
+    let clean_msg = sanitize_log_text(&entry.message.replace('\r', ""));
     let mut out = format!("[{}] [{}] [{}] {}", entry.timestamp, level, source, clean_msg);
 
     if let Some(ctx) = &entry.context {
         if !ctx.is_null() {
             if let Ok(ctx_str) = serde_json::to_string(ctx) {
                 if ctx_str != "{}" {
-                    out.push_str(&format!("\n  context: {}", ctx_str));
+                    out.push_str(&format!("\n  context: {}", sanitize_log_text(&ctx_str)));
                 }
             }
         }
@@ -111,7 +138,7 @@ pub fn format_log_entry(entry: &DiagnosticLogInput) -> String {
         if !crumbs.is_empty() {
             out.push_str("\n  breadcrumbs:");
             for crumb in crumbs {
-                out.push_str(&format!("\n    - {}", crumb.replace('\r', "")));
+                out.push_str(&format!("\n    - {}", sanitize_log_text(&crumb.replace('\r', ""))));
             }
         }
     }
@@ -120,7 +147,7 @@ pub fn format_log_entry(entry: &DiagnosticLogInput) -> String {
         let trimmed = stack.trim();
         if !trimmed.is_empty() {
             out.push_str("\n  stack:");
-            for line in trimmed.replace('\r', "").lines() {
+            for line in sanitize_log_text(&trimmed.replace('\r', "")).lines() {
                 out.push_str(&format!("\n    {}", line));
             }
         }
@@ -423,5 +450,22 @@ mod tests {
         assert_eq!(read_recent_logs_from_dir(&dir, 50).unwrap().len(), 0);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sanitize_log_text_redacts_telegram_bot_token() {
+        let raw = "error sending request for url (https://api.telegram.org/bot123456:ABCdef_ghi-999/sendMessage)";
+        assert_eq!(
+            sanitize_log_text(raw),
+            "error sending request for url (https://api.telegram.org/bot<REDACTED>/sendMessage)"
+        );
+
+        let unchanged = "error sending request for url (https://fapi.binance.com/fapi/v1/klines)";
+        assert_eq!(sanitize_log_text(unchanged), unchanged);
+
+        let entry = sample_entry(raw, false);
+        let formatted = format_log_entry(&entry);
+        assert!(formatted.contains("https://api.telegram.org/bot<REDACTED>/sendMessage"));
+        assert!(!formatted.contains("123456:ABCdef_ghi-999"));
     }
 }
