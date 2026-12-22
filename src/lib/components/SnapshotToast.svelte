@@ -156,7 +156,6 @@
     min-width: 290px;
     max-width: 360px;
     overflow: hidden;
-    backdrop-filter: blur(12px);
   }
 
   .glow-indicator {

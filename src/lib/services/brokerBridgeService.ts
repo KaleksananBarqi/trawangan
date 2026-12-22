@@ -9,7 +9,6 @@ import type { BrokerId, Candle } from '../types/market';
 import { isTauriEnvironment } from '../utils/tauriEnv';
 import { trInstant } from '../i18n';
 import type { AppLanguage } from '../types/market';
-import { generateMt5ExpertAdvisorSource } from '../data/mt5BridgeAdvisorTemplate';
 
 export const DEFAULT_MT5_BRIDGE_PORT = 15555;
 
@@ -722,11 +721,12 @@ export async function setMt5WatchSymbols(symbols: string[]): Promise<void> {
   await invokeTauri<void>('set_mt5_watch_symbols', { symbols });
 }
 
-export function downloadMt5ExpertAdvisorFile(
+export async function downloadMt5ExpertAdvisorFile(
   port = DEFAULT_MT5_BRIDGE_PORT,
   localToken = 'trawangan-mt5-local'
-): void {
+): Promise<void> {
   if (typeof document === 'undefined') return;
+  const { generateMt5ExpertAdvisorSource } = await import('../data/mt5BridgeAdvisorTemplate');
   const content = generateMt5ExpertAdvisorSource(port, localToken);
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);

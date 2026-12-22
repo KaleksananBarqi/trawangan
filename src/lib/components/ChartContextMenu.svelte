@@ -551,7 +551,6 @@
     width: 240px;
     background-color: var(--bg-panel, #171717);
     color: var(--text-main, #f7f7f7);
-    backdrop-filter: blur(16px);
     border: 1px solid var(--border-medium, #2a3447);
     border-radius: var(--radius-sm, 6px);
     box-shadow: 0 10px 36px rgba(0, 0, 0, 0.4), 0 0 1px var(--border-subtle, rgba(255, 255, 255, 0.15));

@@ -16,6 +16,7 @@
     type MacroCalendarEvent,
     type MacroImpact,
   } from '../../services/timelineMarksController';
+  import { uiClockService } from '../../services/uiClockService';
   import { tr } from '../../i18n';
 
   interface Props {
@@ -37,7 +38,7 @@
   let chartHighImpactOnly = $state(timelineMarksController.isMacroHighImpactOnly());
 
   let unsubEvents: (() => void) | null = null;
-  let tickTimer: ReturnType<typeof setInterval> | null = null;
+  let unsubClock: (() => void) | null = null;
 
   const MAX_ROWS_PER_GROUP = 6;
   const tzLabel = $derived(getTimezoneShortLabel(timezone));
@@ -123,14 +124,14 @@
       eventsState = next;
     });
     void macroEventsService.refresh();
-    tickTimer = setInterval(() => {
-      nowMs = Date.now();
-    }, 30_000);
+    unsubClock = uiClockService.subscribeMinute((ts) => {
+      nowMs = ts;
+    });
   });
 
   onDestroy(() => {
     unsubEvents?.();
-    if (tickTimer) clearInterval(tickTimer);
+    unsubClock?.();
   });
 </script>
 

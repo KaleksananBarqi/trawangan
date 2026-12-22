@@ -108,7 +108,7 @@ import {
   type WorkspaceChartSnapshot,
 } from './workspaceLifecycle';
 import { THEME_PRESETS, resolveEffectiveVolumeColors, resolveEffectiveThemeColors, resolveThemeConfig } from '../constants/themes';
-import { isVolumeIndicator } from '../data/indicatorPresets';
+import { isVolumeIndicator } from '../data/indicatorHelpers';
 import type { UnifiedIndicatorDescriptor } from './indicatorCatalogService';
 import { toVelaTimeframe, fromVelaTimeframe } from '../utils/timeframeAdapter';
 import { applyLayoutTimeframePolicy } from '../constants/defaults';

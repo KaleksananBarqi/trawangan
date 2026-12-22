@@ -208,8 +208,8 @@ test('Tiket #107: Draw by Holding Visual Cheatsheet Modal & Toolbar Integration 
     const pagePath = resolve('src/routes/+page.svelte');
     const pageContent = readFileSync(pagePath, 'utf-8');
 
-    assert.match(pageContent, /import DrawByHoldingModal from '\.\.\/lib\/components\/DrawByHoldingModal\.svelte';/, 'Harus meng-import DrawByHoldingModal');
+    assert.match(pageContent, /loadLazyComponent\('page:DrawByHoldingModal',\s*\(\)\s*=>\s*import\('\.\.\/lib\/components\/DrawByHoldingModal\.svelte'\)\)/, 'Harus memuat DrawByHoldingModal secara lazy');
     assert.match(pageContent, /isDrawByHoldingModalOpen/, 'Harus memiliki state isDrawByHoldingModalOpen');
-    assert.match(pageContent, /<DrawByHoldingModal/, 'Harus merender DrawByHoldingModal di template');
+    assert.match(pageContent, /<DrawByHoldingModalComp/, 'Harus merender DrawByHoldingModalComp di template');
   });
 });

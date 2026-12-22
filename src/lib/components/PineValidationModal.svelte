@@ -363,8 +363,7 @@
   .validation-backdrop {
     position: fixed;
     inset: 0;
-    background-color: rgba(4, 4, 6, 0.72);
-    backdrop-filter: blur(2px);
+    background-color: rgba(0, 0, 0, 0.62);
     display: flex;
     align-items: center;
     justify-content: center;

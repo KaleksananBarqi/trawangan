@@ -4,7 +4,7 @@ import { IndicatorRegistry } from './indicatorRegistry';
 import { normalizeVpvrInputs, toEngineVpvrOptions, type VpvrOptions, type EngineVpvrOptions } from './vpvrProfile';
 export { normalizeVpvrInputs, toEngineVpvrOptions, type VpvrOptions, type EngineVpvrOptions };
 import { resolveEffectiveVolumeColors } from '../constants/themes';
-import { isPineOverlayDeclaration, isVolumeIndicator } from '../data/indicatorPresets';
+import { isPineOverlayDeclaration, isVolumeIndicator } from '../data/indicatorHelpers';
 import { computePaneSignature } from './persistence/workspaceSchema';
 import { buildNativeTypeMap } from './chartPaneTopology';
 import type {

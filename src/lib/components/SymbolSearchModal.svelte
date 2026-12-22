@@ -900,8 +900,7 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background-color: rgba(4, 6, 10, 0.72);
-    backdrop-filter: blur(5px);
+    background-color: rgba(0, 0, 0, 0.62);
     z-index: 9999;
     display: flex;
     align-items: flex-start;

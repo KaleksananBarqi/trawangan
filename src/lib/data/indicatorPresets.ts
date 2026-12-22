@@ -1,5 +1,6 @@
 import { THEME_PRESETS, resolveEffectiveVolumeColors } from '../constants/themes';
 import type { ThemePresetId } from '../types/market';
+export { isPineOverlayDeclaration, isVolumeIndicator } from './indicatorHelpers';
 
 // Katalog Preset Indikator Pine Script v5 & v6 Resmi untuk Trawangan
 
@@ -10,27 +11,6 @@ export interface IndicatorPreset {
   description: string;
   overlay: boolean;
   sourceCode: string;
-}
-
-/**
- * Memeriksa apakah deklarasi indicator()/strategy() pada kode Pine Script menargetkan overlay=true,
- * tanpa terkecoh oleh komentar atau parameter `force_overlay=true`.
- */
-export function isPineOverlayDeclaration(source?: string | null): boolean {
-  if (!source || typeof source !== 'string') return false;
-  const stripped = source
-    .replace(/\/\/[^\n]*/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '');
-  return /(?:^|[^a-zA-Z0-9_])overlay\s*=\s*true\b/.test(stripped);
-}
-
-/**
- * Memeriksa apakah judul indikator merepresentasikan indikator Volume resmi
- */
-export function isVolumeIndicator(title?: string): boolean {
-  if (!title) return false;
-  const t = title.trim().toLowerCase();
-  return t === 'volume' || t === 'volume (with 20 sma)' || t === 'vol';
 }
 
 /**

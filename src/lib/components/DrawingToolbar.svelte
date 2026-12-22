@@ -1339,14 +1339,13 @@
     max-height: min(440px, calc(100vh - 40px));
     padding: 6px;
     border-radius: 8px;
-    background-color: rgba(18, 18, 22, 0.98);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background-color: var(--bg-panel, #121216);
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
     box-shadow: 0 14px 38px rgba(0, 0, 0, 0.85);
     display: flex;
     flex-direction: column;
     gap: 4px;
     z-index: 1000;
-    backdrop-filter: blur(16px);
     animation: flyoutSlideIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
   }
 

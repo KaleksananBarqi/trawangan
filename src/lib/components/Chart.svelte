@@ -33,6 +33,7 @@
   import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
   import { filterPlansByContractSymbol } from '../services/instrumentIdentity';
   import { priceScaleOverlayController } from '../services/priceScaleOverlayController';
+  import { telemetryService } from '../services/telemetryService';
   import { alertService, extractTrendlineGeometryFromDrawing } from '../services/alertService';
   import { resolveAlertLineTone } from '../services/alertLineStyleHelper';
   import { dedupeByKey } from '../utils/dedupeByKey';
@@ -261,11 +262,13 @@
   function scheduleBadgePositionUpdate() { priceScaleOverlayController.scheduleUpdate(); }
 
   function handleChartWrapperWheel() {
+    telemetryService.notifyInteraction();
     priceScaleOverlayController.scheduleContinuousSync(320);
   }
 
   function handleChartWrapperPointerDown(e: PointerEvent) {
     if (isTradingOverlayDragging) return;
+    telemetryService.notifyInteraction();
     lastPointerClientY = e.clientY;
     priceScaleOverlayController.startLiveSync();
   }

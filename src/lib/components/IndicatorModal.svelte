@@ -602,8 +602,7 @@
     left: 0;
     width: 100vw;
     height: 100vh;
-    background-color: rgba(3, 7, 13, 0.78);
-    backdrop-filter: blur(4px);
+    background-color: rgba(0, 0, 0, 0.62);
     display: flex;
     align-items: center;
     justify-content: center;

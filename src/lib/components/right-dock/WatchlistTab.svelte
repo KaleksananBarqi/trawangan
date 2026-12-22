@@ -631,6 +631,7 @@
     margin: 1px 0;
     position: relative;
     transition: background-color 0.12s ease;
+    contain: layout style;
   }
 
   .watchlist-row:hover {
@@ -1158,8 +1159,7 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: color-mix(in srgb, var(--bg-darkest) 72%, transparent);
-    backdrop-filter: blur(2px);
+    background: rgba(0, 0, 0, 0.62);
     z-index: 1050;
     display: flex;
     align-items: center;

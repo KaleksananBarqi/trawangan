@@ -39,7 +39,8 @@ describe('Penghapusan End-to-End Browser Bridge & Smart Clipboard Watcher (#169)
     const settingsModalSrc = readRepoFile('src/lib/components/SettingsModal.svelte');
     assert.match(settingsModalSrc, /Sistem & Telemetri/);
     assert.doesNotMatch(settingsModalSrc, /Sistem & Skrip Browser/);
-    assert.match(settingsModalSrc, /<SystemTab\s*\/>/);
+    assert.match(settingsModalSrc, /system:\s*\(\)\s*=>\s*import\('\.\/settings\/SystemTab\.svelte'\)/);
+    assert.match(settingsModalSrc, /<ActiveTabComp\s*\/>/);
 
     const generalTabSrc = readRepoFile('src/lib/components/settings/GeneralTab.svelte');
     assert.doesNotMatch(generalTabSrc, /Smart Clipboard Link Sentry/);

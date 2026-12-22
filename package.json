@@ -28,7 +28,6 @@
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "codemirror": "^6.0.2",
-    "lucide-svelte": "^1.0.1",
     "pinets": "^0.11.0"
   },
   "devDependencies": {

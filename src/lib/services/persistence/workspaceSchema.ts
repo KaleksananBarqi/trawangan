@@ -1,4 +1,4 @@
-import { isPineOverlayDeclaration } from '../../data/indicatorPresets';
+import { isPineOverlayDeclaration } from '../../data/indicatorHelpers';
 import type {
   CellSnapshot,
   PaneLayoutEntry,

@@ -114,7 +114,7 @@ describe('Tiket #167: Pemangkasan Sub-Toolbar Watchlist & Modal Redundan', () =>
       assert.match(panelContent, /<WatchlistTab\b/);
       assert.match(panelContent, /<AlertsTab\b/);
       assert.match(panelContent, /<LayersTab\b/);
-      assert.match(panelContent, /<TradePlanTab\b/);
+      assert.match(panelContent, /<TradePlanTab(?:Comp)?\b/);
       assert.match(panelContent, /applyWatchlistUpdate/);
       assert.match(panelContent, /watchlistRegistry/);
       assert.match(panelContent, /onRequestCreateAlert/);
@@ -138,7 +138,7 @@ describe('Tiket #167: Pemangkasan Sub-Toolbar Watchlist & Modal Redundan', () =>
     });
 
     test('Mempertahankan pencarian pair global terpusat via SymbolSearchModal, Ctrl+K, Header, dan Type-to-Search Canvas Guard', () => {
-      assert.match(pageContent, /<SymbolSearchModal\b/);
+      assert.match(pageContent, /<SymbolSearchModal(?:Comp)?\b/);
       assert.match(pageContent, /commandDispatcher\.bindHandler\('search-symbol'/);
       assert.match(pageContent, /commandDispatcher\.onTypeToSearch/);
       const headerInvocation = pageContent.match(/<Header\b[\s\S]*?\n\s*\/>/);

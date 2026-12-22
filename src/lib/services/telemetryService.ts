@@ -1,10 +1,27 @@
 // Modul Telemetri Real-Time Trawangan: Memantau FPS, Latensi Jaringan, dan Penggunaan RAM Nyata
+// Menggunakan visibility-aware timers, burst FPS sampling, dan bypass ping saat WebSocket sehat.
 import type { TelemetryData } from '../types/telemetry';
 import { universalFetch } from './httpClient';
+import { createVisibilityObserver, unrefTimer } from '../utils/timerHelpers';
 
 export type { TelemetryData };
 
 export type TelemetryListener = (data: TelemetryData) => void;
+
+interface ProcessMemoryResult {
+  working_set_bytes: number;
+  private_bytes: number;
+}
+
+type TauriInvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+
+const FPS_BURST_DURATION_MS = 600;
+const FPS_IDLE_GAP_MS = 2400;
+const FPS_INTERACTION_HOLD_MS = 2000;
+const DEFAULT_PING_INTERVAL_MS = 12_000;
+const SLOW_PROVIDER_PING_INTERVAL_MS = 30_000;
+const MEMORY_INTERVAL_MS = 6_000;
+const STREAM_FRESH_BYPASS_MS = 10_000;
 
 export class TelemetryService {
   private listeners = new Set<TelemetryListener>();
@@ -21,16 +38,30 @@ export class TelemetryService {
   };
 
   private isRunning = false;
+  private isPausedByVisibility = false;
   private activeProviderId = 'binance';
+  private pingInFlight = false;
+  private lastInteractionAt = 0;
+  private lastStreamActivityAt = new Map<string, number>();
+  private cachedInvoke: TauriInvokeFn | null = null;
 
   // Loop & Timer Handles
   private rafId: number | null = null;
-  private lastRafTime = 0;
+  private fpsBurstTimer: ReturnType<typeof setTimeout> | null = null;
   private frameCount = 0;
   private fpsWindowStart = 0;
 
-  private pingTimer: any = null;
-  private memoryTimer: any = null;
+  private pingTimer: ReturnType<typeof setTimeout> | null = null;
+  private memoryTimer: ReturnType<typeof setInterval> | null = null;
+
+  private readonly visibilityObserver = createVisibilityObserver((hidden) => {
+    if (!this.isRunning) return;
+    if (hidden) {
+      this.pauseLoops();
+      return;
+    }
+    this.resumeLoops();
+  });
 
   constructor() {
     // Inisialisasi awal
@@ -61,10 +92,46 @@ export class TelemetryService {
     this.activeProviderId = providerId;
     this.state.providerName = this.getProviderDisplayName(providerId);
     this.notify();
-    // Segera ukur ping untuk provider baru
-    if (this.isRunning) {
-      this.measurePing().catch(() => {});
+    // Segera ukur ping untuk provider baru, lalu jadwalkan timer berikutnya setelah request selesai
+    if (this.isRunning && !this.isPausedByVisibility) {
+      if (this.pingTimer !== null) {
+        clearTimeout(this.pingTimer);
+        this.pingTimer = null;
+      }
+      this.measurePing()
+        .catch(() => {})
+        .finally(() => {
+          this.scheduleNextPing();
+        });
     }
+  }
+
+  /**
+   * Menandai adanya interaksi pan/zoom/drag agar sampler FPS menjaga rAF tetap aktif selama 2 detik.
+   */
+  public notifyInteraction(): void {
+    this.lastInteractionAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this.isRunning && !this.isPausedByVisibility && this.rafId === null) {
+      this.clearFpsBurstTimer();
+      this.startFpsBurst();
+    }
+  }
+
+  /**
+   * Mencatat aktivitas frame stream WebSocket/polling sehat agar ping REST periodik dapat dilewati.
+   */
+  public reportStreamActivity(providerId: string): void {
+    const key = (providerId || this.activeProviderId).toLowerCase();
+    this.lastStreamActivityAt.set(key, Date.now());
+  }
+
+  public hasActiveTimers(): boolean {
+    return (
+      this.rafId !== null ||
+      this.fpsBurstTimer !== null ||
+      this.pingTimer !== null ||
+      this.memoryTimer !== null
+    );
   }
 
   public start(): void {
@@ -73,58 +140,129 @@ export class TelemetryService {
 
     if (typeof window === 'undefined') return;
 
-    // 1. Jalankan loop pengukur FPS real-time
-    this.initFpsLoop();
+    this.visibilityObserver.bind();
 
-    // 2. Jalankan polling pengukuran latensi jaringan
-    this.measurePing().catch(() => {});
-    this.pingTimer = setInterval(() => {
-      this.measurePing().catch(() => {});
-    }, 4000);
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.isPausedByVisibility = true;
+      return;
+    }
 
-    // 3. Jalankan polling pengukuran memori RAM
-    this.measureMemory().catch(() => {});
-    this.memoryTimer = setInterval(() => {
-      this.measureMemory().catch(() => {});
-    }, 2500);
+    this.startLoops();
   }
 
   public stop(): void {
     this.isRunning = false;
+    this.isPausedByVisibility = false;
+    this.visibilityObserver.unbind();
+    this.clearLoopHandles();
+  }
 
+  private pauseLoops(): void {
+    this.isPausedByVisibility = true;
+    this.clearLoopHandles();
+  }
+
+  private resumeLoops(): void {
+    if (!this.isRunning) return;
+    this.isPausedByVisibility = false;
+    this.startLoops();
+  }
+
+  private startLoops(): void {
+    this.clearLoopHandles();
+
+    // 1. Jalankan burst sampler FPS real-time
+    this.startFpsBurst();
+
+    // 2. Jalankan polling pengukuran latensi jaringan adaptif (anti-overlap)
+    this.measurePing({ allowStreamBypass: true })
+      .catch(() => {})
+      .finally(() => {
+        this.scheduleNextPing();
+      });
+
+    // 3. Jalankan polling pengukuran memori RAM (6 detik)
+    this.measureMemory().catch(() => {});
+    this.memoryTimer = setInterval(() => {
+      if (!this.isRunning || this.isPausedByVisibility) return;
+      this.measureMemory().catch(() => {});
+    }, MEMORY_INTERVAL_MS);
+    unrefTimer(this.memoryTimer);
+  }
+
+  private clearFpsBurstTimer(): void {
+    if (this.fpsBurstTimer !== null) {
+      clearTimeout(this.fpsBurstTimer);
+      this.fpsBurstTimer = null;
+    }
+  }
+
+  private clearLoopHandles(): void {
     if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
 
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer);
+    this.clearFpsBurstTimer();
+
+    if (this.pingTimer !== null) {
+      clearTimeout(this.pingTimer);
       this.pingTimer = null;
     }
 
-    if (this.memoryTimer) {
+    if (this.memoryTimer !== null) {
       clearInterval(this.memoryTimer);
       this.memoryTimer = null;
     }
   }
 
-  // ─── Kalkulator FPS Real-Time via requestAnimationFrame ───
+  private getPingIntervalMs(providerId: string): number {
+    const normalized = (providerId || '').toLowerCase();
+    if (normalized === 'dukascopy' || normalized === 'yahoo') {
+      return SLOW_PROVIDER_PING_INTERVAL_MS;
+    }
+    return DEFAULT_PING_INTERVAL_MS;
+  }
 
-  private initFpsLoop(): void {
+  private scheduleNextPing(): void {
+    if (!this.isRunning || this.isPausedByVisibility) return;
+    if (this.pingTimer !== null) {
+      clearTimeout(this.pingTimer);
+      this.pingTimer = null;
+    }
+    const delayMs = this.getPingIntervalMs(this.activeProviderId);
+    this.pingTimer = setTimeout(() => {
+      this.pingTimer = null;
+      if (!this.isRunning || this.isPausedByVisibility) return;
+      this.measurePing({ allowStreamBypass: true })
+        .catch(() => {})
+        .finally(() => {
+          this.scheduleNextPing();
+        });
+    }, delayMs);
+    unrefTimer(this.pingTimer);
+  }
+
+  // ─── Kalkulator FPS Burst Sampling via requestAnimationFrame ───
+
+  private startFpsBurst(): void {
     if (typeof requestAnimationFrame === 'undefined') return;
+    if (!this.isRunning || this.isPausedByVisibility) return;
 
     this.frameCount = 0;
     this.fpsWindowStart = performance.now();
-    this.lastRafTime = this.fpsWindowStart;
 
     const tick = (now: number) => {
-      if (!this.isRunning) return;
+      if (!this.isRunning || this.isPausedByVisibility) {
+        this.rafId = null;
+        return;
+      }
 
       this.frameCount++;
       const elapsed = now - this.fpsWindowStart;
 
-      // Hitung ulang rolling FPS setiap 600ms untuk stabilitas pembacaan
-      if (elapsed >= 600) {
+      // Hitung ulang FPS setiap 600ms
+      if (elapsed >= FPS_BURST_DURATION_MS) {
         const measuredFps = Math.round((this.frameCount * 1000) / elapsed);
         // Batasi rentang wajar (misal 1 - 360 FPS)
         const clampedFps = Math.max(1, Math.min(360, measuredFps));
@@ -136,9 +274,20 @@ export class TelemetryService {
 
         this.frameCount = 0;
         this.fpsWindowStart = now;
+
+        // Jika tidak ada interaksi aktif dalam 2 detik terakhir, jeda rAF selama 2.4 detik
+        if (now - this.lastInteractionAt > FPS_INTERACTION_HOLD_MS) {
+          this.rafId = null;
+          this.clearFpsBurstTimer();
+          this.fpsBurstTimer = setTimeout(() => {
+            this.fpsBurstTimer = null;
+            this.startFpsBurst();
+          }, FPS_IDLE_GAP_MS);
+          unrefTimer(this.fpsBurstTimer);
+          return;
+        }
       }
 
-      this.lastRafTime = now;
       this.rafId = requestAnimationFrame(tick);
     };
 
@@ -147,7 +296,22 @@ export class TelemetryService {
 
   // ─── Pengukur Latensi Jaringan (Ping RTT) Real-Time ───
 
-  public async measurePing(): Promise<void> {
+  public async measurePing(options?: { allowStreamBypass?: boolean }): Promise<void> {
+    if (this.pingInFlight) return;
+
+    const normalizedProvider = (this.activeProviderId || '').toLowerCase();
+    if (options?.allowStreamBypass) {
+      const lastActivity = this.lastStreamActivityAt.get(normalizedProvider) ?? 0;
+      if (lastActivity > 0 && Date.now() - lastActivity < STREAM_FRESH_BYPASS_MS) {
+        if (!this.state.isOnline) {
+          this.state.isOnline = true;
+          this.notify();
+        }
+        return;
+      }
+    }
+
+    this.pingInFlight = true;
     const target = this.getPingTarget(this.activeProviderId);
     const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
@@ -171,6 +335,8 @@ export class TelemetryService {
       this.state.latencyMs = null;
       this.state.isOnline = false;
       this.notify();
+    } finally {
+      this.pingInFlight = false;
     }
   }
 
@@ -188,13 +354,14 @@ export class TelemetryService {
       }
     }
 
-    // 2. Jika di Tauri desktop, baca memori proses Windows via Tauri IPC
+    // 2. Jika di Tauri desktop, baca memori proses via Tauri IPC (cache referensi invoke bertipe ketat)
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
       try {
-        const { invoke } = await import('@tauri-apps/api/core');
-        const procMem = await invoke<{ working_set_bytes: number; private_bytes: number }>(
-          'get_process_memory'
-        );
+        if (!this.cachedInvoke) {
+          const core = await import('@tauri-apps/api/core');
+          this.cachedInvoke = core.invoke;
+        }
+        const procMem = await this.cachedInvoke<ProcessMemoryResult>('get_process_memory');
         if (procMem && procMem.working_set_bytes > 0) {
           nativeProcess = Math.round((procMem.working_set_bytes / (1024 * 1024)) * 10) / 10;
         }
@@ -227,7 +394,7 @@ export class TelemetryService {
       return { url: 'https://indodax.com/api/ticker/btc_idr' };
     }
     if (providerId === 'bitunix') {
-      return { url: 'https://fapi.bitunix.com/api/v1/futures/market/trading_pairs' };
+      return { url: 'https://fapi.bitunix.com/api/v1/futures/market/tickers?symbols=BTCUSDT' };
     }
     if (providerId === 'bybit') {
       return { url: 'https://api.bybit.com/v5/market/time' };
@@ -236,7 +403,7 @@ export class TelemetryService {
       return {
         url: 'https://api.hyperliquid.xyz/info',
         method: 'POST',
-        body: '{"type":"allMids"}',
+        body: '{"type":"meta"}',
       };
     }
     if (providerId === 'coinbase') {

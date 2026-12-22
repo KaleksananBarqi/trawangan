@@ -238,8 +238,7 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background-color: rgba(6, 8, 12, 0.78);
-    backdrop-filter: blur(8px);
+    background-color: rgba(0, 0, 0, 0.62);
     z-index: 1000;
     display: flex;
     align-items: center;

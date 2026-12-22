@@ -1,13 +1,11 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import { isSectionToken } from "../services/watchlistUtils";
-  import TradePlanTab from "./TradePlanTab.svelte";
-  import RembugTab from "./rembug/RembugTab.svelte";
+  import { loadLazyComponent, getCachedComponent } from "../utils/lazyComponent";
   import WatchlistTab from "./right-dock/WatchlistTab.svelte";
   import AlertsTab from "./right-dock/AlertsTab.svelte";
   import LayersTab from "./right-dock/LayersTab.svelte";
   import EventsTab from "./right-dock/EventsTab.svelte";
-  import OrderExecutionTab from "./right-dock/OrderExecutionTab.svelte";
   import DataWindow from "./DataWindow.svelte";
   import { watchlistRegistry } from "../services/watchlistRegistryService";
   import {
@@ -449,6 +447,54 @@
     });
   });
 
+  // Mount-once + lazy-load untuk tab berat agar cold boot hanya memuat tab aktif
+  let hasMountedPlan = $state(false);
+  let hasMountedChat = $state(false);
+  let TradePlanTabComp = $state<any>(getCachedComponent("dock:TradePlanTab"));
+  let RembugTabComp = $state<any>(getCachedComponent("dock:RembugTab"));
+  let OrderExecutionTabComp = $state<any>(getCachedComponent("dock:OrderExecutionTab"));
+  let planFrozenPrice = $state<number | null>(null);
+  let chatFrozenPrice = $state<number | null>(null);
+
+  $effect(() => {
+    const isPlanActive = isOpen && activeTab === "plan";
+    const isChatActive = isOpen && activeTab === "chat";
+    const isOrderActive = isOpen && activeTab === "order";
+
+    if (isPlanActive) {
+      hasMountedPlan = true;
+      planFrozenPrice = currentPrice;
+      if (!TradePlanTabComp) {
+        void loadLazyComponent("dock:TradePlanTab", () => import("./TradePlanTab.svelte")).then(
+          (comp) => {
+            TradePlanTabComp = comp;
+          },
+        );
+      }
+    }
+
+    if (isChatActive) {
+      hasMountedChat = true;
+      chatFrozenPrice = currentPrice;
+      if (!RembugTabComp) {
+        void loadLazyComponent("dock:RembugTab", () => import("./rembug/RembugTab.svelte")).then(
+          (comp) => {
+            RembugTabComp = comp;
+          },
+        );
+      }
+    }
+
+    if (isOrderActive && !OrderExecutionTabComp) {
+      void loadLazyComponent(
+        "dock:OrderExecutionTab",
+        () => import("./right-dock/OrderExecutionTab.svelte"),
+      ).then((comp) => {
+        OrderExecutionTabComp = comp;
+      });
+    }
+  });
+
   onDestroy(() => {
     cancelPersistenceReady?.();
     cancelPersistenceReady = null;
@@ -544,59 +590,65 @@
     {:else if activeTab === "events"}
       <EventsTab {activeSymbol} {timezone} {onFocusEventTimestamp} />
     {:else if activeTab === "order"}
-      <OrderExecutionTab
-        {activeSymbol}
-        {currentPrice}
-        {activeBrokerId}
-        {brokerInstantDrag}
-        {brokerOneClickOrder}
-        {brokerShowChartLines}
-        {brokerFloatingQuickTrade}
-        {brokerAutoApplyProtection}
-        {brokerDefaultProtection}
-        {onUpdateBrokerPrefs}
-        {onSelectBroker}
-        {onOpenBrokerSettings}
-        {onLog}
-      />
+      {#if OrderExecutionTabComp}
+        <OrderExecutionTabComp
+          {activeSymbol}
+          {currentPrice}
+          {activeBrokerId}
+          {brokerInstantDrag}
+          {brokerOneClickOrder}
+          {brokerShowChartLines}
+          {brokerFloatingQuickTrade}
+          {brokerAutoApplyProtection}
+          {brokerDefaultProtection}
+          {onUpdateBrokerPrefs}
+          {onSelectBroker}
+          {onOpenBrokerSettings}
+          {onLog}
+        />
+      {/if}
     {/if}
 
-    <!-- Trade Plan tetap ter-mount agar draft form dan teks tidak hilang saat pindah tab -->
+    <!-- Trade Plan tetap ter-mount setelah pertama dibuka agar draft form dan teks tidak hilang saat pindah tab -->
     <div class="plan-tab-host" class:hidden={activeTab !== "plan"}>
-      <TradePlanTab
-        isActive={isOpen && activeTab === "plan"}
-        {activeSymbol}
-        availableSymbols={availableSymbolList}
-        {currentPrice}
-        {tickSize}
-        {activePlans}
-        {showContextZones}
-        {onToggleContextZones}
-        activationRequest={planActivationRequest}
-        onConsumeActivation={onConsumePlanActivation}
-        onApplyPlan={(plan, options) => onApplyPlan?.(plan, options)}
-        onUpdatePlan={(planId, plan, options) =>
-          onUpdatePlan?.(planId, plan, options)}
-        {onRemovePlan}
-        {onTogglePlanVisibility}
-        {onLog}
-      />
+      {#if hasMountedPlan && TradePlanTabComp}
+        <TradePlanTabComp
+          isActive={isOpen && activeTab === "plan"}
+          {activeSymbol}
+          availableSymbols={availableSymbolList}
+          currentPrice={isOpen && activeTab === "plan" ? currentPrice : planFrozenPrice}
+          {tickSize}
+          {activePlans}
+          {showContextZones}
+          {onToggleContextZones}
+          activationRequest={planActivationRequest}
+          onConsumeActivation={onConsumePlanActivation}
+          onApplyPlan={(plan: ParsedTradingPlan, options?: ApplyPlanFromTabOptions) => onApplyPlan?.(plan, options)}
+          onUpdatePlan={(planId: string, plan: ParsedTradingPlan, options?: UpdatePlanFromTabOptions) =>
+            onUpdatePlan?.(planId, plan, options)}
+          {onRemovePlan}
+          {onTogglePlanVisibility}
+          {onLog}
+        />
+      {/if}
     </div>
 
-    <!-- Rembug (AI Chat) tetap ter-mount agar stream dan draf tidak terputus saat pindah tab dock -->
+    <!-- Rembug (AI Chat) tetap ter-mount setelah pertama dibuka agar stream dan draf tidak terputus saat pindah tab dock -->
     <div class="rembug-tab-host" class:hidden={activeTab !== "chat"}>
-      <RembugTab
-        isActive={isOpen && activeTab === "chat"}
-        {activeSymbol}
-        {activeProviderId}
-        {activeTimeframe}
-        {currentPrice}
-        indicatorsCount={activeIndicators.length}
-        plansCount={activePlans.length}
-        onOpenSettings={onOpenRembugSettings}
-        onPreviewPlan={onPreviewPlanFromRembug}
-        onOpenPineDraft={onOpenPineDraftFromRembug}
-      />
+      {#if hasMountedChat && RembugTabComp}
+        <RembugTabComp
+          isActive={isOpen && activeTab === "chat"}
+          {activeSymbol}
+          {activeProviderId}
+          {activeTimeframe}
+          currentPrice={isOpen && activeTab === "chat" ? currentPrice : chatFrozenPrice}
+          indicatorsCount={activeIndicators.length}
+          plansCount={activePlans.length}
+          onOpenSettings={onOpenRembugSettings}
+          onPreviewPlan={onPreviewPlanFromRembug}
+          onOpenPineDraft={onOpenPineDraftFromRembug}
+        />
+      {/if}
     </div>
   </aside>
 {/if}
@@ -646,6 +698,7 @@
     z-index: 30;
     flex-shrink: 0;
     overflow: hidden;
+    contain: layout style;
   }
 
   .plan-tab-host {

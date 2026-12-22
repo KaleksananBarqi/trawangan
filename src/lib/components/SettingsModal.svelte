@@ -22,19 +22,24 @@
   import { t, tr } from '../i18n';
   import { tooltip } from '../services/tooltipService';
 
-  // Submodul Pengaturan Terfokus (Architecture Deepening - Issue #9)
-  import GeneralTab from './settings/GeneralTab.svelte';
-  import AppearanceTab from './settings/AppearanceTab.svelte';
-  import TypographyTab from './settings/TypographyTab.svelte';
-  import ChartTab from './settings/ChartTab.svelte';
-  import ProfileTab from './settings/ProfileTab.svelte';
-  import FeedTab from './settings/FeedTab.svelte';
-  import BrokerExecutionTab from './settings/BrokerExecutionTab.svelte';
-  import McpTab from './settings/McpTab.svelte';
-  import RembugSettingsTab from './settings/RembugSettingsTab.svelte';
-  import SystemTab from './settings/SystemTab.svelte';
-  import AboutTab from './settings/AboutTab.svelte';
-  import HelpTab from './settings/HelpTab.svelte';
+  import { loadLazyComponent } from '../utils/lazyComponent';
+
+  type SettingsTabId = 'general' | 'appearance' | 'typography' | 'chart' | 'profile' | 'feed' | 'broker' | 'mcp' | 'rembug' | 'system' | 'about' | 'help';
+
+  const TAB_LOADERS: Record<SettingsTabId, () => Promise<{ default: any }>> = {
+    general: () => import('./settings/GeneralTab.svelte'),
+    appearance: () => import('./settings/AppearanceTab.svelte'),
+    typography: () => import('./settings/TypographyTab.svelte'),
+    chart: () => import('./settings/ChartTab.svelte'),
+    profile: () => import('./settings/ProfileTab.svelte'),
+    feed: () => import('./settings/FeedTab.svelte'),
+    broker: () => import('./settings/BrokerExecutionTab.svelte'),
+    mcp: () => import('./settings/McpTab.svelte'),
+    rembug: () => import('./settings/RembugSettingsTab.svelte'),
+    system: () => import('./settings/SystemTab.svelte'),
+    about: () => import('./settings/AboutTab.svelte'),
+    help: () => import('./settings/HelpTab.svelte'),
+  };
 
   interface Props {
     isOpen: boolean;
@@ -70,13 +75,25 @@
     onSetSession
   }: Props = $props();
 
-  let activeTab = $state<'general' | 'appearance' | 'typography' | 'chart' | 'profile' | 'feed' | 'broker' | 'mcp' | 'rembug' | 'system' | 'about' | 'help'>('general');
+  let activeTab = $state<SettingsTabId>('general');
+  let loadedTabs = $state<Partial<Record<SettingsTabId, any>>>({});
   let updateState = $state<UpdateState>(updateService.getSnapshot());
   let unsubUpdate: (() => void) | null = null;
+
+  async function ensureTabLoaded(tab: SettingsTabId) {
+    if (loadedTabs[tab]) return;
+    loadedTabs[tab] = await loadLazyComponent(`settings:${tab}`, TAB_LOADERS[tab]);
+  }
 
   $effect(() => {
     if (isOpen && initialTab) {
       activeTab = initialTab;
+    }
+  });
+
+  $effect(() => {
+    if (isOpen) {
+      void ensureTabLoaded(activeTab);
     }
   });
 
@@ -234,47 +251,38 @@
 
         <!-- Tab Content Viewport -->
         <div class="tab-content">
-          {#if activeTab === 'general'}
-            <GeneralTab
-              {settings}
-              {onUpdateSettings}
-              onNavigateTab={(tab) => (activeTab = tab as any)}
-              onReplayTutorial={() => {
-                onClose();
-                onReplayTutorial?.();
-              }}
-            />
-          {:else if activeTab === 'appearance'}
-            <AppearanceTab {settings} {onUpdateSettings} />
-          {:else if activeTab === 'typography'}
-            <TypographyTab {settings} {onUpdateSettings} />
-          {:else if activeTab === 'chart'}
-            <ChartTab
-              {settings}
-              {onUpdateSettings}
-              {onClose}
-              {onOpenChartSettings}
-              {onSaveChartAsDefault}
-              {onResetChartFactory}
-              {sessionState}
-              {onSetSession}
-            />
-          {:else if activeTab === 'profile'}
-            <ProfileTab {settings} {onUpdateSettings} />
-          {:else if activeTab === 'feed'}
-            <FeedTab {activeProviderId} {onProviderChange} />
-          {:else if activeTab === 'broker'}
-            <BrokerExecutionTab {settings} {onUpdateSettings} />
-          {:else if activeTab === 'mcp'}
-            <McpTab />
-          {:else if activeTab === 'rembug'}
-            <RembugSettingsTab />
-          {:else if activeTab === 'system'}
-            <SystemTab />
-          {:else if activeTab === 'about'}
-            <AboutTab />
-          {:else if activeTab === 'help'}
-            <HelpTab onOpenGestureGuide={() => { onClose(); onOpenGestureGuide?.(); }} />
+          {#if loadedTabs[activeTab]}
+            {@const ActiveTabComp = loadedTabs[activeTab]}
+            {#if activeTab === 'general'}
+              <ActiveTabComp
+                {settings}
+                {onUpdateSettings}
+                onNavigateTab={(tab: string) => (activeTab = tab as SettingsTabId)}
+                onReplayTutorial={() => {
+                  onClose();
+                  onReplayTutorial?.();
+                }}
+              />
+            {:else if activeTab === 'appearance' || activeTab === 'typography' || activeTab === 'profile' || activeTab === 'broker'}
+              <ActiveTabComp {settings} {onUpdateSettings} />
+            {:else if activeTab === 'chart'}
+              <ActiveTabComp
+                {settings}
+                {onUpdateSettings}
+                {onClose}
+                {onOpenChartSettings}
+                {onSaveChartAsDefault}
+                {onResetChartFactory}
+                {sessionState}
+                {onSetSession}
+              />
+            {:else if activeTab === 'feed'}
+              <ActiveTabComp {activeProviderId} {onProviderChange} />
+            {:else if activeTab === 'help'}
+              <ActiveTabComp onOpenGestureGuide={() => { onClose(); onOpenGestureGuide?.(); }} />
+            {:else}
+              <ActiveTabComp />
+            {/if}
           {/if}
         </div>
       </div>
@@ -293,8 +301,7 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(11, 14, 20, 0.82);
-    backdrop-filter: blur(5px);
+    background: rgba(0, 0, 0, 0.62);
     display: flex;
     align-items: center;
     justify-content: center;

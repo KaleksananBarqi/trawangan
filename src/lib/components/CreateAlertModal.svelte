@@ -724,8 +724,7 @@
     position: fixed;
     inset: 0;
     z-index: 999;
-    background-color: rgba(6, 9, 14, 0.78);
-    backdrop-filter: blur(4px);
+    background-color: rgba(0, 0, 0, 0.62);
     display: flex;
     align-items: center;
     justify-content: center;

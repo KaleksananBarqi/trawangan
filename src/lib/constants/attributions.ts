@@ -223,7 +223,7 @@ export const UPSTREAM_ATTRIBUTION_LEDGER: readonly AttributionEntry[] = [
     id: 'lucide-icons',
     category: 'assets',
     name: 'Lucide Icons',
-    packageOrScope: '@lucide/svelte · lucide-svelte',
+    packageOrScope: '@lucide/svelte',
     author: 'Lucide Contributors (fork of Feather Icons by Cole Bemis)',
     license: 'ISC / MIT',
     url: 'https://lucide.dev',

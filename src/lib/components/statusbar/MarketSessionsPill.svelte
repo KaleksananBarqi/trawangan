@@ -6,6 +6,7 @@
     formatLocalClockTime,
     getMarketSessionsSummary,
   } from '../../services/worldClockService';
+  import { uiClockService } from '../../services/uiClockService';
 
   interface Props {
     now?: Date;
@@ -24,7 +25,7 @@
   }: Props = $props();
 
   let internalNow = $state(new Date());
-  let tickTimer: ReturnType<typeof setInterval> | null = null;
+  let unsubClock: (() => void) | null = null;
   let isHovered = $state(false);
   let isLockedOpen = $state(false);
   let isHiddenLocal = $state(false);
@@ -49,14 +50,14 @@
 
   onMount(() => {
     if (!now) {
-      tickTimer = setInterval(() => {
-        internalNow = new Date();
-      }, 1000);
+      unsubClock = uiClockService.subscribeSecond((nowMs) => {
+        internalNow = new Date(nowMs);
+      });
     }
   });
 
   onDestroy(() => {
-    if (tickTimer) clearInterval(tickTimer);
+    unsubClock?.();
   });
 
   function handlePillClick() {

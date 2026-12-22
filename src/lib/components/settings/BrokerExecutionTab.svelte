@@ -37,7 +37,6 @@
     localizeBrokerBridgeError,
     type BrokerConfigPublic
   } from '../../services/brokerBridgeService';
-  import { generateMt5ExpertAdvisorSource } from '../../data/mt5BridgeAdvisorTemplate';
   import Mt5SetupTutorialModal from '../Mt5SetupTutorialModal.svelte';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
   import { t, tr, trInstant } from '../../i18n';
@@ -68,6 +67,7 @@
   let mt5Endpoint = $state('http://127.0.0.1:15555');
   let mt5Token = $state('trawangan-mt5-local');
   let showMt5Code = $state(false);
+  let mt5EaPreviewCode = $state('');
   let showMt5Tutorial = $state(false);
   let copiedEa = $state(false);
   let copiedMt5Url = $state(false);
@@ -234,12 +234,42 @@
     };
   }
 
+  async function loadMt5Source(): Promise<string> {
+    const { generateMt5ExpertAdvisorSource } = await import('../../data/mt5BridgeAdvisorTemplate');
+    return generateMt5ExpertAdvisorSource(mt5Port, mt5Token || 'trawangan-mt5-local');
+  }
+
+  async function handleDownloadMt5Ea() {
+    try {
+      await downloadMt5ExpertAdvisorFile(mt5Port, mt5Token || 'trawangan-mt5-local');
+    } catch (err) {
+      feedback = { ok: false, text: localizeBrokerBridgeError(err) };
+    }
+  }
+
+  async function handleToggleMt5Code() {
+    const next = !showMt5Code;
+    showMt5Code = next;
+    if (next) {
+      try {
+        mt5EaPreviewCode = await loadMt5Source();
+      } catch (err) {
+        showMt5Code = false;
+        feedback = { ok: false, text: localizeBrokerBridgeError(err) };
+      }
+    }
+  }
+
   async function handleCopyMt5Source() {
-    const code = generateMt5ExpertAdvisorSource(mt5Port, mt5Token || 'trawangan-mt5-local');
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(code);
-      copiedEa = true;
-      setTimeout(() => (copiedEa = false), 1800);
+    try {
+      const code = await loadMt5Source();
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+        copiedEa = true;
+        setTimeout(() => (copiedEa = false), 1800);
+      }
+    } catch (err) {
+      feedback = { ok: false, text: localizeBrokerBridgeError(err) };
     }
   }
 
@@ -493,7 +523,7 @@
           <button
             type="button"
             class="btn-ea-download"
-            onclick={() => downloadMt5ExpertAdvisorFile(mt5Port, mt5Token || 'trawangan-mt5-local')}
+            onclick={() => void handleDownloadMt5Ea()}
           >
             <Download size={13} />
             <span>{$tr('Undhuh File EA', 'Unduh File EA', 'Download EA File')} <code>TrawanganMT5Bridge.mq5</code> (v2.12)</span>
@@ -509,7 +539,7 @@
             {/if}
           </button>
 
-          <button type="button" class="btn-secondary" onclick={() => (showMt5Code = !showMt5Code)}>
+          <button type="button" class="btn-secondary" onclick={() => void handleToggleMt5Code()}>
             <span>{showMt5Code ? $tr('Singidno Kode', 'Sembunyikan Kode', 'Hide EA Code') : $tr('Delok Kode EA', 'Lihat Kode EA', 'View EA Code')}</span>
           </button>
 
@@ -520,7 +550,7 @@
         </div>
 
         {#if showMt5Code}
-          <pre class="ea-code-preview mono-nums">{generateMt5ExpertAdvisorSource(mt5Port, mt5Token || 'trawangan-mt5-local')}</pre>
+          <pre class="ea-code-preview mono-nums">{mt5EaPreviewCode}</pre>
         {/if}
         <p class="mt5-v211-note">
           {$tr(

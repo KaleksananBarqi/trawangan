@@ -1,5 +1,6 @@
 // Layanan Derivatives Telemetry Strip (24H Volume, Open Interest, Funding Rate & Countdown)
 import { universalFetch, type UniversalFetchOptions, type UniversalResponse } from '../httpClient';
+import { uiClockService } from '../uiClockService';
 import { normalizeHyperliquidCoin } from './adapters/hyperliquidAdapter';
 
 export interface DerivativesTelemetrySnapshot {
@@ -128,7 +129,7 @@ export class DerivativesTelemetryService {
   private nowFn: () => number;
   private timeoutMs: number;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private countdownTimer: ReturnType<typeof setInterval> | null = null;
+  private unsubCountdown: (() => void) | null = null;
   private listeners = new Set<TelemetryListener>();
   private currentSnapshot: DerivativesTelemetrySnapshot;
   private activeRequestToken = 0;
@@ -200,6 +201,7 @@ export class DerivativesTelemetryService {
     this.notify();
 
     const runFetch = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const snap = await this.fetchSnapshot(symbol, providerId, options.fallback);
       if (token !== this.activeRequestToken) return;
       this.currentSnapshot = snap;
@@ -211,8 +213,8 @@ export class DerivativesTelemetryService {
       void runFetch();
     }, intervalMs);
 
-    // Perbarui countdown tiap 1 detik di sisi klien tanpa network call
-    this.countdownTimer = setInterval(() => {
+    // Perbarui countdown tiap 1 detik melalui shared uiClockService tanpa timer terpisah
+    this.unsubCountdown = uiClockService.subscribeSecond(() => {
       if (!this.currentSnapshot.showFunding || !this.currentSnapshot.nextFundingTimeMs) return;
       const nextText = formatFundingCountdown(this.currentSnapshot.nextFundingTimeMs, this.nowFn());
       if (nextText !== this.currentSnapshot.countdownText) {
@@ -222,7 +224,7 @@ export class DerivativesTelemetryService {
         };
         this.notify();
       }
-    }, 1000);
+    });
   }
 
   public stopPolling(): void {
@@ -231,9 +233,9 @@ export class DerivativesTelemetryService {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
-    if (this.countdownTimer) {
-      clearInterval(this.countdownTimer);
-      this.countdownTimer = null;
+    if (this.unsubCountdown) {
+      this.unsubCountdown();
+      this.unsubCountdown = null;
     }
   }
 

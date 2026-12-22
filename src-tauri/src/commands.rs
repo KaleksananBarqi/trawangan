@@ -37,7 +37,7 @@ use crate::dukascopy::{
     DukascopyTick,
 };
 use crate::market::MarketService;
-use tauri::State;
+use tauri::{Manager, State};
 
 /// Mengecek apakah timeframe berdurasi sub-menit (< 1 menit, mis. 1s, 5s, 15s, 30s, 15S).
 /// Candle sub-menit tidak ditulis ke cache SQLite permanen agar ukuran DB tidak membengkak.
@@ -53,6 +53,7 @@ fn is_sub_minute_timeframe(tf: &str) -> bool {
 
 #[tauri::command]
 pub async fn fetch_candles(
+    app: tauri::AppHandle,
     db: State<'_, DbState>,
     market: State<'_, MarketService>,
     symbol: String,
@@ -98,11 +99,19 @@ pub async fn fetch_candles(
 
     match fetched_candles {
         Ok(candles) => {
-            // Simpan ke SQLite cache hanya untuk timeframe >= 1m
-            if !skip_cache {
-                if let Ok(conn) = db.conn.lock() {
-                    let _ = cache_candles(&conn, &symbol, &interval, &candles);
-                }
+            // Simpan ke SQLite cache di luar jalur kritis IPC agar respons langsung diterima frontend
+            if !skip_cache && !candles.is_empty() {
+                let app_handle = app.clone();
+                let sym = symbol.clone();
+                let tf = interval.clone();
+                let candles_to_cache = candles.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Some(db_state) = app_handle.try_state::<DbState>() {
+                        if let Ok(conn) = db_state.conn.lock() {
+                            let _ = cache_candles(&conn, &sym, &tf, &candles_to_cache);
+                        }
+                    }
+                });
             }
             Ok(candles)
         }
@@ -389,7 +398,7 @@ pub struct ProcessMemoryInfo {
 }
 
 #[tauri::command]
-pub fn get_process_memory() -> Result<ProcessMemoryInfo, String> {
+pub async fn get_process_memory() -> Result<ProcessMemoryInfo, String> {
     #[cfg(target_os = "windows")]
     {
         use std::mem::size_of;
@@ -435,7 +444,10 @@ pub fn get_process_memory() -> Result<ProcessMemoryInfo, String> {
     }
     #[cfg(target_os = "linux")]
     {
-        Ok(read_linux_process_tree_memory(std::process::id()))
+        let root_pid = std::process::id();
+        tokio::task::spawn_blocking(move || read_linux_process_tree_memory(root_pid))
+            .await
+            .map_err(|e| format!("Gagal membaca memori proses: {e}"))
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
@@ -898,14 +910,16 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn test_parse_proc_status_and_linux_process_memory() {
+    #[tokio::test]
+    async fn test_parse_proc_status_and_linux_process_memory() {
         let sample = "Name:\ttrawangan\nVmSize:\t512000 kB\nVmRSS:\t123456 kB\nRssAnon:\t98765 kB\n";
         let (rss, priv_mem) = parse_proc_status_memory_bytes(sample);
         assert_eq!(rss, 123456 * 1024);
         assert_eq!(priv_mem, 98765 * 1024);
 
-        let info = get_process_memory().expect("get_process_memory Linux harus sukses");
+        let info = get_process_memory()
+            .await
+            .expect("get_process_memory Linux harus sukses");
         assert!(info.working_set_bytes > 0, "VmRSS proses Linux harus lebih besar dari 0");
     }
 }

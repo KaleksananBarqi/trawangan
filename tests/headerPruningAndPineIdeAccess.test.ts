@@ -175,7 +175,7 @@ describe('Tiket #165: Header Chrome Pruning, ActionsMenu, HelpTab & Pelestarian 
       assert.match(layersTabContent, /<Code\b/);
 
       const pageContent = readProjectFile('src/routes/+page.svelte');
-      assert.match(pageContent, /<PineEditor\b/);
+      assert.match(pageContent, /<PineEditor(?:Comp)?\b/);
       assert.match(pageContent, /onTogglePineMode=\{\(\) => \{\s*handleWorkspaceModeChange\(/);
       assert.match(pageContent, /bindHandler\('toggle-pine-editor'/);
       assert.match(pageContent, /bindHandler\('fullscreen-toggle'/);

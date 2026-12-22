@@ -123,12 +123,12 @@ describe('Tiket #170: Pembersihan Komponen Header Yatim & QuickSymbolsConfig', (
       assert.ok(watchlistPanelCall, '<WatchlistPanel ... /> harus ditemukan di +page.svelte');
       assert.match(watchlistPanelCall[0], /\{watchlistSymbols\}/);
 
-      const symbolSearchCall = pageContent.match(/<SymbolSearchModal\b[\s\S]*?\n\s*\/>/);
-      assert.ok(symbolSearchCall, '<SymbolSearchModal ... /> harus ditemukan di +page.svelte');
+      const symbolSearchCall = pageContent.match(/<SymbolSearchModal(?:Comp)?\b[\s\S]*?\n\s*\/>/);
+      assert.ok(symbolSearchCall, '<SymbolSearchModal(Comp) ... /> harus ditemukan di +page.svelte');
       assert.match(symbolSearchCall[0], /\{watchlistSymbols\}/);
 
-      const createAlertCall = pageContent.match(/<CreateAlertModal\b[\s\S]*?\n\s*\/>/);
-      assert.ok(createAlertCall, '<CreateAlertModal ... /> harus ditemukan di +page.svelte');
+      const createAlertCall = pageContent.match(/<CreateAlertModal(?:Comp)?\b[\s\S]*?\n\s*\/>/);
+      assert.ok(createAlertCall, '<CreateAlertModal(Comp) ... /> harus ditemukan di +page.svelte');
       assert.match(createAlertCall[0], /availableSymbols=\{watchlistSymbols\}/);
     });
   });

@@ -1438,8 +1438,7 @@
     position: fixed;
     inset: 0;
     z-index: 1000;
-    background-color: rgba(6, 9, 14, 0.82);
-    backdrop-filter: blur(5px);
+    background-color: rgba(0, 0, 0, 0.62);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1598,7 +1597,6 @@
     background: rgba(20, 20, 20, 0.75);
     border: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.12));
     border-radius: var(--radius-xs, 4px);
-    backdrop-filter: blur(8px);
     padding: 2px 4px;
     gap: 2px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);

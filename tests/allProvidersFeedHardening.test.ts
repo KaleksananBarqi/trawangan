@@ -319,7 +319,7 @@ test.describe('Phase 2 Hardening — Semua Datafeed, Pair Normalization, & Illiq
       await telemetry.measurePing();
       assert.equal(pingRequests[0].url, 'https://api.hyperliquid.xyz/info');
       assert.equal(pingRequests[0].method, 'POST');
-      assert.equal(pingRequests[0].body, '{"type":"allMids"}');
+      assert.equal(pingRequests[0].body, '{"type":"meta"}');
 
       telemetry.setActiveProvider('coinbase');
       await telemetry.measurePing();

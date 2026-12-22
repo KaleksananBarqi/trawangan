@@ -28,6 +28,7 @@ import { alertService } from '../alertService';
 import { SymbolSearchEngine } from './symbolSearchService';
 import { isSectionToken } from '../watchlistUtils';
 import { resolveInstrumentIdentity } from '../instrumentIdentity';
+import { telemetryService } from '../telemetryService';
 import { isMacroProviderAlias } from '../macroIndexCatalog';
 import { sharedMacroBasketCoordinator } from '../macroBasketCoordinator';
 import { storage } from '../persistence';
@@ -328,6 +329,7 @@ export class MarketFeedService implements IMarketFeedService {
 
     if (state === 'connected') {
       this.chartStreamHealth.delete(sourceKey);
+      telemetryService.reportStreamActivity(normalizedProvider);
     } else {
       const existing = this.chartStreamHealth.get(sourceKey);
       const nextCount = (existing?.errorCount ?? 0) + 1;
@@ -565,35 +567,45 @@ export class MarketFeedService implements IMarketFeedService {
   public async pollTick(): Promise<void> {
     const allSymbolsSet = new Set<string>();
     const activeOpenMacroSymbols = new Set<string>();
-
-    for (const sym of this.activeSymbolSubscribers.keys()) {
-      if (sym && !isSectionToken(sym)) {
-        allSymbolsSet.add(sym);
-        const resolved = resolveSymbolProvider(sym, this.activeProviderId);
-        if (resolved.providerId === 'macro' && resolved.cleanSymbol) {
-          activeOpenMacroSymbols.add(resolved.cleanSymbol);
-        }
-      }
-    }
-    for (const sub of this.watchlistSubscribers) {
-      for (const s of sub.symbols) {
-        if (!s || isSectionToken(s)) continue;
-        const resolved = resolveSymbolProvider(s, this.activeProviderId);
-        // Patuhi kebijakan zero-background: indeks makro di watchlist hanya boleh fetch jika grafiknya aktif terbuka.
-        if (resolved.providerId === 'macro' && !activeOpenMacroSymbols.has(resolved.cleanSymbol)) {
-          continue;
-        }
-        allSymbolsSet.add(s);
-      }
-    }
+    const isHidden = typeof document !== 'undefined' && Boolean(document.hidden);
     const activeAlertSymbols = alertService.getActiveAlertSymbols();
-    for (const sym of activeAlertSymbols) {
-      if (!sym || isSectionToken(sym)) continue;
-      const resolved = resolveSymbolProvider(sym, this.activeProviderId);
-      if (resolved.providerId === 'macro' && !activeOpenMacroSymbols.has(resolved.cleanSymbol)) {
-        continue;
+
+    // Saat tab/window tersembunyi tanpa alert aktif, lewati polling sepenuhnya hingga terlihat lagi
+    if (isHidden && activeAlertSymbols.length === 0) return;
+
+    const addSymbolIfAllowed = (sym: string, skipClosedMacro: boolean) => {
+      if (!sym || isSectionToken(sym)) return;
+      if (skipClosedMacro) {
+        const resolved = resolveSymbolProvider(sym, this.activeProviderId);
+        // Patuhi kebijakan zero-background: indeks makro hanya di-fetch jika grafiknya aktif terbuka
+        if (resolved.providerId === 'macro' && !activeOpenMacroSymbols.has(resolved.cleanSymbol)) {
+          return;
+        }
       }
       allSymbolsSet.add(sym);
+    };
+
+    for (const sym of this.activeSymbolSubscribers.keys()) {
+      if (!sym || isSectionToken(sym)) continue;
+      const resolved = resolveSymbolProvider(sym, this.activeProviderId);
+      if (resolved.providerId === 'macro' && resolved.cleanSymbol) {
+        activeOpenMacroSymbols.add(resolved.cleanSymbol);
+      }
+      if (!isHidden) {
+        allSymbolsSet.add(sym);
+      }
+    }
+
+    if (!isHidden) {
+      for (const sub of this.watchlistSubscribers) {
+        for (const s of sub.symbols) {
+          addSymbolIfAllowed(s, true);
+        }
+      }
+    }
+
+    for (const sym of activeAlertSymbols) {
+      addSymbolIfAllowed(sym, true);
     }
 
     if (allSymbolsSet.size === 0) return;

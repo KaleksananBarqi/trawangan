@@ -5,24 +5,12 @@
   import type { ChartSessionController } from '../lib/services/chartSessionController';
   import DrawingToolbar from '../lib/components/DrawingToolbar.svelte';
   import WatchlistPanel from '../lib/components/WatchlistPanel.svelte';
-  import ReplayBar from '../lib/components/ReplayBar.svelte';
-  import PineEditor from '../lib/components/PineEditor.svelte';
   import StatusBar from '../lib/components/StatusBar.svelte';
-  import SettingsModal from '../lib/components/SettingsModal.svelte';
-  import IndicatorModal from '../lib/components/IndicatorModal.svelte';
-  import IndicatorSettingsModal from '../lib/components/IndicatorSettingsModal.svelte';
-  import SymbolSearchModal from '../lib/components/SymbolSearchModal.svelte';
   import TimeframeQuickBar from '../lib/components/TimeframeQuickBar.svelte';
-  import CreateAlertModal from '../lib/components/CreateAlertModal.svelte';
   import AlertNotificationToast from '../lib/components/AlertNotificationToast.svelte';
   import SnapshotToast, { type SnapshotToastData } from '../lib/components/SnapshotToast.svelte';
-  import SnapshotPreviewModal from '../lib/components/SnapshotPreviewModal.svelte';
   import RightDockRail from '../lib/components/RightDockRail.svelte';
-  import ShortcutCheatsheetModal from '../lib/components/ShortcutCheatsheetModal.svelte';
-  import DrawByHoldingModal from '../lib/components/DrawByHoldingModal.svelte';
-  import StartupTutorialModal from '../lib/components/StartupTutorialModal.svelte';
-  import BottomTradingDrawer from '../lib/components/broker/BottomTradingDrawer.svelte';
-  import DiagnosticConsoleDrawer from '../lib/components/DiagnosticConsoleDrawer.svelte';
+  import { loadLazyComponent, getCachedComponent } from '../lib/utils/lazyComponent';
   import { diagnosticLogger, type DiagnosticLogSource } from '../lib/services/diagnosticLogService';
   import { brokerSessionStore } from '../lib/services/brokerSessionStore';
   import { setAppLanguage, tr } from '../lib/i18n';
@@ -608,6 +596,55 @@
   let sessionController: ChartSessionController | null = $state(null);
   let chartView: ChartViewHandle | null = $state(null);
   let pineEditorComponent: any = $state(null);
+
+  // Komponen modal, drawer, dan IDE yang dimuat secara lazy (memangkas bundle JS cold boot)
+  let PineEditorComp = $state<any>(getCachedComponent('page:PineEditor'));
+  let SettingsModalComp = $state<any>(getCachedComponent('page:SettingsModal'));
+  let SymbolSearchModalComp = $state<any>(getCachedComponent('page:SymbolSearchModal'));
+  let IndicatorModalComp = $state<any>(getCachedComponent('page:IndicatorModal'));
+  let IndicatorSettingsModalComp = $state<any>(getCachedComponent('page:IndicatorSettingsModal'));
+  let CreateAlertModalComp = $state<any>(getCachedComponent('page:CreateAlertModal'));
+  let SnapshotPreviewModalComp = $state<any>(getCachedComponent('page:SnapshotPreviewModal'));
+  let ShortcutCheatsheetModalComp = $state<any>(getCachedComponent('page:ShortcutCheatsheetModal'));
+  let DrawByHoldingModalComp = $state<any>(getCachedComponent('page:DrawByHoldingModal'));
+  let StartupTutorialModalComp = $state<any>(getCachedComponent('page:StartupTutorialModal'));
+  let BottomTradingDrawerComp = $state<any>(getCachedComponent('page:BottomTradingDrawer'));
+  let DiagnosticConsoleDrawerComp = $state<any>(getCachedComponent('page:DiagnosticConsoleDrawer'));
+  let ReplayBarComp = $state<any>(getCachedComponent('page:ReplayBar'));
+
+  const ensurePineEditorLoaded = async () => {
+    if (!PineEditorComp) {
+      PineEditorComp = await loadLazyComponent('page:PineEditor', () => import('../lib/components/PineEditor.svelte'));
+    }
+    return PineEditorComp;
+  };
+
+  function lazyLoadIfNeeded(
+    shouldLoad: boolean,
+    current: any,
+    load: () => Promise<any>,
+    assign: (comp: any) => void
+  ) {
+    if (shouldLoad && !current) {
+      void load().then(assign);
+    }
+  }
+
+  $effect(() => {
+    if (workspaceMode === 'pine') void ensurePineEditorLoaded();
+    lazyLoadIfNeeded(isSettingsModalOpen, SettingsModalComp, () => loadLazyComponent('page:SettingsModal', () => import('../lib/components/SettingsModal.svelte')), (c) => (SettingsModalComp = c));
+    lazyLoadIfNeeded(isSymbolSearchOpen, SymbolSearchModalComp, () => loadLazyComponent('page:SymbolSearchModal', () => import('../lib/components/SymbolSearchModal.svelte')), (c) => (SymbolSearchModalComp = c));
+    lazyLoadIfNeeded(isIndicatorModalOpen, IndicatorModalComp, () => loadLazyComponent('page:IndicatorModal', () => import('../lib/components/IndicatorModal.svelte')), (c) => (IndicatorModalComp = c));
+    lazyLoadIfNeeded(isIndicatorSettingsOpen && Boolean(configuringIndicator), IndicatorSettingsModalComp, () => loadLazyComponent('page:IndicatorSettingsModal', () => import('../lib/components/IndicatorSettingsModal.svelte')), (c) => (IndicatorSettingsModalComp = c));
+    lazyLoadIfNeeded(isCreateAlertModalOpen, CreateAlertModalComp, () => loadLazyComponent('page:CreateAlertModal', () => import('../lib/components/CreateAlertModal.svelte')), (c) => (CreateAlertModalComp = c));
+    lazyLoadIfNeeded(isSnapshotPreviewOpen, SnapshotPreviewModalComp, () => loadLazyComponent('page:SnapshotPreviewModal', () => import('../lib/components/SnapshotPreviewModal.svelte')), (c) => (SnapshotPreviewModalComp = c));
+    lazyLoadIfNeeded(isShortcutCheatsheetOpen, ShortcutCheatsheetModalComp, () => loadLazyComponent('page:ShortcutCheatsheetModal', () => import('../lib/components/ShortcutCheatsheetModal.svelte')), (c) => (ShortcutCheatsheetModalComp = c));
+    lazyLoadIfNeeded(isDrawByHoldingModalOpen, DrawByHoldingModalComp, () => loadLazyComponent('page:DrawByHoldingModal', () => import('../lib/components/DrawByHoldingModal.svelte')), (c) => (DrawByHoldingModalComp = c));
+    lazyLoadIfNeeded(isStartupTutorialOpen, StartupTutorialModalComp, () => loadLazyComponent('page:StartupTutorialModal', () => import('../lib/components/StartupTutorialModal.svelte')), (c) => (StartupTutorialModalComp = c));
+    lazyLoadIfNeeded(Boolean(appSettings.executionBridgeEnabled) && workspaceMode === 'terminal', BottomTradingDrawerComp, () => loadLazyComponent('page:BottomTradingDrawer', () => import('../lib/components/broker/BottomTradingDrawer.svelte')), (c) => (BottomTradingDrawerComp = c));
+    lazyLoadIfNeeded(isConsoleDrawerOpen, DiagnosticConsoleDrawerComp, () => loadLazyComponent('page:DiagnosticConsoleDrawer', () => import('../lib/components/DiagnosticConsoleDrawer.svelte')), (c) => (DiagnosticConsoleDrawerComp = c));
+    lazyLoadIfNeeded(replaySnapshot.active, ReplayBarComp, () => loadLazyComponent('page:ReplayBar', () => import('../lib/components/ReplayBar.svelte')), (c) => (ReplayBarComp = c));
+  });
   let unsubTicker: (() => void) | null = null;
   let pinePanelWidth = $state(480);
   let activePineResizeSession: EdgeResizeSession | null = null;
@@ -1853,23 +1890,26 @@
     syncActiveIndicators();
   }
 
+  function openPineWorkspace(afterReady: () => void) {
+    workspaceMode = 'pine';
+    void ensurePineEditorLoaded().then(async () => {
+      await tick();
+      schedulePageTimeout(() => {
+        afterReady();
+        window.dispatchEvent(new Event('resize'));
+      }, 40);
+    });
+  }
+
   function handleOpenInEditor(code: string, title: string, id?: string) {
     editorInitialCode = code;
     editorInitialTitle = title;
-    workspaceMode = 'pine';
-    schedulePageTimeout(() => {
-      pineEditorComponent?.loadScript(code, title, id);
-      window.dispatchEvent(new Event('resize'));
-    }, 40);
+    openPineWorkspace(() => pineEditorComponent?.loadScript(code, title, id));
     addSystemLog(`Membuka "${title}" di Pine Script IDE.`, 'info');
   }
 
   function handleOpenPineDraft(code: string, title: string) {
-    workspaceMode = 'pine';
-    schedulePageTimeout(() => {
-      pineEditorComponent?.openDraft(code, title);
-      window.dispatchEvent(new Event('resize'));
-    }, 40);
+    openPineWorkspace(() => pineEditorComponent?.openDraft(code, title));
     addSystemLog(`Membuka draf "${title}" di Pine Script IDE.`, 'info');
   }
 
@@ -2311,8 +2351,8 @@
             onPersistableStateChange={() => (chartDirtyTick += 1)}
           />
 
-          {#if replaySnapshot.active}
-            <ReplayBar
+          {#if replaySnapshot.active && ReplayBarComp}
+            <ReplayBarComp
               onClose={() => {
                 replaySession.close();
                 addSystemLog('Bar Replay ditutup. Kembali ke data pasar live.', 'info');
@@ -2321,14 +2361,14 @@
           {/if}
         </div>
 
-        {#if appSettings.executionBridgeEnabled && workspaceMode === 'terminal'}
-          <BottomTradingDrawer
+        {#if appSettings.executionBridgeEnabled && workspaceMode === 'terminal' && BottomTradingDrawerComp}
+          <BottomTradingDrawerComp
             oneClickOrder={Boolean(appSettings.brokerOneClickOrder)}
             showChartLines={appSettings.brokerShowChartLines !== false}
             onToggleChartLines={() =>
               handleUpdateSettings({ brokerShowChartLines: appSettings.brokerShowChartLines === false })
             }
-            onLog={(msg, level) => addSystemLog(msg, level || 'info')}
+            onLog={(msg: string, level?: 'info' | 'success' | 'warn') => addSystemLog(msg, level || 'info')}
           />
         {/if}
       </div>
@@ -2353,21 +2393,23 @@
         </div>
 
         <div class="side-panel-container" style="width: {pinePanelWidth}px">
-          <PineEditor
-            bind:this={pineEditorComponent}
-            isOpen={true}
-            initialCode={editorInitialCode}
-            initialTitle={editorInitialTitle}
-            activeSymbol={activeSymbol}
-            activeTimeframe={activeTimeframe}
-            providerId={activeProviderId}
-            themePreset={(effectiveThemePreset as ThemePresetId) || 'signature'}
-            customPalette={appSettings.customPalette}
-            getActiveCandles={() => sessionController?.getActiveBars() ?? []}
-            onClose={() => handleWorkspaceModeChange('terminal')}
-            onAddToChart={handleAddIndicator}
-            onStrategyUpdate={handleStrategyUpdate}
-          />
+          {#if PineEditorComp}
+            <PineEditorComp
+              bind:this={pineEditorComponent}
+              isOpen={true}
+              initialCode={editorInitialCode}
+              initialTitle={editorInitialTitle}
+              activeSymbol={activeSymbol}
+              activeTimeframe={activeTimeframe}
+              providerId={activeProviderId}
+              themePreset={(effectiveThemePreset as ThemePresetId) || 'signature'}
+              customPalette={appSettings.customPalette}
+              getActiveCandles={() => sessionController?.getActiveBars() ?? []}
+              onClose={() => handleWorkspaceModeChange('terminal')}
+              onAddToChart={handleAddIndicator}
+              onStrategyUpdate={handleStrategyUpdate}
+            />
+          {/if}
         </div>
       {:else if shellState.isRightDockOpen}
         <WatchlistPanel
@@ -2483,8 +2525,8 @@
   </main>
 
   <!-- Interactive Terminal Console Drawer (Collapsible [Ctrl+`]) -->
-  {#if isConsoleDrawerOpen}
-    <DiagnosticConsoleDrawer onClose={() => (isConsoleDrawerOpen = false)} />
+  {#if isConsoleDrawerOpen && DiagnosticConsoleDrawerComp}
+    <DiagnosticConsoleDrawerComp onClose={() => (isConsoleDrawerOpen = false)} />
   {/if}
 
   <!-- Bottom System Status Bar (Fixed 26px) -->
@@ -2515,49 +2557,53 @@
   />
 
   <!-- Preferences & Settings Modal (Clean Screen Policy) -->
-  <SettingsModal
-    isOpen={isSettingsModalOpen}
-    settings={appSettings}
-    {activeProviderId}
-    initialTab={settingsInitialTab}
-    sessionState={chartSessionState}
-    onSetSession={(mode) => {
-      sessionController?.setSession(mode);
-      handleUpdateSettings({ marketSession: mode });
-    }}
-    onClose={() => {
-      isSettingsModalOpen = false;
-    }}
-    onUpdateSettings={handleUpdateSettings}
-    onProviderChange={handleProviderChange}
-    onOpenChartSettings={(sec?: string) => chartView?.openChartSettings(sec)}
-    onSaveChartAsDefault={() => sessionController?.saveCurrentSettingsAsDefault() ?? false}
-    onResetChartFactory={() => sessionController?.resetSettingsToFactory()}
-    onOpenGestureGuide={() => (isDrawByHoldingModalOpen = true)}
-    onReplayTutorial={() => (isStartupTutorialOpen = true)}
-  />
+  {#if isSettingsModalOpen && SettingsModalComp}
+    <SettingsModalComp
+      isOpen={isSettingsModalOpen}
+      settings={appSettings}
+      {activeProviderId}
+      initialTab={settingsInitialTab}
+      sessionState={chartSessionState}
+      onSetSession={(mode: MarketSession) => {
+        sessionController?.setSession(mode);
+        handleUpdateSettings({ marketSession: mode });
+      }}
+      onClose={() => {
+        isSettingsModalOpen = false;
+      }}
+      onUpdateSettings={handleUpdateSettings}
+      onProviderChange={handleProviderChange}
+      onOpenChartSettings={(sec?: string) => chartView?.openChartSettings(sec)}
+      onSaveChartAsDefault={() => sessionController?.saveCurrentSettingsAsDefault() ?? false}
+      onResetChartFactory={() => sessionController?.resetSettingsToFactory()}
+      onOpenGestureGuide={() => (isDrawByHoldingModalOpen = true)}
+      onReplayTutorial={() => (isStartupTutorialOpen = true)}
+    />
+  {/if}
 
   <!-- Symbol Search Modal (Global via Header / Ctrl+K / Watchlist) -->
-  <SymbolSearchModal
-    isOpen={isSymbolSearchOpen}
-    activeSymbol={activeSymbol}
-    {activeProviderId}
-    {watchlistSymbols}
-    initialQuery={symbolSearchInitialQuery}
-    triggerSource={symbolSearchTriggerSource}
-    onSelectSymbol={handleSymbolChange}
-    onToggleWatchlistSymbol={handleToggleWatchlistSymbolFromSearch}
-    onOpenFeedSettings={() => {
-      isSymbolSearchOpen = false;
-      settingsInitialTab = 'feed';
-      isSettingsModalOpen = true;
-    }}
-    onClose={() => {
-      isSymbolSearchOpen = false;
-      symbolSearchInitialQuery = '';
-      symbolSearchTriggerSource = 'explicit';
-    }}
-  />
+  {#if isSymbolSearchOpen && SymbolSearchModalComp}
+    <SymbolSearchModalComp
+      isOpen={isSymbolSearchOpen}
+      activeSymbol={activeSymbol}
+      {activeProviderId}
+      {watchlistSymbols}
+      initialQuery={symbolSearchInitialQuery}
+      triggerSource={symbolSearchTriggerSource}
+      onSelectSymbol={handleSymbolChange}
+      onToggleWatchlistSymbol={handleToggleWatchlistSymbolFromSearch}
+      onOpenFeedSettings={() => {
+        isSymbolSearchOpen = false;
+        settingsInitialTab = 'feed';
+        isSettingsModalOpen = true;
+      }}
+      onClose={() => {
+        isSymbolSearchOpen = false;
+        symbolSearchInitialQuery = '';
+        symbolSearchTriggerSource = 'explicit';
+      }}
+    />
+  {/if}
 
   <!-- Timeframe Quick Input Bar (Pill Melayang saat mengetik angka di kanvas) -->
   <TimeframeQuickBar
@@ -2577,18 +2623,20 @@
 
 
   <!-- Indicator Library Modal -->
-  <IndicatorModal
-    isOpen={isIndicatorModalOpen}
-    onClose={() => (isIndicatorModalOpen = false)}
-    onSelectIndicator={handleAddIndicator}
-    onSelectNativeIndicator={handleAddNativeIndicator}
-    onApplyIndicator={handleApplyIndicator}
-    onOpenInEditor={handleOpenInEditor}
-  />
+  {#if isIndicatorModalOpen && IndicatorModalComp}
+    <IndicatorModalComp
+      isOpen={isIndicatorModalOpen}
+      onClose={() => (isIndicatorModalOpen = false)}
+      onSelectIndicator={handleAddIndicator}
+      onSelectNativeIndicator={handleAddNativeIndicator}
+      onApplyIndicator={handleApplyIndicator}
+      onOpenInEditor={handleOpenInEditor}
+    />
+  {/if}
 
   <!-- Dynamic Native & Pine Indicator Settings Dialog -->
-  {#if isIndicatorSettingsOpen && configuringIndicator}
-    <IndicatorSettingsModal
+  {#if isIndicatorSettingsOpen && configuringIndicator && IndicatorSettingsModalComp}
+    <IndicatorSettingsModalComp
       isOpen={isIndicatorSettingsOpen}
       indicatorId={configuringIndicator.id}
       indicatorTitle={configuringIndicator.title}
@@ -2602,17 +2650,17 @@
         isIndicatorSettingsOpen = false;
         configuringIndicator = null;
       }}
-      onChange={(draft) => {
+      onChange={(draft: Record<string, any>) => {
         if (sessionController && configuringIndicator) {
           sessionController.updateIndicatorInputs(configuringIndicator.id, draft);
         }
       }}
-      onRevert={(prev) => {
+      onRevert={(prev: Record<string, any>) => {
         if (sessionController && configuringIndicator) {
           sessionController.updateIndicatorInputs(configuringIndicator.id, prev);
         }
       }}
-      onApply={(finalInputs) => {
+      onApply={(finalInputs: Record<string, any>) => {
         if (sessionController && configuringIndicator) {
           sessionController.updateIndicatorInputs(configuringIndicator.id, finalInputs);
         }
@@ -2622,40 +2670,42 @@
   {/if}
 
   <!-- Create & Edit Price Alert Modal -->
-  <CreateAlertModal
-    isOpen={isCreateAlertModalOpen}
-    chartSymbol={activeSymbol}
-    chartTickSize={ticker?.price ? getAdaptiveTickSize(ticker.price, undefined, activeSymbol) : undefined}
-    initialSymbol={createAlertSymbol}
-    initialPrice={createAlertTargetPrice}
-    editingAlert={editingAlert}
-    trendlineDrawing={createAlertTrendlineDrawing}
-    currentMarketPrice={ticker?.price || 0}
-    availableSymbols={watchlistSymbols}
-    onClose={() => {
-      isCreateAlertModalOpen = false;
-      editingAlert = null;
-      createAlertTrendlineDrawing = null;
-    }}
-    onCreated={(newAlert: any) => {
-      const targetSym = newAlert.symbol || activeSymbol;
-      const priceStr = formatPriceWithQuoteSymbol(
-        newAlert.targetPrice,
-        resolveInstrumentIdentity(targetSym, { activeVenue: activeProviderId }).quote,
-        targetSym
-      );
-      addSystemLog(`Price Alert dibuat: ${newAlert.symbol} @ ${priceStr}`, 'success');
-    }}
-    onUpdated={(upAlert: any) => {
-      const targetSym = upAlert.symbol || activeSymbol;
-      const priceStr = formatPriceWithQuoteSymbol(
-        upAlert.targetPrice,
-        resolveInstrumentIdentity(targetSym, { activeVenue: activeProviderId }).quote,
-        targetSym
-      );
-      addSystemLog(`Price Alert diperbarui: ${upAlert.symbol} @ ${priceStr}`, 'success');
-    }}
-  />
+  {#if isCreateAlertModalOpen && CreateAlertModalComp}
+    <CreateAlertModalComp
+      isOpen={isCreateAlertModalOpen}
+      chartSymbol={activeSymbol}
+      chartTickSize={ticker?.price ? getAdaptiveTickSize(ticker.price, undefined, activeSymbol) : undefined}
+      initialSymbol={createAlertSymbol}
+      initialPrice={createAlertTargetPrice}
+      editingAlert={editingAlert}
+      trendlineDrawing={createAlertTrendlineDrawing}
+      currentMarketPrice={ticker?.price || 0}
+      availableSymbols={watchlistSymbols}
+      onClose={() => {
+        isCreateAlertModalOpen = false;
+        editingAlert = null;
+        createAlertTrendlineDrawing = null;
+      }}
+      onCreated={(newAlert: any) => {
+        const targetSym = newAlert.symbol || activeSymbol;
+        const priceStr = formatPriceWithQuoteSymbol(
+          newAlert.targetPrice,
+          resolveInstrumentIdentity(targetSym, { activeVenue: activeProviderId }).quote,
+          targetSym
+        );
+        addSystemLog(`Price Alert dibuat: ${newAlert.symbol} @ ${priceStr}`, 'success');
+      }}
+      onUpdated={(upAlert: any) => {
+        const targetSym = upAlert.symbol || activeSymbol;
+        const priceStr = formatPriceWithQuoteSymbol(
+          upAlert.targetPrice,
+          resolveInstrumentIdentity(targetSym, { activeVenue: activeProviderId }).quote,
+          targetSym
+        );
+        addSystemLog(`Price Alert diperbarui: ${upAlert.symbol} @ ${priceStr}`, 'success');
+      }}
+    />
+  {/if}
 
   <!-- Alert Triggered Floating Toasts -->
   <AlertNotificationToast
@@ -2734,46 +2784,54 @@
   />
 
   <!-- Interactive Snapshot Preview Modal (#95, #135) -->
-  <SnapshotPreviewModal
-    isOpen={isSnapshotPreviewOpen}
-    {activeSymbol}
-    {activeTimeframe}
-    {activeProviderId}
-    currentPrice={ticker?.price || null}
-    {currentLayout}
-    {appSettings}
-    activePlans={currentActivePlans}
-    {showThesisCards}
-    getScreenshotCanvas={(scope, thesisLayout) => chartView?.getChartScreenshotCanvas(scope, thesisLayout) || null}
-    onUpdateSettings={handleUpdateSettings}
-    onClose={() => { isSnapshotPreviewOpen = false; }}
-    onLog={(msg, type) => addSystemLog(msg, type || 'info')}
-  />
+  {#if isSnapshotPreviewOpen && SnapshotPreviewModalComp}
+    <SnapshotPreviewModalComp
+      isOpen={isSnapshotPreviewOpen}
+      {activeSymbol}
+      {activeTimeframe}
+      {activeProviderId}
+      currentPrice={ticker?.price || null}
+      {currentLayout}
+      {appSettings}
+      activePlans={currentActivePlans}
+      {showThesisCards}
+      getScreenshotCanvas={(scope: any, thesisLayout: any) => chartView?.getChartScreenshotCanvas(scope, thesisLayout) || null}
+      onUpdateSettings={handleUpdateSettings}
+      onClose={() => { isSnapshotPreviewOpen = false; }}
+      onLog={(msg: string, type?: 'info' | 'success' | 'warn') => addSystemLog(msg, type || 'info')}
+    />
+  {/if}
 
   <!-- Kamus Glosarium Keyboard Shortcuts Modal (? / F1) -->
-  <ShortcutCheatsheetModal
-    isOpen={isShortcutCheatsheetOpen}
-    onClose={() => (isShortcutCheatsheetOpen = false)}
-    onOpenGestureGuide={() => (isDrawByHoldingModalOpen = true)}
-  />
+  {#if isShortcutCheatsheetOpen && ShortcutCheatsheetModalComp}
+    <ShortcutCheatsheetModalComp
+      isOpen={isShortcutCheatsheetOpen}
+      onClose={() => (isShortcutCheatsheetOpen = false)}
+      onOpenGestureGuide={() => (isDrawByHoldingModalOpen = true)}
+    />
+  {/if}
 
   <!-- Modal Panduan Visual Draw by Holding (Tiket #107) -->
-  <DrawByHoldingModal
-    isOpen={isDrawByHoldingModalOpen}
-    onClose={() => (isDrawByHoldingModalOpen = false)}
-  />
+  {#if isDrawByHoldingModalOpen && DrawByHoldingModalComp}
+    <DrawByHoldingModalComp
+      isOpen={isDrawByHoldingModalOpen}
+      onClose={() => (isDrawByHoldingModalOpen = false)}
+    />
+  {/if}
 
   <!-- Interactive First-Run Startup Spotlight Tour (ADR-0032) -->
-  <StartupTutorialModal
-    isOpen={isStartupTutorialOpen}
-    settings={appSettings}
-    onUpdateSettings={handleUpdateSettings}
-    onComplete={() => (isStartupTutorialOpen = false)}
-    onOpenBrokerSettings={() => {
-      settingsInitialTab = 'broker';
-      isSettingsModalOpen = true;
-    }}
-  />
+  {#if isStartupTutorialOpen && StartupTutorialModalComp}
+    <StartupTutorialModalComp
+      isOpen={isStartupTutorialOpen}
+      settings={appSettings}
+      onUpdateSettings={handleUpdateSettings}
+      onComplete={() => (isStartupTutorialOpen = false)}
+      onOpenBrokerSettings={() => {
+        settingsInitialTab = 'broker';
+        isSettingsModalOpen = true;
+      }}
+    />
+  {/if}
 </div>
 
 <style>

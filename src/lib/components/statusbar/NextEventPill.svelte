@@ -11,6 +11,7 @@
     type MacroEventsState,
   } from '../../services/macroEventsService';
   import { workspaceShellService } from '../../services/workspaceShellService';
+  import { uiClockService } from '../../services/uiClockService';
 
   interface Props {
     timezone?: string;
@@ -24,7 +25,7 @@
   let isHovered = $state(false);
 
   let unsubEvents: (() => void) | null = null;
-  let tickTimer: ReturnType<typeof setInterval> | null = null;
+  let unsubClock: (() => void) | null = null;
 
   const nextEvent = $derived.by(() =>
     getNextUpcomingEvent(eventsState.events, nowMs, { scope: 'us_crypto', category: 'all' }) ??
@@ -52,14 +53,14 @@
       eventsState = next;
     });
     void macroEventsService.refresh();
-    tickTimer = setInterval(() => {
-      nowMs = Date.now();
-    }, 30_000);
+    unsubClock = uiClockService.subscribeMinute((ts) => {
+      nowMs = ts;
+    });
   });
 
   onDestroy(() => {
     unsubEvents?.();
-    if (tickTimer) clearInterval(tickTimer);
+    unsubClock?.();
   });
 </script>
 

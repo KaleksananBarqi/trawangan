@@ -131,7 +131,11 @@
         <button
           type="button"
           class="download-ea-btn"
-          onclick={() => downloadMt5ExpertAdvisorFile(activePort, effectiveToken)}
+          onclick={() => {
+            void downloadMt5ExpertAdvisorFile(activePort, effectiveToken).catch((err) => {
+              console.warn('[Mt5SetupTutorialModal] Gagal mengunduh file EA MT5:', err);
+            });
+          }}
         >
           <Download size={14} />
           <span>{$tr('Undhuh', 'Unduh', 'Download')} <code>TrawanganMT5Bridge.mq5</code> (v2.12)</span>

@@ -8,7 +8,6 @@ import { alertService } from './alertService';
 import { chartDrawingController } from './chartDrawingController';
 import type { ChartSessionController } from './chartSessionController';
 import { captureSnapshot } from './chartSnapshotService';
-import { indicatorCatalogService } from './indicatorCatalogService';
 import { macroEventsService } from './macroEventsService';
 import { derivativesTelemetryService } from './market/derivativesTelemetryService';
 import {
@@ -289,7 +288,10 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
 
       if (action === 'add') {
         const catalogMatch = indicatorType
-          ? indicatorCatalogService.findIndicator(indicatorType, [])
+          ? (await import('./indicatorCatalogService')).indicatorCatalogService.findIndicator(
+              indicatorType,
+              []
+            )
           : null;
         let added = false;
         if (catalogMatch) {

@@ -408,8 +408,7 @@
     width: 320px;
     max-height: calc(100vh - 140px);
     overflow-y: auto;
-    background-color: rgba(17, 20, 27, 0.98);
-    backdrop-filter: blur(14px);
+    background-color: var(--bg-panel, #11141b);
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-md);
     box-shadow: 0 18px 44px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.04);

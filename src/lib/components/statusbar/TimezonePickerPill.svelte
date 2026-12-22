@@ -9,6 +9,7 @@
     resolveSystemTimezone,
   } from '../../services/worldClockService';
   import { tooltip } from '../../services/tooltipService';
+  import { uiClockService } from '../../services/uiClockService';
   import { tr } from '../../i18n';
 
   interface Props {
@@ -24,7 +25,7 @@
   }: Props = $props();
 
   let internalNow = $state(new Date());
-  let tickTimer: ReturnType<typeof setInterval> | null = null;
+  let unsubClock: (() => void) | null = null;
   let isOpen = $state(false);
 
   const effectiveNow = $derived(now ?? internalNow);
@@ -46,14 +47,14 @@
 
   onMount(() => {
     if (!now) {
-      tickTimer = setInterval(() => {
-        internalNow = new Date();
-      }, 1000);
+      unsubClock = uiClockService.subscribeSecond((nowMs) => {
+        internalNow = new Date(nowMs);
+      });
     }
   });
 
   onDestroy(() => {
-    if (tickTimer) clearInterval(tickTimer);
+    unsubClock?.();
   });
 
   function togglePopover() {

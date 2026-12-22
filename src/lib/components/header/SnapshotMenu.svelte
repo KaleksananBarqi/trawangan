@@ -300,7 +300,6 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    backdrop-filter: blur(8px);
   }
 
   .dropdown-header {

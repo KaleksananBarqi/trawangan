@@ -50,7 +50,11 @@ where
 pub fn init_connection(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
-         PRAGMA journal_mode = WAL;",
+         PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -16000;
+         PRAGMA busy_timeout = 5000;",
     )?;
     migrations::migrate(conn)?;
     providers::seed_defaults(conn)?;
@@ -153,10 +157,16 @@ mod tests {
 
         let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
         let journal: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        let sync: i64 = conn.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
+        let temp_store: i64 = conn.query_row("PRAGMA temp_store", [], |r| r.get(0)).unwrap();
+        let busy_timeout: i64 = conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
 
         assert_eq!(fk, 1);
         assert_eq!(journal.to_lowercase(), "wal");
+        assert_eq!(sync, 1); // NORMAL
+        assert_eq!(temp_store, 2); // MEMORY
+        assert_eq!(busy_timeout, 5000);
         assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
         drop(conn);

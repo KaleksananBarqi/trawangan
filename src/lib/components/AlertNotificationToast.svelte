@@ -136,8 +136,7 @@
 
   .alert-toast-card {
     pointer-events: auto;
-    background-color: var(--bg-surface, rgba(18, 23, 33, 0.96));
-    backdrop-filter: blur(12px);
+    background-color: var(--bg-surface, #121721);
     border: 1px solid color-mix(in srgb, var(--brand-primary) 35%, transparent);
     border-radius: var(--radius-sm);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 15px color-mix(in srgb, var(--brand-primary) 16%, transparent);

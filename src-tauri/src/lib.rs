@@ -19,6 +19,9 @@ use tauri::Manager;
 
 /// Flag JavaScriptCore bawaan di Linux untuk mencegah crash `WebKitWebProcess`
 /// pada jalur DFG/FTL tier-up dan kompilasi JIT konkuren di dalam Web Worker.
+/// Catatan audit (22 Des 2026, WebKitGTK 2.54.5): `JSC_useDFGJIT=0` masih dipertahankan
+/// sampai stress-test GUI interaktif 15-30 menit (4-Grid + 10 indikator PineTS) mengonfirmasi
+/// jalur DFG stabil tanpa crash `WebKitWebProcess`.
 pub const LINUX_JSC_WORKAROUND_ENVS: &[(&str, &str)] = &[
     ("JSC_useDFGJIT", "0"),
     ("JSC_useConcurrentJIT", "0"),
@@ -182,6 +185,22 @@ pub fn run() {
             mcp::init_and_maybe_start_mcp(app.handle());
             app.manage(ai::AiChatState::new());
 
+            // Jadwalkan pemangkasan cache candle lama di background agar tidak memperlambat cold startup
+            {
+                let prune_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(15)).await;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Some(db_state) = prune_app.try_state::<DbState>() {
+                            if let Ok(conn) = db_state.conn.lock() {
+                                let _ = db::candles::prune_old_candles(&conn, 3000);
+                            }
+                        }
+                    })
+                    .await;
+                });
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -302,6 +321,11 @@ pub fn run() {
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 mcp::cleanup_runtime_file(app_handle);
+                if let Some(db_state) = app_handle.try_state::<DbState>() {
+                    if let Ok(conn) = db_state.conn.lock() {
+                        let _ = conn.execute_batch("PRAGMA optimize;");
+                    }
+                }
             }
         });
 }

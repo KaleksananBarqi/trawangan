@@ -15,6 +15,7 @@
     EyeOff
   } from '@lucide/svelte';
   import { telemetryService, type TelemetryData } from '../services/telemetryService';
+  import { uiClockService } from '../services/uiClockService';
   import {
     updateService,
     shouldShowUpdateBadge,
@@ -64,7 +65,7 @@
   }: Props = $props();
 
   let nowDate = $state(new Date());
-  let timeInterval: ReturnType<typeof setInterval> | null = null;
+  let unsubClock: (() => void) | null = null;
   let telemetry = $state<TelemetryData>(telemetryService.getSnapshot());
   let unsubTelemetry: (() => void) | null = null;
   let updateState = $state<UpdateState>(updateService.getSnapshot());
@@ -84,7 +85,9 @@
 
   onMount(() => {
     updateClock();
-    timeInterval = setInterval(updateClock, 1000);
+    unsubClock = uiClockService.subscribeSecond((nowMs) => {
+      nowDate = new Date(nowMs);
+    });
     unsubTelemetry = telemetryService.subscribe((data) => {
       telemetry = data;
     });
@@ -100,7 +103,7 @@
   });
 
   onDestroy(() => {
-    if (timeInterval) clearInterval(timeInterval);
+    if (unsubClock) unsubClock();
     if (unsubTelemetry) unsubTelemetry();
     if (unsubUpdate) unsubUpdate();
     if (unsubFeed) unsubFeed();

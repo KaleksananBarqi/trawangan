@@ -7,6 +7,29 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [sveltekit()],
 
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('@codemirror/') || id.includes('/codemirror/')) {
+              return 'vendor-codemirror';
+            }
+            if (id.includes('@luxalgo/vela') || id.includes('@luxalgo/vela-pinets')) {
+              return 'vendor-vela';
+            }
+            if (id.includes('/pinets/')) {
+              return 'vendor-pinets';
+            }
+            if (id.includes('@lucide/svelte')) {
+              return 'vendor-icons';
+            }
+          }
+        },
+      },
+    },
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

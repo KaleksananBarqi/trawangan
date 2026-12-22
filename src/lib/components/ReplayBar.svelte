@@ -516,8 +516,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    background-color: rgba(16, 19, 26, 0.94);
-    backdrop-filter: blur(14px);
+    background-color: var(--bg-panel, #10131a);
     border: 1px solid var(--border-medium);
     border-radius: 10px;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04);
