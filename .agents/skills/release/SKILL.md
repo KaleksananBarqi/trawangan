@@ -17,7 +17,7 @@ Alur rilis dianggap **SELESAI** jika dan hanya jika:
 4. Gerbang pengujian lolos 100% (`npm test`, `npm run check`, `npx tsc --noEmit`, `cargo check`, dan `cargo test`).
 5. Git commit dan annotated git tag `v<version>` terbentuk.
 6. Branch `main` dan git tag berhasil di-push ke `origin`.
-7. Workflow `release.yml` berstatus `success` dan seluruh aset resmi terkonfirmasi lengkap pada GitHub Release (Windows `.exe`/`.msi`, macOS `.dmg`/`.app.tar.gz`, Linux `.AppImage`/`.deb`/`.rpm`/`.pkg.tar.zst`, `PKGBUILD`, `default.SRCINFO`, `latest.json`, `SHA256SUMS.txt`).
+7. Workflow `release.yml` berstatus `success` dan seluruh aset resmi terkonfirmasi lengkap pada GitHub Release (Windows `.exe`/`.msi`, macOS `.dmg`/`.app.tar.gz`, Linux `.AppImage`/`.deb`/`.rpm`/`.pkg.tar.zst`, `PKGBUILD`, `default.SRCINFO`, `latest.json`, `SHA256SUMS.txt`). Jika GitHub Actions gagal/dinonaktifkan di luar kendali repo (mis. `HTTP 422: Actions has been disabled for this user.`), jalankan **Langkah 6B (Fallback Build Lokal)**.
 8. Catatan rilis otomatis tersimpan di Obsidian via MCP `obsidian_dev_vault`.
 
 ---
@@ -145,6 +145,34 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z: <Ringkasan Singkat Fitur>"
    ```bash
    gh release edit vX.Y.Z --notes "$(node scripts/extract-changelog.cjs X.Y.Z)"
    ```
+
+---
+
+### Langkah 6B: Fallback Build Lokal (Saat GitHub Actions Error / Dinonaktifkan)
+Jika tag sudah ter-push namun `release.yml` tidak terpicu, terus gagal, atau `gh workflow run` mengembalikan error level akun (mis. `HTTP 422: Actions has been disabled for this user.`):
+
+1. **Langsung diagnosa singkat** (cek `gh api repos/{owner}/{repo}/actions/runs`, `gh auth status`, visibilitas repo `PUBLIC`/`PRIVATE`, dan `githubstatus.com`), sampaikan akar masalahnya ke pengguna, lalu **langsung arahkan/tawarkan eksekusi build lokal** — jangan hanya berhenti menunggu.
+2. **Ekstrak source bersih dari tag** (`git archive vX.Y.Z`) ke folder sementara (di luar working tree agar `git status` tetap bersih) dan cek ketersediaan `podman` (atau `docker`).
+3. **Bangun 3 paket Linux glibc 2.35 (`deb`, `rpm`, `AppImage`) di container `ubuntu:22.04`:**
+   - Gunakan/simpan image builder reusable `localhost/trawangan-builder:ubuntu22` (WebKitGTK 4.1, Node.js 20, Rust stable, `rpm`, `patchelf`, `libfuse2`) dan named volume cache `trawangan-cargo-cache`.
+   - Mount volume dengan flag `:Z` pada host Fedora/SELinux rootless.
+   - Jalankan `npm ci`; jika `vite build` gagal karena missing `lightningcss.linux-x64-gnu.node`, jalankan:
+     ```bash
+     LIGHT_VER=$(node -p "require('./node_modules/lightningcss/package.json').version")
+     npm install --no-save --ignore-scripts "lightningcss-linux-x64-gnu@${LIGHT_VER}"
+     ```
+   - Jalankan `APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'` bila password kunci signing belum tersedia di env.
+4. **Bangun paket Arch Linux (`.pkg.tar.zst`, `PKGBUILD`, `.SRCINFO`):**
+   - Jalankan `node scripts/build-arch-package.mjs --tag vX.Y.Z --deb <path-deb> --output <arch-dir>` lalu `makepkg -d --noconfirm && makepkg --printsrcinfo > /build/.SRCINFO` di container `docker.io/library/archlinux:base-devel` (mount `:Z`).
+5. **Siapkan folder artefak & skrip signing/upload aman di `~/Downloads/trawangan-vX.Y.Z/`:**
+   - Salin `.deb`, `.rpm`, `.AppImage`, `.pkg.tar.zst`, `PKGBUILD`, dan `.SRCINFO`.
+   - Buat skrip `sign-and-upload-release.sh` yang:
+     - Meminta password `~/.tauri/trawangan.key` via `read -r -s` (jangan pernah meminta password lewat chat).
+     - Mengekspor `TAURI_SIGNING_PRIVATE_KEY_PATH` + `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` dan menjalankan `unset TAURI_SIGNING_PRIVATE_KEY` agar tidak konflik dengan flag `-f`/`-k`.
+     - Menandatangani `.AppImage`, `.deb`, dan `.rpm` dengan `npx tauri signer sign --app-version X.Y.Z <file>`.
+     - Menjalankan `scripts/extract-changelog.cjs` + `scripts/generate-release-manifests.mjs` untuk menghasilkan `latest.json` dan `SHA256SUMS.txt`.
+     - Meng-upload ke GitHub Release `vX.Y.Z` setelah konfirmasi `[y/N]`.
+   - Jika pengguna lupa password kunci updater, tawarkan opsi sementara meng-upload 6 paket Linux + `SHA256SUMS.txt` tanpa `.sig`/`latest.json` sambil menunggu Windows/macOS dan updater signature dari CI/CD.
 
 ---
 
