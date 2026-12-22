@@ -56,16 +56,17 @@ export const DRAWING_TOOL_GROUPS: DrawingToolGroup[] = [
     label: 'Garis & Ray',
     defaultTool: 'trendline',
     tools: [
-      { id: 'trendline', label: 'Trend Line', category: 'lines', shortcut: 'Alt + T', tags: ['garis', 'tren', 'support', 'resistance'] },
+      // Alt+T milik toggle-left-toolbar, Alt+J milik toggle-hide-indicators, Alt+C milik Events dock, Alt+A milik create-alert-cursor
+      { id: 'trendline', label: 'Trend Line', category: 'lines', tags: ['garis', 'tren', 'support', 'resistance'] },
       { id: 'ray', label: 'Ray', category: 'lines', tags: ['sinar', 'proyeksi'] },
       { id: 'infoline', label: 'Info Line', category: 'lines', tags: ['garis', 'informasi', 'sudut'] },
       { id: 'extendedline', label: 'Extended Line', category: 'lines', tags: ['garis', 'tak terhingga', 'panjang'] },
       { id: 'trendangle', label: 'Trend Angle', category: 'lines', tags: ['derajat', 'sudut'] },
       { id: 'hline', label: 'Horizontal Line', category: 'lines', shortcut: 'Alt + H', tags: ['horizontal', 'level', 'snr'] },
-      { id: 'hray', label: 'Horizontal Ray', category: 'lines', shortcut: 'Alt + J', tags: ['horizontal', 'level'] },
+      { id: 'hray', label: 'Horizontal Ray', category: 'lines', tags: ['horizontal', 'level'] },
       { id: 'vline', label: 'Vertical Line', category: 'lines', shortcut: 'Alt + V', tags: ['vertikal', 'waktu', 'tanggal'] },
-      { id: 'crossline', label: 'Cross Line', category: 'lines', shortcut: 'Alt + C', tags: ['silang', 'titik'] },
-      { id: 'arrow', label: 'Arrow', category: 'lines', shortcut: 'Alt + A', tags: ['panah', 'arah'] },
+      { id: 'crossline', label: 'Cross Line', category: 'lines', tags: ['silang', 'titik'] },
+      { id: 'arrow', label: 'Arrow', category: 'lines', tags: ['panah', 'arah'] },
     ],
   },
   {
@@ -133,7 +134,7 @@ export const DRAWING_TOOL_GROUPS: DrawingToolGroup[] = [
     label: 'Bentuk & Kuas',
     defaultTool: 'box',
     tools: [
-      { id: 'box', label: 'Rectangle (Order Block / Supply Demand)', category: 'shapes_brushes', tags: ['kotak', 'persegi', 'order block', 'fvg', 'snr'] },
+      { id: 'box', label: 'Rectangle (Order Block / Supply Demand)', category: 'shapes_brushes', shortcut: 'Alt + B', tags: ['kotak', 'persegi', 'order block', 'fvg', 'snr'] },
       { id: 'freehand', label: 'Brush (Freehand Drawing)', category: 'shapes_brushes', tags: ['kuas', 'pensil', 'coret', 'brush'] },
       { id: 'highlighter', label: 'Highlighter (Stabilo)', category: 'shapes_brushes', tags: ['stabilo', 'sorot', 'highlighter'] },
       { id: 'polyline', label: 'Polyline', category: 'shapes_brushes', tags: ['garis bertingkat', 'polyline'] },
@@ -153,7 +154,7 @@ export const DRAWING_TOOL_GROUPS: DrawingToolGroup[] = [
     tools: [
       { id: 'position', label: 'Risk/Reward Position (Long/Short)', category: 'measure_volume', shortcut: 'Alt + R', tags: ['posisi', 'rr', 'risk reward', 'target', 'stop loss'] },
       { id: 'datepricerange', label: 'Date & Price Range', category: 'measure_volume', tags: ['rentang', 'persentase', 'pip', 'periode'] },
-      { id: 'measure', label: 'Measure Ruler', category: 'measure_volume', shortcut: 'Shift + Drag', tags: ['penggaris', 'ukur', 'jarak'] },
+      { id: 'measure', label: 'Measure Ruler', category: 'measure_volume', shortcut: 'Alt + M', tags: ['penggaris', 'ukur', 'jarak'] },
       { id: 'magnifier', label: 'Magnifier (Kaca Pembesar)', category: 'measure_volume', tags: ['zoom', 'detail', 'perbesar'] },
       { id: 'anchoredvwap', label: 'Anchored VWAP', category: 'measure_volume', tags: ['vwap', 'volume', 'tertambat', 'average price'] },
       { id: 'fixedrangevp', label: 'Fixed Range Volume Profile (FRVP)', category: 'measure_volume', tags: ['frvp', 'volume profile', 'poc', 'value area'] },
@@ -164,7 +165,7 @@ export const DRAWING_TOOL_GROUPS: DrawingToolGroup[] = [
     label: 'Teks & Catatan Anotasi',
     defaultTool: 'text',
     tools: [
-      { id: 'text', label: 'Text Note', category: 'annotations', shortcut: 'Alt + N', tags: ['teks', 'tulisan', 'catatan'] },
+      { id: 'text', label: 'Text Note', category: 'annotations', tags: ['teks', 'tulisan', 'catatan'] },
       { id: 'callout', label: 'Callout (Balon Teks)', category: 'annotations', tags: ['balon', 'panggilan', 'penjelasan'] },
       { id: 'note', label: 'Sticky Note', category: 'annotations', tags: ['sticky', 'memo'] },
       { id: 'pricenote', label: 'Price Note', category: 'annotations', tags: ['catatan harga', 'level'] },
@@ -202,6 +203,7 @@ export interface DrawingToolsPreferenceState {
   lastUsed: Record<DrawingGroupId, DrawingToolId>;
   favorites: DrawingToolId[];
   favoritesBarPosition: FavoritesBarPosition;
+  favoritesBarVisible: boolean;
 }
 
 function buildDefaultLastUsed(): Record<DrawingGroupId, DrawingToolId> {
@@ -227,6 +229,7 @@ export class DrawingToolsPreferenceStore {
   private memoryLastUsed: Record<DrawingGroupId, DrawingToolId> = buildDefaultLastUsed();
   private memoryFavorites: Set<DrawingToolId> = new Set(DEFAULT_FAVORITES);
   private memoryFavBarPos: FavoritesBarPosition | null = null;
+  private memoryFavBarVisible = true;
   private listeners: Set<(state: DrawingToolsPreferenceState) => void> = new Set();
   private persistence: Pick<IPersistenceService, 'getUiPreferenceSync' | 'setUiPreference'>;
 
@@ -263,6 +266,11 @@ export class DrawingToolsPreferenceStore {
       this.memoryFavBarPos = { x: savedPos.x, y: savedPos.y };
     }
 
+    const savedVisible = this.persistence.getUiPreferenceSync<boolean>('drawings_fav_visible');
+    if (typeof savedVisible === 'boolean') {
+      this.memoryFavBarVisible = savedVisible;
+    }
+
     this.notify();
   }
 
@@ -271,6 +279,7 @@ export class DrawingToolsPreferenceStore {
       lastUsed: { ...this.memoryLastUsed },
       favorites: Array.from(this.memoryFavorites),
       favoritesBarPosition: this.getFavoritesBarPosition(),
+      favoritesBarVisible: this.memoryFavBarVisible,
     };
   }
 
@@ -333,6 +342,26 @@ export class DrawingToolsPreferenceStore {
     this.memoryFavBarPos = { x: pos.x, y: pos.y };
     void this.persistence.setUiPreference('drawings_fav_pos', { ...this.memoryFavBarPos }).catch(() => {});
     this.notify();
+  }
+
+  public getFavoritesBarVisible(): boolean {
+    return this.memoryFavBarVisible;
+  }
+
+  public setFavoritesBarVisible(visible: boolean): void {
+    const next = Boolean(visible);
+    if (this.memoryFavBarVisible === next) return;
+    this.memoryFavBarVisible = next;
+    void this.persistence.setUiPreference('drawings_fav_visible', next).catch(() => {});
+    this.notify();
+  }
+
+  public toggleFavoritesBarVisible(): boolean {
+    const next = !this.memoryFavBarVisible;
+    this.memoryFavBarVisible = next;
+    void this.persistence.setUiPreference('drawings_fav_visible', next).catch(() => {});
+    this.notify();
+    return next;
   }
 }
 
@@ -414,6 +443,18 @@ export function getFavoritesBarPosition(): FavoritesBarPosition {
 
 export function saveFavoritesBarPosition(pos: FavoritesBarPosition): void {
   drawingToolsPreferences.saveFavoritesBarPosition(pos);
+}
+
+export function getFavoritesBarVisible(): boolean {
+  return drawingToolsPreferences.getFavoritesBarVisible();
+}
+
+export function setFavoritesBarVisible(visible: boolean): void {
+  drawingToolsPreferences.setFavoritesBarVisible(visible);
+}
+
+export function toggleFavoritesBarVisible(): boolean {
+  return drawingToolsPreferences.toggleFavoritesBarVisible();
 }
 
 // ─── Quick Stamp Preset Palette (Target, Warning, Breakout, Pin, Flag) ───

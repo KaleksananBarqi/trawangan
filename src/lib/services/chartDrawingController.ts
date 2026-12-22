@@ -3144,13 +3144,6 @@ export class ChartDrawingController {
   bindToDispatcher(dispatcher: CommandDispatcher): () => void {
     const unbinders: Array<() => void> = [];
 
-    // Trendline
-    unbinders.push(
-      dispatcher.bindHandler('draw-trendline', () => {
-        this.setTool(this.activeTool === 'trendline' ? null : 'trendline');
-      })
-    );
-
     // Gesture Draw Mode (Shift+D)
     unbinders.push(
       dispatcher.bindHandler('toggle-gesture-mode', () => {

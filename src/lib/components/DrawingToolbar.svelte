@@ -65,6 +65,9 @@
     isToolFavorite,
     getFavoritesBarPosition,
     saveFavoritesBarPosition,
+    getFavoritesBarVisible,
+    setFavoritesBarVisible,
+    toggleFavoritesBarVisible,
     clampFavoritesBarPosition,
     hydrateDrawingToolsFromPersistence,
     subscribeDrawingToolsPreferences,
@@ -138,7 +141,7 @@
   let openFlyout = $state<DrawingGroupId | 'pointer' | 'clear' | null>(null);
   let lastUsedPointerTool = $state<DrawingToolType>('cursor');
   let searchQuery = $state('');
-  let isFavoritesBarVisible = $state(true);
+  let isFavoritesBarVisible = $state(getFavoritesBarVisible());
 
   // State reaktif lokal untuk favorites & last used
   let favoriteToolIds = $state<DrawingToolType[]>(getFavoriteTools());
@@ -168,6 +171,7 @@
     const unsub = subscribeDrawingToolsPreferences((prefs) => {
       favoriteToolIds = [...prefs.favorites];
       lastUsedPerGroup = { ...prefs.lastUsed };
+      isFavoritesBarVisible = prefs.favoritesBarVisible;
       if (!isDraggingFavBar) {
         favBarPos = { ...prefs.favoritesBarPosition };
       }
@@ -781,9 +785,10 @@
       aria-label="Bilah Alat Favorit"
       use:tooltip={{
         label: `Bilah Alat Favorit (${favoriteToolIds.length}) · ${isFavoritesBarVisible ? 'Sembunyikan' : 'Tampilkan'}`,
+        commandId: 'toggle-favorites-bar',
         placement: 'right',
       }}
-      onclick={() => (isFavoritesBarVisible = !isFavoritesBarVisible)}
+      onclick={() => toggleFavoritesBarVisible()}
     >
       <Star size={15} fill={isFavoritesBarVisible && favoriteToolIds.length > 0 ? '#E5A93C' : 'transparent'} />
     </button>
@@ -1083,8 +1088,8 @@
       type="button"
       class="fav-close-btn"
       aria-label="Tutup Bilah Favorit"
-      use:tooltip={{ label: 'Tutup Bilah Favorit', placement: 'top' }}
-      onclick={() => (isFavoritesBarVisible = false)}
+      use:tooltip={{ label: 'Tutup Bilah Favorit', commandId: 'toggle-favorites-bar', placement: 'top' }}
+      onclick={() => setFavoritesBarVisible(false)}
     >
       <X size={12} />
     </button>

@@ -30,7 +30,7 @@ export interface TelemetryFallbackTicker {
 type FetchFn = (url: string, options?: UniversalFetchOptions) => Promise<UniversalResponse>;
 type TelemetryListener = (snapshot: DerivativesTelemetrySnapshot) => void;
 
-const NON_DERIVATIVE_PROVIDERS = new Set(['yahoo', 'macro', 'indodax', 'coinbase', 'dukascopy', 'mt5']);
+const NON_DERIVATIVE_PROVIDERS = new Set(['yahoo', 'macro', 'formula', 'indodax', 'coinbase', 'dukascopy', 'mt5']);
 
 function toFiniteNumber(val: unknown): number | null {
   if (val === null || val === undefined || val === '') return null;
@@ -60,7 +60,7 @@ export function isPerpetualInstrument(symbol: string, providerId = ''): boolean 
   if (clean.endsWith('.P') || clean.endsWith('-PERP') || clean.endsWith('_PERP')) {
     return true;
   }
-  return prov === 'bitunix' || prov === 'hyperliquid';
+  return prov === 'hyperliquid';
 }
 
 export function formatCompactUsd(value: number | null | undefined): string {

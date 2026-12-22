@@ -27,6 +27,8 @@
   import SnapshotMenu from './header/SnapshotMenu.svelte';
   import SymbolLogo from './common/SymbolLogo.svelte';
   import { resolveInstrumentIdentity } from '../services/instrumentIdentity';
+  import { isFormulaSymbol, stripFormulaPrefix } from '../services/formula/formulaExpressionEngine';
+  import { sharedFormulaChartCoordinator } from '../services/formula/formulaChartCoordinator';
   import { tooltip } from '../services/tooltipService';
 
   interface Props {
@@ -66,7 +68,7 @@
     language?: AppLanguage;
     onLanguageChange?: (lang: AppLanguage) => void;
     onOpenStartupTutorial?: () => void;
-    onOpenSymbolSearch?: () => void;
+    onOpenSymbolSearch?: (prefillQuery?: string) => void;
     onRequestQuickCopySnapshot?: () => void;
     onRequestQuickDownloadSnapshot?: () => void;
     onExportCsv?: () => void;
@@ -196,6 +198,33 @@
   const activeParsedSymbol = $derived(
     resolveInstrumentIdentity(activeSymbol, { activeVenue: activeProviderId })
   );
+  const isFormulaActive = $derived(
+    activeProviderId === 'formula' || isFormulaSymbol(activeSymbol)
+  );
+  const formulaDisplayLabel = $derived(
+    isFormulaActive ? stripFormulaPrefix(activeSymbol) : activeSymbol
+  );
+  const formulaTooltipText = $derived.by(() => {
+    if (!isFormulaActive) return '';
+    void livePrice;
+    const meta = sharedFormulaChartCoordinator.getFormulaSnapshotMeta(activeSymbol);
+    if (!meta || meta.legs.length === 0) {
+      return $tr(
+        `Formula Sintetis: ${formulaDisplayLabel} (klik gawe edit ekspresi)`,
+        `Formula Sintetis: ${formulaDisplayLabel} (klik untuk mengedit ekspresi)`,
+        `Synthetic Formula: ${formulaDisplayLabel} (click to edit expression)`
+      );
+    }
+    const lines = meta.legs.map((leg) => {
+      const priceText = leg.lastPrice !== null ? leg.lastPrice.toLocaleString('en-US', { maximumFractionDigits: 6 }) : '--';
+      const statusText = leg.isMarketClosed
+        ? $tr('Pasar Tutup · Carry-Forward', 'Pasar Tutup · Carry-Forward', 'Market Closed · Carry-Forward')
+        : $tr('Live', 'Live', 'Live');
+      return `${leg.providerId.toUpperCase()} · ${leg.symbol}: ${priceText} (${statusText})`;
+    });
+    const footer = $tr('Klik gawe edit formula', 'Klik untuk mengedit formula', 'Click to edit formula');
+    return `${lines.join('\n')}\n${footer}`;
+  });
 
   const resolvedTabs = $derived.by<ChartTabItem[]>(() => {
     if (chartTabs && chartTabs.length > 0) return chartTabs;
@@ -270,23 +299,31 @@
         class="symbol-badge-btn"
         aria-label={$tr('Cari simbol, pair & bursa', 'Cari simbol, pair & bursa', 'Find symbols, pairs & exchanges')}
         use:tooltip={{
-          label: $tr('Cari simbol, pair & bursa', 'Cari simbol, pair & bursa', 'Find symbols, pairs & exchanges'),
-          commandId: 'search-symbol',
+          label: isFormulaActive
+            ? formulaTooltipText
+            : $tr('Cari simbol, pair & bursa', 'Cari simbol, pair & bursa', 'Find symbols, pairs & exchanges'),
+          commandId: isFormulaActive ? undefined : 'search-symbol',
           placement: 'bottom',
         }}
-        onclick={() => onOpenSymbolSearch?.()}
+        onclick={() => onOpenSymbolSearch?.(isFormulaActive ? formulaDisplayLabel : undefined)}
       >
-        <SymbolLogo
-          baseAsset={activeParsedSymbol.base}
-          quoteAsset={activeParsedSymbol.quote}
-          symbol={activeSymbol}
-          provider={activeProviderId}
-          size="sm"
-        />
-        <span class="active-sym-title mono-nums">{activeSymbol}</span>
-        <span class="merged-venue-pill {activeProviderId} mono-nums">
-          {activeProviderId.toUpperCase()}
-        </span>
+        {#if isFormulaActive}
+          <span class="fx-header-badge mono-nums">fx</span>
+          <span class="active-sym-title formula-sym-title mono-nums">{formulaDisplayLabel}</span>
+          <span class="merged-venue-pill formula mono-nums">FORMULA</span>
+        {:else}
+          <SymbolLogo
+            baseAsset={activeParsedSymbol.base}
+            quoteAsset={activeParsedSymbol.quote}
+            symbol={activeSymbol}
+            provider={activeProviderId}
+            size="sm"
+          />
+          <span class="active-sym-title mono-nums">{activeSymbol}</span>
+          <span class="merged-venue-pill {activeProviderId} mono-nums">
+            {activeProviderId.toUpperCase()}
+          </span>
+        {/if}
       </button>
 
       <button
@@ -546,6 +583,30 @@
   .merged-venue-pill.mt5 {
     background-color: color-mix(in srgb, var(--status-ok, #22c55e) 14%, transparent);
     color: var(--status-ok, #22c55e);
+  }
+
+  .merged-venue-pill.formula,
+  .fx-header-badge {
+    background-color: color-mix(in srgb, var(--brand-primary) 16%, transparent);
+    color: var(--brand-primary);
+  }
+
+  .fx-header-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-style: italic;
+    font-weight: 800;
+    font-size: 10px;
+  }
+
+  .formula-sym-title {
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .delayed-badge,

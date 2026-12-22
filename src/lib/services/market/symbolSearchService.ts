@@ -726,8 +726,21 @@ export class SymbolSearchEngine {
               provider: 'Indodax Spot',
             });
           }
-        } else if (identQuery.quote === 'USDT' && (isBinanceAllowed || isBitunixAllowed || isBybitAllowed)) {
-          if (isBybitAllowed && (filterType === 'all' || filterType === 'perp')) {
+        } else if (
+          (identQuery.quote === 'USDT' || identQuery.quote === 'USDC') &&
+          (isBinanceAllowed || isBitunixAllowed || isBybitAllowed)
+        ) {
+          if (isBitunixAllowed && identQuery.quote === 'USDC' && (filterType === 'all' || filterType === 'spot')) {
+            deduplicated.unshift({
+              symbol: `${identQuery.base}USDC`,
+              baseAsset: identQuery.base,
+              quoteAsset: 'USDC',
+              displayName: `${identQuery.base}/USDC Spot Pair`,
+              type: 'spot',
+              provider: 'Bitunix Spot',
+            });
+          }
+          if (isBybitAllowed && identQuery.quote === 'USDT' && (filterType === 'all' || filterType === 'perp')) {
             deduplicated.unshift({
               symbol: `${identQuery.base}USDT.P`,
               baseAsset: identQuery.base,
@@ -747,7 +760,7 @@ export class SymbolSearchEngine {
               provider: 'Bybit Spot',
             });
           }
-          if (isBitunixAllowed && (filterType === 'all' || filterType === 'perp')) {
+          if (isBitunixAllowed && identQuery.quote === 'USDT' && (filterType === 'all' || filterType === 'perp')) {
             deduplicated.unshift({
               symbol: `${identQuery.base}USDT.P`,
               baseAsset: identQuery.base,
@@ -757,7 +770,17 @@ export class SymbolSearchEngine {
               provider: 'Bitunix Futures',
             });
           }
-          if (isBinanceAllowed && (filterType === 'all' || filterType === 'perp')) {
+          if (isBitunixAllowed && identQuery.quote === 'USDT' && !identQuery.isPerp && (filterType === 'all' || filterType === 'spot')) {
+            deduplicated.unshift({
+              symbol: `BITUNIX:SPOT:${identQuery.base}USDT`,
+              baseAsset: identQuery.base,
+              quoteAsset: 'USDT',
+              displayName: `${identQuery.base}/USDT Spot Pair`,
+              type: 'spot',
+              provider: 'Bitunix Spot',
+            });
+          }
+          if (isBinanceAllowed && identQuery.quote === 'USDT' && (filterType === 'all' || filterType === 'perp')) {
             deduplicated.unshift({
               symbol: `${identQuery.base}USDT.P`,
               baseAsset: identQuery.base,
@@ -767,7 +790,7 @@ export class SymbolSearchEngine {
               provider: 'Binance Futures',
             });
           }
-          if (isBinanceAllowed && (filterType === 'all' || filterType === 'spot')) {
+          if (isBinanceAllowed && identQuery.quote === 'USDT' && (filterType === 'all' || filterType === 'spot')) {
             deduplicated.unshift({
               symbol: `${identQuery.base}USDT`,
               baseAsset: identQuery.base,

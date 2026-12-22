@@ -14,6 +14,7 @@ import { YahooFinanceProvider } from './yahooFinanceProvider';
 import { DukascopyProvider } from './dukascopyProvider';
 import { Mt5ChartProvider } from './mt5ChartProvider';
 import { MacroIndexProvider } from './macroIndexProvider';
+import { FormulaChartProvider } from './formula/formulaChartProvider';
 import { CustomFeedProvider } from './customProvider';
 import { isMacroIndexSymbol } from './macroIndexCatalog';
 import { resolveMacroAxisMode, syncCellMacroVelaAxis } from './macroVelaAxisAdapter';
@@ -550,6 +551,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       }
     },
     enableTradeVisibility: (cell) => this.enableChartTradeVisibility(cell),
+    onVolumeVisibilityChanged: (cell, visible) => this.syncCellVolumeHiddenState(cell, !visible),
   });
 
   private symbol: string;
@@ -1211,6 +1213,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       dukascopy: () => new DukascopyProvider({ healthSink: this.feedHealthSink }),
       mt5: () => new Mt5ChartProvider({ healthSink: this.feedHealthSink }),
       macro: () => new MacroIndexProvider({ healthSink: this.feedHealthSink }),
+      formula: () => new FormulaChartProvider({ healthSink: this.feedHealthSink }),
     };
 
     this.registeredCustomSignatures.clear();
@@ -2002,7 +2005,8 @@ export class ChartSessionController implements WorkspaceChartPort {
         chart.on('priceStyle:change', () => {
           this.emitPersistableChange('priceStyle');
         });
-        chart.on('indicator:visibility', () => {
+        chart.on('indicator:visibility', (ev: any) => {
+          this.studyManager.syncExternalVisibility(cell, ev, this.syncConfig.indicators !== false);
           this.notifyActiveIndicators();
           this.emitPersistableChange('indicator:visibility');
         });
@@ -2326,8 +2330,8 @@ export class ChartSessionController implements WorkspaceChartPort {
   public applyCellVolumeVisibility(cell: any, show: boolean): void {
     if (!cell) return;
     const { providerId, symbol } = getCellMarketIdentity(cell);
-    const isMacro = providerId === 'macro' || isMacroIndexSymbol(symbol);
-    const effectiveShow = isMacro ? false : show;
+    const isSynthetic = providerId === 'macro' || isMacroIndexSymbol(symbol) || providerId === 'formula';
+    const effectiveShow = isSynthetic ? false : show;
 
     this.syncCellVolumeHiddenState(cell, !effectiveShow);
     const chart = cell.chart || cell.inner;
@@ -2381,7 +2385,9 @@ export class ChartSessionController implements WorkspaceChartPort {
     source: string,
     customTitle?: string,
     savedInputs?: Record<string, any>,
-    savedProps?: Record<string, any>
+    savedProps?: Record<string, any>,
+    visible: boolean = true,
+    options?: { deduplicate?: boolean }
   ): Promise<boolean> {
     if (!this.workspace) return false;
     try {
@@ -2398,8 +2404,9 @@ export class ChartSessionController implements WorkspaceChartPort {
           source,
           inputs: savedInputs,
           props: savedProps,
+          visible,
         },
-        { deduplicate: true }
+        { deduplicate: options?.deduplicate ?? true }
       );
       return res.ok;
     } catch (err) {
@@ -2869,7 +2876,8 @@ export class ChartSessionController implements WorkspaceChartPort {
     customTitle?: string,
     savedInputs?: Record<string, any>,
     savedProps?: Record<string, any>,
-    visible: boolean = true
+    visible: boolean = true,
+    options?: { deduplicate?: boolean }
   ): Promise<boolean> {
     const chart = cell?.chart || cell?.inner;
     if (!cell || !chart || typeof chart.addIndicator !== 'function') return false;
@@ -2886,7 +2894,7 @@ export class ChartSessionController implements WorkspaceChartPort {
           props: savedProps,
           visible,
         },
-        { deduplicate: true, register: true }
+        { deduplicate: options?.deduplicate ?? true, register: true }
       );
       return Boolean(handle);
     } catch (err) {
@@ -3628,7 +3636,7 @@ export class ChartSessionController implements WorkspaceChartPort {
           ...(inputs || {}),
         };
 
-        const visible = ind.visible !== undefined ? Boolean(ind.visible) : true;
+        const visible = ind.visible !== undefined ? Boolean(ind.visible) : (regEntry?.visible ?? true);
         const placement: 'overlay' | 'own-pane' =
           placementById.get(ind.id) ??
           ((ind as any).paneId && (ind as any).paneId !== 'price' ? 'own-pane' : 'overlay');
@@ -3798,9 +3806,13 @@ export class ChartSessionController implements WorkspaceChartPort {
 
         if (entry.visible !== undefined && typeof handle.setVisible === 'function') {
           try {
-            handle.setVisible(Boolean(entry.visible));
-            if (entry.type === 'volume') {
-              this.syncCellVolumeHiddenState(targetCell, !entry.visible);
+            const nextVisible = Boolean(entry.visible);
+            handle.setVisible(nextVisible);
+            if (handle.id) {
+              this.indicatorRegistry.syncHandleVisibilityFromLive(handle.id, nextVisible);
+            }
+            if (cleanType === 'volume') {
+              this.syncCellVolumeHiddenState(targetCell, !nextVisible);
             }
           } catch (_) { }
         }
@@ -4834,7 +4846,8 @@ export class ChartSessionController implements WorkspaceChartPort {
                 ind.title,
                 ind.inputs,
                 ind.props,
-                ind.visible !== false
+                ind.visible !== false,
+                { deduplicate: false }
               );
             },
             applyNativeIndicators: (entries) => this.applyNativeIndicators(entries, cell),
@@ -5016,16 +5029,14 @@ export class ChartSessionController implements WorkspaceChartPort {
             setPriceStyle: (style) => this.setPriceStyle(style),
             setPriceScaleCountdown: (enabled) => this.setPriceScaleCountdown(enabled),
             addPineIndicator: async (ind) => {
-              await this.addPineIndicator(ind.source || 'plot(close)', ind.title, ind.inputs, ind.props);
-              if (ind.visible === false && ind.title) {
-                const active = this.getActiveIndicators();
-                const target = active.find((a: any) => a.title === ind.title);
-                if (target && target.visible) {
-                  this.toggleIndicatorVisibility(target.id || target.title);
-                } else if (!target) {
-                  this.toggleIndicatorVisibility(ind.title);
-                }
-              }
+              await this.addPineIndicator(
+                ind.source || 'plot(close)',
+                ind.title,
+                ind.inputs,
+                ind.props,
+                ind.visible !== false,
+                { deduplicate: false }
+              );
             },
             applyNativeIndicators: (entries) => this.applyNativeIndicators(entries),
             onSyncIndicators: options?.onSyncIndicators,

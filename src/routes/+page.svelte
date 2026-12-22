@@ -45,7 +45,11 @@
   import { alertService } from '../lib/services/alertService';
   import { pineAlertBridge } from '../lib/services/pineAlertBridge';
   import { workspaceShellService, type WorkspaceShellState } from '../lib/services/workspaceShellService';
-  import { hydrateDrawingToolsFromPersistence } from '../lib/services/drawingToolsService';
+  import {
+    getFavoriteTools,
+    hydrateDrawingToolsFromPersistence,
+    toggleFavoritesBarVisible,
+  } from '../lib/services/drawingToolsService';
   import {
     ensureNotificationPermission,
     extractNotificationChannelsConfig,
@@ -229,6 +233,8 @@
   });
 
   let brokerExecutionToast = $state<{ id: string; message: string; kind: string } | null>(null);
+  let favoritesHintToast = $state<string | null>(null);
+  let favoritesHintTimer: ReturnType<typeof setTimeout> | null = null;
   let brokerToastTimer: ReturnType<typeof setTimeout> | null = null;
 
   function handleCycleColorMode() {
@@ -1030,6 +1036,25 @@
       commandDispatcher.bindHandler('toggle-left-toolbar', () => {
         workspaceShellService.toggleLeftRail();
         addSystemLog(`Shortcut: Bilah gambar ${shellState.isLeftRailCollapsed ? 'disembunyikan' : 'ditampilkan'} (Alt+T)`, 'info');
+      }),
+      commandDispatcher.bindHandler('toggle-favorites-bar', () => {
+        const favCount = getFavoriteTools().length;
+        if (favCount === 0) {
+          const hint = 'Belum ada alat di Bilah Favorit — klik ikon bintang pada alat gambar untuk menyematkan';
+          favoritesHintToast = hint;
+          if (favoritesHintTimer) clearTimeout(favoritesHintTimer);
+          favoritesHintTimer = setTimeout(() => {
+            favoritesHintToast = null;
+            favoritesHintTimer = null;
+          }, 3500);
+          addSystemLog(hint, 'warn');
+          return;
+        }
+        const visible = toggleFavoritesBarVisible();
+        addSystemLog(
+          `Shortcut: Bilah Alat Favorit ${visible ? 'ditampilkan' : 'disembunyikan'} (Alt+Shift+F)`,
+          'info'
+        );
       }),
       commandDispatcher.bindHandler('toggle-gesture-mode', () => {
         chartDrawingController.toggleGestureMode();
@@ -2184,8 +2209,8 @@
       settingsInitialTab = tab as any;
       isSettingsModalOpen = true;
     }}
-    onOpenSymbolSearch={() => {
-      symbolSearchInitialQuery = '';
+    onOpenSymbolSearch={(prefillQuery) => {
+      symbolSearchInitialQuery = typeof prefillQuery === 'string' ? prefillQuery : '';
       symbolSearchTriggerSource = 'explicit';
       isSymbolSearchOpen = true;
     }}
@@ -2718,6 +2743,13 @@
     }}
     onDismiss={handleDismissAlertToast}
   />
+
+  {#if favoritesHintToast}
+    <div class="broker-exec-toast obsidian-panel kind-protection" role="status" aria-live="polite">
+      <span>{favoritesHintToast}</span>
+      <button type="button" onclick={() => (favoritesHintToast = null)}><X size={12} /></button>
+    </div>
+  {/if}
 
   {#if brokerExecutionToast}
     <div class="broker-exec-toast obsidian-panel mono-nums kind-{brokerExecutionToast.kind}">

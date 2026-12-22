@@ -18,6 +18,12 @@
     type GroupedSearchAsset,
   } from '../services/market/symbolSearchGrouping';
   import { isMacroIndexSymbol } from '../services/macroIndexCatalog';
+  import {
+    detectFormulaIntent,
+    isFormulaSymbol,
+    parseFormula,
+    type FormulaParseResult,
+  } from '../services/formula/formulaExpressionEngine';
   import { formatPriceWithQuoteSymbol } from '../services/priceScaleLabelService';
   import SymbolLogo from './common/SymbolLogo.svelte';
   import { formatWatchlistEntry, isSymbolInWatchlist, normalizeProviderId } from '../services/watchlistUtils';
@@ -89,7 +95,37 @@
   let liveTickerMap = $state<Record<string, { price: number; change24h: number }>>({});
   let availableProviders = $state<ProviderConfig[]>([]);
   let failedExchangeIcons = $state<Record<string, boolean>>({});
+  let showFormulaHelper = $state(false);
   let searchRequestSeq = 0;
+
+  const FORMULA_OPERATORS = ['/', '+', '-', '*', '^', '()'] as const;
+  const FORMULA_PRESETS = ['BTC/XAU', 'ETH/BTC', '(SOL+SUI)/BTC', 'AAPL/VIX'] as const;
+
+  const formulaIntent = $derived(detectFormulaIntent(query));
+  const parsedFormula = $derived<FormulaParseResult | null>(
+    formulaIntent.isFormula ? parseFormula(query) : null
+  );
+  const isFormulaCardVisible = $derived(formulaIntent.isFormula || isFormulaSymbol(query));
+  const isFormulaHelperVisible = $derived(showFormulaHelper || isFormulaCardVisible);
+
+  function insertFormulaSnippet(snippet: string) {
+    const input = searchInputEl;
+    if (!input) {
+      query = `${query}${snippet}`;
+      return;
+    }
+    const start = input.selectionStart ?? query.length;
+    const end = input.selectionEnd ?? query.length;
+    const next = `${query.slice(0, start)}${snippet}${query.slice(end)}`;
+    query = next;
+    const caretOffset = snippet === '()' ? start + 1 : start + snippet.length;
+    tick().then(() => {
+      input.focus();
+      try {
+        input.setSelectionRange(caretOffset, caretOffset);
+      } catch (_) {}
+    });
+  }
 
   const visibleAssets = $derived(groupedAssets.slice(0, visibleLimit));
   const selectedAssetGroup = $derived<GroupedSearchAsset | undefined>(
@@ -359,6 +395,13 @@
 
     if (e.key === 'Enter') {
       e.preventDefault();
+      // Jika sedang dalam mode formula, plot hanya saat valid dan jangan jatuh ke aset acak
+      if (isFormulaCardVisible && focusPane === 'assets') {
+        if (parsedFormula?.ok) {
+          handlePickSymbol(parsedFormula.canonicalSymbol, 'formula');
+        }
+        return;
+      }
       if (focusPane === 'venues' && selectedVenues[selectedVenueIndex]) {
         const v = selectedVenues[selectedVenueIndex];
         handlePickSymbol(v.symbol, v.provider);
@@ -462,6 +505,18 @@
           </button>
         {/if}
 
+        <button
+          type="button"
+          class="fx-toggle-btn {isFormulaHelperVisible ? 'active' : ''}"
+          title={$tr('Mode Formula Matematika (contoh: BTC/XAU)', 'Mode Formula Matematika (contoh: BTC/XAU)', 'Math Formula Mode (e.g. BTC/XAU)')}
+          onclick={() => {
+            showFormulaHelper = !showFormulaHelper;
+            searchInputEl?.focus();
+          }}
+        >
+          fx
+        </button>
+
         <span class="shortcut-hint mono-nums">Ctrl+K</span>
 
         <button
@@ -473,6 +528,82 @@
           <X size={15} />
         </button>
       </div>
+
+      <!-- 1b. Formula Helper Strip (tampil otomatis saat mengetik operator atau toggle fx) -->
+      {#if isFormulaHelperVisible}
+        <div class="formula-helper-strip">
+          <div class="formula-ops-group">
+            {#each FORMULA_OPERATORS as op (op)}
+              <button
+                type="button"
+                class="formula-op-chip mono-nums"
+                onclick={() => insertFormulaSnippet(op)}
+              >
+                {op}
+              </button>
+            {/each}
+          </div>
+          <div class="formula-presets-group">
+            {#each FORMULA_PRESETS as preset (preset)}
+              <button
+                type="button"
+                class="formula-preset-chip mono-nums"
+                onclick={() => {
+                  query = preset;
+                  showFormulaHelper = true;
+                  tick().then(() => searchInputEl?.focus());
+                }}
+              >
+                {preset}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      <!-- 1c. Live Formula Preview Card -->
+      {#if isFormulaCardVisible}
+        <div
+          class="formula-preview-card {parsedFormula?.ok ? 'valid' : 'pending'}"
+          role="button"
+          tabindex={parsedFormula?.ok ? 0 : -1}
+          onclick={() => {
+            if (parsedFormula?.ok) {
+              handlePickSymbol(parsedFormula.canonicalSymbol, 'formula');
+            }
+          }}
+          onkeydown={(e) => {
+            if (e.key === 'Enter' && parsedFormula?.ok) {
+              handlePickSymbol(parsedFormula.canonicalSymbol, 'formula');
+            }
+          }}
+        >
+          <div class="formula-preview-header">
+            <span class="formula-badge mono-nums">fx FORMULA</span>
+            {#if parsedFormula?.ok}
+              <span class="formula-hint-ok mono-nums">
+                {parsedFormula.legs.length} {$tr('sumber · Carry-forward 24/7', 'sumber · Carry-forward 24/7', 'legs · Carry-forward 24/7')} · {$tr('Pencet Enter gawe plot grafik', 'Tekan Enter untuk plot grafik', 'Press Enter to plot')}
+              </span>
+            {:else if parsedFormula && !parsedFormula.ok}
+              <span class="formula-hint-warn">{parsedFormula.error}</span>
+            {/if}
+          </div>
+
+          {#if parsedFormula?.ok}
+            <div class="formula-preview-expr mono-nums">
+              <span class="formula-display-text">{parsedFormula.displayExpression}</span>
+              <div class="formula-legs-row">
+                {#each parsedFormula.legs as leg (leg.id)}
+                  <span class="formula-leg-chip">
+                    <span class="formula-leg-prov">{getProviderShortBadge(leg.providerId)}</span>
+                    <span class="formula-leg-sym">{leg.symbol}</span>
+                  </span>
+                {/each}
+              </div>
+            </div>
+          {/if}
+        </div>
+      {/if}
 
       <!-- 2. Baris Kategori Tunggal -->
       <div class="category-strip">
@@ -1647,6 +1778,153 @@
 
   .footer-note {
     white-space: nowrap;
+  }
+
+  .fx-toggle-btn {
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: none;
+    background: var(--surface-pill, color-mix(in srgb, var(--text-primary) 7%, transparent));
+    color: var(--text-secondary);
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-style: italic;
+    font-weight: 700;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+  }
+
+  .fx-toggle-btn:hover,
+  .fx-toggle-btn.active {
+    color: var(--brand-primary);
+    background: color-mix(in srgb, var(--brand-primary) 16%, transparent);
+  }
+
+  .formula-helper-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--surface-card, color-mix(in srgb, var(--text-primary) 4%, transparent));
+    flex-wrap: wrap;
+  }
+
+  .formula-ops-group,
+  .formula-presets-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .formula-op-chip,
+  .formula-preset-chip {
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: none;
+    background: var(--surface-pill, color-mix(in srgb, var(--text-primary) 7%, transparent));
+    color: var(--text-primary);
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .formula-op-chip:hover,
+  .formula-preset-chip:hover {
+    background: color-mix(in srgb, var(--brand-primary) 18%, transparent);
+    color: var(--brand-primary);
+  }
+
+  .formula-preview-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--brand-primary) 8%, transparent);
+    transition: background 0.12s ease;
+  }
+
+  .formula-preview-card.valid {
+    background: color-mix(in srgb, var(--status-ok, var(--bull-color)) 10%, transparent);
+    cursor: pointer;
+  }
+
+  .formula-preview-card.valid:hover {
+    background: color-mix(in srgb, var(--status-ok, var(--bull-color)) 16%, transparent);
+  }
+
+  .formula-preview-card.pending {
+    background: color-mix(in srgb, var(--status-warn) 10%, transparent);
+  }
+
+  .formula-preview-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .formula-badge {
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--brand-primary);
+    background: color-mix(in srgb, var(--brand-primary) 16%, transparent);
+  }
+
+  .formula-hint-ok {
+    font-size: 11px;
+    color: var(--status-ok, var(--bull-color));
+  }
+
+  .formula-hint-warn {
+    font-size: 11px;
+    color: var(--status-warn);
+  }
+
+  .formula-preview-expr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .formula-display-text {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  .formula-legs-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .formula-leg-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--surface-pill, color-mix(in srgb, var(--text-primary) 8%, transparent));
+    font-size: 10.5px;
+  }
+
+  .formula-leg-prov {
+    font-weight: 700;
+    color: var(--brand-primary);
+  }
+
+  .formula-leg-sym {
+    color: var(--text-secondary);
   }
 
   @media (max-width: 760px) {

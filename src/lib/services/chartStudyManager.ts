@@ -281,7 +281,7 @@ export class ChartStudyManager {
       handles: createdHandles,
       title: cleanTitle,
       source: descriptor.language === 'native' ? cleanType : (descriptor.source || ''),
-      visible: firstHandle.visible ?? descriptor.visible ?? true,
+      visible: descriptor.visible !== undefined ? Boolean(descriptor.visible) : (firstHandle.visible ?? true),
       inputs: normalized.inputs,
       props: descriptor.props,
     });
@@ -332,6 +332,57 @@ export class ChartStudyManager {
     return next;
   }
 
+  /**
+   * Menyelaraskan visibilitas ketika pengguna mengklik ikon mata langsung pada legend kanvas Vela.
+   * Memperbarui `indicatorRegistry`, status Volume Overlay, dan sel follower (bila sinkronisasi aktif).
+   */
+  public syncExternalVisibility(
+    cell: any,
+    ev?: { id?: string; visible?: boolean } | null,
+    syncAllCells: boolean = true
+  ): void {
+    const chart = cell?.chart || cell?.inner;
+    const mounted: any[] = typeof chart?.indicators === 'function' ? Array.from(chart.indicators() || []) : [];
+
+    const applyUpdate = (targetId: string, nextVisible: boolean, nativeType?: string) => {
+      const entry = this.registry.syncHandleVisibilityFromLive(targetId, nextVisible);
+      if (nativeType === 'volume' || entry?.source === 'volume') {
+        this.hooks.onVolumeVisibilityChanged?.(cell, nextVisible);
+      }
+      if (syncAllCells && entry?.handles?.length) {
+        this.runWithSuppressedPersist(() => {
+          for (const h of entry.handles) {
+            if (!h || h.id === targetId) continue;
+            try {
+              if (typeof h.setVisible === 'function') h.setVisible(nextVisible);
+            } catch (_) {}
+          }
+        });
+      }
+    };
+
+    if (ev?.id) {
+      const liveMatch = mounted.find((ind) => ind?.id === ev.id);
+      const nextVisible =
+        typeof ev.visible === 'boolean'
+          ? ev.visible
+          : typeof liveMatch?.visible === 'boolean'
+            ? liveMatch.visible
+            : undefined;
+      if (nextVisible !== undefined) {
+        applyUpdate(ev.id, nextVisible, liveMatch?.nativeType);
+        return;
+      }
+    }
+
+    // Fallback bila payload event tidak menyertakan id/visible: rekonsiliasi seluruh studi terpasang
+    for (const ind of mounted) {
+      if (ind?.id && typeof ind.visible === 'boolean') {
+        applyUpdate(ind.id, ind.visible, ind.nativeType);
+      }
+    }
+  }
+
   private bulkHiddenCells = new WeakSet<object>();
 
   /**
@@ -358,23 +409,28 @@ export class ChartStudyManager {
     const currentlyAllHidden = this.areAllStudiesHidden(cell);
     const nextVisible = currentlyAllHidden;
 
+    let touchesVolume = false;
     this.runWithSuppressedPersist(() => {
       for (const ind of mounted) {
         try {
+          if (ind?.nativeType === 'volume') {
+            touchesVolume = true;
+          }
           if (typeof ind?.setVisible === 'function') {
             ind.setVisible(nextVisible);
           } else if (ind && typeof ind === 'object') {
             ind.visible = nextVisible;
           }
           if (ind?.id) {
-            const found = this.registry.findEntry(ind.id);
-            if (found?.entry) {
-              found.entry.visible = nextVisible;
-            }
+            this.registry.syncHandleVisibilityFromLive(ind.id, nextVisible);
           }
         } catch (_) {}
       }
     });
+
+    if (touchesVolume) {
+      this.hooks.onVolumeVisibilityChanged?.(cell, nextVisible);
+    }
 
     if (nextVisible) {
       this.bulkHiddenCells.delete(cell);
@@ -383,6 +439,7 @@ export class ChartStudyManager {
     }
 
     this.hooks.onStudiesChanged?.();
+    this.hooks.onPersistableChange?.('indicator:visibility');
     return !nextVisible;
   }
 
@@ -904,7 +961,7 @@ export class ChartStudyManager {
         handles: [handle],
         title: cleanTitle || handle.title || cleanType,
         source: cleanType,
-        visible: handle.visible ?? descriptor.visible ?? true,
+        visible: descriptor.visible !== undefined ? Boolean(descriptor.visible) : (handle.visible ?? true),
         inputs: resolved.inputs,
         props: descriptor.props,
       });
@@ -979,7 +1036,7 @@ export class ChartStudyManager {
         handles: [handle],
         title: cleanTitle,
         source,
-        visible: descriptor.visible ?? true,
+        visible: descriptor.visible !== undefined ? Boolean(descriptor.visible) : (handle.visible ?? true),
         inputs: resolved.inputs,
         props: descriptor.props,
       });

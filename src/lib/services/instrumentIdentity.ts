@@ -10,6 +10,11 @@
  */
 
 import {
+  formatFormulaSymbol,
+  isFormulaSymbol,
+  stripFormulaPrefix,
+} from './formula/formulaExpressionEngine';
+import {
   canonicalizeMacroIndexSymbol,
   hasExplicitNonMacroProvider,
   isMacroIndexSymbol,
@@ -108,6 +113,7 @@ export function normalizeProviderId(rawProvider?: string | null): string {
   if (clean.includes('dukascopy')) return 'dukascopy';
   if (clean.includes('mt5') || clean.includes('metatrader')) return 'mt5';
   if (clean.includes('macro') || clean === 'cryptocap' || clean === 'index') return 'macro';
+  if (clean === 'formula' || clean.includes('formula')) return 'formula';
   return clean.replace(/[^a-z0-9_-]/g, '') || 'binance';
 }
 
@@ -642,6 +648,29 @@ export function resolveInstrumentIdentity(
     };
   }
 
+  // Jaga ekspresi matematika formula:... utuh tanpa memotong operator (+, -, *, /, ^, ())
+  if (isFormulaSymbol(raw)) {
+    const expr = stripFormulaPrefix(raw);
+    const canonical = formatFormulaSymbol(expr);
+    const workspaceTrimmed = options.workspaceId?.trim();
+    const baseDrawingKey = canonical;
+    return {
+      raw,
+      providerId: 'formula',
+      symbol: canonical,
+      canonicalSymbol: canonical,
+      searchCleanSymbol: expr,
+      velaKey: canonical,
+      base: expr,
+      quote: 'FX',
+      contractType: 'index',
+      drawingKey: workspaceTrimmed ? `${workspaceTrimmed.toLowerCase()}:${baseDrawingKey}` : baseDrawingKey,
+      isQuoteExplicit: true,
+      isPerp: false,
+      isSectionToken: false,
+    };
+  }
+
   const activeVenue = options.activeVenue ? normalizeProviderId(options.activeVenue) : 'binance';
   const hasHint = typeof options.venueHint === 'string' && options.venueHint.trim().length > 0;
   const normalizedHint = hasHint ? normalizeProviderId(options.venueHint) : '';
@@ -776,8 +805,7 @@ export function resolveInstrumentIdentity(
       base: cryptoPair.base,
       quote: cryptoPair.quote,
       contractType:
-        !isCustom &&
-        (cryptoPair.isPerp || providerId === 'bitunix' || providerId === 'hyperliquid')
+        !isCustom && (cryptoPair.isPerp || providerId === 'hyperliquid')
           ? 'perp'
           : 'spot',
       isQuoteExplicit: cryptoPair.isQuoteExplicit,

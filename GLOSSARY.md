@@ -384,6 +384,19 @@ _Avoid_: Shared MCP mutation switch, Auto-trading permission, Silent canvas over
 Perintah alur kerja terstruktur satu kali di dalam composer `Rembug` (8 perintah bawaan seperti `/analyze` dan `/visual-audit` plus perintah kustom buatan pengguna) yang memandu struktur tugas dan pemanggilan tool tanpa mengganti `Rembug Persona` aktif.
 _Avoid_: Persona override, Hardcoded chat macro, Unscoped raw prompt paste
 
+**Synthetic Formula Chart**:
+Grafik candlestick atau garis sintetis yang dihitung secara lokal dari persamaan matematika antar-simbol lintas bursa (`+`, `-`, `*`, `/`, `^`, `( )`) di bawah namespace `formula:<expr>`, bersifat *read-only* terhadap `Opt-In Execution Bridge`.
+_Avoid_: Custom ticker alias, Simulated broker instrument, AI-generated chart
+
+**Formula Expression Engine**:
+Parser AST deterministik tanpa LLM (`formulaExpressionEngine.ts`) yang memvalidasi, mendisambiguasi operator `/`, menegakkan batas keamanan (maksimal 6 leg & kedalaman AST 16), serta menormalkan persamaan simbol menjadi identitas kanonik `formula:<expr>`.
+_Avoid_: Eval script parser, Loose regex math splitter
+
+**Cross-Market Carry-Forward Alignment**:
+Mekanisme penyelarasan timestamp lintas kelas aset yang membawa harga penutupan terakhir (*forward-fill*) dari instrumen jam bursa (TradFi) saat pasar libur agar grafik rasio terhadap kripto 24/7 tetap kontinu tanpa `NaN`.
+_Avoid_: Inner-join timestamp drop, Zero-fill market close
+
+
 
 
 

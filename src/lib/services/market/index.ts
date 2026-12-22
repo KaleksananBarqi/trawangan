@@ -23,6 +23,8 @@ import { YahooFinanceAdapter } from './adapters/yahooAdapter';
 import { DukascopyAdapter } from './adapters/dukascopyAdapter';
 import { Mt5Adapter } from './adapters/mt5Adapter';
 import { MacroIndexAdapter } from './adapters/macroAdapter';
+import { FormulaAdapter } from './adapters/formulaAdapter';
+import { sharedFormulaChartCoordinator } from '../formula/formulaChartCoordinator';
 import { normalizeTicker } from './constants';
 import { alertService } from '../alertService';
 import { SymbolSearchEngine } from './symbolSearchService';
@@ -153,6 +155,11 @@ export class MarketFeedService implements IMarketFeedService {
     this.registerAdapter(new DukascopyAdapter());
     this.registerAdapter(new Mt5Adapter());
     this.registerAdapter(new MacroIndexAdapter());
+    this.registerAdapter(new FormulaAdapter());
+
+    sharedFormulaChartCoordinator.setCandleFetcher((providerId, symbol, timeframe, limit) =>
+      this.getCandles(`${providerId}:${symbol}`, timeframe, limit)
+    );
 
     sharedMacroBasketCoordinator.setFeedHealthObserver({
       isBinanceBlocked: () => this.isProviderBlocked('binance'),

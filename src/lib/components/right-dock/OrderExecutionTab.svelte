@@ -20,6 +20,7 @@
   } from '@lucide/svelte';
   import type { BrokerDefaultProtectionPreset, BrokerId } from '../../types/market';
   import { resolveInstrumentIdentity } from '../../services/instrumentIdentity';
+  import { isFormulaSymbol } from '../../services/formula/formulaExpressionEngine';
   import {
     DEFAULT_BROKER_PROTECTION_PRESET,
     resolveBrokerDefaultProtection,
@@ -236,8 +237,10 @@
     void session.symbolSpecs;
     return brokerSessionStore.getMt5SymbolMarketStatus(cleanOrderSym);
   });
+  const isFormulaInstrument = $derived(isFormulaSymbol(activeSymbol) || isFormulaSymbol(orderSymbol));
   const isTicketOrderBlocked = $derived(
-    selectedBroker === 'mt5' && mt5TicketMarketStatus !== null && mt5TicketMarketStatus.state !== 'OPEN'
+    isFormulaInstrument ||
+      (selectedBroker === 'mt5' && mt5TicketMarketStatus !== null && mt5TicketMarketStatus.state !== 'OPEN')
   );
 
   function getPosMarketStatus(sym: string) {
@@ -1085,7 +1088,16 @@
         </div>
       {/if}
 
-      {#if isTicketOrderBlocked && mt5TicketMarketStatus}
+      {#if isFormulaInstrument}
+        <div class="mkt-guard-banner closed mono-nums">
+          <span class="mkt-guard-title">
+            {$tr('Grafik Formula Sintetis · Non-Tradable', 'Grafik Formula Sintetis · Non-Tradable', 'Synthetic Formula Chart · Non-Tradable')}
+          </span>
+          <span class="mkt-guard-sub">
+            {$tr('Persamaan matematika mung gawe analisis, ora iso di-order.', 'Persamaan matematika hanya untuk analisis dan tidak dapat ditransaksikan.', 'Mathematical symbol equations are read-only for analysis.')}
+          </span>
+        </div>
+      {:else if isTicketOrderBlocked && mt5TicketMarketStatus}
         <div class="mkt-guard-banner {mt5TicketMarketStatus.state === 'CLOSE_ONLY' ? 'warn' : 'closed'} mono-nums" title={mt5TicketMarketStatus.reason}>
           <span class="mkt-guard-title">
             {mt5TicketMarketStatus.state === 'CLOSE_ONLY'
@@ -1102,13 +1114,23 @@
         type="button"
         class="submit-order-btn {side === 'BUY' ? 'buy' : 'sell'}"
         disabled={isTicketOrderBlocked}
-        use:tooltip={{ label: isTicketOrderBlocked ? (mt5TicketMarketStatus?.reason || 'Market Tutup') : '', disabled: !isTicketOrderBlocked, placement: 'left' }}
+        use:tooltip={{
+          label: isFormulaInstrument
+            ? $tr('Formula sintetis ora iso di-order', 'Formula sintetis tidak dapat ditransaksikan', 'Synthetic formula charts are non-tradable')
+            : isTicketOrderBlocked
+              ? (mt5TicketMarketStatus?.reason || 'Market Tutup')
+              : '',
+          disabled: !isTicketOrderBlocked,
+          placement: 'left',
+        }}
         onclick={() => {
           if (!isTicketOrderBlocked) handlePrepareSubmit();
         }}
       >
         <span>
-          {#if isTicketOrderBlocked}
+          {#if isFormulaInstrument}
+            {$tr('Formula Sintetis (Read-Only)', 'Formula Sintetis (Read-Only)', 'Synthetic Formula (Read-Only)')}
+          {:else if isTicketOrderBlocked}
             {mt5TicketMarketStatus?.state === 'CLOSE_ONLY'
               ? $tr('Close-Only (Order Anyar Dikunci)', 'Close-Only (Order Baru Dikunci)', 'Close-Only (New Orders Locked)')
               : $tr('Market Closed (Draft Tetep Iso)', 'Market Closed (Draft Tetap Aktif)', 'Market Closed (Draft Still Active)')}

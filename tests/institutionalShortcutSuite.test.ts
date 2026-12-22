@@ -306,4 +306,53 @@ describe('Institutional Shortcut & Productivity Suite Seam Tests (#137)', () => 
     assert.equal(dispatched, true, 'Ctrl+Del pada kanvas harus tertangani');
     assert.equal(clearAllCalled, true, 'controller.clearAll() harus dipanggil');
   });
+
+  test('Alt+Shift+F memicu toggle-favorites-bar tanpa bentrok dengan Alt+F (Fibonacci)', () => {
+    const dispatcher = createDefaultCommandDispatcher();
+    let favToggleCount = 0;
+    let fibCount = 0;
+    let fullscreenCount = 0;
+
+    dispatcher.bindHandler('toggle-favorites-bar', () => {
+      favToggleCount += 1;
+    });
+    dispatcher.bindHandler('draw-fibonacci', () => {
+      fibCount += 1;
+    });
+    dispatcher.bindHandler('fullscreen-toggle', () => {
+      fullscreenCount += 1;
+    });
+
+    const dispatched = dispatcher.dispatch({
+      key: 'F',
+      code: 'KeyF',
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      target: { tagName: 'CANVAS' },
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    } as any);
+
+    assert.equal(dispatched, true);
+    assert.equal(favToggleCount, 1);
+    assert.equal(fibCount, 0, 'Alt+Shift+F tidak boleh memicu Alt+F Fibonacci');
+    assert.equal(fullscreenCount, 0, 'Alt+Shift+F tidak boleh memicu Shift+F Fullscreen');
+
+    // Alt+F murni tetap memicu Fibonacci
+    dispatcher.dispatch({
+      key: 'f',
+      code: 'KeyF',
+      altKey: true,
+      shiftKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      target: { tagName: 'CANVAS' },
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    } as any);
+    assert.equal(fibCount, 1);
+    assert.equal(favToggleCount, 1);
+  });
 });

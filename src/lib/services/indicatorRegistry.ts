@@ -269,6 +269,18 @@ export class IndicatorRegistry {
 
     const { entry } = matched;
     const next = !(entry.visible ?? entry.handle?.visible ?? true);
+    return this.setVisibility(entry.id, next, syncAllCells);
+  }
+
+  /**
+   * Menetapkan status visibilitas indikator secara eksplisit pada registry dan live handle.
+   */
+  setVisibility(id: string, visible: boolean, syncAllCells: boolean = true): boolean | null {
+    const matched = this.findEntry(id);
+    if (!matched) return null;
+
+    const { entry } = matched;
+    const next = Boolean(visible);
     entry.visible = next;
 
     const list = syncAllCells ? entry.handles : (entry.handle ? [entry.handle] : entry.handles);
@@ -278,6 +290,32 @@ export class IndicatorRegistry {
       } catch (_) {}
     }
     return next;
+  }
+
+  /**
+   * Menyelaraskan nilai `visible` di registry dari event/live handle Vela (misal klik ikon mata pada legend).
+   * Mengembalikan entri yang diperbarui bila ID cocok.
+   */
+  syncHandleVisibilityFromLive(id: string, visible: boolean): ManagedIndicatorEntry | null {
+    if (!id || typeof visible !== 'boolean') return null;
+
+    // Utamakan kecocokan ID eksak atau handle.id agar instance berjudul sama tidak tertukar
+    let entry: ManagedIndicatorEntry | null = this.entries.get(id) ?? null;
+    if (!entry) {
+      for (const candidate of this.entries.values()) {
+        if (
+          candidate.id === id ||
+          candidate.handle?.id === id ||
+          (Array.isArray(candidate.handles) && candidate.handles.some((h: any) => h?.id === id))
+        ) {
+          entry = candidate;
+          break;
+        }
+      }
+    }
+    if (!entry) return null;
+    entry.visible = visible;
+    return entry;
   }
 
   /**
@@ -459,11 +497,14 @@ export class IndicatorRegistry {
       if (inputs) item.inputs = inputs;
       if (props) item.props = props;
 
+      const liveVisible =
+        typeof liveHandle?.visible === 'boolean' ? liveHandle.visible : undefined;
+
       list.push({
         id: item.id || key,
         title: item.title || liveHandle?.title || 'Indicator',
         source: item.source || liveHandle?.source,
-        visible: item.visible ?? liveHandle?.visible ?? true,
+        visible: liveVisible ?? item.visible ?? true,
         inputs: inputs || item.inputs,
         props: props || item.props,
       });

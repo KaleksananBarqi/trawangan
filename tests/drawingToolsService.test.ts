@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DRAWING_TOOL_GROUPS,
+  DRAWING_TOOL_COMMAND_MAP,
   DrawingToolsPreferenceStore,
   getToolMeta,
   getAllSupportedTools,
@@ -16,6 +17,7 @@ import {
   type DrawingToolId,
   type DrawingGroupId,
 } from '../src/lib/services/drawingToolsService.js';
+import { createDefaultCommandDispatcher } from '../src/lib/services/commandDispatcher.js';
 import { PersistenceService } from '../src/lib/services/persistence';
 import { InMemoryLocalStorageAdapter } from '../src/lib/services/persistence/inMemoryLocalStorageAdapter';
 
@@ -51,18 +53,53 @@ describe('Drawing Tools Service & Catalog Suite', () => {
     assert.ok(toolIds.includes('measure'), 'Harus menyertakan measure');
   });
 
-  it('3. getToolMeta: Mengembalikan detail tool termasuk label dan shortcut jika ada', () => {
+  it('3. getToolMeta: Mengembalikan detail tool termasuk label dan shortcut teraudit', () => {
     const trendlineMeta = getToolMeta('trendline');
     assert.ok(trendlineMeta);
     assert.equal(trendlineMeta?.label, 'Trend Line');
-    assert.equal(trendlineMeta?.shortcut, 'Alt + T');
+    assert.equal(trendlineMeta?.shortcut, undefined, 'Alt+T milik toggle-left-toolbar, bukan trendline');
 
     const hlineMeta = getToolMeta('hline');
     assert.ok(hlineMeta);
     assert.equal(hlineMeta?.shortcut, 'Alt + H');
 
+    const measureMeta = getToolMeta('measure');
+    assert.equal(measureMeta?.shortcut, 'Alt + M');
+
+    const boxMeta = getToolMeta('box');
+    assert.equal(boxMeta?.shortcut, 'Alt + B');
+
     const unknown = getToolMeta('unknown_tool' as any);
     assert.equal(unknown, null);
+  });
+
+  it('3b. Paritas shortcut 1:1 antara DRAWING_TOOL_COMMAND_MAP, label tool, dan CommandDispatcher', () => {
+    const dispatcher = createDefaultCommandDispatcher();
+    const normalizeKeys = (label: string) => label.replace(/\s+/g, '').toLowerCase();
+
+    for (const [toolId, commandId] of Object.entries(DRAWING_TOOL_COMMAND_MAP)) {
+      const cmd = dispatcher.get(commandId as string);
+      assert.ok(cmd, `Command '${commandId}' untuk tool '${toolId}' harus terdaftar di CommandDispatcher`);
+      const toolMeta = getToolMeta(toolId as DrawingToolId);
+      if (toolMeta?.shortcut && cmd.keys) {
+        assert.equal(
+          normalizeKeys(toolMeta.shortcut),
+          normalizeKeys(cmd.keys.join('+')),
+          `Badge shortcut '${toolMeta.shortcut}' pada '${toolId}' harus cocok dengan '${cmd.keys.join('+')}'`
+        );
+      }
+    }
+
+    // Pastikan tidak ada tool yang menampilkan badge shortcut yatim tanpa commandId
+    for (const tool of getAllSupportedTools()) {
+      if (tool.shortcut) {
+        const commandId = DRAWING_TOOL_COMMAND_MAP[tool.id];
+        assert.ok(
+          commandId && dispatcher.get(commandId),
+          `Tool '${tool.id}' menampilkan shortcut '${tool.shortcut}' tanpa command terdaftar`
+        );
+      }
+    }
   });
 
   it('4. Last Used Tool Memory: Mengingat tool terakhir per grup', () => {
@@ -240,6 +277,17 @@ describe('Drawing Tools Service & Catalog Suite', () => {
       JSON.parse((await adapter.getPreference('drawings_last_used')) || '{}').lines,
       'extendedline'
     );
+
+    // Visibilitas Bilah Alat Favorit ikut dipersistensikan & dihidrasi ulang
+    assert.equal(store.getFavoritesBarVisible(), true);
+    assert.equal(store.toggleFavoritesBarVisible(), false);
+    assert.equal(persistence.getUiPreferenceSync<boolean>('drawings_fav_visible'), false);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(JSON.parse((await adapter.getPreference('drawings_fav_visible')) || 'true'), false);
+
+    const storeReloaded = new DrawingToolsPreferenceStore(persistence);
+    storeReloaded.hydrateFromPersistence();
+    assert.equal(storeReloaded.getFavoritesBarVisible(), false);
     unsub();
   });
 });

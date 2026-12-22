@@ -42,6 +42,8 @@ export function formatWatchlistEntry(symbol: string, rawProvider?: string): stri
     hasHint ? { venueHint: rawProvider } : undefined
   );
   if (!ident.symbol || ident.isSectionToken) return '';
+  // Simbol formula sudah mengandung prefix kanonik `formula:` -> cegah double-prefix `formula:formula:...`
+  if (ident.providerId === 'formula') return ident.symbol;
   return `${ident.providerId}:${ident.symbol}`;
 }
 

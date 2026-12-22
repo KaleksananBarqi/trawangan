@@ -565,6 +565,13 @@ export const DEFAULT_COMMANDS: CommandDefinition[] = [
       match: { alt: true, shift: false, ctrlOrMeta: false, key: 't', code: 'KeyT' },
     },
     {
+      id: 'toggle-favorites-bar',
+      category: 'Alat Gambar (Drawing Tools)',
+      keys: ['Alt', 'Shift', 'F'],
+      desc: 'Tampilkan atau sembunyikan Bilah Alat Favorit melayang (Floating Favorites Bar)',
+      match: { alt: true, shift: true, ctrlOrMeta: false, exactModifiers: true, key: 'f', code: 'KeyF' },
+    },
+    {
       id: 'draw-handpull',
       category: 'Alat Gambar (Drawing Tools)',
       keys: ['Shift', 'H'],

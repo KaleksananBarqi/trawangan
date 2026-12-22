@@ -20,6 +20,7 @@ export type UiPreferenceKey =
   | 'drawings_last_used'
   | 'drawings_favorites'
   | 'drawings_fav_pos'
+  | 'drawings_fav_visible'
   | 'fav_indicators'
   | 'recent_searches'
   | 'dismissed_update_version'

@@ -7,6 +7,7 @@
 
 import { isMonthlyTimeframe } from '../utils/timeframeAdapter';
 import { universalFetch } from './httpClient';
+import { bitunixCatalogService } from './market/bitunixCatalogService';
 import {
   computeExponentialBackoffMs,
   createPollingSubscription,
@@ -78,7 +79,14 @@ export interface BitunixProviderOptions {
   maxBackoffMs?: number;
   timeoutMs?: number;
   now?: () => number;
+  /** Mode pasar eksplisit untuk menimpa inferensi default saat caller meminta Spot USDT */
+  market?: 'futures' | 'spot';
 }
+
+const BITUNIX_SPOT_API_BASE = 'https://openapi.bitunix.com';
+const BITUNIX_SPOT_MAX_KLINE_LIMIT = 500;
+const KNOWN_BITUNIX_QUOTES = ['USDT', 'USDC', 'FDUSD', 'USDE', 'DAI', 'USD', 'EUR', 'BTC', 'ETH', 'BNB'];
+const NON_USDT_SPOT_QUOTES = ['USDC', 'FDUSD', 'USDE', 'DAI', 'USD', 'EUR', 'BTC', 'ETH', 'BNB'];
 
 const BITUNIX_WS_URL = 'wss://fapi.bitunix.com/public/';
 const BITUNIX_MAX_KLINE_LIMIT = 200;
@@ -150,16 +158,122 @@ export function getBitunixBarOpenMs(timeMs: number, interval: string): number {
 }
 
 /**
- * Menormalkan ticker menjadi simbol futures Bitunix (contoh: 'ETH/USDT' atau 'eth-usdt.p' -> 'ETHUSDT')
+ * Memeriksa apakah simbol Bitunix merujuk ke kontrak Perpetual/Futures (.P / -PERP / _PERP).
+ */
+export function isBitunixPerpSymbol(ticker: string): boolean {
+  const clean = ticker.trim().toUpperCase();
+  return clean.endsWith('.P') || clean.endsWith('-PERP') || clean.endsWith('_PERP');
+}
+
+/**
+ * Menentukan apakah simbol Bitunix harus diarahkan ke endpoint Spot (`openapi.bitunix.com`).
+ * Menjaga kompatibilitas ke belakang: simbol `USDT` tanpa `.P` tetap dianggap Futures kecuali
+ * caller menyatakan `explicitMarket = 'spot'`, sedangkan quote non-USDT (misal `BTCUSDC`) selalu Spot.
+ */
+export function isBitunixSpotSymbol(
+  ticker: string,
+  explicitMarket?: 'futures' | 'spot'
+): boolean {
+  if (explicitMarket === 'spot') return true;
+  if (explicitMarket === 'futures') return false;
+  if (isBitunixPerpSymbol(ticker)) return false;
+
+  const upper = ticker.trim().toUpperCase();
+  if (upper.startsWith('BITUNIX:SPOT:')) return true;
+
+  const normalized = normalizeBitunixSymbol(ticker);
+  for (const quote of NON_USDT_SPOT_QUOTES) {
+    if (normalized.length > quote.length && normalized.endsWith(quote)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Menormalkan ticker menjadi simbol mentah Bitunix sambil mempertahankan quote eksplisit
+ * (contoh: 'ETH/USDT' -> 'ETHUSDT', 'BITUNIX:ETH/USDC' -> 'ETHUSDC', 'XAUUSDT.P' -> 'XAUUSDT').
  */
 export function normalizeBitunixSymbol(ticker: string): string {
   const clean = ticker
     .trim()
-    .replace(/^bitunix:/i, '')
+    .replace(/^bitunix:(spot:)?/i, '')
     .replace(/\.P$/i, '')
+    .replace(/[-_]PERP$/i, '')
     .replace(/[\s\/\-_]/g, '')
     .toUpperCase();
-  return clean.endsWith('USDT') ? clean : `${clean}USDT`;
+
+  for (const quote of KNOWN_BITUNIX_QUOTES) {
+    if (clean.length > quote.length && clean.endsWith(quote)) {
+      return clean;
+    }
+  }
+  return clean ? `${clean}USDT` : 'BTCUSDT';
+}
+
+/**
+ * Konversi timeframe Vela / standar ke parameter interval Bitunix Spot REST API.
+ */
+export function mapBitunixSpotTimeframe(tf: string): string {
+  if (isMonthlyTimeframe(tf)) return 'M';
+  const clean = tf.trim().toLowerCase();
+  switch (clean) {
+    case '1':
+    case '1m':
+      return '1';
+    case '3':
+    case '3m':
+      return '3';
+    case '5':
+    case '5m':
+      return '5';
+    case '15':
+    case '15m':
+      return '15';
+    case '30':
+    case '30m':
+      return '30';
+    case '60':
+    case '1h':
+    case 'h':
+      return '60';
+    case '120':
+    case '2h':
+      return '120';
+    case '240':
+    case '4h':
+      return '240';
+    case '360':
+    case '6h':
+      return '360';
+    case '720':
+    case '12h':
+      return '720';
+    case '1d':
+    case 'd':
+      return 'D';
+    case '1w':
+    case 'w':
+      return 'W';
+    default:
+      return '60';
+  }
+}
+
+function parseBitunixTimestampMs(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw < 10_000_000_000 ? raw * 1000 : raw;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      return n < 10_000_000_000 ? n * 1000 : n;
+    }
+    const parsedIso = Date.parse(trimmed);
+    if (Number.isFinite(parsedIso)) return parsedIso;
+  }
+  return NaN;
 }
 
 /**
@@ -238,7 +352,7 @@ export class BitunixProvider {
     return {
       name: 'bitunix',
       displayName: 'Bitunix',
-      description: 'Bitunix Futures (USDT-margined Perpetuals)',
+      description: 'Bitunix (Futures, TradFi Perpetuals & Spot)',
       capabilities: {
         enumerate: true,
         stream: true,
@@ -335,14 +449,141 @@ export class BitunixProvider {
   }
 
   /**
-   * Mengambil candle dari Bitunix REST API dengan pagination mundur (max 200 bar per halaman)
+   * Mengambil harga terakhir pasar Spot Bitunix (`/api/spot/v1/market/last_price`).
+   */
+  public async fetchSpotLastPrice(symbol: string): Promise<number | null> {
+    const timeoutMs = Math.min(this.options.timeoutMs ?? 8000, 5000);
+    try {
+      const res = await universalFetch(
+        `${BITUNIX_SPOT_API_BASE}/api/spot/v1/market/last_price?symbol=${encodeURIComponent(symbol)}`,
+        { timeoutMs }
+      );
+      if (!res.ok) return null;
+      const json = await res.json();
+      const raw = json?.data?.price ?? json?.data?.lastPrice ?? json?.data;
+      const px = typeof raw === 'object' ? NaN : parseFloat(String(raw ?? ''));
+      return Number.isFinite(px) && px > 0 ? px : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * Mengambil candle historis Spot Bitunix dari `/api/spot/v1/market/kline/history`
+   * dengan pagination mundur (`endTime` dalam detik Unix) dan penggabungan forming bar.
+   */
+  private async fetchSpotBarsStrict(
+    symbol: string,
+    timeframe: string,
+    range: BarRange = {}
+  ): Promise<OHLCV[]> {
+    const interval = mapBitunixSpotTimeframe(timeframe);
+    const canonicalTf = this.mapTimeframe(timeframe);
+    const wantLimit = Math.min(Math.max(range?.limit ?? range?.countBack ?? 300, 1), 2000);
+    const timeoutMs = this.options.timeoutMs ?? 8000;
+    const byTime = new Map<number, OHLCV>();
+
+    let cursorEndSec =
+      range?.to != null && range.to > 0
+        ? Math.floor((range.to > 10_000_000_000 ? range.to / 1000 : range.to))
+        : undefined;
+
+    for (let page = 0; page < BITUNIX_MAX_PAGES; page++) {
+      const remaining = wantLimit - byTime.size;
+      if (remaining <= 0) break;
+
+      const pageLimit = Math.min(Math.max(remaining, 2), BITUNIX_SPOT_MAX_KLINE_LIMIT);
+      const url = new URL(`${BITUNIX_SPOT_API_BASE}/api/spot/v1/market/kline/history`);
+      url.searchParams.set('symbol', symbol);
+      url.searchParams.set('interval', interval);
+      url.searchParams.set('limit', String(pageLimit));
+      if (cursorEndSec != null) {
+        url.searchParams.set('endTime', String(cursorEndSec));
+      }
+
+      const res = await universalFetch(url.toString(), { timeoutMs });
+      if (!res.ok) {
+        throw new Error(`Bitunix Spot HTTP Error: ${res.status} ${res.statusText}`);
+      }
+      const json = await res.json();
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      if (rows.length === 0) break;
+
+      const chunk: OHLCV[] = [];
+      for (const item of rows) {
+        const time = parseBitunixTimestampMs(item.ts ?? item.time);
+        const open = parseFloat(item.open);
+        const high = parseFloat(item.high);
+        const low = parseFloat(item.low);
+        const close = parseFloat(item.close);
+        const volume = item.volume !== undefined
+          ? parseFloat(item.volume)
+          : item.baseVol !== undefined
+            ? parseFloat(item.baseVol)
+            : 0;
+        if (!Number.isFinite(time) || !Number.isFinite(open) || !Number.isFinite(close)) {
+          continue;
+        }
+        const bar: OHLCV = {
+          time,
+          open,
+          high: Number.isFinite(high) ? high : Math.max(open, close),
+          low: Number.isFinite(low) ? low : Math.min(open, close),
+          close,
+          volume: Number.isFinite(volume) ? volume : 0,
+        };
+        chunk.push(bar);
+        if (range?.from == null || time >= range.from) {
+          byTime.set(time, bar);
+        }
+      }
+
+      if (chunk.length === 0) break;
+      const oldestMs = chunk.reduce((min, b) => Math.min(min, b.time), Infinity);
+      if (range?.from != null && oldestMs <= range.from) break;
+      if (chunk.length < pageLimit) break;
+      if (byTime.size >= wantLimit) break;
+
+      cursorEndSec = Math.floor(oldestMs / 1000) - 1;
+    }
+
+    let bars = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+    if (range?.from != null) bars = bars.filter((b) => b.time >= range.from!);
+    if (range?.to != null) bars = bars.filter((b) => b.time <= range.to!);
+
+    const currentOpenMs = getBitunixBarOpenMs(this.now(), canonicalTf);
+    const lastBar = bars[bars.length - 1];
+    if ((range?.to == null || range.to >= currentOpenMs) && (!lastBar || lastBar.time < currentOpenMs)) {
+      const lastPrice = await this.fetchSpotLastPrice(symbol);
+      if (lastPrice !== null) {
+        const open = lastBar ? lastBar.close : lastPrice;
+        bars.push({
+          time: currentOpenMs,
+          open,
+          high: Math.max(open, lastPrice),
+          low: Math.min(open, lastPrice),
+          close: lastPrice,
+          volume: 0,
+        });
+      }
+    }
+
+    return bars.length > wantLimit ? bars.slice(-wantLimit) : bars;
+  }
+
+  /**
+   * Mengambil candle dari Bitunix REST API (otomatis merutekan Spot vs Futures)
    */
   public async fetchBarsStrict(
     ticker: string,
     timeframe: string,
-    range: BarRange = {}
+    range: BarRange = {},
+    explicitMarket?: 'futures' | 'spot'
   ): Promise<OHLCV[]> {
     const symbol = normalizeBitunixSymbol(ticker);
+    if (isBitunixSpotSymbol(ticker, explicitMarket ?? this.options.market)) {
+      return this.fetchSpotBarsStrict(symbol, timeframe, range);
+    }
     const interval = this.mapTimeframe(timeframe);
     const wantLimit = Math.min(
       Math.max(range?.limit ?? range?.countBack ?? 300, 1),
@@ -479,26 +720,39 @@ export class BitunixProvider {
   }
 
   /**
-   * Mengembalikan metadata simbol untuk legend dan status Vela
+   * Mengembalikan metadata simbol untuk legend dan status Vela (menggunakan quotePrecision katalog live bila tersedia)
    */
   async getSymbolInfo(ticker: string): Promise<SymbolInfo> {
     const symbol = normalizeBitunixSymbol(ticker);
+    const isSpot = isBitunixSpotSymbol(ticker, this.options.market);
+    const catalogItem =
+      bitunixCatalogService.findItemSync(ticker) ||
+      bitunixCatalogService.findItemSync(isSpot ? symbol : `${symbol}.P`);
+
+    const precision =
+      catalogItem?.pricePrecision ??
+      (symbol.includes('BTC') || symbol.includes('ETH') || symbol.startsWith('XAU') || symbol.startsWith('NVDA')
+        ? 2
+        : 4);
+    const pricescale = Math.pow(10, Math.min(Math.max(precision, 0), 10));
 
     return {
       tickerid: `BITUNIX:${symbol}`,
-      name: symbol,
+      name: isSpot ? symbol : `${symbol}.P`,
       ticker: symbol,
-      description: `${symbol} Perpetual Contract (Bitunix)`,
-      type: 'crypto',
+      description:
+        catalogItem?.displayName ||
+        (isSpot ? `${symbol} Spot (Bitunix)` : `${symbol} Perpetual Contract (Bitunix)`),
+      type: catalogItem?.assetClass === 'tradfi' ? 'tradfi' : 'crypto',
       session: '24x7',
       exchange: 'BITUNIX',
       listed_exchange: 'BITUNIX',
       timezone: 'Etc/UTC',
       minmov: 1,
-      pricescale: symbol.includes('BTC') || symbol.includes('ETH') ? 100 : 10000,
+      pricescale,
       has_intraday: true,
       supported_resolutions: ['1', '5', '15', '30', '60', '240', '1D', '1W'],
-      volume_precision: 3,
+      volume_precision: catalogItem?.volumePrecision ?? 3,
     };
   }
 
@@ -535,13 +789,14 @@ export class BitunixProvider {
    */
   subscribe(ticker: string, timeframe: string, onBar: (bar: OHLCV) => void): () => void {
     const symbol = normalizeBitunixSymbol(ticker);
+    const isSpot = isBitunixSpotSymbol(ticker, this.options.market);
     const interval = this.mapTimeframe(timeframe);
     const wsChannel = WS_CHANNEL_MAP[interval];
-    const sourceKey = `bitunix:${symbol}:${interval}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
+    const sourceKey = `bitunix:${isSpot ? 'spot:' : ''}${symbol}:${interval}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
     const pollFallbackMs = this.options.pollFallbackMs ?? 4000;
 
-    // Untuk interval yang belum memiliki stream push kontinu (seperti 45m), gunakan polling terlindung
-    if (!wsChannel || (!this.options.wsFactory && typeof WebSocket === 'undefined')) {
+    // Spot Bitunix dan interval tanpa stream push kontinu menggunakan REST polling terlindung (streamHealthGuard)
+    if (isSpot || !wsChannel || (!this.options.wsFactory && typeof WebSocket === 'undefined')) {
       return createPollingSubscription<OHLCV>({
         sourceKey,
         providerId: 'bitunix',
@@ -549,7 +804,7 @@ export class BitunixProvider {
         maxBackoffMs: this.options.maxBackoffMs ?? 15000,
         healthSink: this.options.healthSink,
         fetchLatest: async () => {
-          const bars = await this.fetchBarsStrict(ticker, timeframe, { countBack: 3 });
+          const bars = await this.fetchBarsStrict(ticker, timeframe, { countBack: 3 }, isSpot ? 'spot' : 'futures');
           return bars.length > 0 ? bars[bars.length - 1] : null;
         },
         onBar,

@@ -75,7 +75,7 @@
   let selectedProviderName = $derived.by(() => {
     if (selectedProviderId === 'binance') return 'Binance Official Public';
     if (selectedProviderId === 'indodax') return 'Indodax Official Spot (IDR)';
-    if (selectedProviderId === 'bitunix') return 'Bitunix Futures (USDT-M)';
+    if (selectedProviderId === 'bitunix') return 'Bitunix (Futures & Spot)';
     if (selectedProviderId === 'bybit') return 'Bybit Official (Spot & Perp)';
     if (selectedProviderId === 'hyperliquid') return 'Hyperliquid DEX Perpetuals';
     if (selectedProviderId === 'coinbase') return 'Coinbase Exchange Spot';
@@ -250,7 +250,7 @@
         <div class="brand-box">
           <div class="avatar bitunix">BX</div>
           <div>
-            <div class="brand-title">Bitunix Futures</div>
+            <div class="brand-title">Bitunix (Futures & Spot)</div>
             <div class="brand-subtitle">USDT-Margined Perpetuals</div>
           </div>
         </div>
@@ -261,7 +261,7 @@
         {/if}
       </div>
       <p class="card-caption">
-        {$tr('Feed kontrak futures perpetual Bitunix langsung teko REST klines lan orderbook futures.', 'Data feed kontrak futures perpetual Bitunix dengan direct REST klines dan orderbook futures.', 'Bitunix USDT-M perpetual futures feed with direct REST klines and orderbook streaming.')}
+        {$tr('Feed Bitunix lengkap: Futures kripto & TradFi perpetual (.P) plus pasangan Spot (USDT/USDC).', 'Data feed Bitunix lengkap: kontrak Futures kripto & TradFi perpetual (.P) serta pasangan Spot (USDT/USDC).', 'Unified Bitunix feed: Crypto & TradFi perpetual futures (.P) plus Spot pairs (USDT/USDC).')}
       </p>
       <div class="card-meta">
         <span class="meta-pill">Futures Perp</span>

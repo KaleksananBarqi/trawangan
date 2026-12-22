@@ -34,6 +34,7 @@ const PROVIDER_PRIORITY: Record<string, number> = {
   mt5: 80,
   yahoo: 90,
   macro: 95,
+  formula: 5,
 };
 
 const PROVIDER_SHORT_BADGE: Record<string, string> = {
@@ -47,6 +48,7 @@ const PROVIDER_SHORT_BADGE: Record<string, string> = {
   yahoo: 'YF',
   mt5: 'M5',
   macro: 'MC',
+  formula: 'FX',
 };
 
 const PROVIDER_ICON_MAP: Record<string, string> = {
