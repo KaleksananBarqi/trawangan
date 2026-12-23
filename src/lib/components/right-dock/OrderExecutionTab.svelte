@@ -63,6 +63,7 @@
 
   interface Props {
     activeSymbol: string;
+    activeProviderId?: string;
     currentPrice?: number | null;
     activeBrokerId?: BrokerId;
     brokerInstantDrag?: boolean;
@@ -86,6 +87,7 @@
 
   let {
     activeSymbol,
+    activeProviderId = 'binance',
     currentPrice = null,
     activeBrokerId = 'binance',
     brokerInstantDrag = false,
@@ -238,8 +240,13 @@
     return brokerSessionStore.getMt5SymbolMarketStatus(cleanOrderSym);
   });
   const isFormulaInstrument = $derived(isFormulaSymbol(activeSymbol) || isFormulaSymbol(orderSymbol));
+  const isBitunixCfdInstrument = $derived(
+    activeProviderId === 'bitunix-cfd' ||
+      resolveInstrumentIdentity(orderSymbol || activeSymbol, { activeVenue: activeProviderId }).providerId === 'bitunix-cfd'
+  );
   const isTicketOrderBlocked = $derived(
     isFormulaInstrument ||
+      isBitunixCfdInstrument ||
       (selectedBroker === 'mt5' && mt5TicketMarketStatus !== null && mt5TicketMarketStatus.state !== 'OPEN')
   );
 
@@ -415,6 +422,7 @@
   }
 
   function handlePrepareSubmit() {
+    if (isFormulaInstrument || isBitunixCfdInstrument) return;
     orderFeedback = null;
     const qtyNum = resolvedOrderQuantity;
     if (!cleanOrderSym || Number.isNaN(qtyNum) || qtyNum <= 0) {
@@ -464,7 +472,7 @@
   }
 
   async function handleConfirmSendOrder() {
-    if (isSubmittingOrder) return;
+    if (isSubmittingOrder || isFormulaInstrument || isBitunixCfdInstrument) return;
     orderFeedback = null;
     const qtyNum = resolvedOrderQuantity;
     const priceNum =
@@ -1097,6 +1105,15 @@
             {$tr('Persamaan matematika mung gawe analisis, ora iso di-order.', 'Persamaan matematika hanya untuk analisis dan tidak dapat ditransaksikan.', 'Mathematical symbol equations are read-only for analysis.')}
           </span>
         </div>
+      {:else if isBitunixCfdInstrument}
+        <div class="mkt-guard-banner closed mono-nums">
+          <span class="mkt-guard-title">
+            {$tr('Bitunix CFD · Read-Only (ADR-0031)', 'Bitunix CFD · Read-Only (ADR-0031)', 'Bitunix CFD · Read-Only (ADR-0031)')}
+          </span>
+          <span class="mkt-guard-sub">
+            {$tr('Feed CFD Bitunix mung gawe analisis grafik, eksekusi order dinonaktifkan.', 'Feed CFD Bitunix hanya untuk analisis grafik, eksekusi order dinonaktifkan.', 'Bitunix CFD feed is read-only for charting; order execution is disabled.')}
+          </span>
+        </div>
       {:else if isTicketOrderBlocked && mt5TicketMarketStatus}
         <div class="mkt-guard-banner {mt5TicketMarketStatus.state === 'CLOSE_ONLY' ? 'warn' : 'closed'} mono-nums" title={mt5TicketMarketStatus.reason}>
           <span class="mkt-guard-title">
@@ -1117,7 +1134,9 @@
         use:tooltip={{
           label: isFormulaInstrument
             ? $tr('Formula sintetis ora iso di-order', 'Formula sintetis tidak dapat ditransaksikan', 'Synthetic formula charts are non-tradable')
-            : isTicketOrderBlocked
+            : isBitunixCfdInstrument
+              ? $tr('Eksekusi order dinonaktifkan untuk Bitunix CFD', 'Eksekusi order dinonaktifkan untuk Bitunix CFD', 'Order execution is disabled for Bitunix CFD')
+              : isTicketOrderBlocked
               ? (mt5TicketMarketStatus?.reason || 'Market Tutup')
               : '',
           disabled: !isTicketOrderBlocked,
@@ -1130,6 +1149,8 @@
         <span>
           {#if isFormulaInstrument}
             {$tr('Formula Sintetis (Read-Only)', 'Formula Sintetis (Read-Only)', 'Synthetic Formula (Read-Only)')}
+          {:else if isBitunixCfdInstrument}
+            {$tr('Bitunix CFD (Read-Only)', 'Bitunix CFD (Read-Only)', 'Bitunix CFD (Read-Only)')}
           {:else if isTicketOrderBlocked}
             {mt5TicketMarketStatus?.state === 'CLOSE_ONLY'
               ? $tr('Close-Only (Order Anyar Dikunci)', 'Close-Only (Order Baru Dikunci)', 'Close-Only (New Orders Locked)')

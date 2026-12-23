@@ -8,6 +8,11 @@ import { createBinanceFallbackProvider } from './binanceFallbackProvider';
 import { createHyperliquidSubMinuteProvider } from './hyperliquidSubMinuteProvider';
 import { CoinbaseProvider } from '@luxalgo/vela/providers/coinbase';
 import { BitunixProvider } from './bitunixProvider';
+import {
+  BitunixCfdProvider,
+  type BitunixCfdPriceType,
+  type BitunixCfdQuote,
+} from './bitunixCfdProvider';
 import { BybitProvider } from './bybitProvider';
 import { IndodaxProvider } from './indodaxProvider';
 import { YahooFinanceProvider } from './yahooFinanceProvider';
@@ -154,6 +159,8 @@ export interface ChartSessionOptions {
   defaultTimeframe?: Timeframe;
   layout?: string;
   providerId?: string;
+  cfdPriceSide?: BitunixCfdPriceType;
+  onCfdQuoteUpdate?: (quote: BitunixCfdQuote) => void;
   themePreset?: ThemePresetId | string;
   fontSize?: number;
   timezone?: string;
@@ -196,6 +203,7 @@ export interface ChartReactiveProps {
   symbol?: string;
   timeframe?: Timeframe;
   providerId?: string;
+  cfdPriceSide?: BitunixCfdPriceType;
   layout?: string;
   syncConfig?: MultiChartSyncConfig;
   gridMode?: GridMode;
@@ -559,6 +567,10 @@ export class ChartSessionController implements WorkspaceChartPort {
   private defaultTimeframe: Timeframe;
   private layout: string;
   private providerId: string;
+  private cfdPriceSide: BitunixCfdPriceType = 'bid';
+  private cfdSideChangeSeq = 0;
+  private bitunixCfdProviderRef: BitunixCfdProvider | null = null;
+  private onCfdQuoteUpdate?: (quote: BitunixCfdQuote) => void;
   private themePreset: ThemePresetId | string;
   private fontSize: number;
   private timezone: string;
@@ -652,6 +664,8 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.defaultTimeframe = options.defaultTimeframe || '15m';
     this.layout = options.layout || '1';
     this.providerId = options.providerId || 'binance';
+    this.cfdPriceSide = options.cfdPriceSide === 'ask' ? 'ask' : 'bid';
+    this.onCfdQuoteUpdate = options.onCfdQuoteUpdate;
     this.themePreset = options.themePreset || 'signature';
     this.fontSize = options.fontSize || 12;
     this.timezone = options.timezone || 'Asia/Jakarta';
@@ -888,6 +902,10 @@ export class ChartSessionController implements WorkspaceChartPort {
       );
     } else if (timeframeChanged) {
       this.setTimeframe(nextTimeframe);
+    }
+
+    if (next.cfdPriceSide !== undefined && next.cfdPriceSide !== this.cfdPriceSide) {
+      void this.setCfdPriceSide(next.cfdPriceSide);
     }
 
     // 2. Tata letak & sinkronisasi multi-chart
@@ -1208,6 +1226,18 @@ export class ChartSessionController implements WorkspaceChartPort {
       hyperliquid: () => createHyperliquidSubMinuteProvider(),
       coinbase: () => new CoinbaseProvider(),
       bitunix: () => new BitunixProvider({ healthSink: this.feedHealthSink }),
+      bitunix_cfd: () => {
+        const inst = new BitunixCfdProvider({
+          healthSink: this.feedHealthSink,
+          initialPriceType: this.cfdPriceSide,
+          getPriceType: () => this.cfdPriceSide,
+          onQuoteUpdate: (quote) => {
+            this.onCfdQuoteUpdate?.(quote);
+          },
+        });
+        this.bitunixCfdProviderRef = inst;
+        return inst;
+      },
       bybit: () => new BybitProvider({ healthSink: this.feedHealthSink }),
       yahoo: () => new YahooFinanceProvider({ healthSink: this.feedHealthSink, session: this.session }),
       dukascopy: () => new DukascopyProvider({ healthSink: this.feedHealthSink }),
@@ -1246,7 +1276,11 @@ export class ChartSessionController implements WorkspaceChartPort {
     for (const [key, factory] of Object.entries(rawProviderFactories)) {
       if (typeof factory !== 'function') continue;
       const matchedCustom = knownCustomConfigs.find((c) => toVelaProviderId(c.id) === key);
-      const guardProviderId = matchedCustom ? matchedCustom.id : key;
+      const guardProviderId = matchedCustom
+        ? matchedCustom.id
+        : key === 'bitunix_cfd'
+          ? 'bitunix-cfd'
+          : key;
       guardedProviders[key] = () =>
         wrapProviderWithStreamGuard(factory(), guardProviderId, this.streamCoordinator, {
           healthSink: this.feedHealthSink,
@@ -2951,6 +2985,51 @@ export class ChartSessionController implements WorkspaceChartPort {
   }
 
   // ─── Navigation, Simbol & Timeframe ───
+
+  public getCfdPriceSide(): BitunixCfdPriceType {
+    return this.cfdPriceSide;
+  }
+
+  /**
+   * Mengubah sisi kuotasi Bitunix CFD (`bid` / `ask`), memuat ulang series candle aktif,
+   * dan menyambungkan ulang live stream tanpa menghapus coretan kanvas.
+   */
+  public async setCfdPriceSide(side: BitunixCfdPriceType): Promise<void> {
+    const nextSide: BitunixCfdPriceType = side === 'ask' ? 'ask' : 'bid';
+    if (this.cfdPriceSide === nextSide) return;
+    const seq = ++this.cfdSideChangeSeq;
+    this.cfdPriceSide = nextSide;
+    this.bitunixCfdProviderRef?.setPriceType(nextSide);
+
+    if (this.workspace) {
+      const cells = this.getAllCells();
+      for (const cell of cells) {
+        if (seq !== this.cfdSideChangeSeq) return;
+        const ident = getCellMarketIdentity(cell);
+        if (ident.providerId !== 'bitunix-cfd') continue;
+        const targetSym = resolveVelaSymbol(ident.symbol || this.symbol, 'bitunix-cfd');
+        const cellTf = toVelaTimeframe(cell?.timeframe || cell?.chart?.timeframe || this.timeframe);
+        const chart = cell?.chart || cell?.inner;
+        try {
+          if (typeof chart?.setMarket === 'function') {
+            await chart.setMarket({ symbol: targetSym, timeframe: cellTf });
+          } else if (typeof cell?.setSymbol === 'function') {
+            cell.setSymbol(targetSym);
+          }
+        } catch (err) {
+          console.warn('[ChartSessionController] Gagal reload series saat ganti bid/ask:', err);
+        }
+      }
+      if (seq !== this.cfdSideChangeSeq) return;
+      if (this.bitunixCfdProviderRef) {
+        void this.bitunixCfdProviderRef.reconnectAll();
+      }
+    }
+
+    if (seq !== this.cfdSideChangeSeq) return;
+    this.onPersistableStateChange?.('cfdPriceSide');
+    this.notify();
+  }
 
   /**
    * Mengubah simbol atau bursa aktif secara reaktif
@@ -4687,6 +4766,7 @@ export class ChartSessionController implements WorkspaceChartPort {
         ...(rendererConfig !== undefined ? { rendererConfig } : {}),
         ...(session ? { session } : {}),
         ...(typeof bars === 'number' && Number.isFinite(bars) ? { bars } : {}),
+        ...(providerId === 'bitunix-cfd' ? { cfdPriceSide: this.cfdPriceSide } : {}),
       };
     });
   }
@@ -4940,6 +5020,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       layout: this.layout,
       providerId: this.providerId,
       showVolume: this.showVolume,
+      cfdPriceSide: this.cfdPriceSide,
       syncConfig: { ...this.syncConfig },
       indicators,
       paneWeights: this.getPaneWeights(),
@@ -4964,6 +5045,9 @@ export class ChartSessionController implements WorkspaceChartPort {
     options?: ApplyWorkspaceChartSnapshotOptions
   ): Promise<void> {
     if (!snapshot) return;
+
+    this.cfdPriceSide = snapshot.cfdPriceSide === 'ask' ? 'ask' : 'bid';
+    this.bitunixCfdProviderRef?.setPriceType(this.cfdPriceSide);
 
     this.beginWorkspaceRestore();
     try {

@@ -115,6 +115,8 @@
     brokerOneClickOrder?: boolean;
     brokerFloatingQuickTrade?: boolean;
     livePrice?: number | null;
+    cfdPriceSide?: 'bid' | 'ask';
+    onCfdQuoteUpdate?: (quote: { symbol: string; bid: number; ask: number; spread: number; time: number }) => void;
     onBrokerLog?: (msg: string, level?: 'info' | 'success' | 'warn') => void;
     sessionController?: ChartSessionController | null;
   }
@@ -129,7 +131,8 @@
     showWatermark = true, showCurrentPriceLine = true, showPriceScaleCountdown = false, showVolume = true, showIndicatorPriceLabels = true,
     showDrawingPriceLabels = true, hollowCandles = false, mainPaneObjectsOpacity = 1, showAlertLines = true,
     executionBridgeEnabled = false, brokerShowChartLines = true, brokerInstantDrag = false,
-    brokerOneClickOrder = false, brokerFloatingQuickTrade = false, livePrice = null, onBrokerLog,
+    brokerOneClickOrder = false, brokerFloatingQuickTrade = false, livePrice = null,
+    cfdPriceSide = 'bid', onCfdQuoteUpdate, onBrokerLog,
     onActiveIndicatorsChange, onActiveCellChange,
     onPriceStyleChange,
     onCutoffCancelled, onRequestCreateAlert, onRequestCreateTrendlineAlert, onRequestEditAlert, onRequestOpenSettings, onConfigureIndicator, onOpenIndicatorInPine, onOpenTradePlanPaste,
@@ -141,7 +144,7 @@
   let isMounted = $state(false);
 
   const controller = new ChartSessionController({
-    symbol, timeframe, defaultTimeframe, layout, providerId, themePreset,
+    symbol, timeframe, defaultTimeframe, layout, providerId, cfdPriceSide, onCfdQuoteUpdate, themePreset,
     fontSize, timezone, session: marketSession, gridMode, customPalette: customPalette || undefined, customBullColor, customBearColor, customChartBackground,
     showCurrentPriceLine, showPriceScaleCountdown, showVolume, showWatermark, hollowCandles, mainPaneObjectsOpacity, syncConfig, onActiveCellChange,
     onPriceStyleChange,
@@ -318,6 +321,7 @@
     const mounted = isMounted;
     const s = symbol;
     const p = providerId;
+    const side = cfdPriceSide;
     const tf = timeframe;
     const l = layout;
     const sc = syncConfig;
@@ -352,6 +356,7 @@
       controller.applyReactiveProps({
         symbol: s,
         providerId: p,
+        cfdPriceSide: side,
         timeframe: tf,
         layout: l,
         syncConfig: sc,
@@ -1538,7 +1543,7 @@
     </div>
   {/if}
 
-  {#if executionBridgeEnabled}
+  {#if executionBridgeEnabled && providerId !== 'bitunix-cfd'}
     <ChartTradingOverlay
       {symbol}
       {providerId}

@@ -70,6 +70,7 @@
   const BUILTIN_EXCHANGES: Array<{ id: string; label: string; color: string }> = [
     { id: 'binance', label: 'Binance', color: '#f3ba2f' },
     { id: 'bitunix', label: 'Bitunix', color: '#38bdf8' },
+    { id: 'bitunix-cfd', label: 'Bitunix CFD', color: '#22d3ee' },
     { id: 'bybit', label: 'Bybit', color: '#f59e0b' },
     { id: 'hyperliquid', label: 'Hyperliquid', color: '#2dd4bf' },
     { id: 'coinbase', label: 'Coinbase', color: '#3b82f6' },

@@ -670,6 +670,7 @@ export interface CellSnapshot {
   rendererConfig?: Record<string, unknown>;
   session?: string;
   bars?: number;
+  cfdPriceSide?: 'bid' | 'ask';
 }
 
 export interface SavedWorkspaceIndicator {
@@ -695,6 +696,7 @@ export interface SavedWorkspace {
   priceScaleCountdown?: boolean;
   barSpacing?: number;
   showVolume?: boolean;
+  cfdPriceSide?: 'bid' | 'ask';
   nativeIndicators?: NativeIndicatorSnapshot[];
   visibleRange?: VisibleRangeSnapshot | null;
   cells?: CellSnapshot[];

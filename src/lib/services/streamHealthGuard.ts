@@ -223,7 +223,7 @@ export function wrapProviderWithStreamGuard<T extends Record<string, any>>(
   const isMarketHoursRestricted = providerId === 'yahoo' || providerId === 'mt5';
   const checkMarketOpen =
     options.isMarketOpen ??
-    (providerId === 'dukascopy' || providerId === 'mt5'
+    (providerId === 'dukascopy' || providerId === 'mt5' || providerId === 'bitunix-cfd' || providerId === 'bitunix_cfd'
       ? (d: Date) => isDukascopyMarketOpen(d)
       : undefined);
   const enableStaleWatchdog = options.enableStaleWatchdog ?? !isMarketHoursRestricted;

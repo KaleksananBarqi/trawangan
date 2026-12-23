@@ -593,6 +593,7 @@
       {#if OrderExecutionTabComp}
         <OrderExecutionTabComp
           {activeSymbol}
+          {activeProviderId}
           {currentPrice}
           {activeBrokerId}
           {brokerInstantDrag}

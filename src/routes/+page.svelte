@@ -157,6 +157,17 @@
   let ticker = $state<TickerInfo | null>(null);
   let activeProviderId = $state(activeInstrumentContext.getState().providerId);
   let activePriceStyle = $state<string>('candles');
+  let cfdPriceSide = $state<'bid' | 'ask'>('bid');
+  let cfdQuote = $state<{ symbol: string; bid: number; ask: number; spread: number; time: number } | null>(null);
+  let lastCfdQuoteKey = '';
+
+  $effect(() => {
+    const nextKey = `${activeProviderId}:${activeSymbol}`;
+    if (nextKey !== lastCfdQuoteKey) {
+      lastCfdQuoteKey = nextKey;
+      cfdQuote = null;
+    }
+  });
 
   // Dual Workspace Mode: 'terminal' vs 'pine'
   let workspaceMode = $state<WorkspaceMode>('terminal');
@@ -330,6 +341,9 @@
     onShowVolumeChange: (vol) => handleUpdateSettings({ showVolume: vol }),
     onPriceStyleChange: (style) => {
       activePriceStyle = style;
+    },
+    onCfdPriceSideChange: (side) => {
+      cfdPriceSide = side;
     },
     onSyncIndicators: () => syncActiveIndicators(),
     onAutoSavePreferenceChange: (enabled) => {
@@ -2240,6 +2254,13 @@
     onReorderChartTabs={(fromIdx, toIdx) => chartTabsService.reorderTabs(fromIdx, toIdx)}
     livePrice={ticker?.price ?? null}
     liveChange24h={ticker?.change24h ?? null}
+    {cfdPriceSide}
+    {cfdQuote}
+    onCfdPriceSideChange={(side) => {
+      cfdPriceSide = side;
+      void sessionController?.setCfdPriceSide(side);
+      workspaceSession.triggerAutoSave();
+    }}
     language={appSettings.language ?? 'jv'}
     onLanguageChange={(lang) => handleUpdateSettings({ language: lang })}
     onOpenStartupTutorial={() => (isStartupTutorialOpen = true)}
@@ -2344,6 +2365,16 @@
             brokerOneClickOrder={Boolean(appSettings.brokerOneClickOrder)}
             brokerFloatingQuickTrade={Boolean(appSettings.brokerFloatingQuickTrade)}
             livePrice={ticker?.price ?? null}
+            {cfdPriceSide}
+            onCfdQuoteUpdate={(quote) => {
+              const activeIdent = resolveInstrumentIdentity(activeSymbol, { activeVenue: activeProviderId });
+              if (
+                activeProviderId === 'bitunix-cfd' &&
+                quote.symbol.toUpperCase() === activeIdent.symbol.toUpperCase()
+              ) {
+                cfdQuote = quote;
+              }
+            }}
             onBrokerLog={(msg, level) => addSystemLog(msg, level || 'info')}
             securityWatermark={appSettings.securityWatermark}
             userProfile={appSettings.userProfile}

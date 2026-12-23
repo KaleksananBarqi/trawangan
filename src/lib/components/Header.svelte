@@ -99,6 +99,9 @@
     telemetrySnapshot?: DerivativesTelemetrySnapshot | null;
     livePrice?: number | null;
     liveChange24h?: number | null;
+    cfdPriceSide?: 'bid' | 'ask';
+    cfdQuote?: { symbol?: string; bid: number; ask: number; spread: number } | null;
+    onCfdPriceSideChange?: (side: 'bid' | 'ask') => void;
   }
 
   let {
@@ -161,6 +164,9 @@
     telemetrySnapshot,
     livePrice = null,
     liveChange24h = null,
+    cfdPriceSide = 'bid',
+    cfdQuote = null,
+    onCfdPriceSideChange,
     language = 'jv',
     onLanguageChange,
     onOpenStartupTutorial,
@@ -224,6 +230,23 @@
     });
     const footer = $tr('Klik gawe edit formula', 'Klik untuk mengedit formula', 'Click to edit formula');
     return `${lines.join('\n')}\n${footer}`;
+  });
+
+  const isBitunixCfdActive = $derived(activeProviderId === 'bitunix-cfd');
+  const cfdSpreadTooltip = $derived.by(() => {
+    if (!isBitunixCfdActive) return '';
+    const quoteMatchesActive =
+      !cfdQuote?.symbol ||
+      cfdQuote.symbol.toUpperCase() === activeParsedSymbol.symbol.toUpperCase();
+    if (!cfdQuote || !quoteMatchesActive || cfdQuote.bid <= 0 || cfdQuote.ask <= 0) {
+      return $tr(
+        'Sisi kuotasi Bitunix CFD (Bid / Ask). Nunggu live spread...',
+        'Sisi kuotasi Bitunix CFD (Bid / Ask). Menunggu live spread...',
+        'Bitunix CFD quote side (Bid / Ask). Waiting for live spread...'
+      );
+    }
+    const fmt = (val: number) => val.toLocaleString('en-US', { maximumFractionDigits: 6 });
+    return `Bid: ${fmt(cfdQuote.bid)} | Ask: ${fmt(cfdQuote.ask)} | Spread: ${fmt(cfdQuote.spread)}`;
   });
 
   const resolvedTabs = $derived.by<ChartTabItem[]>(() => {
@@ -325,6 +348,32 @@
           </span>
         {/if}
       </button>
+
+      {#if isBitunixCfdActive}
+        <div
+          class="cfd-side-toggle mono-nums"
+          role="group"
+          aria-label={$tr('Sisi kuotasi Bitunix CFD', 'Sisi kuotasi Bitunix CFD', 'Bitunix CFD quote side')}
+          use:tooltip={{ label: cfdSpreadTooltip, placement: 'bottom' }}
+        >
+          <button
+            type="button"
+            class="cfd-side-btn {cfdPriceSide === 'bid' ? 'active' : ''}"
+            aria-pressed={cfdPriceSide === 'bid'}
+            onclick={() => onCfdPriceSideChange?.('bid')}
+          >
+            BID
+          </button>
+          <button
+            type="button"
+            class="cfd-side-btn {cfdPriceSide === 'ask' ? 'active' : ''}"
+            aria-pressed={cfdPriceSide === 'ask'}
+            onclick={() => onCfdPriceSideChange?.('ask')}
+          >
+            ASK
+          </button>
+        </div>
+      {/if}
 
       <button
         type="button"
@@ -567,9 +616,43 @@
   }
 
   .merged-venue-pill.bitunix,
+  .merged-venue-pill.bitunix-cfd,
   .merged-venue-pill.hyperliquid,
   .merged-venue-pill.macro {
     background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, transparent);
+    color: var(--brand-cyan, #38bdf8);
+  }
+
+  .cfd-side-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-container);
+    border: 1px solid var(--border-subtle);
+    gap: 1px;
+    align-self: center;
+  }
+
+  .cfd-side-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--font-size-xs, 9px);
+    font-weight: 700;
+    line-height: 1.1;
+    padding: 2px 5.5px;
+    border-radius: calc(var(--radius-sm, 5px) - 1px);
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .cfd-side-btn:hover {
+    color: var(--text-base);
+  }
+
+  .cfd-side-btn.active {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 20%, transparent);
     color: var(--brand-cyan, #38bdf8);
   }
 

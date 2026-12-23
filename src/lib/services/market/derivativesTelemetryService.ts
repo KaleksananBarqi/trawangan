@@ -30,7 +30,7 @@ export interface TelemetryFallbackTicker {
 type FetchFn = (url: string, options?: UniversalFetchOptions) => Promise<UniversalResponse>;
 type TelemetryListener = (snapshot: DerivativesTelemetrySnapshot) => void;
 
-const NON_DERIVATIVE_PROVIDERS = new Set(['yahoo', 'macro', 'formula', 'indodax', 'coinbase', 'dukascopy', 'mt5']);
+const NON_DERIVATIVE_PROVIDERS = new Set(['yahoo', 'macro', 'formula', 'indodax', 'coinbase', 'dukascopy', 'bitunix-cfd', 'mt5']);
 
 function toFiniteNumber(val: unknown): number | null {
   if (val === null || val === undefined || val === '') return null;

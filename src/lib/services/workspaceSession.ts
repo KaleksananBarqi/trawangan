@@ -74,6 +74,7 @@ export interface WorkspaceSessionDeps {
   onSyncConfigChange?: (config: MultiChartSyncConfig) => void;
   onShowVolumeChange?: (show: boolean) => void;
   onPriceStyleChange?: (style: string) => void;
+  onCfdPriceSideChange?: (side: 'bid' | 'ask') => void;
   onSyncIndicators: () => void;
   onAutoSavePreferenceChange?: (enabled: boolean) => void;
   onLog?: (message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
@@ -359,6 +360,7 @@ export class WorkspaceSession {
     this.deps.plan.clearCanvasVisuals?.();
     this.deps.plan.clearAllPlans();
     this.deps.onPriceStyleChange?.('candles');
+    this.deps.onCfdPriceSideChange?.('bid');
     this.deps.onLog?.(
       'Workspace aktif dilepas. Siap menyetel tata letak atau indikator untuk workspace baru.',
       'info'
@@ -380,6 +382,7 @@ export class WorkspaceSession {
       if (workspace?.priceStyle) {
         this.deps.onPriceStyleChange?.(workspace.priceStyle);
       }
+      this.deps.onCfdPriceSideChange?.(workspace?.cfdPriceSide === 'ask' ? 'ask' : 'bid');
       if (workspace?.id) {
         await this.persistence.setLastActiveWorkspaceId(workspace.id);
         if (!this.isClosing) {

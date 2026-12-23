@@ -92,6 +92,7 @@ export function normalizeWorkspace(raw: any): SavedWorkspace {
     ...(paneLayout ? { paneLayout } : {}),
     ...(Array.isArray(base.nativeIndicators) ? { nativeIndicators: base.nativeIndicators } : {}),
     ...(base.visibleRange !== undefined ? { visibleRange: base.visibleRange } : {}),
+    ...(base.cfdPriceSide === 'ask' || base.cfdPriceSide === 'bid' ? { cfdPriceSide: base.cfdPriceSide } : {}),
     ...(indicators.length > 0 && base.syncConfig?.indicators === false ? { indicators } : {}),
   };
 
@@ -117,6 +118,7 @@ export function normalizeWorkspace(raw: any): SavedWorkspace {
     timeframe,
     layout,
     providerId,
+    ...(base.cfdPriceSide === 'ask' || base.cfdPriceSide === 'bid' ? { cfdPriceSide: base.cfdPriceSide } : {}),
     indicators,
     ...(paneLayout ? { paneLayout } : {}),
     cells,

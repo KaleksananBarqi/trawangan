@@ -24,6 +24,13 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     is_active: false,
   },
   {
+    id: 'bitunix-cfd',
+    name: 'Bitunix CFD (TradFi)',
+    rest_url: 'https://api.bitunix.com',
+    ws_url: '',
+    is_active: false,
+  },
+  {
     id: 'bybit',
     name: 'Bybit Official (Spot & Perp)',
     rest_url: 'https://api.bybit.com',
