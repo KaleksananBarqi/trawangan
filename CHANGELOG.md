@@ -5,6 +5,28 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.77.0] - 2026-12-23
+
+### 🚀 Ditambahkan (Added)
+- **Penyedia Data Pasar Baru: Bitunix CFD (TradFi):**
+  - Kini Anda dapat memantau **70 instrumen TradFi CFD dari Bitunix** langsung tanpa API key, mencakup **49 pasangan Forex** (*Major*, *Minor*, & *Exotic*), **4 Logam Mulia** (`XAUUSD`, `XAGUSD`, `XPTUSD`, `XPDUSD`), **11 Indeks Global** (`US30USD`, `US500USD`, `NAS100USD`, `GER40EUR`, `FRA40EUR`, `UK100GBP`, `HK50HKD`, `JPN225JPY`, `US2000USD`, `ESP35EUR`, `SWI20CHF`), dan **6 Komoditas** (`USOILUSD`, `UKOILUSD`, `NGUSD`, `COCOAUSD`, `COFFEEUSD`, `COTTONUSD`), ditambah pencarian dinamis untuk instrumen di luar katalog.
+  - Pencarian simbol juga mengenali nama populer tanpa akhiran mata uang seperti `US30`, `SPX500`, `NAS100`, dan `USOIL`.
+  - Terisolasi penuh dari pasar *Futures* (`.P`) dan *Spot* Bitunix sehingga coretan kanvas, daftar pantau, dan penamaan simbol tidak pernah saling tertukar.
+- **Saklar Kuotasi `BID | ASK` & Live Spread di Header:**
+  - Saat membuka grafik **Bitunix CFD**, tombol ringkas **`BID | ASK`** otomatis muncul tepat di sebelah label venue untuk berpindah sisi harga *candlestick* secara instan tanpa menghapus coretan Anda.
+  - Arahkan kursor ke tombol tersebut untuk melihat harga **Bid**, **Ask**, dan selisih **Spread** secara langsung. Pilihan sisi harga juga ikut tersimpan otomatis pada masing-masing ruang kerja.
+- **Streaming *Tick-by-Tick* Real-Time & Fallback Otomatis:**
+  - Pergerakan harga dan *candlestick* Bitunix CFD kini diperbarui secara *real-time tick-by-tick* langsung dari jalur *WebSocket* publik tanpa perlu masuk akun, dan otomatis beralih ke pembaruan berkala yang hemat jaringan bila koneksi terputus, jeda saat jendela disembunyikan, serta tenang tanpa peringatan palsu ketika pasar akhir pekan tutup.
+- **Dukungan Grafik Formula Sintetis & Pengamanan Read-Only:**
+  - Instrumen Bitunix CFD kini dapat dipakai langsung pada **Grafik Formula Sintetis** menggunakan awalan `BITUNIX_CFD:` maupun `BITUNIX-CFD:` (contoh: `BITUNIX:BTCUSDT.P / BITUNIX_CFD:XAUUSD`).
+  - Sesuai sifat data pasar ini, eksekusi order manual dinonaktifkan secara aman (mode *Read-Only*) dan telemetri derivatif (*Funding Rate*/*Open Interest*) tidak dijalankan.
+
+### 🐛 Diperbaiki (Fixed)
+- **Hitung Mundur Penutupan Lilin (*Countdown Timer*) pada Bitunix CFD:**
+  - Memperbaiki satuan waktu pada *candle* Bitunix CFD sehingga hitung mundur penutupan lilin pada sumbu harga kini tampil dan berdetak akurat seperti penyedia data lainnya.
+- **Stabilitas Pergantian Simbol & Sisi Kuotasi CFD:**
+  - Membersihkan nilai *spread* sebelumnya saat berpindah simbol agar tidak menampilkan harga lama, menjaga *timeframe* masing-masing panel pada tata letak multi-grafik saat mengganti `BID`/`ASK`, serta mempertahankan *spread* terakhir bila pembacaan harga `Ask` sempat tersendat.
+
 ## [0.76.0] - 2026-12-23
 
 ### 🚀 Ditambahkan (Added)
