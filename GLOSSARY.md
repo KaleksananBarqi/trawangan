@@ -396,6 +396,14 @@ _Avoid_: Eval script parser, Loose regex math splitter
 Mekanisme penyelarasan timestamp lintas kelas aset yang membawa harga penutupan terakhir (*forward-fill*) dari instrumen jam bursa (TradFi) saat pasar libur agar grafik rasio terhadap kripto 24/7 tetap kontinu tanpa `NaN`.
 _Avoid_: Inner-join timestamp drop, Zero-fill market close
 
+**Bitunix CFD Provider**:
+Penyedia data pasar terpisah (`bitunix-cfd`) untuk instrumen TradFi CFD Bitunix (Forex Major/Minor/Exotic, Logam Mulia, Indeks Global, dan Komoditas) yang terisolasi dari **Bitunix Futures** (`.P`) dan **Bitunix Spot** agar penamaan simbol, sifat OHLC tanpa volume, sesi pasar non-24/7, dan coretan kanvas tidak saling bertabrakan.
+_Avoid_: Bitunix Spot CFD, Merged Bitunix CFD, Bitunix TradFi Perp
+
+**CFD Price Side**:
+Pilihan sisi kuotasi harga (`bid` atau `ask`) pada instrumen **Bitunix CFD Provider** yang menentukan seri candlestick aktif pada grafik serta menjadi sumber perhitungan selisih harga langsung (*spread*) di antarmuka header.
+_Avoid_: Mid price CFD, Last price CFD, Spread-adjusted candle
+
 
 
 

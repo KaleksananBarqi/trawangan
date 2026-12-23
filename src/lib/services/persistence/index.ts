@@ -39,7 +39,7 @@ function isTauriEnvironment(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-const LEGACY_UNSEEDED_DEFAULT_IDS = ['indodax', 'yahoo', 'dukascopy', 'mt5'] as const;
+const LEGACY_UNSEEDED_DEFAULT_IDS = ['indodax', 'yahoo', 'dukascopy', 'bitunix-cfd', 'mt5'] as const;
 const DEFAULT_PROVIDER_BY_ID = new Map<string, ProviderConfig>(
   DEFAULT_PROVIDERS.map((p) => [p.id, p])
 );
@@ -76,6 +76,14 @@ function mergeProvidersWithDefaults(
       if (def) {
         byId.set(id, { ...def, is_active: false });
       }
+    }
+  }
+
+  // Pastikan preset baru bitunix-cfd ikut tersedia pada database existing kecuali dihapus manual
+  if (!byId.has('bitunix-cfd') && !deletedIds.has('bitunix-cfd')) {
+    const cfdDef = DEFAULT_PROVIDER_BY_ID.get('bitunix-cfd');
+    if (cfdDef) {
+      byId.set('bitunix-cfd', { ...cfdDef, is_active: false });
     }
   }
 

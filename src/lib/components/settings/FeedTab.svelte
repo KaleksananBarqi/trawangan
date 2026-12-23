@@ -69,13 +69,14 @@
   });
 
   let customProviders = $derived(
-    providersList.filter((p) => !['binance', 'indodax', 'bitunix', 'bybit', 'hyperliquid', 'coinbase', 'dukascopy', 'mt5', 'macro'].includes(p.id))
+    providersList.filter((p) => !['binance', 'indodax', 'bitunix', 'bitunix-cfd', 'bybit', 'hyperliquid', 'coinbase', 'dukascopy', 'mt5', 'macro'].includes(p.id))
   );
 
   let selectedProviderName = $derived.by(() => {
     if (selectedProviderId === 'binance') return 'Binance Official Public';
     if (selectedProviderId === 'indodax') return 'Indodax Official Spot (IDR)';
     if (selectedProviderId === 'bitunix') return 'Bitunix (Futures & Spot)';
+    if (selectedProviderId === 'bitunix-cfd') return 'Bitunix CFD (TradFi)';
     if (selectedProviderId === 'bybit') return 'Bybit Official (Spot & Perp)';
     if (selectedProviderId === 'hyperliquid') return 'Hyperliquid DEX Perpetuals';
     if (selectedProviderId === 'coinbase') return 'Coinbase Exchange Spot';
@@ -266,6 +267,35 @@
       <div class="card-meta">
         <span class="meta-pill">Futures Perp</span>
         <span class="meta-pill highlight">Trawangan Feed</span>
+      </div>
+    </button>
+
+    <!-- Bitunix CFD (TradFi) Preset Card -->
+    <button
+      type="button"
+      class="provider-card {selectedProviderId === 'bitunix-cfd' ? 'selected' : ''}"
+      onclick={() => handleSwitchProvider('bitunix-cfd')}
+    >
+      <div class="card-header">
+        <div class="brand-box">
+          <div class="avatar bitunix-cfd">BC</div>
+          <div>
+            <div class="brand-title">Bitunix CFD (TradFi)</div>
+            <div class="brand-subtitle">Forex, Metals, Indices &amp; Commodities</div>
+          </div>
+        </div>
+        {#if selectedProviderId === 'bitunix-cfd'}
+          <span class="badge-active"><Check size={11} /> {$tr('Urip', 'Aktif', 'Active')}</span>
+        {:else}
+          <span class="badge-choose">{$tr('Pilih', 'Pilih', 'Select')}</span>
+        {/if}
+      </div>
+      <p class="card-caption">
+        {$tr('Data OHLC TradFi CFD Bitunix (70 instrumen terverifikasi) nganggo saklar BID/ASK tanpa API key. Read-only, tanpa volume.', 'Feed OHLC TradFi CFD Bitunix (70 instrumen terverifikasi) dengan saklar kuotasi BID/ASK tanpa API key. Read-only, tanpa volume.', 'Bitunix TradFi CFD OHLC feed (70 verified instruments) with BID/ASK quote toggle and zero API key. Read-only, no volume.')}
+      </p>
+      <div class="card-meta">
+        <span class="meta-pill">BID / ASK</span>
+        <span class="meta-pill highlight">70 TradFi</span>
       </div>
     </button>
 
@@ -710,6 +740,7 @@
   .avatar.binance { background-color: #F0B90B; color: #000; }
   .avatar.indodax { background-color: #2563EB; color: #fff; }
   .avatar.bitunix { background-color: #06B6D4; color: #000; }
+  .avatar.bitunix-cfd { background-color: #22D3EE; color: #000; }
   .avatar.bybit { background-color: #F7A600; color: #000; }
   .avatar.hyperliquid { background-color: #50E3C2; color: #000; }
   .avatar.coinbase { background-color: #0052FF; color: #fff; }

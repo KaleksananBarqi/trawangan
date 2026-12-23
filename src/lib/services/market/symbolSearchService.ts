@@ -17,6 +17,7 @@ import {
 } from '../macroIndexCatalog';
 import { VERIFIED_CRYPTO_ASSETS } from './constants';
 import { DUKASCOPY_INSTRUMENTS } from '../dukascopyProvider';
+import { BITUNIX_CFD_CATALOG } from '../bitunixCfdCatalog';
 
 /**
  * Daftar token populer tambahan untuk memastikan cakupan offline registry instan (< 10ms).
@@ -216,6 +217,17 @@ export function calculateSearchScore(rawQuery: string, item: MarketSearchResult)
       : undefined;
   if (dukascopyAliasMatch && dukascopyAliasMatch.aliases.some((a) => a.toUpperCase() === q)) {
     return 119; // Prioritaskan spot XAUUSD/XAGUSD sejajar berdampingan dengan futures Yahoo
+  }
+
+  const bitunixCfdAliasMatch =
+    normalizeProviderId(item.provider) === 'bitunix-cfd'
+      ? BITUNIX_CFD_CATALOG.find((d) => d.symbol === sym)
+      : undefined;
+  if (
+    bitunixCfdAliasMatch &&
+    bitunixCfdAliasMatch.aliases.some((a) => a.replace(/[\/\s\-_]/g, '').toUpperCase() === q)
+  ) {
+    return 119;
   }
 
   // 2. Tier 1: Prefix Match pada BaseAsset atau Ticker
@@ -561,7 +573,7 @@ export class SymbolSearchEngine {
       hasPrefix &&
       exchange === 'all' &&
       identQuery.providerId &&
-      ['binance', 'bitunix', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo', 'dukascopy', 'mt5'].includes(identQuery.providerId)
+      ['binance', 'bitunix', 'bitunix-cfd', 'bybit', 'indodax', 'hyperliquid', 'coinbase', 'yahoo', 'dukascopy', 'mt5'].includes(identQuery.providerId)
     ) {
       exchange = identQuery.providerId;
     }
@@ -949,7 +961,7 @@ export interface SymbolSearchPlanParams {
 
 export const DEFAULT_SEARCH_PREVIEW_LIMIT = 20;
 
-const NON_CRYPTO_CANONICAL_PROVIDERS = new Set(['yahoo', 'macro', 'dukascopy', 'mt5']);
+const NON_CRYPTO_CANONICAL_PROVIDERS = new Set(['yahoo', 'macro', 'dukascopy', 'bitunix-cfd', 'mt5']);
 
 /**
  * Memetakan kategori aset dan pilihan bursa antarmuka menjadi rencana filter bursa/kuotasi kanonikal tunggal.
@@ -973,12 +985,12 @@ export function resolveCategorySearchPlan(
     effectiveQuote = 'IDR';
     normalizedSelectedExchange = 'yahoo';
   } else if (category === 'forex') {
-    if (normEx !== 'dukascopy' && normEx !== 'mt5') {
+    if (normEx !== 'dukascopy' && normEx !== 'bitunix-cfd' && normEx !== 'mt5') {
       effectiveExchange = 'all';
       normalizedSelectedExchange = 'all';
     }
   } else if (category === 'metals_indices') {
-    if (normEx !== 'yahoo' && normEx !== 'dukascopy') {
+    if (normEx !== 'yahoo' && normEx !== 'dukascopy' && normEx !== 'bitunix-cfd') {
       effectiveExchange = 'all';
       normalizedSelectedExchange = 'all';
     }
@@ -1013,7 +1025,7 @@ export function filterSearchResultsByCategory(
   if (category === 'forex') {
     return items.filter((r) => {
       const prov = normalizeProviderId(r.provider);
-      return prov === 'dukascopy' || prov === 'mt5';
+      return prov === 'dukascopy' || prov === 'bitunix-cfd' || prov === 'mt5';
     });
   }
   if (category === 'macro') {
@@ -1038,7 +1050,9 @@ export function filterSearchResultsByCategory(
           (r.symbol === 'XAUUSD' ||
             r.symbol === 'XAGUSD' ||
             r.symbol === 'USOIL' ||
-            r.symbol === 'BRENT'))
+            r.symbol === 'BRENT')) ||
+        (prov === 'bitunix-cfd' &&
+          BITUNIX_CFD_CATALOG.some((c) => c.symbol === r.symbol && c.category !== 'forex'))
       );
     });
   }

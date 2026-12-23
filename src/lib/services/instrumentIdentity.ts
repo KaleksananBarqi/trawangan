@@ -26,6 +26,10 @@ import {
   getDukascopyInstrumentMeta,
   normalizeDukascopySymbol,
 } from './dukascopyProvider';
+import {
+  normalizeBitunixCfdSymbol,
+  resolveBitunixCfdMeta,
+} from './bitunixCfdCatalog';
 
 export type InstrumentContractType = 'spot' | 'perp' | 'futures' | 'index';
 
@@ -104,6 +108,14 @@ export function normalizeProviderId(rawProvider?: string | null): string {
     return clean.replace(/[^a-z0-9_-]/g, '') || 'custom';
   }
   if (clean.includes('indodax')) return 'indodax';
+  if (
+    clean === 'bitunix-cfd' ||
+    clean === 'bitunix_cfd' ||
+    clean === 'bitunixcfd' ||
+    (clean.includes('bitunix') && clean.includes('cfd'))
+  ) {
+    return 'bitunix-cfd';
+  }
   if (clean.includes('bitunix')) return 'bitunix';
   if (clean.includes('bybit')) return 'bybit';
   if (clean.includes('binance')) return 'binance';
@@ -515,6 +527,9 @@ function formatVelaKeyForIdentity(
   if (providerId === 'dukascopy') {
     return `dukascopy:${resolvedSymbol}`;
   }
+  if (providerId === 'bitunix-cfd') {
+    return `bitunix_cfd:${resolvedSymbol}`;
+  }
   if (providerId === 'indodax') {
     const pair = symbolBody.replace(/[\s\/\-_]/g, '').toUpperCase();
     return `indodax:${pair}`;
@@ -591,6 +606,31 @@ function resolveYahooAssetProps(upperBody: string): ResolvedAssetProps {
     quote,
     contractType,
     isQuoteExplicit,
+    isPerp: false,
+  };
+}
+
+function resolveBitunixCfdAssetProps(symbolBody: string): ResolvedAssetProps {
+  const norm = normalizeBitunixCfdSymbol(symbolBody).replace(/-/g, '');
+  const meta = resolveBitunixCfdMeta(norm);
+  const symbol = meta?.apiSymbol ?? norm;
+  let base = symbol;
+  let quote = 'USD';
+  if (meta) {
+    base = meta.base;
+    quote = meta.quote;
+  } else if (/^[A-Z]{6}$/.test(symbol)) {
+    base = symbol.slice(0, 3);
+    quote = symbol.slice(3, 6);
+  }
+  return {
+    symbol,
+    canonicalSymbol: symbol,
+    searchCleanSymbol: symbol,
+    base,
+    quote,
+    contractType: meta?.category === 'index' ? 'index' : 'spot',
+    isQuoteExplicit: true,
     isPerp: false,
   };
 }
@@ -738,6 +778,8 @@ export function resolveInstrumentIdentity(
     providerId = 'yahoo';
   } else if (activeVenue === 'mt5') {
     providerId = 'mt5';
+  } else if (activeVenue === 'bitunix-cfd') {
+    providerId = 'bitunix-cfd';
   } else if (isDukascopySymbol(upperBody)) {
     providerId = 'dukascopy';
   } else if (upperBody.endsWith('IDR')) {
@@ -779,6 +821,8 @@ export function resolveInstrumentIdentity(
       isQuoteExplicit: true,
       isPerp: false,
     };
+  } else if (providerId === 'bitunix-cfd') {
+    props = resolveBitunixCfdAssetProps(symbolBody);
   } else if (providerId === 'dukascopy') {
     props = resolveDukascopyAssetProps(symbolBody);
   } else if (providerId === 'yahoo' || (!providerId.startsWith('custom') && yahooCandidate)) {
@@ -864,14 +908,24 @@ export function resolveDrawingStorageKey(
   }
 
   const explicitNonMacro = hasExplicitNonMacroProvider(clean, providerId);
-  let provider = (providerId || 'binance').trim().toLowerCase();
-  let normalizedSymbol = provider === 'mt5' ? clean : clean.toUpperCase();
+  let provider = normalizeProviderId(providerId || 'binance');
+  let normalizedSymbol =
+    provider === 'mt5'
+      ? clean
+      : provider === 'bitunix-cfd'
+        ? normalizeBitunixCfdSymbol(clean).replace(/-/g, '')
+        : clean.toUpperCase();
 
   if (rawHasColon) {
     const colonIdx = clean.indexOf(':');
-    provider = clean.slice(0, colonIdx).trim().toLowerCase() || 'binance';
+    provider = normalizeProviderId(clean.slice(0, colonIdx).trim().toLowerCase() || 'binance');
     const rawRest = clean.slice(colonIdx + 1).trim();
-    normalizedSymbol = provider === 'mt5' ? rawRest : rawRest.toUpperCase();
+    normalizedSymbol =
+      provider === 'mt5'
+        ? rawRest
+        : provider === 'bitunix-cfd'
+          ? normalizeBitunixCfdSymbol(rawRest).replace(/-/g, '')
+          : rawRest.toUpperCase();
   }
 
   if (!explicitNonMacro && (!rawHasColon || isMacroProviderAlias(provider))) {
@@ -900,6 +954,9 @@ export const resolveDrawingKey = resolveDrawingStorageKey;
  */
 export function toVelaProviderId(providerId: string): string {
   const clean = (providerId || 'binance').trim().toLowerCase();
+  if (clean === 'bitunix-cfd' || clean === 'bitunix_cfd') {
+    return 'bitunix_cfd';
+  }
   if (clean.startsWith('custom')) {
     return clean.replace(/-/g, '_');
   }

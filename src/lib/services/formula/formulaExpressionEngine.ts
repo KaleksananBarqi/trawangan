@@ -14,6 +14,8 @@ export const MAX_FORMULA_AST_DEPTH = 16;
 export const KNOWN_PROVIDER_PREFIXES = new Set([
   'BINANCE',
   'BITUNIX',
+  'BITUNIX_CFD',
+  'BITUNIX-CFD',
   'BYBIT',
   'INDODAX',
   'HYPERLIQUID',
@@ -252,10 +254,20 @@ export function tokenizeFormula(input: string): { ok: true; tokens: FormulaToken
       continue;
     }
 
-    // Simbol atau `EXCHANGE:SYMBOL` (mendukung `YAHOO:^IXIC`, `YAHOO:GC=F`, `YAHOO:DX-Y.NYB`, `COINBASE:BTC-USD`)
+    // Simbol atau `EXCHANGE:SYMBOL` (mendukung `YAHOO:^IXIC`, `YAHOO:GC=F`, `YAHOO:DX-Y.NYB`, `COINBASE:BTC-USD`, `BITUNIX-CFD:XAUUSD`)
     if (isIdentStart(ch)) {
       const start = i;
       while (i < len && isIdentPart(input[i])) i += 1;
+
+      // Dukung prefix bursa ber-hyphen eksplisit `BITUNIX-CFD:` agar `-` tidak diparsing sebagai operator pengurangan
+      if (
+        i < len &&
+        input[i] === '-' &&
+        input.slice(start, i).toUpperCase() === 'BITUNIX' &&
+        input.slice(i, i + 5).toUpperCase() === '-CFD:'
+      ) {
+        i += 4;
+      }
 
       // Tangkap tanda hubung di dalam ticker Yahoo seperti DX-Y.NYB atau BTC-USD hanya jika tepat diikuti huruf/angka
       if (i < len && input[i] === ':') {
@@ -362,9 +374,10 @@ function resolveSingleLeg(rawToken: string, explicitProvider?: string, tickerInp
   const upperTicker = ticker.toUpperCase();
 
   if (explicitProvider) {
-    const prov = explicitProvider.toLowerCase();
+    const rawProv = explicitProvider.toLowerCase();
+    const prov = rawProv === 'bitunix_cfd' || rawProv === 'bitunix-cfd' ? 'bitunix-cfd' : rawProv;
     const normSym = prov === 'yahoo' || prov === 'mt5' ? ticker : upperTicker;
-    const isMarketHours = prov === 'yahoo' || prov === 'dukascopy' || prov === 'mt5';
+    const isMarketHours = prov === 'yahoo' || prov === 'dukascopy' || prov === 'bitunix-cfd' || prov === 'mt5';
     return {
       id: `${prov.toUpperCase()}:${normSym}`,
       raw: rawToken,
@@ -413,7 +426,7 @@ function resolveSingleLeg(rawToken: string, explicitProvider?: string, tickerInp
     symbol: sym,
     displayLabel: upperTicker,
     explicitProvider: false,
-    isMarketHoursAsset: prov === 'yahoo' || prov === 'dukascopy' || prov === 'mt5',
+    isMarketHoursAsset: prov === 'yahoo' || prov === 'dukascopy' || prov === 'bitunix-cfd' || prov === 'mt5',
   };
 }
 

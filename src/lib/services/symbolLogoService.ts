@@ -65,11 +65,14 @@ const COMMODITY_SYMBOL_MAP: Record<string, keyof typeof LOCAL_COMMODITY_ICON_PAT
   BZ: 'OIL',
   USOIL: 'OIL',
   UKOIL: 'OIL',
+  USOILUSD: 'OIL',
+  UKOILUSD: 'OIL',
   BRENT: 'OIL',
   LIGHTCMDUSD: 'OIL',
   BRENTCMDUSD: 'OIL',
   'NG=F': 'NATGAS',
   NG: 'NATGAS',
+  NGUSD: 'NATGAS',
   'HG=F': 'COPPER',
   HG: 'COPPER',
 };
@@ -92,16 +95,27 @@ const MARKET_INDEX_FLAG_MAP: Record<string, string> = {
   NQ: 'US',
   '^DJI': 'US',
   DJI: 'US',
+  US30USD: 'US',
+  US500USD: 'US',
+  NAS100USD: 'US',
+  US2000USD: 'US',
   DXY: 'US',
   'DX-Y.NYB': 'US',
   '^N225': 'JP',
   N225: 'JP',
+  JPN225JPY: 'JP',
   '^HSI': 'HK',
   HSI: 'HK',
+  HK50HKD: 'HK',
   '^FTSE': 'GB',
   FTSE: 'GB',
+  UK100GBP: 'GB',
   '^GDAXI': 'DE',
+  GER40EUR: 'DE',
   '^FCHI': 'FR',
+  FRA40EUR: 'FR',
+  ESP35EUR: 'ES',
+  SWI20CHF: 'CH',
   '^STI': 'SG',
   '^KS11': 'KR',
   '^AXJO': 'AU',
@@ -142,6 +156,9 @@ function resolveFlagUrls(countryCode: string): { primary: string; fallback: stri
 function isCryptoProvider(provider?: string): boolean {
   if (!provider) return false;
   const p = provider.toLowerCase();
+  if (p.includes('bitunix-cfd') || p.includes('bitunix_cfd') || (p.includes('bitunix') && p.includes('cfd'))) {
+    return false;
+  }
   return (
     p.includes('binance') ||
     p.includes('indodax') ||

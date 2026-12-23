@@ -46,6 +46,7 @@ function resolveSessionCleanSymbol(symbol: string, providerId?: string): string 
     prov === 'binance' ||
     prov === 'indodax' ||
     prov === 'bitunix' ||
+    prov === 'bitunix-cfd' ||
     prov === 'bybit' ||
     prov === 'coinbase' ||
     prov === 'hyperliquid' ||

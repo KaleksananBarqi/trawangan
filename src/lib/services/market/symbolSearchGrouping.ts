@@ -31,6 +31,7 @@ const PROVIDER_PRIORITY: Record<string, number> = {
   coinbase: 50,
   indodax: 60,
   dukascopy: 70,
+  'bitunix-cfd': 72,
   mt5: 80,
   yahoo: 90,
   macro: 95,
@@ -45,6 +46,7 @@ const PROVIDER_SHORT_BADGE: Record<string, string> = {
   coinbase: 'CB',
   indodax: 'ID',
   dukascopy: 'DK',
+  'bitunix-cfd': 'BC',
   yahoo: 'YF',
   mt5: 'M5',
   macro: 'MC',
@@ -59,6 +61,7 @@ const PROVIDER_ICON_MAP: Record<string, string> = {
   coinbase: '/icons/exchanges/coinbase.svg',
   indodax: '/icons/exchanges/indodax.png',
   dukascopy: '/icons/exchanges/dukascopy.png',
+  'bitunix-cfd': '/icons/exchanges/bitunix.png',
   yahoo: '/icons/exchanges/yahoo.jpg',
   mt5: '/icons/exchanges/mt5.png',
   macro: '/icons/exchanges/macro.svg',
@@ -99,7 +102,7 @@ function resolveAssetGroupKey(item: MarketSearchResult): { key: string; ticker: 
     return { key: `yahoo:${symUpper}`, ticker: symUpper };
   }
 
-  if (providerId === 'dukascopy' || providerId === 'mt5') {
+  if (providerId === 'dukascopy' || providerId === 'bitunix-cfd' || providerId === 'mt5') {
     // Normalisasi simbol MT5 berakhiran titik/sufiks umum (mis. XAUUSDm -> XAUUSD) tetap presisi per simbol
     return { key: `fx:${symUpper}`, ticker: symUpper };
   }

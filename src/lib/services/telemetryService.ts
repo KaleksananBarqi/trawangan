@@ -218,7 +218,7 @@ export class TelemetryService {
 
   private getPingIntervalMs(providerId: string): number {
     const normalized = (providerId || '').toLowerCase();
-    if (normalized === 'dukascopy' || normalized === 'yahoo') {
+    if (normalized === 'dukascopy' || normalized === 'bitunix-cfd' || normalized === 'yahoo') {
       return SLOW_PROVIDER_PING_INTERVAL_MS;
     }
     return DEFAULT_PING_INTERVAL_MS;
@@ -396,6 +396,11 @@ export class TelemetryService {
     if (providerId === 'bitunix') {
       return { url: 'https://fapi.bitunix.com/api/v1/futures/market/tickers?symbols=BTCUSDT' };
     }
+    if (providerId === 'bitunix-cfd') {
+      return {
+        url: 'https://api.bitunix.com/b/cfd-kline/api/protected/v1/agg/realtime?end=0&interval=15min&limit=1&symbol=EURUSD&price_type=bid',
+      };
+    }
     if (providerId === 'bybit') {
       return { url: 'https://api.bybit.com/v5/market/time' };
     }
@@ -430,6 +435,8 @@ export class TelemetryService {
         return 'Indodax';
       case 'bitunix':
         return 'Bitunix';
+      case 'bitunix-cfd':
+        return 'Bitunix CFD';
       case 'bybit':
         return 'Bybit';
       case 'hyperliquid':

@@ -48,6 +48,7 @@ export interface WorkspaceChartSnapshot {
   layout?: string;
   providerId?: string;
   showVolume?: boolean;
+  cfdPriceSide?: 'bid' | 'ask';
   syncConfig?: MultiChartSyncConfig;
   indicators: SavedWorkspaceIndicator[];
   paneWeights?: number[];
@@ -478,6 +479,7 @@ export async function executeWorkspaceLoadPipeline(
       layout: w.layout,
       providerId: w.providerId || activeProviderId,
       showVolume: w.showVolume,
+      cfdPriceSide: w.cfdPriceSide,
       syncConfig: w.syncConfig,
       chart,
       plan: step9PlanPort,
@@ -673,6 +675,7 @@ export interface BuildWorkspaceSnapshotOptions {
   layout: string;
   providerId?: string;
   showVolume?: boolean;
+  cfdPriceSide?: 'bid' | 'ask';
   syncConfig?: MultiChartSyncConfig;
   chart?: Partial<WorkspaceChartPort> | null;
   plan?: Partial<WorkspacePlanPort> | null;
@@ -761,6 +764,11 @@ export function buildWorkspaceSnapshotPayload(
     barSpacing: chartSnap?.barSpacing ?? 8,
     ...(visibleRange !== undefined && visibleRange !== null ? { visibleRange } : {}),
     showVolume: showVolume ?? true,
+    ...(chartSnap?.cfdPriceSide === 'ask' || chartSnap?.cfdPriceSide === 'bid'
+      ? { cfdPriceSide: chartSnap.cfdPriceSide }
+      : options.cfdPriceSide === 'ask' || options.cfdPriceSide === 'bid'
+        ? { cfdPriceSide: options.cfdPriceSide }
+        : {}),
     ...(activeRightDockPanel !== undefined ? { activeRightDockPanel } : {}),
     syncConfig: syncConfig ? { ...syncConfig } : undefined,
     ...(cells && cells.length > 0 ? { cells } : {}),
