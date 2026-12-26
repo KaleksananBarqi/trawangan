@@ -22,8 +22,11 @@
     BookOpen,
     ChevronDown,
     ChevronUp,
-    Webhook
+    Webhook,
+    Download,
+    Code2
   } from '@lucide/svelte';
+  import workerDashboardCode from '../../../../workers/trawangan-alert-relay/worker-dashboard.js?raw';
   import { THEME_PRESETS, resolveThemeConfig } from '../../constants/themes';
   import { t, tr, trInstant, SUPPORTED_LANGUAGES } from '../../i18n';
   import {
@@ -85,6 +88,9 @@
   let showCloudRelaySecret = $state(false);
   let copiedCloudRelaySecret = $state(false);
   let showCloudRelayGuide = $state(false);
+  let showWorkerCodePreview = $state(false);
+  let copiedWorkerCode = $state(false);
+  let workerCodeFeedback = $state<string | null>(null);
   let cloudRelayStatus = $state<CloudRelayStatusSnapshot>(getCloudRelayStatusSnapshot());
 
   onMount(() => {
@@ -253,6 +259,57 @@
     } catch {
       // Abaikan bila izin clipboard ditolak
     }
+  }
+
+  async function handleCopyWorkerCode() {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      workerCodeFeedback = trInstant(
+        'Clipboard ora kasedhiya — gunakno tombol Unduh .js utawa Lihat Kode.',
+        'Clipboard tidak tersedia — gunakan tombol Unduh .js atau Lihat Kode.',
+        'Clipboard unavailable — use Download .js or View Code.'
+      );
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(workerDashboardCode);
+      copiedWorkerCode = true;
+      workerCodeFeedback = trInstant(
+        '✓ Kode Worker tersalin! Tempel nang editor Edit code Cloudflare, klik Deploy.',
+        '✓ Kode Worker tersalin! Tempel di editor Edit code Cloudflare, lalu klik Deploy.',
+        '✓ Worker code copied! Paste into Cloudflare Edit code, then click Deploy.'
+      );
+      setTimeout(() => {
+        copiedWorkerCode = false;
+        workerCodeFeedback = null;
+      }, 4500);
+    } catch {
+      workerCodeFeedback = trInstant(
+        'Gagal nyalin otomatis — klik Lihat Kode utawa Unduh .js.',
+        'Gagal menyalin otomatis — klik Lihat Kode atau Unduh .js.',
+        'Auto-copy failed — click View Code or Download .js.'
+      );
+    }
+  }
+
+  function handleDownloadWorkerCode() {
+    if (typeof document === 'undefined' || typeof Blob === 'undefined') return;
+    const blob = new Blob([workerDashboardCode], { type: 'text/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'trawangan-alert-relay.js';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    workerCodeFeedback = trInstant(
+      '✓ File trawangan-alert-relay.js diunduh.',
+      '✓ File trawangan-alert-relay.js berhasil diunduh.',
+      '✓ trawangan-alert-relay.js downloaded.'
+    );
+    setTimeout(() => {
+      workerCodeFeedback = null;
+    }, 4000);
   }
 
   function formatSyncTime(ts: number | null): string {
@@ -745,6 +802,57 @@
       </div>
     </div>
 
+    <div class="relay-worker-code-bar">
+      <span class="relay-worker-code-label">
+        <Code2 size={12} />
+        <span>{$tr('Kode Worker Cloudflare (siap tempel):', 'Kode Worker Cloudflare (siap tempel):', 'Cloudflare Worker code (ready to paste):')}</span>
+      </span>
+      <div class="relay-worker-code-actions">
+        <button
+          type="button"
+          class="relay-code-btn primary"
+          onclick={handleCopyWorkerCode}
+        >
+          {#if copiedWorkerCode}
+            <Check size={11} />
+            <span>{$tr('Tersalin!', 'Tersalin!', 'Copied!')}</span>
+          {:else}
+            <Copy size={11} />
+            <span>{$tr('Salin Kode Worker (.js)', 'Salin Kode Worker (.js)', 'Copy Worker Code (.js)')}</span>
+          {/if}
+        </button>
+        <button
+          type="button"
+          class="relay-code-btn"
+          onclick={handleDownloadWorkerCode}
+        >
+          <Download size={11} />
+          <span>{$tr('Unduh .js', 'Unduh .js', 'Download .js')}</span>
+        </button>
+        <button
+          type="button"
+          class="relay-code-btn"
+          onclick={() => (showWorkerCodePreview = !showWorkerCodePreview)}
+        >
+          {#if showWorkerCodePreview}
+            <EyeOff size={11} />
+            <span>{$tr('Tutup Kode', 'Tutup Kode', 'Hide Code')}</span>
+          {:else}
+            <Eye size={11} />
+            <span>{$tr('Lihat Kode', 'Lihat Kode', 'View Code')}</span>
+          {/if}
+        </button>
+      </div>
+    </div>
+
+    {#if workerCodeFeedback}
+      <div class="relay-worker-feedback">{workerCodeFeedback}</div>
+    {/if}
+
+    {#if showWorkerCodePreview}
+      <pre class="relay-worker-code-preview mono-nums"><code>{workerDashboardCode}</code></pre>
+    {/if}
+
     <div class="relay-guide-wrap">
       <button
         type="button"
@@ -767,7 +875,7 @@
           <ol class="relay-guide-steps">
             <li>{$tr('Bukak Bitunix web → Chart → Super Alert → tab TradingView, salin Webhook URL & aktifno Push Notification nang HP.', 'Buka Bitunix web → Chart → Super Alert → tab TradingView, salin Webhook URL & aktifkan Push Notification di Bitunix App.', 'Open Bitunix web → Chart → Super Alert → TradingView tab, copy Webhook URL & enable Push Notification in the Bitunix App.')}</li>
             <li>{$tr('Daftar Cloudflare gratis (tanpa kartu kredit) nang dash.cloudflare.com, terus gawe KV jenenge ALERTS_KV (Storage & Databases → KV).', 'Daftar Cloudflare gratis (tanpa kartu kredit) di dash.cloudflare.com, lalu buat KV bernama ALERTS_KV (Storage & Databases → KV).', 'Sign up free at dash.cloudflare.com (no card required), then create a KV namespace named ALERTS_KV (Storage & Databases → KV).')}</li>
-            <li>{$tr('Gawe Worker anyar (Workers & Pages → Create Worker → Deploy → Edit code), hapus isine terus tempel kabeh isi file workers/trawangan-alert-relay/worker-dashboard.js → klik Deploy.', 'Buat Worker baru (Workers & Pages → Create Worker → Deploy → Edit code), hapus contohnya lalu tempel seluruh isi file workers/trawangan-alert-relay/worker-dashboard.js → klik Deploy.', 'Create a Worker (Workers & Pages → Create Worker → Deploy → Edit code), clear the sample code, paste workers/trawangan-alert-relay/worker-dashboard.js → click Deploy.')}</li>
+            <li>{$tr('Gawe Worker anyar (Workers & Pages → Create Worker → Deploy → Edit code), hapus isine, klik "Salin Kode Worker (.js)" nang dhuwur, tempel nang editor → klik Deploy.', 'Buat Worker baru (Workers & Pages → Create Worker → Deploy → Edit code), hapus contohnya, klik "Salin Kode Worker (.js)" di atas, tempel di editor → klik Deploy.', 'Create a Worker (Workers & Pages → Create Worker → Deploy → Edit code), clear sample code, click "Copy Worker Code (.js)" above, paste into the editor → click Deploy.')}</li>
             <li>{$tr('Nang tab Settings Worker: (a) Bindings → sambungno KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET & BITUNIX_WEBHOOK_URL.', 'Di tab Settings Worker: (a) Bindings → hubungkan KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET & BITUNIX_WEBHOOK_URL.', 'In Worker Settings: (a) Bindings → bind KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → add Secrets RELAY_SECRET & BITUNIX_WEBHOOK_URL.')}</li>
             <li>{$tr('Salin URL workers.dev lan RELAY_SECRET nang kolom dhuwur, aktifno toggle, terus klik "Tes Koneksi & Tes Bitunix".', 'Salin URL workers.dev dan RELAY_SECRET ke kolom di atas, aktifkan toggle, lalu klik "Tes Koneksi & Tes Bitunix".', 'Paste your workers.dev URL and RELAY_SECRET above, enable the toggle, then click "Test Relay & Bitunix".')}</li>
           </ol>
@@ -1253,6 +1361,83 @@
   .relay-guide-doc-path {
     font-size: 10.5px;
     color: var(--text-dim);
+  }
+
+  .relay-worker-code-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    background-color: var(--bg-container);
+    border-radius: var(--radius-md, 6px);
+  }
+
+  .relay-worker-code-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-main);
+  }
+
+  .relay-worker-code-actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .relay-code-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 9px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-elevated);
+    color: var(--text-main);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .relay-code-btn:hover {
+    background-color: var(--bg-hover);
+  }
+
+  .relay-code-btn.primary {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 18%, var(--bg-elevated));
+    color: var(--brand-cyan, #38bdf8);
+  }
+
+  .relay-code-btn.primary:hover {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 28%, var(--bg-elevated));
+  }
+
+  .relay-worker-feedback {
+    font-size: 10.5px;
+    color: var(--bull-color, #22c55e);
+    padding: 0 2px;
+  }
+
+  .relay-worker-code-preview {
+    max-height: 260px;
+    margin: 0;
+    padding: 10px;
+    overflow: auto;
+    background-color: var(--bg-darkest, #0f0f0f);
+    color: var(--text-main);
+    border: 1px solid var(--border-subtle, #202020);
+    border-radius: var(--radius-md, 6px);
+    font-size: 10px;
+    line-height: 1.45;
+    user-select: text;
+    white-space: pre;
   }
 
   /* Sub-Row Pilihan Bursa Jam Dunia */

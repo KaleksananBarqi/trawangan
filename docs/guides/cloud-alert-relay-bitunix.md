@@ -88,12 +88,8 @@ Cloudflare Worker butuh tempat kecil bernama **KV** untuk menyimpan daftar alert
 4. Klik tombol **Deploy** (biarkan isi contoh bawaannya dulu, nanti kita ganti di langkah berikutnya).
 5. Setelah berhasil di-deploy, klik tombol **Edit code** di pojok kanan atas.
 6. Di editor sebelah kiri, klik di dalam kotak kode → tekan **`Ctrl+A`** lalu **`Backspace`** (hapus semua isi contoh sampai kosong).
-7. Sekarang buka file ini di folder proyek `trawangan` pada laptop kamu (bisa dibuka pakai Notepad / VS Code):
-   ```text
-   workers/trawangan-alert-relay/worker-dashboard.js
-   ```
-   - File ini **JavaScript murni** khusus untuk di-paste ke Dashboard Cloudflare — sudah siap pakai tanpa compile!
-   - Tekan **`Ctrl+A`** lalu **`Ctrl+C`** untuk menyalin **seluruh** isinya.
+7. Sekarang **tidak perlu buka repo atau GitHub** — langsung kembali ke aplikasi **`trawangan` → Pengaturan (⚙️) → tab Umum → kartu Cloud Alert Relay 24/7**, lalu klik tombol **`Salin Kode Worker (.js)`** *(atau klik `Unduh .js` / `Lihat Kode` bila ingin melihat isinya dulu)*.
+   - Kode yang disalin adalah JavaScript murni siap pakai tanpa compile!
 8. Kembali ke browser Cloudflare (**Edit code**), klik di dalam kotak kode yang kosong tadi → tekan **`Ctrl+V`** (tempel).
 9. Klik tombol **Deploy** di pojok kanan atas.
 10. Setelah muncul pesan sukses deploy, klik tombol **← Back** (panah kembali di kiri atas editor) untuk kembali ke halaman pengaturan Worker kamu.
