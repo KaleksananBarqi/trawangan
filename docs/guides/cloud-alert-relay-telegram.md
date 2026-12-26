@@ -11,21 +11,51 @@ Dengan panduan ini, **notifikasi Price Alert `trawangan` tetap masuk ke Telegram
 | **A. Telegram / Discord di `trawangan` saja** | Hanya saat laptop & `trawangan` menyala | **Tidak perlu.** Cukup Langkah 1 |
 | **B. + Cloud Alert Relay 24/7** | Tetap menyala **meski laptop mati** (dicek tiap 1 menit oleh Cloudflare) | **Ya** (ikuti Langkah 1 sampai 7) |
 
-Analoginya sederhana: **Cloudflare Worker** itu seperti "penjaga malam gratis" yang hidup 24 jam di internet. Saat laptop kamu mati, dialah yang tiap 1 menit mengecek harga koin, lalu mengirim pesan ke bot Telegram HP kamu kalau harga menembus target.
+> **Kenapa Telegram (bukan Bitunix Super Alert Webhook)?**  
+> Endpoint webhook TradingView milik Bitunix (`openapi.bitunix.com/.../tv/webhook`) diproteksi Cloudflare/WAF (`403 Access restricted`) dan menolak request di luar server resmi TradingView. Telegram Bot 100% gratis, resmi, cepat, dan terjamin jalan 24/7 dari edge Cloudflare.
 
 > **Batasan Cloud Relay 24/7:** Khusus memantau **Price Alert garis horizontal** (`crossing`, `crossing_up`, `crossing_down`, `above`, `below`, `greater_than`, `less_than`). Alert Trendline & Pine Script tetap berjalan lokal saat `trawangan` terbuka.
+
+---
+
+## Bagaimana Cloudflare "Tahu" Harga Koin Saat Laptop Mati?
+
+```text
+trawangan (kamu bikin alert)
+   └─► simpan daftar alert ke Cloudflare KV (ALERTS_KV)
+
+Tiap 1 menit (Cron * * * * *):
+Cloudflare Worker bangun sendiri di internet
+   ├─► 1. Baca daftar alert aktif dari ALERTS_KV
+   ├─► 2. Ambil harga live publik langsung dari API bursa sesuai providerId alert
+   │      (Binance Spot/Futures, Bitunix Spot/Futures, Bybit, OKX, Bitunix CFD)
+   │      * banyak alert pada bursa & simbol yang sama digabung jadi 1 request
+   ├─► 3. Bandingkan harga menit ini vs menit sebelumnya (baseline)
+   │      • Menit ke-1 hanya mencatat harga awal (mencegah false trigger)
+   │      • Menit ke-2+ bila harga benar-benar menembus target → TRIGGER!
+   ├─► 4. Kirim pesan langsung ke Telegram API (masuk HP kamu!)
+   └─► 5. Tandai alert "once" jadi triggered di ALERTS_KV (agar tidak spam)
+
+Saat laptop & trawangan dibuka lagi:
+   └─► trawangan tarik status dari Worker (/status) → alert lokal ikut ditandai terpicu
+```
+
+*Catatan praktis:* karena pengecekan Cloudflare Free Tier berjalan **tiap 1 menit**, ada jeda paling banyak ±60 detik dibanding mode lokal. Pergerakan *wick* kilat beberapa detik yang langsung berbalik sebelum menit berikutnya bisa saja tidak tertangkap saat laptop mati.
 
 ---
 
 ## Langkah 1: Siapkan Bot Telegram (Token + Chat ID)
 
 1. Buka Telegram, cari **`@BotFather`** (ada centang biru).
-2. Kirim perintah `/newbot`, lalu ikuti petunjuk untuk memberi nama bot dan username (harus berakhiran `bot`).
-3. Kamu akan menerima **Bot Token** (contoh bentuk: `123456789:AAH...`). Simpan token ini.
-4. Buka chat dengan bot barumu lalu klik **Start** (wajib agar bot boleh mengirim pesan ke kamu!).
-5. Untuk mendapatkan **Chat ID**, cari bot **`@userinfobot`** di Telegram → klik **Start** → salin angka **Id** kamu (contoh: `1256933697`).
-6. *(Opsional)* Uji dulu di `trawangan → Pengaturan (⚙️) → Umum → Notifikasi Bot Telegram`, lalu klik **Tes Telegram**.
-   - *Tips:* di Telegram HP, atur **nada dering khusus** untuk chat bot alert ini agar bunyinya seperti alarm trading.
+2. Kirim `/newbot`, ikuti instruksi untuk memberi nama bot dan username (harus berakhiran `bot`).
+3. Simpan **Bot Token** yang diberikan (contoh bentuk: `123456789:AAH...`).
+4. **Wajib:** buka chat dengan bot barumu lalu tekan **Start** agar bot diizinkan mengirim pesan.
+5. Untuk mendapatkan **Chat ID**, cari **`@userinfobot`** di Telegram → tekan **Start** → salin angka **Id** kamu (contoh: `1256933697`).
+6. *(Opsional)* Tes dulu lewat **`trawangan → Pengaturan (⚙️) → Umum → Notifikasi Bot Telegram`** → klik **`Tes Telegram`**.
+   - **Bedakan 2 tombol tes:**
+     - **`Tes Telegram`** = tes kirim langsung dari **laptopmu** (saat app menyala).
+     - **`Tes Koneksi & Tes Telegram`** (di kartu Cloud Alert Relay) = tes koneksi ke **Cloudflare Worker** + kirim pesan dari **server Cloudflare** (simulasi saat laptop mati).
+   - *Tips:* di Telegram HP, pasang **nada dering khusus** untuk chat bot alert ini supaya langsung terasa seperti alarm trading.
 
 > Kalau kamu **tidak butuh** notif saat laptop mati, **sudah cukup sampai sini!**  
 > Kalau mau **tetap dapat notif saat laptop mati**, lanjut ke **Langkah 2**.
@@ -36,116 +66,132 @@ Analoginya sederhana: **Cloudflare Worker** itu seperti "penjaga malam gratis" y
 
 1. Buka [https://dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up).
 2. Isi **Email** dan **Password** → klik **Create Account**.
-3. Verifikasi email kamu lewat tautan yang dikirim Cloudflare.
-4. Jika muncul tawaran paket berbayar atau "Add a domain", **abaikan saja** (Workers Free Tier gratis tanpa domain & tanpa kartu kredit).
+3. Verifikasi email kamu lewat tautan dari Cloudflare.
+4. Abaikan tawaran upgrade paket atau *"Add a domain"* — Workers Free Tier gratis tanpa domain dan tanpa kartu kredit.
 
 ---
 
 ## Langkah 3: Bikin Tempat Penyimpanan Alert (`ALERTS_KV`)
 
 1. Di menu sebelah **kiri** Cloudflare Dashboard, klik **Storage & Databases → KV** *(tampilan lama: **Workers & Pages → KV**)*.
-2. Klik tombol **Create** (atau **Create a namespace**).
-3. Ketik **Namespace Name** persis seperti ini:
-   ```text
-   ALERTS_KV
-   ```
-   *(Huruf besar semua, pakai garis bawah `_`, tanpa spasi.)*
+2. Klik **Create** (atau **Create a namespace**).
+3. Beri nama namespace **`ALERTS_KV`** *(boleh nama lain, misalnya `alert_trawangan`, karena nanti yang wajib persis adalah **Variable name** di Langkah 5A)*.
 4. Klik **Add** / **Create**.
 
 ---
 
-## Langkah 4: Bikin Worker & Tempel Kodenya dari `trawangan`
+## Langkah 4: Bikin Worker & Tempel Kodenya Langsung dari `trawangan`
 
-1. Di menu sebelah **kiri**, klik **Compute (Workers) → Workers & Pages** *(tampilan lama: **Workers & Pages**)*.
+1. Di menu sebelah **kiri**, klik **Compute → Workers & Pages**.
 2. Klik **Create** → tab **Workers** → **Create Worker** (atau **Start with Hello World!**).
-3. Beri nama Worker, misalnya:
-   ```text
-   trawangan-alert-relay
-   ```
-4. Klik **Deploy** (biarkan kode contoh bawaannya dulu).
-5. Klik tombol **Edit code** di pojok kanan atas.
+3. Beri nama Worker, misalnya **`trawangan-alert`**.
+4. Klik **Deploy** (biarkan isi contoh bawaannya dulu).
+5. Klik tombol **`</> Edit code`** di pojok kanan atas.
 6. Klik di dalam kotak kode → tekan **`Ctrl+A`** lalu **`Backspace`** sampai kosong.
-7. Buka aplikasi **`trawangan` → Pengaturan (⚙️) → Umum → kartu Cloud Alert Relay 24/7** → klik tombol **`Salin Kode Worker (.js)`** *(tidak perlu buka repo atau GitHub!)*.
+7. Buka aplikasi **`trawangan` → Pengaturan (⚙️) → Umum → kartu Cloud Alert Relay 24/7** → klik tombol **`Salin Kode Worker (.js)`** *(tidak perlu buka repo atau GitHub!)*
+   - Tersedia juga tombol **`Unduh .js`** dan **`Lihat Kode`** di sebelahnya.
 8. Kembali ke browser Cloudflare (**Edit code**), klik di dalam kotak kosong → tekan **`Ctrl+V`**.
-9. Klik tombol **Deploy** di pojok kanan atas.
-10. Setelah sukses, klik **← Back** untuk kembali ke halaman pengaturan Worker kamu.
+9. Klik **`Deploy`** di pojok kanan atas.
+10. Klik **`← Back`** untuk kembali ke halaman Worker kamu.
 
 ---
 
 ## Langkah 5: Sambungkan KV, Cron 1 Menit, dan Secret
 
-Masih di halaman Worker kamu, klik tab **Settings** di bagian atas.
+Masih di halaman Worker kamu, buka tab **`Settings`** (di bar atas) — pastikan kamu berada di lingkungan **`Production`** (bukan `Previews Base` atau `Builds`).
 
-### 5A. Sambungkan `ALERTS_KV` (Bindings)
-1. Klik **Bindings** → **Add binding** → pilih **KV namespace**.
-2. **Variable name:** ketik persis **`ALERTS_KV`**.
-3. **KV namespace:** pilih **`ALERTS_KV`** dari daftar dropdown.
-4. Klik **Add binding** / **Save**.
+### 5A. Sambungkan KV Namespace (`Bindings`)
+1. Di menu kanan **Settings**, klik **`Bindings`** → klik **`+ Add binding`** → pilih **`KV namespace`**.
+2. **Name / Variable name:** ketik **persis huruf besar**:
+   ```text
+   ALERTS_KV
+   ```
+3. **Value / KV namespace:** pilih namespace yang kamu buat di Langkah 3 (mis. `ALERTS_KV` atau `alert_trawangan`).
+4. Klik **Add binding / Save**.
 
-### 5B. Aktifkan Pengecekan Tiap 1 Menit (Cron Triggers)
-1. Klik **Trigger Events** (atau **Triggers**) → bagian **Cron Triggers** → klik **Add Cron Trigger**.
-2. Masukkan ekspresi **persis** 5 bintang dipisah spasi:
+### 5B. Aktifkan Cron 1 Menit (`Trigger events`)
+1. Di menu kanan **Settings**, klik **`Trigger events`** → bagian **Cron Triggers** → klik **Add Cron Trigger**.
+2. Ketik **persis** 5 bintang dipisah spasi:
    ```text
    * * * * *
    ```
-3. Klik **Add trigger** / **Save**.
+3. Klik **Add trigger / Save**.
 
-### 5C. Isi Secret (Variables and Secrets)
-1. Buat satu **Shared Secret** acak milikmu sendiri (minimal 16 karakter, contoh: `trw-pribadi-849201-xkcd`) dan catat.
-2. Klik **Variables and Secrets** → **Add**.
-3. Untuk ketiga baris di bawah, **pilih Type = `Secret`**:
+### 5C. Isi 3 Secret Wajib (`Variables and secrets`)
+> ⚠️ **Kesalahan paling sering!** Jangan menamai variabelnya `alert_trawangan` atau `ALERT_TRAWANGAN` — kode Worker secara harfiah membaca **3 nama persis** di tabel bawah. Jika muncul kotak kuning *"Update your Wrangler configuration"*, **abaikan saja** (itu khusus pengguna Wrangler CLI).
 
-| Variable name (persis) | Value |
-|---|---|
-| `RELAY_SECRET` | Kata sandi rahasia buatan kamu (dipakai lagi di Langkah 6) |
-| `TELEGRAM_BOT_TOKEN` | Token bot dari `@BotFather` (Langkah 1) |
-| `TELEGRAM_CHAT_ID` | Angka Chat ID Telegram kamu (Langkah 1) |
+1. Buat satu **Shared Secret** pendek/sedang yang mudah diketik ulang **tanpa huruf berulang** (misalnya `trw-pribadi-849201-xk`). Jangan gunakan huruf berulang panjang seperti `tesssssssssss` karena mudah meleset saat diketik di kolom password.
+2. Di menu kanan **Settings**, klik **`Variables and secrets`** (bagian **Runtime variables and secrets → Production**) → klik **`+ Add variable`**.
+3. Pastikan memilih **`Type: Secret`** (bukan `Variable` biasa) untuk ketiga baris ini:
 
-4. Pastikan menekan **Save / Deploy** jika muncul tombol konfirmasi.
+| Type | Name *(ketik persis, huruf besar!)* | Value |
+|---|---|---|
+| `Secret` | **`RELAY_SECRET`** | Kata sandi rahasia buatan kamu (dipakai lagi di Langkah 6) |
+| `Secret` | **`TELEGRAM_BOT_TOKEN`** | Bot Token Telegram kamu dari `@BotFather` |
+| `Secret` | **`TELEGRAM_CHAT_ID`** | Angka Chat ID Telegram kamu (contoh: `1256933697`) |
+
+4. Bila muncul tombol **Save / Deploy**, klik dan tunggu **±5–10 detik** sampai deployment terbaru berstatus **Active** di tab **`Deployments`**.
 
 ### 5D. Salin URL Worker Kamu
-Di tab **Overview** (atau **Settings → Domains & Routes**), salin URL Worker kamu, bentuknya:
+Buka tab **`Overview`** (atau **`Settings → Domains`**), salin URL `workers.dev` milikmu, contoh:
 ```text
-https://trawangan-alert-relay.nama-subdomain-kamu.workers.dev
+https://trawangan-alert.nama-subdomain-kamu.workers.dev
 ```
+*(Boleh pakai `/` di akhir atau tidak — `trawangan` merapikannya otomatis.)*
 
 ---
 
 ## Langkah 6: Hubungkan ke `trawangan`
 
-1. Buka **`trawangan` → Pengaturan (⚙️) → Umum → Cloud Alert Relay 24/7**.
+1. Buka **`trawangan` → Pengaturan (⚙️) → Umum → kartu Cloud Alert Relay 24/7**.
 2. Isi:
    - **Worker URL:** tempel URL `https://...workers.dev` dari Langkah 5D.
-   - **Shared Secret:** tempel nilai **`RELAY_SECRET`** yang **sama persis** dengan Langkah 5C.
+   - **Shared Secret (RELAY_SECRET):** tempel nilai **`RELAY_SECRET`** yang **sama persis** (klik ikon mata di kolom input untuk memastikan tidak ada huruf kurang/lebih atau spasi tersembunyi).
 3. Aktifkan sakelar **Cloud Alert Relay 24/7**.
-4. Klik **Tes Koneksi & Tes Telegram**.
+4. Klik **`Tes Koneksi & Tes Telegram`**.
+
+### Di Mana Badge `Tersinkron`?
+Di **dalam kartu `Cloud Alert Relay 24/7`**, tepat di bawah deskripsi *"Hubungkan ke Cloudflare Worker mandiri milik Anda..."* dan di atas kolom **Worker URL**:
+- **`Nonaktif`** — sakelar Cloud Alert Relay mati.
+- **`Menyinkronkan...`** — sedang mengirim daftar alert ke Cloudflare.
+- **`✓ Tersinkron (N) · HH:mm:ss`** — berhasil! `N` adalah jumlah Price Alert horizontal aktif.
+- **`⚠ Gagal sync: ...`** — error terakhir (jika secret/URL baru diperbaiki, klik **`Tes Koneksi & Tes Telegram`** lagi untuk menghapus badge error lama dan memicu sync ulang langsung).
 
 ### Tanda Berhasil ✅
-- Muncul pesan hijau: **`✓ Terhubung & tes terkirim!`**
-- Pesan tes masuk ke **Telegram HP kamu**!
+- Muncul pesan hijau **`✓ Terhubung & tes terkirim!`**
+- Pesan **`🔔 Price Alert (Cloud 24/7): BTCUSDT — Tes Cloud Alert Relay 24/7 dari Cloudflare Worker`** masuk ke **Telegram HP kamu**!
 
 ---
 
 ## Langkah 7: Cara Memakai & Tes Laptop Mati
 
 1. Buat satu **Price Alert garis horizontal** (`crossing_up` atau `crossing_down`).
-2. Tunggu ±2 detik sampai badge Settings menunjukkan **`Tersinkron`**.
-3. **Menit pertama adalah baseline:** untuk kondisi `crossing` / `crossing_up` / `crossing_down` / `above` / `below`, pengecekan pertama menetapkan patokan harga awal agar tidak ada *false trigger*. Alert terpicu saat harga benar-benar menyeberangi target di menit berikutnya.
-4. Tutup `trawangan` / matikan laptop — saat harga tembus target, notif tetap masuk Telegram HP.
-5. Saat `trawangan` dibuka kembali, status alert yang sudah terpicu saat offline otomatis disinkronkan.
+2. Tunggu ±2 detik sampai badge di Settings menunjukkan **`✓ Tersinkron`**.
+3. **Menit pertama = baseline:** untuk kondisi `crossing`, `crossing_up`, `crossing_down`, `above`, dan `below`, menit pertama hanya menetapkan patokan harga awal agar tidak terjadi *false trigger*. Alert baru terpicu saat harga benar-benar menyeberangi target di menit berikutnya.
+4. Tutup `trawangan` / matikan laptop — saat harga tembus target, notifikasi tetap masuk Telegram HP.
+5. Saat `trawangan` dibuka kembali, status alert yang sudah terpicu saat offline otomatis ditarik dari Worker (`GET /status`).
 
 ---
 
 ## Troubleshooting Umum
 
-| Gejala / Error | Penyebab | Solusi |
+| Gejala / Error | Penyebab Paling Sering | Solusi |
 |---|---|---|
-| **Error `401 Unauthorized`** | `Shared Secret` di `trawangan` beda dengan `RELAY_SECRET` di Cloudflare (atau ada spasi ikut tersalin) | Periksa ulang `Settings → Variables and Secrets → RELAY_SECRET`, pastikan sama persis lalu klik Save/Deploy |
-| **Error `ALERTS_KV` tidak ditemukan** | Lupa binding KV atau salah eja | Buka `Settings → Bindings`, pastikan ada KV Namespace dengan Variable name persis `ALERTS_KV` |
-| **Error `HTTP 400` saat Tes** | `TELEGRAM_BOT_TOKEN` atau `TELEGRAM_CHAT_ID` belum diisi di Cloudflare Secrets | Lengkapi keduanya (bertipe **Secret**), lalu Deploy |
-| **Tes masuk, tapi alert tidak pernah jalan saat laptop mati** | Cron Trigger belum dipasang | Buka `Settings → Trigger Events → Cron Triggers`, pastikan ada `* * * * *` |
-| **Simbol `bitunix-cfd` (Forex/Emas) tidak bunyi** | Endpoint CFD publik bisa dibatasi WAF | Worker memakai timeout 8 detik dan tidak fallback ke Spot Crypto; alert CFD yang gagal dibaca akan dilewati otomatis |
-| **Takut lewat kuota gratis Cloudflare** | Aman | Cron 1 menit = 1.440 eksekusi/hari (batas gratis 100.000/hari). Bisa dihemat ke `*/2 * * * *` jika perlu |
+| **`HTTP 401: Unauthorized: Bearer RELAY_SECRET tidak valid.`** | 1) Nama variabel di Cloudflare bukan `RELAY_SECRET` (mis. masih `alert_trawangan`/`ALERT_TRAWANGAN`)<br>2) Ditaruh di *Build variables* / *Previews*, bukan **Runtime variables and secrets → Production**<br>3) Belum klik **Deploy** / tunggu 5–10 detik<br>4) Typo huruf berulang atau spasi ikut tersalin | Buka **Settings → Variables and secrets → Production**, pastikan **Name** persis `RELAY_SECRET` (Type: `Secret`), nilai cocok persis dengan kolom Shared Secret (cek pakai ikon mata), lalu klik Deploy |
+| **`Error ALERTS_KV` tidak ditemukan** | Lupa binding KV atau salah eja nama binding | Buka **Settings → Bindings**, pastikan ada KV Namespace dengan **Name** persis `ALERTS_KV` |
+| **`HTTP 400` saat klik Tes** | `TELEGRAM_BOT_TOKEN` atau `TELEGRAM_CHAT_ID` belum diset di Cloudflare Secrets | Tambahkan keduanya (Type: `Secret`) di **Runtime variables and secrets**, lalu Deploy |
+| **`Load failed` (khusus versi lama)** | Di versi lama WebKitGTK Linux memblokir `PUT`/header `Authorization` lewat `fetch` | Pastikan memakai `trawangan` versi terbaru (seluruh `GET`/`POST`/`PUT` sudah lewat native Rust IPC) |
+| **Tes berhasil, tapi alert tidak pernah jalan saat laptop mati** | Cron Trigger belum terpasang | Buka **Settings → Trigger events → Cron Triggers**, pastikan ada `* * * * *` |
+| **Sudah tes sukses tapi badge lama `Gagal sync` masih tampil** | Status sync lama belum ter-reset (terjadi pada build sebelum `350f816`) | Update ke build terbaru lalu klik **`Tes Koneksi & Tes Telegram`** lagi; badge langsung reset dan sync otomatis |
+| **Simbol `bitunix-cfd` (Forex/Emas) tidak bunyi** | Endpoint CFD publik kadang dibatasi WAF | Worker memakai timeout 8 detik dan tidak fallback ke Spot Crypto; alert CFD yang gagal dibaca di-skip dengan catatan log di Worker |
+| **Khawatir lewat kuota gratis Cloudflare** | Aman | Cron 1 menit = 1.440 eksekusi/hari (batas gratis Request = 100.000/hari). Bisa dihemat ke `*/2 * * * *` jika perlu |
+
+---
+
+## Keamanan & Privasi
+
+- **Jangan pernah** membagikan `RELAY_SECRET`, `TELEGRAM_BOT_TOKEN`, atau screenshot yang memperlihatkan nilai secret di chat/forum publik. Bila terlanjur tersebar, segera ganti nilainya di **Cloudflare → Settings → Variables and secrets** dan di **Settings `trawangan`**.
+- `telegramBotToken`, `discordWebhookUrl`, dan `cloudRelaySecret` **tidak pernah dibocorkan** ke Local MCP Bridge (`trawangan://alerts/list` maupun `list_price_alerts`).
 
 ---
 
@@ -161,7 +207,3 @@ npx wrangler secret put TELEGRAM_BOT_TOKEN
 npx wrangler secret put TELEGRAM_CHAT_ID
 npx wrangler deploy
 ```
-
-### Keamanan
-- `telegramBotToken`, `discordWebhookUrl`, dan `cloudRelaySecret` **tidak pernah dibocorkan** ke MCP Bridge lokal (`trawangan://alerts/list` maupun `list_price_alerts`).
-- Kamu bebas memutar ulang (rotate) `RELAY_SECRET` kapan saja di Cloudflare Secrets lalu memperbaruinya di Settings `trawangan`.

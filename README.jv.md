@@ -132,10 +132,13 @@ Konco jero terminal pasangan Local MCP Bridge: rembugan chart langsung nang dock
   <img src="docs/assets/screenshots/ide-editor.png" alt="Side-by-Side Pine Script v6 IDE" width="95%">
 </p>
 
-### 6. Manajemen Price Alert, Draggable Line & Background Engine
+### 6. Manajemen Price Alert, Draggable Line, Background Engine & Cloud Relay 24/7 (Telegram)
 <p align="center">
   <img src="docs/assets/screenshots/alert.png" alt="Manajemen Price Alert" width="95%">
 </p>
+
+- **Anti False Trigger & Isolasi Bursa:** Kondisi crossing (`crossing`, `crossing_up`, `crossing_down`, `above`, `below`) wajib duwe minimal 1 *baseline tick* dhisik, terisolasi per `providerId:symbol` (migrasi SQLite v9), lan otomatis ngaso pas garis alert digeser nang chart.
+- **Cloud Alert Relay 24/7 Opsional (Cloudflare Workers Gratis + Telegram):** Sinkronno Price Alert horizontal aktif nang Cloudflare Worker duwekmu dhewe (Cron 1 menit + `ALERTS_KV`) ben notifikasi tetep mlebu Telegram HP **senajan laptop mati**. Kode Worker siap tempel ana langsung nang tombol **`Salin Kode Worker (.js)`** (`Setelan → Umum`) — gak perlu bukak repo! Delok [Panduan Pemula Klik-per-Klik](docs/guides/cloud-alert-relay-telegram.md).
 
 ### 7. Setelan Terminal, Basa, Audio Chime & Broker Bridge
 <p align="center">
