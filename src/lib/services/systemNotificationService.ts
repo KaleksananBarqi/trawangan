@@ -622,9 +622,13 @@ export async function sendBitunixWebhookNotification(
 
     if (!res.ok) {
       const rawText = await res.text().catch(() => '');
+      const isHtmlBlock = /<!doctype html|<html/i.test(rawText);
+      const detail = isHtmlBlock
+        ? 'Akses ditolak Cloudflare/WAF Bitunix (endpoint tv/webhook kemungkinan mengunci IP resmi TradingView atau memblokir IP lokal).'
+        : rawText.slice(0, 200);
       return {
         ok: false,
-        error: `Bitunix HTTP ${res.status}${rawText ? `: ${rawText.slice(0, 200)}` : ''}`,
+        error: `Bitunix HTTP ${res.status}${detail ? `: ${detail}` : ''}`,
       };
     }
 

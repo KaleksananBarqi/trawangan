@@ -39,18 +39,21 @@ export async function universalFetch(
   options?: UniversalFetchOptions
 ): Promise<UniversalResponse> {
   const method = (options?.method || 'GET').toUpperCase() as 'GET' | 'POST' | 'PUT';
-  const hasCustomHeaders = Boolean(options?.headers && Object.keys(options.headers).length > 0);
 
-  // Jalur Tauri native IPC meneruskan GET (tanpa header kustom) via http_get dan POST via http_post.
-  // Permintaan PUT dan GET ber-header kustom (mis. Authorization Bearer ke Cloud Relay) diteruskan ke global fetch.
-  if (isTauriEnvironment() && ((method === 'GET' && !hasCustomHeaders) || method === 'POST')) {
+  // Di lingkungan desktop Tauri, arahkan seluruh GET/POST/PUT (termasuk header Authorization Bearer)
+  // lewat native Rust reqwest IPC agar kebal CORS dan tidak memicu "Load failed" di WebKitGTK.
+  if (isTauriEnvironment() && (method === 'GET' || method === 'POST' || method === 'PUT')) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const timeoutSecs = Math.max(1, Math.ceil((options?.timeoutMs || DEFAULT_HTTP_TIMEOUT_MS) / 1000));
       const bodyText =
         method === 'GET'
-          ? await invoke<string>('http_get', { url, timeoutSecs })
-          : await invoke<string>('http_post', {
+          ? await invoke<string>('http_get', {
+              url,
+              headers: options?.headers,
+              timeoutSecs,
+            })
+          : await invoke<string>(method === 'PUT' ? 'http_put' : 'http_post', {
               url,
               body: options?.body ?? '',
               headers: options?.headers,
@@ -87,10 +90,8 @@ export async function universalFetch(
     }
   }
 
-  // Fallback ke global fetch (Node.js test environment, browser biasa, atau permintaan non-GET pada Tauri)
-  const defaultHeaders: Record<string, string> = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-  };
+  // Fallback ke global fetch (Node.js test environment atau browser biasa; hindari forbidden header User-Agent)
+  const defaultHeaders: Record<string, string> = {};
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
   const externalSignal = options?.signal;

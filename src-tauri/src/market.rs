@@ -33,10 +33,29 @@ impl MarketService {
     }
 
     /// Mengambil data teks/JSON mentah dari URL eksternal via native reqwest (bebas CORS)
-    pub async fn get(&self, url: &str, timeout_secs: Option<u64>) -> Result<String, String> {
+    pub async fn get(
+        &self,
+        url: &str,
+        timeout_secs: Option<u64>,
+    ) -> Result<String, String> {
+        self.get_with_headers(url, None, timeout_secs).await
+    }
+
+    /// Mengirimkan HTTP GET dengan header kustom opsional via native reqwest (bebas CORS WebKitGTK)
+    pub async fn get_with_headers(
+        &self,
+        url: &str,
+        headers: Option<std::collections::HashMap<String, String>>,
+        timeout_secs: Option<u64>,
+    ) -> Result<String, String> {
         let mut req = self.client.get(url);
         if let Some(secs) = timeout_secs {
             req = req.timeout(std::time::Duration::from_secs(secs));
+        }
+        if let Some(hdrs) = headers {
+            for (k, v) in hdrs {
+                req = req.header(&k, &v);
+            }
         }
 
         let res = req
@@ -44,28 +63,35 @@ impl MarketService {
             .await
             .map_err(|e| format!("Gagal menghubungi endpoint: {}", e))?;
 
-        if !res.status().is_success() {
+        let status = res.status();
+        let text = res.text().await.unwrap_or_default();
+
+        if !status.is_success() {
+            let detail = if text.trim().is_empty() {
+                status.canonical_reason().unwrap_or("").to_string()
+            } else {
+                text
+            };
             return Err(format!(
                 "Server mengembalikan status HTTP {}: {}",
-                res.status(),
-                res.status().canonical_reason().unwrap_or("")
+                status.as_u16(),
+                detail
             ));
         }
 
-        res.text()
-            .await
-            .map_err(|e| format!("Gagal membaca respons server: {}", e))
+        Ok(text)
     }
 
-    /// Mengirimkan payload HTTP POST (mis. Telegram Bot API / Discord Webhook) via native reqwest (bebas CORS)
-    pub async fn post(
+    /// Helper internal untuk mengirim payload HTTP POST/PUT via native reqwest (bebas CORS)
+    async fn send_with_body(
         &self,
+        method: reqwest::Method,
         url: &str,
         body: &str,
         headers: Option<std::collections::HashMap<String, String>>,
         timeout_secs: Option<u64>,
     ) -> Result<String, String> {
-        let mut req = self.client.post(url).body(body.to_string());
+        let mut req = self.client.request(method, url).body(body.to_string());
         if let Some(secs) = timeout_secs {
             req = req.timeout(std::time::Duration::from_secs(secs));
         }
@@ -105,6 +131,30 @@ impl MarketService {
         }
 
         Ok(text)
+    }
+
+    /// Mengirimkan payload HTTP POST (mis. Telegram Bot API / Discord Webhook) via native reqwest (bebas CORS)
+    pub async fn post(
+        &self,
+        url: &str,
+        body: &str,
+        headers: Option<std::collections::HashMap<String, String>>,
+        timeout_secs: Option<u64>,
+    ) -> Result<String, String> {
+        self.send_with_body(reqwest::Method::POST, url, body, headers, timeout_secs)
+            .await
+    }
+
+    /// Mengirimkan payload HTTP PUT (mis. sinkronisasi alert ke Cloudflare Worker) via native reqwest (bebas CORS)
+    pub async fn put(
+        &self,
+        url: &str,
+        body: &str,
+        headers: Option<std::collections::HashMap<String, String>>,
+        timeout_secs: Option<u64>,
+    ) -> Result<String, String> {
+        self.send_with_body(reqwest::Method::PUT, url, body, headers, timeout_secs)
+            .await
     }
 
     /// Ambil data candle historis dari Binance Public REST API dengan fallback mirror Spot resmi

@@ -531,9 +531,10 @@ fn read_linux_process_tree_memory(root_pid: u32) -> ProcessMemoryInfo {
 pub async fn http_get(
     market: State<'_, MarketService>,
     url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
     timeout_secs: Option<u64>,
 ) -> Result<String, String> {
-    market.get(&url, timeout_secs).await
+    market.get_with_headers(&url, headers, timeout_secs).await
 }
 
 #[tauri::command]
@@ -545,6 +546,17 @@ pub async fn http_post(
     timeout_secs: Option<u64>,
 ) -> Result<String, String> {
     market.post(&url, &body, headers, timeout_secs).await
+}
+
+#[tauri::command]
+pub async fn http_put(
+    market: State<'_, MarketService>,
+    url: String,
+    body: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+    timeout_secs: Option<u64>,
+) -> Result<String, String> {
+    market.put(&url, &body, headers, timeout_secs).await
 }
 
 #[tauri::command]
