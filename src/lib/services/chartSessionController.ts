@@ -104,6 +104,7 @@ import { WORKSPACE_SCHEMA_VERSION, computePaneSignature } from './persistence/wo
 import {
   arePaneTargetMembersReady,
   extractPaneMembers,
+  hasPaneTopologyDrift,
   reconcilePaneTopology,
 } from './chartPaneTopology';
 import { trInstant } from '../i18n';
@@ -624,6 +625,8 @@ export class ChartSessionController implements WorkspaceChartPort {
   private isRestoringWorkspace = false;
   private suppressAutoDrawingRestoreKey: string | null = null;
   private desiredPaneWeightsByCell = new WeakMap<any, Map<string, number>>();
+  private desiredPaneLayoutByCell = new WeakMap<any, PaneLayoutEntry[]>();
+  private isPaneTopologySettledByCell = new WeakMap<any, boolean>();
   private lastCapturedPaneLayoutByCell = new WeakMap<any, string>();
   private userTouchedPaneLayoutByCell = new WeakSet<any>();
   private volumeHiddenByCell = new WeakMap<any, boolean>();
@@ -2025,6 +2028,21 @@ export class ChartSessionController implements WorkspaceChartPort {
         chart.on('indicator:added', () => {
           this.syncNativeVolumeColors(cell, false);
           this.syncCellMacroState(cell);
+          if (this.isRestoringWorkspace) return;
+          const desired = this.desiredPaneLayoutByCell.get(cell);
+          if (!desired || desired.length === 0) return;
+          const targetMembers = this.collectTargetPaneMembers(desired);
+          if (this.isPaneTopologySettledByCell.get(cell) === false) {
+            if (arePaneTargetMembersReady(chart, targetMembers)) {
+              this.applyPaneLayoutEntriesImmediate(cell, desired);
+            }
+          } else if (
+            arePaneTargetMembersReady(chart, targetMembers) &&
+            hasPaneTopologyDrift(chart, desired)
+          ) {
+            // Rekonsiliasi ulang bila indikator dire-mount terpisah setelah ganti simbol/timeframe/toggle
+            this.applyPaneLayoutEntriesImmediate(cell, desired);
+          }
         });
         chart.on('history:complete', () => {
           this.syncNativeVolumeColors(cell, false);
@@ -2045,7 +2063,11 @@ export class ChartSessionController implements WorkspaceChartPort {
           this.emitPersistableChange('indicator:visibility');
         });
         chart.on('indicator:moved', () => {
-          this.capturePaneLayoutIfChanged(cell, { silent: true });
+          // Tolak penimpaan & auto-save saat restore atau saat mount indikator target belum lengkap
+          if (this.isRestoringWorkspace || this.suppressPersistEventsDepth > 0) return;
+          if (this.isPaneTopologySettledByCell.get(cell) === false) return;
+          const settled = this.isPaneTopologySettledByCell.get(cell) === true;
+          this.capturePaneLayoutIfChanged(cell, settled ? undefined : { silent: true });
           this.emitPersistableChange('indicator:moved');
           // Live-sync penggabungan/perpindahan pane ke sel follower saat Sync Indicators aktif
           if (
@@ -2072,6 +2094,16 @@ export class ChartSessionController implements WorkspaceChartPort {
           this.emitPersistableChange('indicator:inputs');
         });
         chart.on('pane:changed', () => {
+          // Tolak penimpaan & auto-save saat restore atau indikator target belum 100% ter-mount
+          if (this.isRestoringWorkspace || this.suppressPersistEventsDepth > 0) return;
+          const settledState = this.isPaneTopologySettledByCell.get(cell);
+          if (settledState === false) return;
+          if (settledState === true) {
+            const changed = this.capturePaneLayoutIfChanged(cell);
+            if (!changed) return;
+            this.emitPersistableChange('pane:changed');
+            return;
+          }
           this.capturePaneLayoutIfChanged(cell, { silent: true });
           this.emitPersistableChange('pane:changed');
         });
@@ -2629,6 +2661,8 @@ export class ChartSessionController implements WorkspaceChartPort {
   public clearAllIndicators(): void {
     this.pineRuntime.clearAll();
     this.desiredPaneWeightsByCell = new WeakMap();
+    this.desiredPaneLayoutByCell = new WeakMap();
+    this.isPaneTopologySettledByCell = new WeakMap();
     this.lastCapturedPaneLayoutByCell = new WeakMap();
     this.userTouchedPaneLayoutByCell = new WeakSet<any>();
     this.indicatorRegistry.clearAll(() => this.getAllCells());
@@ -2640,6 +2674,12 @@ export class ChartSessionController implements WorkspaceChartPort {
    */
   public toggleIndicatorVisibility(id: string): void {
     this.studyManager.toggleStudyVisibility(id, this.syncConfig.indicators !== false);
+    if (!this.isRestoringWorkspace) {
+      const cells = this.syncConfig.indicators !== false ? this.getAllCells() : [this.resolveTargetCell()];
+      for (const cell of cells) {
+        this.recheckDesiredPaneTopologyForCell(cell);
+      }
+    }
   }
 
   /**
@@ -3057,6 +3097,7 @@ export class ChartSessionController implements WorkspaceChartPort {
             }
             this.syncCellMacroState(cell);
             this.applySessionRendererState(cell);
+            this.recheckDesiredPaneTopologyForCell(cell);
           }
         } else if (
           this.workspace.active &&
@@ -3066,9 +3107,11 @@ export class ChartSessionController implements WorkspaceChartPort {
           this.workspace.active.setSymbol(targetSym);
           this.syncCellMacroState(this.workspace.active);
           this.applySessionRendererState(this.workspace.active);
+          this.recheckDesiredPaneTopologyForCell(this.workspace.active);
         } else if (this.workspace.active) {
           this.syncCellMacroState(this.workspace.active);
           this.applySessionRendererState(this.workspace.active);
+          this.recheckDesiredPaneTopologyForCell(this.workspace.active);
         }
 
         // Pulihkan gambar spesifik untuk simbol dan provider target secara terisolasi (kecuali saat restorasi atau baru diganti oleh activeCell)
@@ -3130,9 +3173,11 @@ export class ChartSessionController implements WorkspaceChartPort {
             if (cell.timeframe !== velaTf && typeof cell.setTimeframe === 'function') {
               cell.setTimeframe(velaTf);
             }
+            this.recheckDesiredPaneTopologyForCell(cell);
           }
         } else if (this.workspace.active && typeof this.workspace.active.setTimeframe === 'function') {
           this.workspace.active.setTimeframe(velaTf);
+          this.recheckDesiredPaneTopologyForCell(this.workspace.active);
         }
       } catch (err) {
         console.warn('[ChartSessionController] setTimeframe error:', err);
@@ -3913,45 +3958,16 @@ export class ChartSessionController implements WorkspaceChartPort {
     }
   }
 
-  /**
-   * Mengambil konfigurasi tata letak pane berbasis identitas/signature pane (stabil meski urutan pane berubah).
-   */
-  public getPaneLayout(cell?: any): PaneLayoutEntry[] {
-    const targetCell = this.resolveTargetCell(cell);
-    return this.studyManager.getPaneLayout(targetCell);
+  private clonePaneLayoutEntries(entries: PaneLayoutEntry[]): PaneLayoutEntry[] {
+    return entries.map((entry) => ({
+      ...entry,
+      ...(Array.isArray(entry.indicators)
+        ? { indicators: entry.indicators.map((m) => ({ ...m })) }
+        : {}),
+    }));
   }
 
-  /**
-   * Memulihkan tata letak pane (keanggotaan gabungan, urutan, heightWeight & collapsed) secara event-driven
-   * menunggu indikator Pine/native muncul hingga batas waktu timeoutMs.
-   */
-  public async applyPaneLayout(
-    entries: PaneLayoutEntry[],
-    options: { timeoutMs?: number } = {},
-    cell?: any
-  ): Promise<boolean> {
-    if (!Array.isArray(entries) || entries.length === 0) return false;
-    const targetCell = this.resolveTargetCell(cell);
-    if (!targetCell) return false;
-
-    const chart = targetCell.chart || targetCell.inner;
-    const native = chart?.renderer?.renderer || chart?.renderer;
-    if (!native?.scene) return false;
-
-    this.installEnsurePaneGuard(targetCell);
-    this.userTouchedPaneLayoutByCell.delete(targetCell);
-
-    let desiredMap = this.desiredPaneWeightsByCell.get(targetCell);
-    if (!desiredMap) {
-      desiredMap = new Map<string, number>();
-      this.desiredPaneWeightsByCell.set(targetCell, desiredMap);
-    }
-    for (const entry of entries) {
-      if (entry?.signature && typeof entry.weight === 'number' && entry.weight > 0) {
-        desiredMap.set(entry.signature, entry.weight);
-      }
-    }
-
+  private collectTargetPaneMembers(entries: PaneLayoutEntry[]): PaneIndicatorMember[] {
     const targetMembers: PaneIndicatorMember[] = [];
     for (const entry of entries) {
       if (!entry) continue;
@@ -3967,6 +3983,54 @@ export class ChartSessionController implements WorkspaceChartPort {
         targetMembers.push(...members);
       }
     }
+    return targetMembers;
+  }
+
+  private syncDesiredPaneWeights(targetCell: any, entries: PaneLayoutEntry[]): void {
+    let desiredMap = this.desiredPaneWeightsByCell.get(targetCell);
+    if (!desiredMap) {
+      desiredMap = new Map<string, number>();
+      this.desiredPaneWeightsByCell.set(targetCell, desiredMap);
+    }
+    for (const entry of entries) {
+      if (entry?.signature && typeof entry.weight === 'number' && entry.weight > 0) {
+        desiredMap.set(entry.signature, entry.weight);
+      }
+    }
+  }
+
+  /**
+   * Memeriksa ulang konsistensi topologi pane terhadap `desiredPaneLayoutByCell`
+   * setelah operasi yang dapat memicu remount indikator (ganti simbol, timeframe, toggle visibilitas).
+   */
+  private recheckDesiredPaneTopologyForCell(cell: any): void {
+    if (!cell || this.isRestoringWorkspace) return;
+    const desired = this.desiredPaneLayoutByCell.get(cell);
+    if (!desired || desired.length === 0) return;
+    const chart = cell.chart || cell.inner;
+    if (!chart) return;
+
+    const targetMembers = this.collectTargetPaneMembers(desired);
+    if (!arePaneTargetMembersReady(chart, targetMembers)) {
+      this.isPaneTopologySettledByCell.set(cell, false);
+      return;
+    }
+
+    if (hasPaneTopologyDrift(chart, desired)) {
+      this.applyPaneLayoutEntriesImmediate(cell, desired);
+    }
+  }
+
+  private applyPaneLayoutEntriesImmediate(
+    targetCell: any,
+    entries: PaneLayoutEntry[]
+  ): { appliedAny: boolean; targetsReady: boolean } {
+    const chart = targetCell?.chart || targetCell?.inner;
+    const native = chart?.renderer?.renderer || chart?.renderer;
+    if (!native?.scene) return { appliedAny: false, targetsReady: false };
+
+    const targetMembers = this.collectTargetPaneMembers(entries);
+    const targetsReady = arePaneTargetMembersReady(chart, targetMembers);
 
     const getListedPanesWithSig = (): Array<{ id: string; kind: string; signature: string; scenePane: any }> => {
       const listed = typeof chart?.panes?.list === 'function' ? chart.panes.list() || [] : null;
@@ -3991,6 +4055,119 @@ export class ChartSessionController implements WorkspaceChartPort {
       }));
     };
 
+    let appliedAny = false;
+    this.withSuppressedPersistEvents(() => {
+      // Rekonsiliasi keanggotaan gabungan & urutan pane sebelum menerapkan bobot tinggi
+      reconcilePaneTopology(chart, native, entries);
+
+      const currentPanes = getListedPanesWithSig();
+      const matchedIds = new Set<string>();
+
+      const applyToPane = (paneInfo: { id: string; scenePane: any }, entry: PaneLayoutEntry) => {
+        if (paneInfo.scenePane && typeof entry.weight === 'number' && entry.weight > 0) {
+          paneInfo.scenePane.heightWeight = entry.weight;
+          appliedAny = true;
+        }
+        if (entry.collapsed !== undefined && typeof chart?.panes?.collapse === 'function') {
+          try {
+            chart.panes.collapse(paneInfo.id, Boolean(entry.collapsed));
+          } catch (_) { }
+        } else if (entry.collapsed !== undefined && paneInfo.scenePane) {
+          paneInfo.scenePane.collapsed = Boolean(entry.collapsed);
+        }
+      };
+
+      const unmatchedEntries: Array<{ entry: PaneLayoutEntry; idx: number }> = [];
+      entries.forEach((entry, idx) => {
+        if (!entry) return;
+        const found = currentPanes.find(
+          (p) => !matchedIds.has(p.id) && p.signature === entry.signature
+        );
+        if (found) {
+          matchedIds.add(found.id);
+          applyToPane(found, entry);
+        } else {
+          unmatchedEntries.push({ entry, idx });
+        }
+      });
+
+      // Fallback berbasis index hanya untuk signature v1 legacy ('study:<n>')
+      for (const { entry, idx } of unmatchedEntries) {
+        if (entry.signature.startsWith('study:')) {
+          const byIdx = currentPanes[idx];
+          if (byIdx && !matchedIds.has(byIdx.id) && byIdx.signature !== 'price') {
+            matchedIds.add(byIdx.id);
+            applyToPane(byIdx, entry);
+          }
+        }
+      }
+
+      if (appliedAny) {
+        if (typeof native.layoutPanes === 'function') {
+          native.layoutPanes();
+        }
+        if (native.scheduler?.invalidate) {
+          native.scheduler.invalidate(4);
+        }
+      }
+    });
+
+    if (targetsReady) {
+      this.isPaneTopologySettledByCell.set(targetCell, true);
+      const baseline = this.studyManager.getPaneLayout(targetCell);
+      if (baseline.length > 0) {
+        this.lastCapturedPaneLayoutByCell.set(targetCell, JSON.stringify(baseline));
+      }
+    } else {
+      // Pertahankan desiredPaneLayoutByCell agar rekonsiliasi ulang berjalan saat indikator telat selesai mount
+      this.isPaneTopologySettledByCell.set(targetCell, false);
+    }
+
+    return { appliedAny, targetsReady };
+  }
+
+  /**
+   * Mengambil konfigurasi tata letak pane berbasis identitas/signature pane (stabil meski urutan pane berubah).
+   * Bila indikator target belum 100% ter-mount, kembalikan desiredPaneLayout agar auto-save tidak merusak layout tersimpan.
+   */
+  public getPaneLayout(cell?: any): PaneLayoutEntry[] {
+    const targetCell = this.resolveTargetCell(cell);
+    if (targetCell && this.isPaneTopologySettledByCell.get(targetCell) === false) {
+      const desired = this.desiredPaneLayoutByCell.get(targetCell);
+      if (desired && desired.length > 0) {
+        return this.clonePaneLayoutEntries(desired);
+      }
+    }
+    return this.studyManager.getPaneLayout(targetCell);
+  }
+
+  /**
+   * Memulihkan tata letak pane (keanggotaan gabungan, urutan, heightWeight & collapsed) secara event-driven.
+   * Jika timeout berakhir sebelum seluruh indikator target selesai mount, desiredPaneLayout tetap disimpan
+   * agar rekonsiliasi berlanjut otomatis saat event `indicator:added` berikutnya datang.
+   */
+  public async applyPaneLayout(
+    entries: PaneLayoutEntry[],
+    options: { timeoutMs?: number } = {},
+    cell?: any
+  ): Promise<boolean> {
+    if (!Array.isArray(entries) || entries.length === 0) return false;
+    const targetCell = this.resolveTargetCell(cell);
+    if (!targetCell) return false;
+
+    const chart = targetCell.chart || targetCell.inner;
+    const native = chart?.renderer?.renderer || chart?.renderer;
+    if (!native?.scene) return false;
+
+    this.installEnsurePaneGuard(targetCell);
+    this.userTouchedPaneLayoutByCell.delete(targetCell);
+
+    const clonedEntries = this.clonePaneLayoutEntries(entries);
+    this.desiredPaneLayoutByCell.set(targetCell, clonedEntries);
+    this.isPaneTopologySettledByCell.set(targetCell, false);
+    this.syncDesiredPaneWeights(targetCell, clonedEntries);
+
+    const targetMembers = this.collectTargetPaneMembers(clonedEntries);
     const allTargetsReady = (): boolean => arePaneTargetMembersReady(chart, targetMembers);
 
     if (!allTargetsReady() && typeof chart?.on === 'function') {
@@ -4003,67 +4180,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       if (this.isDestroyed) return false;
     }
 
-    // Tahap 2: Rekonsiliasi keanggotaan gabungan & urutan pane sebelum menerapkan bobot tinggi
-    this.withSuppressedPersistEvents(() => {
-      reconcilePaneTopology(chart, native, entries);
-    });
-
-    const currentPanes = getListedPanesWithSig();
-    const matchedIds = new Set<string>();
-    let appliedAny = false;
-
-    const applyToPane = (paneInfo: { id: string; scenePane: any }, entry: PaneLayoutEntry) => {
-      if (paneInfo.scenePane && typeof entry.weight === 'number' && entry.weight > 0) {
-        paneInfo.scenePane.heightWeight = entry.weight;
-        appliedAny = true;
-      }
-      if (entry.collapsed !== undefined && typeof chart?.panes?.collapse === 'function') {
-        try {
-          this.withSuppressedPersistEvents(() => {
-            chart.panes.collapse(paneInfo.id, Boolean(entry.collapsed));
-          });
-        } catch (_) { }
-      } else if (entry.collapsed !== undefined && paneInfo.scenePane) {
-        paneInfo.scenePane.collapsed = Boolean(entry.collapsed);
-      }
-    };
-
-    const unmatchedEntries: Array<{ entry: PaneLayoutEntry; idx: number }> = [];
-    entries.forEach((entry, idx) => {
-      if (!entry) return;
-      const found = currentPanes.find(
-        (p) => !matchedIds.has(p.id) && p.signature === entry.signature
-      );
-      if (found) {
-        matchedIds.add(found.id);
-        applyToPane(found, entry);
-      } else {
-        unmatchedEntries.push({ entry, idx });
-      }
-    });
-
-    // Fallback berbasis index hanya untuk signature v1 legacy ('study:<n>')
-    for (const { entry, idx } of unmatchedEntries) {
-      if (entry.signature.startsWith('study:')) {
-        const byIdx = currentPanes[idx];
-        if (byIdx && !matchedIds.has(byIdx.id) && byIdx.signature !== 'price') {
-          matchedIds.add(byIdx.id);
-          applyToPane(byIdx, entry);
-        }
-      }
-    }
-
-    if (appliedAny) {
-      if (typeof native.layoutPanes === 'function') {
-        native.layoutPanes();
-      }
-      if (native.scheduler?.invalidate) {
-        native.scheduler.invalidate(4);
-      }
-      const baseline = this.getPaneLayout(targetCell);
-      this.lastCapturedPaneLayoutByCell.set(targetCell, JSON.stringify(baseline));
-    }
-
+    const { appliedAny } = this.applyPaneLayoutEntriesImmediate(targetCell, clonedEntries);
     return appliedAny;
   }
 
@@ -4074,23 +4191,18 @@ export class ChartSessionController implements WorkspaceChartPort {
   public capturePaneLayoutIfChanged(cell?: any, options?: { silent?: boolean }): boolean {
     const targetCell = this.resolveTargetCell(cell);
     if (!targetCell) return false;
+    // Blokir penimpaan baseline saat restore atau saat indikator target pada cell belum 100% ter-mount
+    if (this.isRestoringWorkspace || this.isPaneTopologySettledByCell.get(targetCell) === false) {
+      return false;
+    }
 
-    const current = this.getPaneLayout(targetCell);
+    const current = this.studyManager.getPaneLayout(targetCell);
     if (current.length === 0) return false;
 
     const serialized = JSON.stringify(current);
     const prev = this.lastCapturedPaneLayoutByCell.get(targetCell);
 
-    let desiredMap = this.desiredPaneWeightsByCell.get(targetCell);
-    if (!desiredMap) {
-      desiredMap = new Map<string, number>();
-      this.desiredPaneWeightsByCell.set(targetCell, desiredMap);
-    }
-    for (const entry of current) {
-      if (entry.signature && entry.weight > 0) {
-        desiredMap.set(entry.signature, entry.weight);
-      }
-    }
+    this.syncDesiredPaneWeights(targetCell, current);
 
     if (prev === undefined) {
       this.lastCapturedPaneLayoutByCell.set(targetCell, serialized);
@@ -4104,6 +4216,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.lastCapturedPaneLayoutByCell.set(targetCell, serialized);
     if (!options?.silent && !this.isRestoringWorkspace) {
       this.userTouchedPaneLayoutByCell.add(targetCell);
+      this.desiredPaneLayoutByCell.set(targetCell, this.clonePaneLayoutEntries(current));
       this.emitPersistableChange('paneLayout');
     }
     return true;
