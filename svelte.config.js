@@ -5,9 +5,19 @@
 import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 
+// Hindari race condition virtual CSS (?svelte&type=style&lang.css) di vite-plugin-svelte v7 + Vite 8 saat dev
+// dengan menyuntikkan CSS komponen langsung ke JS pada mode `vite dev`; build produksi tetap memakai CSS eksternal.
+const isViteDev =
+  process.argv.includes("dev") &&
+  !process.argv.includes("build") &&
+  !process.argv.includes("preview");
+
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
   preprocess: vitePreprocess(),
+  vitePlugin: {
+    emitCss: !isViteDev,
+  },
   kit: {
     adapter: adapter({
       fallback: "index.html",
