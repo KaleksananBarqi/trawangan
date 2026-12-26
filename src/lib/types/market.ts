@@ -254,6 +254,7 @@ export interface TrendlineAlertGeometry {
 export interface PriceAlert {
   id: string;
   symbol: string;
+  providerId?: string;
   targetPrice: number;
   condition: AlertCondition;
   frequency: AlertFrequency;

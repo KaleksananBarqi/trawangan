@@ -540,8 +540,11 @@ export class MarketFeedService implements IMarketFeedService {
 
   private syncAlertPollingState(): void {
     const activeAlertSymbols = alertService
-      .getActiveAlertSymbols()
-      .filter((sym) => resolveSymbolProvider(sym, this.activeProviderId).providerId !== 'macro');
+      .getActiveAlertTargets()
+      .filter((t) => {
+        const sym = t.providerId ? `${t.providerId}:${t.symbol}` : t.symbol;
+        return resolveSymbolProvider(sym, this.activeProviderId).providerId !== 'macro';
+      });
     if (activeAlertSymbols.length > 0) {
       const wasIdle = !this.pollTimer;
       this.ensurePollingRunning();
@@ -559,8 +562,11 @@ export class MarketFeedService implements IMarketFeedService {
       0
     );
     const activeAlertSymbols = alertService
-      .getActiveAlertSymbols()
-      .filter((sym) => resolveSymbolProvider(sym, this.activeProviderId).providerId !== 'macro');
+      .getActiveAlertTargets()
+      .filter((t) => {
+        const sym = t.providerId ? `${t.providerId}:${t.symbol}` : t.symbol;
+        return resolveSymbolProvider(sym, this.activeProviderId).providerId !== 'macro';
+      });
     if (
       totalActiveSubscribers === 0 &&
       this.watchlistSubscribers.size === 0 &&
@@ -577,10 +583,10 @@ export class MarketFeedService implements IMarketFeedService {
     const allSymbolsSet = new Set<string>();
     const activeOpenMacroSymbols = new Set<string>();
     const isHidden = typeof document !== 'undefined' && Boolean(document.hidden);
-    const activeAlertSymbols = alertService.getActiveAlertSymbols();
+    const activeAlertTargets = alertService.getActiveAlertTargets();
 
     // Saat tab/window tersembunyi tanpa alert aktif, lewati polling sepenuhnya hingga terlihat lagi
-    if (isHidden && activeAlertSymbols.length === 0) return;
+    if (isHidden && activeAlertTargets.length === 0) return;
 
     const addSymbolIfAllowed = (sym: string, skipClosedMacro: boolean) => {
       if (!sym || isSectionToken(sym)) return;
@@ -613,8 +619,9 @@ export class MarketFeedService implements IMarketFeedService {
       }
     }
 
-    for (const sym of activeAlertSymbols) {
-      addSymbolIfAllowed(sym, true);
+    for (const target of activeAlertTargets) {
+      const scopedSym = target.providerId ? `${target.providerId}:${target.symbol}` : target.symbol;
+      addSymbolIfAllowed(scopedSym, true);
     }
 
     if (allSymbolsSet.size === 0) return;
@@ -635,6 +642,7 @@ export class MarketFeedService implements IMarketFeedService {
 
     const mergedBatchData: Record<string, TickerInfo> = {};
     const scopedCacheEntries: Array<{ key: string; legacyKey: string; ticker: TickerInfo; writeLegacy: boolean }> = [];
+    const alertEvalMap = new Map<string, { symbol: string; providerId: string; price: number }>();
     let activeProviderSucceeded = false;
     let activeProviderHasQuery = false;
     let activeProviderError: any = null;
@@ -669,6 +677,13 @@ export class MarketFeedService implements IMarketFeedService {
                   ticker: found,
                   writeLegacy: isActive || !item.raw.includes(':'),
                 });
+                if (found.price > 0) {
+                  alertEvalMap.set(`${pId}:${normClean}`, {
+                    symbol: item.clean,
+                    providerId: pId,
+                    price: found.price,
+                  });
+                }
               }
             }
           } else if (isActive && cleanList.length > 0) {
@@ -703,10 +718,9 @@ export class MarketFeedService implements IMarketFeedService {
         }
       }
     }
-    for (const [sym, ticker] of Object.entries(mergedBatchData)) {
-      if (ticker && ticker.price > 0) {
-        alertService.evaluateAlerts(sym, ticker.price);
-      }
+    const evalTs = Date.now();
+    for (const entry of alertEvalMap.values()) {
+      alertService.evaluateAlerts(entry.symbol, entry.price, evalTs, entry.providerId);
     }
 
     for (const [sym, listeners] of this.activeSymbolSubscribers.entries()) {
@@ -743,7 +757,7 @@ export class MarketFeedService implements IMarketFeedService {
         if (providerId === this.activeProviderId || !symbol.includes(':')) {
           this.tickerCache.set(norm, ticker);
         }
-        alertService.evaluateAlerts(symbol, ticker.price);
+        alertService.evaluateAlerts(symbol, ticker.price, Date.now(), providerId);
         const listeners = this.activeSymbolSubscribers.get(symbol);
         if (listeners) {
           for (const l of listeners) {
