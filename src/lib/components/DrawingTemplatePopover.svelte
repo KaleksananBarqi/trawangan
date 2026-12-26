@@ -292,13 +292,19 @@
                 style="background-color: {tpl.style?.lineColor || '#38BDF8'};"
               ></span>
               <span class="dtpl-row-name">{tpl.name}</span>
-              {#if tpl.includeText && (tpl.text?.value || tpl.text?.content)}
+              {#if tpl.includeText && tpl.text}
                 <span
                   class="dtpl-text-pill"
-                  title={$tr('Nyertakno teks label', 'Menyertakan teks label', 'Includes text label')}
+                  title={$tr(
+                    'Nyertakno gaya tipografi teks (ora nimpa isi teks eksisting)',
+                    'Menyertakan gaya tipografi teks (tidak menimpa isi teks eksisting)',
+                    'Includes text typography (preserves existing text content)'
+                  )}
                 >
                   <Type size={9} />
-                  <span>{(tpl.text?.value || tpl.text?.content || '').slice(0, 10)}</span>
+                  <span>
+                    {tpl.text.fontSize ? `${tpl.text.fontSize}px` : (tpl.text?.value || tpl.text?.content || '').slice(0, 10)}{tpl.text.bold ? ' B' : ''}{tpl.text.italic ? ' I' : ''}
+                  </span>
                 </span>
               {/if}
               {#if mode === 'pre_draw' && isActive}

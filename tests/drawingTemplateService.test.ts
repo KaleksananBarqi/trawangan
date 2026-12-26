@@ -153,7 +153,7 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
     assert.deepEqual(savedFib.props, { levels: [0, 0.5, 0.618, 0.786, 1], reverse: false });
   });
 
-  it('4. buildPatchFromTemplate: includeText false TIDAK menimpa teks manual pengguna; includeText true menerapkan label otomatis', () => {
+  it('4. buildPatchFromTemplate: includeText false TIDAK menyertakan teks; includeText true menerapkan gaya tipografi tanpa menimpa value eksisting (kecuali kosong)', () => {
     const manualDrawing = {
       id: 'dw-10',
       type: 'hline',
@@ -183,13 +183,48 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
       ...styleOnlyTemplate,
       id: 'tpl-label',
       name: 'Support 4H',
-      text: { value: 'Support 4H', color: '#00FF88', size: 'small', hAlign: 'right', vAlign: 'bottom', bold: true },
+      text: {
+        value: 'Support 4H',
+        fontSize: 20,
+        color: '#00FF88',
+        size: 'large',
+        hAlign: 'right',
+        vAlign: 'bottom',
+        bold: true,
+        italic: true,
+        backgroundColor: '#0F172A',
+        backgroundOpacity: 0.65,
+        borderColor: '#00FF88',
+        borderWidth: 1,
+      },
       includeText: true,
     };
 
-    const patchWithLabel = buildPatchFromTemplate(withLabelTemplate, manualDrawing);
-    assert.equal(patchWithLabel.text?.value, 'Support 4H');
-    assert.equal(patchWithLabel.text?.bold, true);
+    // Pada drawing dengan teks manual, value eksisting TIDAK tertimpa namun gaya tipografi tetap diterapkan
+    const patchWithExisting = buildPatchFromTemplate(withLabelTemplate, manualDrawing);
+    assert.equal(patchWithExisting.text?.value, 'Catatan Manual Penting');
+    assert.equal(patchWithExisting.text?.fontSize, 20);
+    assert.equal(patchWithExisting.text?.size, 'large');
+    assert.equal(patchWithExisting.text?.color, '#00FF88');
+    assert.equal(patchWithExisting.text?.hAlign, 'right');
+    assert.equal(patchWithExisting.text?.vAlign, 'bottom');
+    assert.equal(patchWithExisting.text?.bold, true);
+    assert.equal(patchWithExisting.text?.italic, true);
+    assert.equal(patchWithExisting.text?.backgroundColor, '#0F172A');
+    assert.equal(patchWithExisting.text?.backgroundOpacity, 0.65);
+    assert.equal(patchWithExisting.text?.borderColor, '#00FF88');
+    assert.equal(patchWithExisting.text?.borderWidth, 1);
+
+    // Pada drawing kosong, value template dipakai sebagai default
+    const emptyDrawing = {
+      id: 'dw-11',
+      type: 'hline',
+      style: { lineColor: '#FFFFFF', lineWidth: 1, lineStyle: 'solid' },
+    };
+    const patchWithEmpty = buildPatchFromTemplate(withLabelTemplate, emptyDrawing);
+    assert.equal(patchWithEmpty.text?.value, 'Support 4H');
+    assert.equal(patchWithEmpty.text?.bold, true);
+    assert.equal(patchWithEmpty.text?.fontSize, 20);
   });
 
   it('5. Overwrite, Rename, Delete, Set Default, dan Active Template Selection berfungsi penuh', async () => {
@@ -382,5 +417,83 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
     assert.match(chartSrc, /<DrawingTemplatePopover/);
     assert.match(toolbarSrc, /<DrawingTemplatePopover/);
     assert.match(ctxMenuSrc, /<DrawingTemplatePopover/);
+  });
+
+  it('8. ChartDrawingController: normalisasi hAlign/vAlign center pada box, updateDrawingText partial merge, dan background box opt-in', async () => {
+    const adapter = new InMemoryLocalStorageAdapter({ memoryOnly: true });
+    const persistence = new PersistenceService(adapter);
+    await persistence.bootstrap();
+    const templateSvc = new DrawingTemplateService(persistence);
+    const store: any[] = [];
+    const mockChart = {
+      on() {},
+      off() {},
+      drawings: {
+        all: () => store,
+        get: (id: string) => store.find((d) => d.id === id) || null,
+        toJSON: () => ({ version: 1, drawings: store }),
+        create: (init: any) => {
+          const item = { id: init.id || `dw_${store.length + 1}`, ...init };
+          store.push(item);
+          return item;
+        },
+        update: (id: string, patch: any) => {
+          const target = store.find((d) => d.id === id);
+          if (!target) return;
+          if (patch.style) target.style = { ...(target.style || {}), ...patch.style };
+          if (patch.text !== undefined) target.text = { ...patch.text };
+        },
+      },
+    };
+    const mockWorkspace = {
+      active: { symbol: 'BTCUSDT', timeframe: '15m', providerId: 'binance', chart: mockChart },
+      cells: () => [{ symbol: 'BTCUSDT', timeframe: '15m', providerId: 'binance', chart: mockChart }],
+    };
+
+    const controller = new ChartDrawingController(persistence, templateSvc);
+    controller.attachWorkspace(mockWorkspace as any, () => 'BTCUSDT', () => '15m', () => 'binance', () => 'default_workspace');
+
+    const box = controller.createDrawing({
+      type: 'box',
+      anchors: [{ time: 1000, price: 100 }, { time: 2000, price: 110 }],
+      text: { content: 'Order Block', halign: 'center', valign: 'middle' },
+    } as any);
+    assert.ok(box?.id);
+    const savedBox = store.find((d) => d.id === box.id);
+    assert.equal(savedBox.style.fillColor, 'transparent', 'Box default tanpa backgroundColor eksplisit tetap transparan');
+    assert.equal(savedBox.text.value, 'Order Block');
+    assert.equal(savedBox.text.hAlign, 'center');
+    assert.equal(savedBox.text.vAlign, 'center');
+    assert.equal('halign' in savedBox.text, false);
+    assert.equal('valign' in savedBox.text, false);
+
+    // Partial update: ubah fontSize & backgroundColor eksplisit -> value tetap utuh & fillColor berubah
+    const ok = controller.updateDrawingText(box.id, {
+      fontSize: 24,
+      bold: true,
+      backgroundColor: '#1E293B',
+      backgroundOpacity: 0.5,
+      borderColor: '#38BDF8',
+    });
+    assert.equal(ok, true);
+    assert.equal(savedBox.text.value, 'Order Block');
+    assert.equal(savedBox.text.fontSize, 24);
+    assert.equal(savedBox.text.size, 'huge');
+    assert.equal(savedBox.text.bold, true);
+    assert.equal(savedBox.style.fillColor, '#1E293B');
+    assert.equal(savedBox.style.fillOpacity, 0.5);
+    assert.equal(savedBox.style.lineColor, '#38BDF8');
+
+    // context_zone tetap mempertahankan alignment pinggirnya
+    const ctxBox = controller.createDrawing({
+      type: 'box',
+      anchors: [{ time: 1000, price: 90 }, { time: 2000, price: 95 }],
+      metadata: { role: 'context_zone' },
+      text: { value: 'PDL', hAlign: 'right', vAlign: 'bottom', size: 'tiny' },
+    } as any);
+    const savedCtx = store.find((d) => d.id === ctxBox!.id);
+    assert.equal(savedCtx.text.hAlign, 'right');
+    assert.equal(savedCtx.text.vAlign, 'bottom');
+    assert.equal(savedCtx.style.fillColor, 'transparent');
   });
 });
