@@ -151,6 +151,9 @@ export interface NotificationChannelsConfig {
   telegramChatId?: string;
   discordNotificationEnabled?: boolean;
   discordWebhookUrl?: string;
+  bitunixWebhookEnabled?: boolean;
+  bitunixWebhookUrl?: string;
+  bitunixWebhookTemplate?: string;
 }
 
 /**
@@ -166,6 +169,9 @@ export function extractNotificationChannelsConfig(
     telegramChatId: settings.telegramChatId || '',
     discordNotificationEnabled: Boolean(settings.discordNotificationEnabled),
     discordWebhookUrl: settings.discordWebhookUrl || '',
+    bitunixWebhookEnabled: Boolean(settings.bitunixWebhookEnabled),
+    bitunixWebhookUrl: settings.bitunixWebhookUrl || '',
+    bitunixWebhookTemplate: settings.bitunixWebhookTemplate || '',
   };
 }
 
@@ -209,6 +215,94 @@ export function isValidDiscordWebhookUrl(webhookUrl?: string): boolean {
     url.startsWith('https://discord.com/api/webhooks/') ||
     url.startsWith('https://discordapp.com/api/webhooks/')
   );
+}
+
+/**
+ * Validasi URL Bitunix Super Alert Webhook (wajib HTTPS, hostname domain valid, tanpa spasi)
+ */
+export function isValidBitunixWebhookUrl(webhookUrl?: string): boolean {
+  const raw = (webhookUrl || '').trim();
+  if (!raw || /\s/.test(raw) || !raw.startsWith('https://')) return false;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.trim().toLowerCase();
+    // Wajib memiliki nama domain bertitik yang valid (bukan localhost atau IP kosong)
+    if (!host || host === 'localhost' || !host.includes('.') || host.startsWith('.') || host.endsWith('.')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Format payload JSON untuk Bitunix Super Alert Webhook dengan dukungan template placeholder:
+ * {{symbol}}, {{price}}, {{target}}, {{condition}}, {{label}}, {{time}}
+ */
+export function formatBitunixWebhookPayload(
+  event: AlertNotificationEvent,
+  customTemplate?: string
+): Record<string, unknown> {
+  const symbol = (event.symbol || 'CHART').toUpperCase();
+  const numericPrice = event.actualPrice ?? event.targetPrice ?? 0;
+  const numericTarget = event.targetPrice ?? numericPrice;
+  const condition = event.condition || 'crossing';
+  const label = (event.label || '').trim();
+  const timeStr = formatEventTimestamp(event.timestamp);
+
+  const defaultMessage =
+    event.kind === 'pine'
+      ? `[trawangan] Pine Alert ${symbol} (${event.indicatorTitle || 'Indicator'}): ${label || 'Alert terpicu'} @ ${timeStr}`
+      : `[trawangan] Price Alert ${symbol}: ${condition} target ${formatNumber(numericTarget)} (harga ${formatNumber(numericPrice)})${label ? ` - ${label}` : ''} @ ${timeStr}`;
+
+  const tpl = (customTemplate || '').trim();
+  if (tpl) {
+    const replacements: Record<string, string> = {
+      symbol,
+      price: String(numericPrice),
+      target: String(numericTarget),
+      condition,
+      label,
+      time: timeStr,
+    };
+    const rendered = tpl.replace(/\{\{\s*(symbol|price|target|condition|label|time)\s*\}\}/g, (_, key: string) => {
+      return replacements[key] ?? '';
+    });
+
+    try {
+      const parsed = JSON.parse(rendered);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Jika template berupa teks biasa non-JSON, bungkus ke dalam objek JSON standar
+    }
+
+    return {
+      source: 'trawangan',
+      symbol,
+      price: numericPrice,
+      target: numericTarget,
+      condition,
+      label,
+      time: timeStr,
+      message: rendered,
+    };
+  }
+
+  return {
+    source: 'trawangan',
+    kind: event.kind,
+    symbol,
+    price: numericPrice,
+    target: numericTarget,
+    condition,
+    label,
+    time: timeStr,
+    message: defaultMessage,
+  };
 }
 
 /**
@@ -503,7 +597,71 @@ export async function sendTestDiscordNotification(
 }
 
 /**
- * Kirim notifikasi alert ke kanal eksternal aktif (Telegram & Discord) secara paralel & non-blocking
+ * Kirim payload JSON ke Bitunix Super Alert Webhook
+ */
+export async function sendBitunixWebhookNotification(
+  webhookUrl: string,
+  payload: Record<string, unknown>,
+  fetchImpl: NotificationFetchFn = universalFetch
+): Promise<ChannelDispatchResult> {
+  const url = (webhookUrl || '').trim();
+  if (!isValidBitunixWebhookUrl(url)) {
+    return {
+      ok: false,
+      error: 'URL Webhook Bitunix tidak valid (wajib diawali https:// dengan domain valid).',
+    };
+  }
+
+  try {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      timeoutMs: 10000,
+    });
+
+    if (!res.ok) {
+      const rawText = await res.text().catch(() => '');
+      return {
+        ok: false,
+        error: `Bitunix HTTP ${res.status}${rawText ? `: ${rawText.slice(0, 200)}` : ''}`,
+      };
+    }
+
+    return { ok: true };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || String(err),
+    };
+  }
+}
+
+/**
+ * Kirim pesan uji coba ke Bitunix Super Alert Webhook
+ */
+export async function sendTestBitunixWebhookNotification(
+  webhookUrl: string,
+  customTemplate?: string,
+  fetchImpl: NotificationFetchFn = universalFetch
+): Promise<ChannelDispatchResult> {
+  const payload = formatBitunixWebhookPayload(
+    {
+      kind: 'price',
+      symbol: 'BTCUSDT',
+      targetPrice: 95000,
+      actualPrice: 95000,
+      condition: 'crossing_up',
+      label: 'Tes Notifikasi Bitunix dari trawangan',
+      timestamp: Date.now(),
+    },
+    customTemplate
+  );
+  return sendBitunixWebhookNotification(webhookUrl, payload, fetchImpl);
+}
+
+/**
+ * Kirim notifikasi alert ke kanal eksternal aktif (Telegram, Discord, & Bitunix) secara paralel & fail-isolated
  */
 export function dispatchExternalAlertNotifications(
   event: AlertNotificationEvent,
@@ -521,6 +679,8 @@ export function dispatchExternalAlertNotifications(
       if (!res.ok) {
         console.warn('[Notification:Telegram] Gagal mengirim alert:', res.error);
       }
+    }).catch((err) => {
+      console.warn('[Notification:Telegram] Error tak terduga:', err);
     });
   }
 
@@ -534,6 +694,23 @@ export function dispatchExternalAlertNotifications(
       if (!res.ok) {
         console.warn('[Notification:Discord] Gagal mengirim alert:', res.error);
       }
+    }).catch((err) => {
+      console.warn('[Notification:Discord] Error tak terduga:', err);
+    });
+  }
+
+  if (config.bitunixWebhookEnabled && isValidBitunixWebhookUrl(config.bitunixWebhookUrl)) {
+    const bitunixPayload = formatBitunixWebhookPayload(event, config.bitunixWebhookTemplate);
+    void sendBitunixWebhookNotification(
+      config.bitunixWebhookUrl!,
+      bitunixPayload,
+      fetchImpl
+    ).then((res) => {
+      if (!res.ok) {
+        console.warn('[Notification:Bitunix] Gagal mengirim alert:', res.error);
+      }
+    }).catch((err) => {
+      console.warn('[Notification:Bitunix] Error tak terduga:', err);
     });
   }
 }

@@ -11,7 +11,7 @@ export interface UniversalResponse {
 }
 
 export interface UniversalFetchOptions {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'POST' | 'PUT';
   body?: string;
   timeoutMs?: number;
   headers?: Record<string, string>;
@@ -38,10 +38,12 @@ export async function universalFetch(
   url: string,
   options?: UniversalFetchOptions
 ): Promise<UniversalResponse> {
-  const method = (options?.method || 'GET').toUpperCase() as 'GET' | 'POST';
+  const method = (options?.method || 'GET').toUpperCase() as 'GET' | 'POST' | 'PUT';
+  const hasCustomHeaders = Boolean(options?.headers && Object.keys(options.headers).length > 0);
 
-  // Jalur Tauri native IPC meneruskan GET via http_get dan POST via http_post agar bebas CORS di desktop
-  if (isTauriEnvironment() && (method === 'GET' || method === 'POST')) {
+  // Jalur Tauri native IPC meneruskan GET (tanpa header kustom) via http_get dan POST via http_post.
+  // Permintaan PUT dan GET ber-header kustom (mis. Authorization Bearer ke Cloud Relay) diteruskan ke global fetch.
+  if (isTauriEnvironment() && ((method === 'GET' && !hasCustomHeaders) || method === 'POST')) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const timeoutSecs = Math.max(1, Math.ceil((options?.timeoutMs || DEFAULT_HTTP_TIMEOUT_MS) / 1000));
@@ -110,7 +112,7 @@ export async function universalFetch(
     ...(options?.headers || {}),
   };
   const hasContentType = Object.keys(mergedHeaders).some((k) => k.toLowerCase() === 'content-type');
-  if (method === 'POST' && options?.body !== undefined && !hasContentType) {
+  if ((method === 'POST' || method === 'PUT') && options?.body !== undefined && !hasContentType) {
     mergedHeaders['Content-Type'] = 'application/json';
   }
 
