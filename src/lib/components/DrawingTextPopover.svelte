@@ -1,42 +1,30 @@
 <script lang="ts">
-  import {
-    Type,
-    Bold,
-    Italic,
-    AlignLeft,
-    AlignCenter,
-    AlignRight,
-    AlignVerticalJustifyStart,
-    AlignVerticalJustifyCenter,
-    AlignVerticalJustifyEnd,
-    X,
-  } from '@lucide/svelte';
+  import { Type, Bold, Italic, X } from '@lucide/svelte';
   import { tr } from '../i18n';
   import {
-    DRAWING_FONT_SIZE_PRESETS,
-    MIN_DRAWING_FONT_SIZE,
-    MAX_DRAWING_FONT_SIZE,
-    clampDrawingFontSize,
-    fontSizeToVelaSize,
+    VELA_RENDERED_SIZE_PRESETS,
     normalizeDrawingText,
-    type DrawingTextHAlign,
-    type DrawingTextVAlign,
+    supportsStyleBackground,
+    type NormalizedDrawingText,
   } from '../services/drawingTextHelper';
   import type { DrawingLike } from '../services/drawingTemplateService';
 
   interface Props {
     drawing: DrawingLike;
+    drawingText?: NormalizedDrawingText;
     onUpdateText: (patch: Record<string, unknown>) => void;
     onClose?: () => void;
   }
 
-  let { drawing, onUpdateText, onClose }: Props = $props();
+  let { drawing, drawingText, onUpdateText, onClose }: Props = $props();
 
-  let currentText = $derived.by(() => normalizeDrawingText(drawing?.text));
+  let currentText = $derived(drawingText ?? normalizeDrawingText(drawing?.text));
+  let canStyleBackground = $derived(supportsStyleBackground(drawing?.type));
   let hasBackground = $derived(
     Boolean(
       currentText.backgroundColor &&
-        currentText.backgroundColor.trim().toLowerCase() !== 'transparent'
+        currentText.backgroundColor.trim().toLowerCase() !== 'transparent' &&
+        currentText.backgroundColor.trim().toLowerCase() !== 'rgba(0, 0, 0, 0)'
     )
   );
   let effectiveBgColor = $derived(hasBackground ? currentText.backgroundColor! : '#1e293b');
@@ -53,14 +41,6 @@
     onUpdateText(patch);
   }
 
-  function handleFontSizeInput(e: Event) {
-    const raw = (e.currentTarget as HTMLInputElement).value;
-    const num = Number(raw);
-    if (!Number.isFinite(num)) return;
-    const clamped = clampDrawingFontSize(num);
-    applyPatch({ fontSize: clamped, size: fontSizeToVelaSize(clamped) });
-  }
-
   function handleToggleBackground(e: Event) {
     const checked = (e.currentTarget as HTMLInputElement).checked;
     if (checked) {
@@ -74,18 +54,6 @@
       });
     }
   }
-
-  const hAlignItems: Array<{ id: DrawingTextHAlign; labelId: string; labelJv: string; labelEn: string }> = [
-    { id: 'left', labelJv: 'Kiwa', labelId: 'Kiri', labelEn: 'Left' },
-    { id: 'center', labelJv: 'Tengah', labelId: 'Tengah', labelEn: 'Center' },
-    { id: 'right', labelJv: 'Tengen', labelId: 'Kanan', labelEn: 'Right' },
-  ];
-
-  const vAlignItems: Array<{ id: DrawingTextVAlign; labelId: string; labelJv: string; labelEn: string }> = [
-    { id: 'top', labelJv: 'Dhuwur', labelId: 'Atas', labelEn: 'Top' },
-    { id: 'center', labelJv: 'Tengah', labelId: 'Tengah', labelEn: 'Middle' },
-    { id: 'bottom', labelJv: 'Ngisor', labelId: 'Bawah', labelEn: 'Bottom' },
-  ];
 </script>
 
 <div
@@ -105,7 +73,7 @@
   <div class="dtxt-header">
     <div class="dtxt-title-group">
       <Type size={13} class="dtxt-title-icon" />
-      <span class="dtxt-title">{$tr('Tipografi Teks', 'Pengaturan Teks', 'Text Typography')}</span>
+      <span class="dtxt-title">{$tr('Tipografi Teks', 'Teks & Tipografi', 'Text & Typography')}</span>
     </div>
     {#if onClose}
       <button
@@ -137,46 +105,28 @@
     ></textarea>
   </div>
 
-  <!-- Ukuran Font & Gaya Huruf -->
+  <!-- 5 Ukuran Nyata Renderer Vela -->
   <div class="dtxt-section">
     <div class="dtxt-label-row">
-      <span class="dtxt-label">{$tr('Ukuran Font', 'Ukuran Font', 'Font Size')}</span>
-      <span class="dtxt-enum-badge mono-nums">{currentText.fontSize}px · {currentText.size}</span>
+      <span class="dtxt-label">{$tr('Ukuran Teks', 'Ukuran Teks', 'Text Size')}</span>
+      <span class="dtxt-enum-badge mono-nums">{currentText.fontSize}px</span>
     </div>
-    <div class="dtxt-preset-grid">
-      {#each DRAWING_FONT_SIZE_PRESETS as preset (preset)}
+    <div class="dtxt-size-grid">
+      {#each VELA_RENDERED_SIZE_PRESETS as preset (preset.size)}
         <button
           type="button"
-          class="dtxt-chip mono-nums {currentText.fontSize === preset ? 'is-active' : ''}"
-          onclick={() => applyPatch({ fontSize: preset, size: fontSizeToVelaSize(preset) })}
+          class="dtxt-chip mono-nums {currentText.size === preset.size ? 'is-active' : ''}"
+          title="{preset.label} ({preset.px}px)"
+          onclick={() => applyPatch({ fontSize: preset.px, size: preset.size })}
         >
-          {preset}
+          <span class="dtxt-chip-label">{preset.label}</span>
+          <span class="dtxt-chip-px">{preset.px}</span>
         </button>
       {/each}
     </div>
-    <div class="dtxt-inline-row">
-      <input
-        type="range"
-        class="dtxt-range"
-        min={MIN_DRAWING_FONT_SIZE}
-        max={MAX_DRAWING_FONT_SIZE}
-        step="1"
-        value={currentText.fontSize}
-        aria-label={$tr('Geser ukuran font', 'Geser ukuran font', 'Font size slider')}
-        oninput={handleFontSizeInput}
-      />
-      <input
-        type="number"
-        class="dtxt-num-input mono-nums"
-        min={MIN_DRAWING_FONT_SIZE}
-        max={MAX_DRAWING_FONT_SIZE}
-        value={currentText.fontSize}
-        aria-label={$tr('Ukuran font piksel', 'Ukuran font piksel', 'Font size pixels')}
-        onchange={handleFontSizeInput}
-      />
-    </div>
   </div>
 
+  <!-- Gaya & Warna Teks -->
   <div class="dtxt-section dtxt-style-row">
     <button
       type="button"
@@ -206,131 +156,94 @@
     </label>
   </div>
 
-  <!-- Alignment -->
-  <div class="dtxt-section dtxt-align-grid">
-    <div class="dtxt-align-col">
-      <span class="dtxt-label">{$tr('Rata Horisontal', 'Rata Horizontal', 'H-Align')}</span>
-      <div class="dtxt-seg-group">
-        {#each hAlignItems as item (item.id)}
-          <button
-            type="button"
-            class="dtxt-seg-btn {currentText.hAlign === item.id ? 'is-active' : ''}"
-            title={$tr(item.labelJv, item.labelId, item.labelEn)}
-            onclick={() => applyPatch({ hAlign: item.id })}
-          >
-            {#if item.id === 'left'}
-              <AlignLeft size={12} />
-            {:else if item.id === 'center'}
-              <AlignCenter size={12} />
-            {:else}
-              <AlignRight size={12} />
-            {/if}
-          </button>
-        {/each}
-      </div>
-    </div>
-    <div class="dtxt-align-col">
-      <span class="dtxt-label">{$tr('Rata Vertikal', 'Rata Vertikal', 'V-Align')}</span>
-      <div class="dtxt-seg-group">
-        {#each vAlignItems as item (item.id)}
-          <button
-            type="button"
-            class="dtxt-seg-btn {currentText.vAlign === item.id ? 'is-active' : ''}"
-            title={$tr(item.labelJv, item.labelId, item.labelEn)}
-            onclick={() => applyPatch({ vAlign: item.id })}
-          >
-            {#if item.id === 'top'}
-              <AlignVerticalJustifyStart size={12} />
-            {:else if item.id === 'center'}
-              <AlignVerticalJustifyCenter size={12} />
-            {:else}
-              <AlignVerticalJustifyEnd size={12} />
-            {/if}
-          </button>
-        {/each}
-      </div>
-    </div>
-  </div>
+  <!-- Latar & Border hanya tampil pada tipe yang benar-benar menggambar fill/stroke di kanvas Vela -->
+  {#if canStyleBackground}
+    <div class="dtxt-section">
+      <label class="dtxt-check-row">
+        <input
+          type="checkbox"
+          checked={hasBackground}
+          onchange={handleToggleBackground}
+        />
+        <span>{$tr('Latar Belakang Bentuk', 'Latar Belakang Bentuk', 'Shape Background')}</span>
+      </label>
 
-  <!-- Latar & Border (opt-in) -->
-  <div class="dtxt-section">
-    <label class="dtxt-check-row">
-      <input
-        type="checkbox"
-        checked={hasBackground}
-        onchange={handleToggleBackground}
-      />
-      <span>{$tr('Aktifno Latar Belakang', 'Aktifkan Latar Belakang', 'Enable Background')}</span>
-    </label>
+      {#if hasBackground}
+        <div class="dtxt-inline-row">
+          <input
+            type="color"
+            class="dtxt-swatch-input"
+            value={effectiveBgColor}
+            aria-label={$tr('Werna latar', 'Warna latar', 'Background color')}
+            oninput={(e) =>
+              applyPatch({
+                backgroundColor: (e.currentTarget as HTMLInputElement).value,
+                backgroundOpacity: effectiveBgOpacity,
+              })}
+          />
+          <input
+            type="range"
+            class="dtxt-range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={effectiveBgOpacity}
+            aria-label={$tr('Opasitas latar', 'Opasitas latar', 'Background opacity')}
+            oninput={(e) =>
+              applyPatch({
+                backgroundColor: effectiveBgColor,
+                backgroundOpacity: Number((e.currentTarget as HTMLInputElement).value),
+              })}
+          />
+          <span class="dtxt-opacity-val mono-nums">{Math.round(effectiveBgOpacity * 100)}%</span>
+        </div>
+      {/if}
 
-    {#if hasBackground}
-      <div class="dtxt-inline-row">
+      <div class="dtxt-inline-row dtxt-border-row">
+        <span class="dtxt-label">{$tr('Border', 'Border', 'Border')}</span>
         <input
           type="color"
           class="dtxt-swatch-input"
-          value={effectiveBgColor}
-          aria-label={$tr('Werna latar', 'Warna latar', 'Background color')}
-          oninput={(e) =>
-            applyPatch({
-              backgroundColor: (e.currentTarget as HTMLInputElement).value,
-              backgroundOpacity: effectiveBgOpacity,
-            })}
+          value={effectiveBorderColor}
+          aria-label={$tr('Werna border', 'Warna border', 'Border color')}
+          oninput={(e) => applyPatch({ borderColor: (e.currentTarget as HTMLInputElement).value })}
         />
         <input
-          type="range"
-          class="dtxt-range"
+          type="number"
+          class="dtxt-num-input mono-nums"
           min="0"
-          max="1"
-          step="0.05"
-          value={effectiveBgOpacity}
-          aria-label={$tr('Opasitas latar', 'Opasitas latar', 'Background opacity')}
-          oninput={(e) =>
-            applyPatch({
-              backgroundColor: effectiveBgColor,
-              backgroundOpacity: Number((e.currentTarget as HTMLInputElement).value),
-            })}
+          max="6"
+          step="0.5"
+          value={effectiveBorderWidth}
+          aria-label={$tr('Tebel border', 'Tebal border', 'Border width')}
+          onchange={(e) => applyPatch({ borderWidth: Number((e.currentTarget as HTMLInputElement).value) })}
         />
-        <span class="dtxt-opacity-val mono-nums">{Math.round(effectiveBgOpacity * 100)}%</span>
+        <span class="dtxt-unit">px</span>
       </div>
-    {/if}
-
-    <div class="dtxt-inline-row dtxt-border-row">
-      <span class="dtxt-label">{$tr('Border', 'Border', 'Border')}</span>
-      <input
-        type="color"
-        class="dtxt-swatch-input"
-        value={effectiveBorderColor}
-        aria-label={$tr('Werna border', 'Warna border', 'Border color')}
-        oninput={(e) => applyPatch({ borderColor: (e.currentTarget as HTMLInputElement).value })}
-      />
-      <input
-        type="number"
-        class="dtxt-num-input mono-nums"
-        min="0"
-        max="6"
-        step="0.5"
-        value={effectiveBorderWidth}
-        aria-label={$tr('Tebel border', 'Tebal border', 'Border width')}
-        onchange={(e) => applyPatch({ borderWidth: Number((e.currentTarget as HTMLInputElement).value) })}
-      />
-      <span class="dtxt-unit">px</span>
     </div>
-  </div>
+  {:else}
+    <div class="dtxt-hint">
+      {$tr(
+        'Posisi & garis label ngetutke bentuk asli Vela. Kanggo latar/border, gunakno Box, Note, utawa Callout.',
+        'Posisi label mengikuti aturan engine Vela. Untuk latar/border teks, gunakan Box, Note, atau Callout.',
+        'Label placement follows Vela defaults. For background/border plates, use Box, Note, or Callout.'
+      )}
+    </div>
+  {/if}
 </div>
 
 <style>
   .dtxt-popover {
     width: 268px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
     background-color: var(--bg-panel, #171717);
     color: var(--text-main, #f7f7f7);
     border: 1px solid var(--border-medium, #2c2c2c);
     border-radius: var(--radius-lg, 8px);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-    padding: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    z-index: 1250;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
     user-select: none;
   }
 
@@ -338,13 +251,13 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 6px;
-    background-color: var(--bg-elevated, #1e1e1e);
-    border-radius: var(--radius-sm, 5px);
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-subtle, #202020);
   }
 
   .dtxt-title-group {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
   }
@@ -354,20 +267,22 @@
   }
 
   .dtxt-title {
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 700;
     color: var(--text-main, #f7f7f7);
   }
 
   .dtxt-close-btn {
-    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
     border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: transparent;
     color: var(--text-muted, #a3a3a3);
     cursor: pointer;
-    padding: 2px;
-    border-radius: var(--radius-xs, 4px);
-    display: flex;
-    align-items: center;
   }
 
   .dtxt-close-btn:hover {
@@ -378,64 +293,80 @@
   .dtxt-section {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    padding: 5px 6px;
-    background-color: var(--bg-container, #141414);
-    border-radius: var(--radius-sm, 5px);
+    gap: 6px;
   }
 
   .dtxt-label-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 6px;
   }
 
   .dtxt-label {
-    font-size: 10px;
+    font-size: 10.5px;
     font-weight: 600;
     color: var(--text-muted, #a3a3a3);
   }
 
   .dtxt-enum-badge {
     font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background-color: var(--bg-elevated, #1e1e1e);
     color: var(--brand-cyan, #38bdf8);
   }
 
   .dtxt-textarea {
     width: 100%;
+    box-sizing: border-box;
     resize: vertical;
     min-height: 44px;
-    background-color: var(--bg-base, #121212);
+    padding: 6px 8px;
+    background-color: var(--bg-elevated, #1e1e1e);
+    color: var(--text-main, #f7f7f7);
     border: none;
     border-radius: var(--radius-sm, 5px);
-    color: var(--text-main, #f7f7f7);
-    font-size: 11px;
-    padding: 5px 7px;
-    outline: none;
-    box-sizing: border-box;
+    font-size: 11.5px;
     font-family: inherit;
+    outline: none;
   }
 
   .dtxt-textarea:focus {
-    box-shadow: 0 0 0 1.5px var(--border-focus, #ff69b4);
+    box-shadow: 0 0 0 1px var(--brand-primary, #ff69b4);
   }
 
-  .dtxt-preset-grid {
+  .dtxt-size-grid {
     display: grid;
-    grid-template-columns: repeat(8, 1fr);
-    gap: 3px;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
   }
 
   .dtxt-chip {
-    height: 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 5px 2px;
     border: none;
-    border-radius: var(--radius-xs, 4px);
+    border-radius: var(--radius-sm, 5px);
     background-color: var(--bg-elevated, #1e1e1e);
     color: var(--text-muted, #a3a3a3);
-    font-size: 10px;
-    font-weight: 600;
     cursor: pointer;
-    padding: 0;
+  }
+
+  .dtxt-chip-label {
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  .dtxt-chip-px {
+    font-size: 9px;
+    opacity: 0.75;
+    line-height: 1.1;
   }
 
   .dtxt-chip:hover {
@@ -444,8 +375,8 @@
   }
 
   .dtxt-chip.is-active {
-    background-color: var(--brand-primary, #ff69b4);
-    color: var(--on-brand-primary, #000000);
+    background-color: color-mix(in srgb, var(--brand-primary, #ff69b4) 22%, var(--bg-elevated, #1e1e1e));
+    color: var(--brand-primary, #ff69b4);
   }
 
   .dtxt-inline-row {
@@ -461,30 +392,30 @@
   }
 
   .dtxt-num-input {
-    width: 46px;
+    width: 48px;
     height: 24px;
-    background-color: var(--bg-base, #121212);
-    border: none;
-    border-radius: var(--radius-xs, 4px);
-    color: var(--text-main, #f7f7f7);
-    font-size: 11px;
+    padding: 0 5px;
     text-align: center;
+    background-color: var(--bg-elevated, #1e1e1e);
+    color: var(--text-main, #f7f7f7);
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    font-size: 11px;
     outline: none;
   }
 
   .dtxt-style-row {
     flex-direction: row;
     align-items: center;
-    justify-content: space-between;
+    gap: 6px;
   }
 
   .dtxt-toggle-btn {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    gap: 4px;
+    gap: 3px;
     height: 26px;
-    padding: 0 10px;
+    padding: 0 9px;
     border: none;
     border-radius: var(--radius-sm, 5px);
     background-color: var(--bg-elevated, #1e1e1e);
@@ -500,14 +431,19 @@
   }
 
   .dtxt-toggle-btn.is-active {
-    background-color: var(--brand-cyan, #38bdf8);
-    color: #0b0f17;
+    background-color: color-mix(in srgb, var(--brand-primary, #ff69b4) 22%, var(--bg-elevated, #1e1e1e));
+    color: var(--brand-primary, #ff69b4);
   }
 
   .dtxt-color-field {
+    margin-left: auto;
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    height: 26px;
+    padding: 0 7px;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-elevated, #1e1e1e);
     font-size: 10.5px;
     color: var(--text-muted, #a3a3a3);
     cursor: pointer;
@@ -515,65 +451,25 @@
 
   .dtxt-color-field input[type='color'],
   .dtxt-swatch-input {
-    width: 24px;
-    height: 22px;
-    border: none;
-    border-radius: var(--radius-xs, 4px);
-    background: transparent;
+    width: 18px;
+    height: 18px;
     padding: 0;
-    cursor: pointer;
-  }
-
-  .dtxt-align-grid {
-    flex-direction: row;
-    gap: 8px;
-  }
-
-  .dtxt-align-col {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .dtxt-seg-group {
-    display: flex;
-    gap: 3px;
-  }
-
-  .dtxt-seg-btn {
-    flex: 1;
-    height: 24px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     border: none;
-    border-radius: var(--radius-xs, 4px);
-    background-color: var(--bg-elevated, #1e1e1e);
-    color: var(--text-muted, #a3a3a3);
+    border-radius: 3px;
+    background: transparent;
     cursor: pointer;
-  }
-
-  .dtxt-seg-btn:hover {
-    background-color: var(--bg-hover, #262626);
-    color: var(--text-main, #f7f7f7);
-  }
-
-  .dtxt-seg-btn.is-active {
-    background-color: var(--brand-primary, #ff69b4);
-    color: var(--on-brand-primary, #000000);
   }
 
   .dtxt-check-row {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 10.5px;
+    font-size: 11px;
     color: var(--text-main, #f7f7f7);
     cursor: pointer;
   }
 
-  .dtxt-check-row input {
+  .dtxt-check-row input[type='checkbox'] {
     accent-color: var(--brand-primary, #ff69b4);
     cursor: pointer;
   }
@@ -587,10 +483,19 @@
   }
 
   .dtxt-border-row {
-    margin-top: 2px;
+    padding-top: 2px;
   }
 
   .dtxt-border-row .dtxt-label {
-    flex: 1;
+    margin-right: auto;
+  }
+
+  .dtxt-hint {
+    font-size: 10px;
+    line-height: 1.4;
+    color: var(--text-muted, #a3a3a3);
+    background-color: var(--bg-elevated, #1e1e1e);
+    border-radius: var(--radius-sm, 5px);
+    padding: 6px 8px;
   }
 </style>

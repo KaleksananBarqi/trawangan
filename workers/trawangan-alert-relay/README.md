@@ -23,11 +23,15 @@ Authorization: Bearer <RELAY_SECRET>
 
 | Nama | Wajib | Keterangan |
 |---|---|---|
-| `RELAY_SECRET` | Ya | Secret acak untuk autentikasi dari trawangan Desktop |
+| `RELAY_SECRET` | Ya | Secret acak untuk autentikasi dari `trawangan` desktop |
 | `BITUNIX_WEBHOOK_URL` | Disarankan | URL Bitunix Super Alert Webhook (`https://...`) |
 | `BITUNIX_WEBHOOK_TEMPLATE` | Opsional | Template JSON/teks (`{{symbol}}`, `{{price}}`, `{{target}}`, `{{condition}}`, `{{label}}`, `{{time}}`) |
 | `TELEGRAM_BOT_TOKEN` | Opsional | Token bot Telegram dari `@BotFather` |
 | `TELEGRAM_CHAT_ID` | Opsional | Chat ID Telegram tujuan |
+
+## Deploy via Cloudflare Dashboard (Tanpa Terminal)
+
+Salin seluruh isi file **`worker-dashboard.js`** (JavaScript murni hasil transpilasi `src/index.ts`, nol dependency), tempel di editor **Edit code** Worker Anda, lalu klik **Deploy**. Langkah klik-per-klik tersedia di [`../../docs/guides/cloud-alert-relay-bitunix.md`](../../docs/guides/cloud-alert-relay-bitunix.md).
 
 ## Deploy via Wrangler CLI
 

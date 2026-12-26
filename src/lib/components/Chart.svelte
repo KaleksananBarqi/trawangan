@@ -19,7 +19,7 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte';
   import './chart.css';
-  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate, Settings, Trash2, Type, Bold, Italic } from '@lucide/svelte';
+  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate, Type } from '@lucide/svelte';
   import { ChartSessionController } from '../services/chartSessionController';
   import {
     chartDrawingController,
@@ -29,9 +29,6 @@
   } from '../services/chartDrawingController';
   import { drawingTemplateService } from '../services/drawingTemplateService';
   import {
-    DRAWING_FONT_SIZE_PRESETS,
-    clampDrawingFontSize,
-    fontSizeToVelaSize,
     isTextCapableDrawingType,
     normalizeDrawingText,
   } from '../services/drawingTextHelper';
@@ -248,9 +245,11 @@
   let currentActiveDrawingTool = $state<DrawingToolType | null>(null);
   let selectedDrawingId = $state<string | null>(null);
   let activeDrawingsSnapshot = $state.raw<ChartDrawingItem[]>([]);
+  let drawingStateTick = $state(0);
   let isSelectedTemplatesOpen = $state(false);
   let isSelectedTextSettingsOpen = $state(false);
   let selectedDrawing = $derived.by(() => {
+    void drawingStateTick;
     if (!selectedDrawingId) return null;
     return activeDrawingsSnapshot.find((d) => d?.id === selectedDrawingId) ?? null;
   });
@@ -260,7 +259,10 @@
     return getToolMeta(t as DrawingToolType)?.label || t;
   });
   let isSelectedTextCapable = $derived(isTextCapableDrawingType(selectedDrawing?.type));
-  let selectedDrawingText = $derived.by(() => normalizeDrawingText(selectedDrawing?.text));
+  let selectedDrawingText = $derived.by(() => {
+    void drawingStateTick;
+    return normalizeDrawingText(selectedDrawing?.text);
+  });
   let isSelectedTrendlineAlertable = $derived.by(() => {
     return extractTrendlineGeometryFromDrawing(selectedDrawing) !== null;
   });
@@ -502,6 +504,8 @@
         }
       }
       activeDrawingsSnapshot = (st.activeDrawings || []) as ChartDrawingItem[];
+      // Naikkan tick agar derived tipografi ikut segar meski Vela memutasi instance drawing yang sama
+      drawingStateTick += 1;
       const nextHandpull = st.activeTool === 'handpull';
       if (isHandpullActive !== nextHandpull) isHandpullActive = nextHandpull;
       const prevGesture = isGestureActive;
@@ -1664,104 +1668,11 @@
       <div class="sdb-divider"></div>
 
       {#if isSelectedTextCapable}
-        <div class="sdb-font-group">
-          <select
-            class="sdb-font-select mono-nums"
-            title={$tr('Preset Ukuran Font', 'Preset Ukuran Font', 'Font Size Preset')}
-            aria-label={$tr('Preset ukuran font', 'Preset ukuran font', 'Font size preset')}
-            value={DRAWING_FONT_SIZE_PRESETS.includes(selectedDrawingText.fontSize as any)
-              ? String(selectedDrawingText.fontSize)
-              : ''}
-            onchange={(e) => {
-              const px = clampDrawingFontSize((e.currentTarget as HTMLSelectElement).value);
-              if (selectedDrawing?.id) {
-                chartDrawingController.updateDrawingText(selectedDrawing.id, {
-                  fontSize: px,
-                  size: fontSizeToVelaSize(px),
-                });
-              }
-            }}
-          >
-            <option value="" disabled>{selectedDrawingText.fontSize}px</option>
-            {#each DRAWING_FONT_SIZE_PRESETS as preset (preset)}
-              <option value={String(preset)}>{preset}px</option>
-            {/each}
-          </select>
-          <input
-            type="number"
-            class="sdb-font-input mono-nums"
-            min="8"
-            max="48"
-            value={selectedDrawingText.fontSize}
-            title={$tr('Ukuran Font (8-48px)', 'Ukuran Font (8-48px)', 'Font Size (8-48px)')}
-            aria-label={$tr('Ukuran font', 'Ukuran font', 'Font size')}
-            onchange={(e) => {
-              const px = clampDrawingFontSize((e.currentTarget as HTMLInputElement).value);
-              if (selectedDrawing?.id) {
-                chartDrawingController.updateDrawingText(selectedDrawing.id, {
-                  fontSize: px,
-                  size: fontSizeToVelaSize(px),
-                });
-              }
-            }}
-          />
-        </div>
-
-        <button
-          type="button"
-          class="sdb-btn icon-only {selectedDrawingText.bold ? 'active' : ''}"
-          title={$tr('Kandel (Bold)', 'Tebal (Bold)', 'Bold')}
-          onclick={(e) => {
-            e.stopPropagation();
-            if (selectedDrawing?.id) {
-              chartDrawingController.updateDrawingText(selectedDrawing.id, {
-                bold: !selectedDrawingText.bold,
-              });
-            }
-          }}
-        >
-          <Bold size={12} />
-        </button>
-
-        <button
-          type="button"
-          class="sdb-btn icon-only {selectedDrawingText.italic ? 'active' : ''}"
-          title={$tr('Miring (Italic)', 'Miring (Italic)', 'Italic')}
-          onclick={(e) => {
-            e.stopPropagation();
-            if (selectedDrawing?.id) {
-              chartDrawingController.updateDrawingText(selectedDrawing.id, {
-                italic: !selectedDrawingText.italic,
-              });
-            }
-          }}
-        >
-          <Italic size={12} />
-        </button>
-
-        <label
-          class="sdb-color-wrap"
-          title={$tr('Werna Teks', 'Warna Teks', 'Text Color')}
-        >
-          <input
-            type="color"
-            value={selectedDrawingText.color || '#f7f7f7'}
-            aria-label={$tr('Werna teks', 'Warna teks', 'Text color')}
-            oninput={(e) => {
-              if (selectedDrawing?.id) {
-                chartDrawingController.updateDrawingText(selectedDrawing.id, {
-                  color: (e.currentTarget as HTMLInputElement).value,
-                });
-              }
-            }}
-          />
-        </label>
-
         <div class="sdb-template-anchor">
           <button
             type="button"
             class="sdb-btn {isSelectedTextSettingsOpen ? 'active' : ''}"
-            title={$tr('Setelan Teks Lengkap', 'Pengaturan Teks Lengkap', 'Full Text Settings')}
+            title={$tr('Atur Teks & Tipografi', 'Atur Teks & Tipografi', 'Text & Typography')}
             onclick={(e) => {
               e.stopPropagation();
               isSelectedTextSettingsOpen = !isSelectedTextSettingsOpen;
@@ -1776,6 +1687,7 @@
             <div class="sdb-popover-wrap">
               <DrawingTextPopover
                 drawing={selectedDrawing}
+                drawingText={selectedDrawingText}
                 onUpdateText={(patch) => {
                   if (selectedDrawing?.id) {
                     chartDrawingController.updateDrawingText(selectedDrawing.id, patch);
@@ -1786,7 +1698,6 @@
             </div>
           {/if}
         </div>
-        <div class="sdb-divider"></div>
       {/if}
 
       <div class="sdb-template-anchor">
@@ -1844,30 +1755,6 @@
           {/if}
         </button>
       {/if}
-
-      <button
-        type="button"
-        class="sdb-btn icon-only"
-        title={$tr('Setelan Objek Gambar', 'Pengaturan Objek Gambar', 'Drawing Settings')}
-        onclick={(e) => {
-          e.stopPropagation();
-          if (selectedDrawing?.id) chartDrawingController.openDrawingSettings(selectedDrawing.id);
-        }}
-      >
-        <Settings size={12} />
-      </button>
-
-      <button
-        type="button"
-        class="sdb-btn icon-only danger"
-        title={$tr('Busek Objek Gambar', 'Hapus Objek Gambar', 'Delete Drawing')}
-        onclick={(e) => {
-          e.stopPropagation();
-          if (selectedDrawing?.id) chartDrawingController.deleteDrawing(selectedDrawing.id);
-        }}
-      >
-        <Trash2 size={12} />
-      </button>
     </div>
   {/if}
 

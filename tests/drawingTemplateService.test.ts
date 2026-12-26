@@ -480,7 +480,7 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
     assert.equal(savedBox.text.fontSize, 24);
     assert.equal(savedBox.text.size, 'huge');
     assert.equal(savedBox.text.bold, true);
-    assert.equal(savedBox.style.fillColor, '#1E293B');
+    assert.equal(savedBox.style.fillColor, 'rgba(30, 41, 59, 0.5)');
     assert.equal(savedBox.style.fillOpacity, 0.5);
     assert.equal(savedBox.style.lineColor, '#38BDF8');
 

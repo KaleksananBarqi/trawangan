@@ -73,9 +73,9 @@ export const TEXT_CAPABLE_DRAWING_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Tipe bentuk yang mendukung pemetaan opt-in `backgroundColor`/`borderColor` ke `drawing.style`.
+ * Daftar tipe drawing yang benar-benar menggambar background & border via `drawing.style` di Vela native.
  */
-const STYLE_BACKGROUND_CAPABLE_TYPES: ReadonlySet<string> = new Set([
+export const STYLE_BACKGROUND_CAPABLE_TYPES: ReadonlySet<string> = new Set([
   'box',
   'rotatedrect',
   'circle',
@@ -89,6 +89,21 @@ const STYLE_BACKGROUND_CAPABLE_TYPES: ReadonlySet<string> = new Set([
   'signpost',
 ]);
 
+/**
+ * 5 ukuran tipografi asli yang benar-benar dirender berbeda oleh `@luxalgo/vela@0.8.3` (`namedFontSize`).
+ */
+export const VELA_RENDERED_SIZE_PRESETS: ReadonlyArray<{
+  size: Exclude<VelaTextSize, 'auto'>;
+  px: number;
+  label: string;
+}> = [
+  { size: 'tiny', px: 10, label: 'Tiny' },
+  { size: 'small', px: 12, label: 'Small' },
+  { size: 'normal', px: 14, label: 'Normal' },
+  { size: 'large', px: 18, label: 'Large' },
+  { size: 'huge', px: 28, label: 'Huge' },
+];
+
 export function isValidVelaTextSize(value: unknown): value is VelaTextSize {
   return typeof value === 'string' && (VELA_TEXT_SIZES as readonly string[]).includes(value);
 }
@@ -99,6 +114,43 @@ export function isValidVelaTextSize(value: unknown): value is VelaTextSize {
 export function isTextCapableDrawingType(type: string | null | undefined): boolean {
   if (!type || typeof type !== 'string') return false;
   return TEXT_CAPABLE_DRAWING_TYPES.has(type.trim().toLowerCase());
+}
+
+/**
+ * Memeriksa apakah tipe drawing benar-benar merender background & border dari `drawing.style` di kanvas Vela.
+ */
+export function supportsStyleBackground(type: string | null | undefined): boolean {
+  if (!type || typeof type !== 'string') return false;
+  return STYLE_BACKGROUND_CAPABLE_TYPES.has(type.trim().toLowerCase());
+}
+
+/**
+ * Mengonversi warna hex (`#rgb` / `#rrggbb`) menjadi `rgba(...)` dengan opasitas `0..1`
+ * karena renderer `paintBubble`/`paintTextPlate` Vela hanya membaca `style.fillColor` tanpa `fillOpacity`.
+ */
+export function applyOpacityToColor(color: string, opacity?: number): string {
+  const clean = color.trim();
+  if (typeof opacity !== 'number' || !Number.isFinite(opacity)) return clean;
+  const alpha = Math.max(0, Math.min(1, Math.round(opacity * 100) / 100));
+  if (alpha >= 1) return clean;
+  const shortHex = /^#([0-9a-f]{3})$/i.exec(clean);
+  if (shortHex) {
+    const [r, g, b] = shortHex[1].split('').map((ch) => parseInt(ch + ch, 16));
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  const fullHex = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(clean);
+  if (fullHex) {
+    const hex = fullHex[1];
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  const rgbMatch = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(clean);
+  if (rgbMatch) {
+    return `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, ${alpha})`;
+  }
+  return clean;
 }
 
 /**
@@ -371,13 +423,19 @@ export function resolveDrawingStylePatchFromText(
   const patch: Record<string, unknown> = {};
   let changed = false;
 
+  // `fillOpacity` opsional tetap disertakan agar persistensi/template utuh, sementara alpha sudah tertanam di `fillColor`
   if (text.backgroundColor !== undefined) {
     const bgLower = text.backgroundColor.trim().toLowerCase();
-    patch.fillColor = bgLower === 'transparent' ? 'transparent' : text.backgroundColor;
-    changed = true;
-    if (bgLower !== 'transparent' && text.backgroundOpacity !== undefined) {
-      patch.fillOpacity = text.backgroundOpacity;
+    if (bgLower === 'transparent' || bgLower === 'rgba(0, 0, 0, 0)') {
+      patch.fillColor = 'transparent';
+    } else {
+      // Sematkan alpha langsung ke `fillColor` agar `paintBubble`/`paintTextPlate` Vela merender opasitas nyata
+      patch.fillColor = applyOpacityToColor(text.backgroundColor, text.backgroundOpacity);
+      if (text.backgroundOpacity !== undefined) {
+        patch.fillOpacity = text.backgroundOpacity;
+      }
     }
+    changed = true;
   }
 
   if (text.borderColor !== undefined) {
@@ -385,7 +443,7 @@ export function resolveDrawingStylePatchFromText(
     changed = true;
   }
 
-  if (text.borderWidth !== undefined && cleanType === 'box') {
+  if (text.borderWidth !== undefined) {
     patch.lineWidth = text.borderWidth;
     changed = true;
   }

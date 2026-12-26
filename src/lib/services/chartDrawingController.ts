@@ -3007,9 +3007,19 @@ export class ChartDrawingController {
               }
             }
             if (d.text) {
-              const normalized = isContextZone
-                ? normalizeDrawingText(d.text)
-                : normalizeDrawingText({ hAlign: 'center', vAlign: 'center' }, d.text);
+              const rawTextObj = typeof d.text === 'object' ? (d.text as Record<string, unknown>) : null;
+              const hasExplicitAlign = Boolean(
+                rawTextObj &&
+                  (rawTextObj.hAlign !== undefined ||
+                    rawTextObj.halign !== undefined ||
+                    rawTextObj.vAlign !== undefined ||
+                    rawTextObj.valign !== undefined ||
+                    rawTextObj.align !== undefined)
+              );
+              const normalized =
+                isContextZone || hasExplicitAlign
+                  ? normalizeDrawingText(d.text)
+                  : normalizeDrawingText({ hAlign: 'center', vAlign: 'center' }, d.text);
               d.text = normalized;
               const chartItem = typeof activeChart.drawings.get === 'function' ? activeChart.drawings.get(d.id) : null;
               if (chartItem) {

@@ -5,12 +5,15 @@ import {
   DRAWING_FONT_SIZE_PRESETS,
   MIN_DRAWING_FONT_SIZE,
   MAX_DRAWING_FONT_SIZE,
+  VELA_RENDERED_SIZE_PRESETS,
+  applyOpacityToColor,
   clampDrawingFontSize,
   fontSizeToVelaSize,
   velaSizeToFontSize,
   normalizeDrawingText,
   mergeDrawingTextTemplateStyle,
   isTextCapableDrawingType,
+  supportsStyleBackground,
   resolveDrawingStylePatchFromText,
 } from '../src/lib/services/drawingTextHelper';
 
@@ -137,6 +140,30 @@ describe('WS4: drawingTextHelper (kontrak tipografi terpadu)', () => {
     assert.equal(boxStyle?.fillColor, '#0EA5E9');
     assert.equal(boxStyle?.fillOpacity, 1);
     assert.equal(boxStyle?.lineColor, '#38BDF8');
+
+    // Callout juga wajib menerima rgba fillColor + lineWidth agar opasitas & border ter-render di Vela
+    const calloutStyle = resolveDrawingStylePatchFromText(
+      'callout',
+      normalizeDrawingText({
+        value: 'Catatan',
+        backgroundColor: '#0f172a',
+        backgroundOpacity: 0.6,
+        borderColor: '#ff69b4',
+        borderWidth: 1.5,
+      })
+    );
+    assert.equal(calloutStyle?.fillColor, 'rgba(15, 23, 42, 0.6)');
+    assert.equal(calloutStyle?.fillOpacity, 0.6);
+    assert.equal(calloutStyle?.lineColor, '#ff69b4');
+    assert.equal(calloutStyle?.lineWidth, 1.5);
+
+    assert.equal(applyOpacityToColor('#ff69b4', 0.5), 'rgba(255, 105, 180, 0.5)');
+    assert.equal(applyOpacityToColor('#fff', 0.25), 'rgba(255, 255, 255, 0.25)');
+    assert.equal(supportsStyleBackground('callout'), true);
+    assert.equal(supportsStyleBackground('box'), true);
+    assert.equal(supportsStyleBackground('trendline'), false);
+    assert.equal(supportsStyleBackground('text'), false);
+    assert.equal(VELA_RENDERED_SIZE_PRESETS.length, 5);
 
     const defaultBoxText = normalizeDrawingText({ value: 'Kotak Transparan' });
     const noOverride = resolveDrawingStylePatchFromText('box', defaultBoxText, { fillColor: 'transparent' });

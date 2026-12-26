@@ -112,7 +112,7 @@ describe('WS4: mcpHostAdapter typography normalization & partial merge', () => {
       assert.equal(created.text.hAlign, 'center');
       assert.equal(created.text.vAlign, 'center');
       assert.equal(created.text.bold, true);
-      assert.equal(created.style.fillColor, '#0F172A');
+      assert.equal(created.style.fillColor, 'rgba(15, 23, 42, 0.45)');
       assert.equal(created.style.fillOpacity, 0.45);
       assert.equal(created.style.lineColor, '#38BDF8');
 
