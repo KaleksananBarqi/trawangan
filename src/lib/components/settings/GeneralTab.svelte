@@ -24,9 +24,14 @@
     ChevronUp,
     Webhook,
     Download,
-    Code2
+    Code2,
+    ExternalLink
   } from '@lucide/svelte';
+  import { openExternalUrl } from '../../services/urlService';
   import workerDashboardCode from '../../../../workers/trawangan-alert-relay/worker-dashboard.js?raw';
+
+  const CLOUD_RELAY_GUIDE_URL =
+    'https://github.com/KaleksananBarqi/trawangan/blob/main/docs/guides/cloud-alert-relay-bitunix.md';
   import { THEME_PRESETS, resolveThemeConfig } from '../../constants/themes';
   import { t, tr, trInstant, SUPPORTED_LANGUAGES } from '../../i18n';
   import {
@@ -879,8 +884,17 @@
             <li>{$tr('Nang tab Settings Worker: (a) Bindings → sambungno KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET & BITUNIX_WEBHOOK_URL.', 'Di tab Settings Worker: (a) Bindings → hubungkan KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET & BITUNIX_WEBHOOK_URL.', 'In Worker Settings: (a) Bindings → bind KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → add Secrets RELAY_SECRET & BITUNIX_WEBHOOK_URL.')}</li>
             <li>{$tr('Salin URL workers.dev lan RELAY_SECRET nang kolom dhuwur, aktifno toggle, terus klik "Tes Koneksi & Tes Bitunix".', 'Salin URL workers.dev dan RELAY_SECRET ke kolom di atas, aktifkan toggle, lalu klik "Tes Koneksi & Tes Bitunix".', 'Paste your workers.dev URL and RELAY_SECRET above, enable the toggle, then click "Test Relay & Bitunix".')}</li>
           </ol>
-          <div class="relay-guide-doc-path mono-nums">
-            {$tr('Panduan lengkap klik-per-klik', 'Panduan lengkap klik-per-klik', 'Full click-by-click guide')}: <code>docs/guides/cloud-alert-relay-bitunix.md</code>
+          <div class="relay-guide-doc-path">
+            <span>{$tr('Panduan lengkap klik-per-klik', 'Panduan lengkap klik-per-klik', 'Full click-by-click guide')}:</span>
+            <button
+              type="button"
+              class="relay-guide-link-btn"
+              onclick={() => openExternalUrl(CLOUD_RELAY_GUIDE_URL)}
+              title={CLOUD_RELAY_GUIDE_URL}
+            >
+              <span>{$tr('Bukak nang GitHub', 'Buka di GitHub', 'Open on GitHub')}</span>
+              <ExternalLink size={11} />
+            </button>
           </div>
         </div>
       {/if}
@@ -1359,8 +1373,31 @@
   }
 
   .relay-guide-doc-path {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
     font-size: 10.5px;
     color: var(--text-dim);
+  }
+
+  .relay-guide-link-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-elevated);
+    color: var(--brand-cyan, #38bdf8);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+
+  .relay-guide-link-btn:hover {
+    background-color: var(--bg-hover);
   }
 
   .relay-worker-code-bar {
