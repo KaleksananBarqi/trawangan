@@ -503,7 +503,7 @@ export async function sendTestDiscordNotification(
 }
 
 /**
- * Kirim notifikasi alert ke kanal eksternal aktif (Telegram & Discord) secara paralel & non-blocking
+ * Kirim notifikasi alert ke kanal eksternal aktif (Telegram & Discord) secara paralel & fail-isolated
  */
 export function dispatchExternalAlertNotifications(
   event: AlertNotificationEvent,
@@ -521,6 +521,8 @@ export function dispatchExternalAlertNotifications(
       if (!res.ok) {
         console.warn('[Notification:Telegram] Gagal mengirim alert:', res.error);
       }
+    }).catch((err) => {
+      console.warn('[Notification:Telegram] Error tak terduga:', err);
     });
   }
 
@@ -534,6 +536,8 @@ export function dispatchExternalAlertNotifications(
       if (!res.ok) {
         console.warn('[Notification:Discord] Gagal mengirim alert:', res.error);
       }
+    }).catch((err) => {
+      console.warn('[Notification:Discord] Error tak terduga:', err);
     });
   }
 }

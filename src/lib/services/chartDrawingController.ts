@@ -7,6 +7,11 @@ import {
   buildPatchFromTemplate,
 } from './drawingTemplateService';
 import {
+  hasExplicitTextBackground,
+  normalizeDrawingText,
+  resolveDrawingStylePatchFromText,
+} from './drawingTextHelper';
+import {
   alertService,
   extractTrendlineGeometryFromDrawing,
 } from './alertService';
@@ -2294,6 +2299,59 @@ export class ChartDrawingController {
   }
 
   /**
+   * Memperbarui teks dan tipografi objek gambar secara parsial melalui kontrak terpadu `NormalizedDrawingText`.
+   * Properti yang tidak disertakan dalam `textPatch` (mis. `value`) selalu dipertahankan.
+   */
+  updateDrawingText(
+    drawingId: string,
+    textPatch: unknown,
+    options?: { skipMutateNotification?: boolean }
+  ): boolean {
+    if (!drawingId) return false;
+    const activeChart = this.getActiveChart();
+    if (!activeChart?.drawings) return false;
+
+    const existing = this.getDrawingById(drawingId);
+    if (!existing) return false;
+
+    const normalizedText = normalizeDrawingText(textPatch, existing.text);
+    const patch: Record<string, any> = {
+      text: normalizedText,
+    };
+
+    const stylePatch = resolveDrawingStylePatchFromText(
+      existing.type,
+      normalizedText,
+      existing.style as Record<string, unknown> | null | undefined
+    );
+    if (stylePatch) {
+      patch.style = stylePatch;
+    }
+
+    this.suppressAutoTemplateDepth++;
+    try {
+      if (typeof activeChart.drawings.update === 'function') {
+        activeChart.drawings.update(drawingId, patch);
+      } else {
+        existing.text = { ...normalizedText };
+        if (patch.style) {
+          existing.style = { ...(existing.style || {}), ...patch.style };
+        }
+      }
+    } catch (err) {
+      console.warn(`Gagal memperbarui tipografi teks drawing ${drawingId}:`, err);
+      return false;
+    } finally {
+      this.suppressAutoTemplateDepth--;
+    }
+
+    if (!options?.skipMutateNotification) {
+      this.handleDrawingMutated();
+    }
+    return true;
+  }
+
+  /**
    * Hook saat objek gambar baru selesai dibuat di kanvas (`drawing:created`):
    * menerapkan template aktif atau template default untuk `toolType` tersebut jika tersedia.
    */
@@ -2624,20 +2682,32 @@ export class ChartDrawingController {
           drawingInit.anchors = [{ time: Date.now(), price: spec.price }];
         }
 
-        // Kotak selain posisi long & short (tipe 'box') dibuat 100% transparan hanya dengan border dan teks di tengah
-        // Khusus context_zone mempertahankan alignment pinggir, ukuran kecil, dan garis putus-putus
+        // Normalisasi objek teks untuk seluruh tipe drawing agar `size` selalu enum valid Vela
+        if (drawingInit.text !== undefined && drawingInit.text !== null) {
+          drawingInit.text = normalizeDrawingText(drawingInit.text);
+        }
+
+        // Kotak selain posisi long & short (tipe 'box') default 100% transparan hanya dengan border dan teks di tengah
+        // kecuali user mengatur `backgroundColor` secara eksplisit pada `text`.
+        // Khusus context_zone mempertahankan alignment pinggir, ukuran kecil, dan garis putus-putus.
         if (drawingInit.type === 'box') {
           const isContextZone = drawingInit.metadata?.role === 'context_zone';
+          const hasExplicitBg = hasExplicitTextBackground(drawingInit.text);
           drawingInit.style = {
             lineWidth: 1,
             lineColor: drawingInit.style?.lineColor || 'rgba(56, 189, 248, 0.6)',
             ...(drawingInit.style || {}),
-            fillColor: 'transparent'
+            ...(hasExplicitBg ? {} : { fillColor: 'transparent' }),
           };
+          if (drawingInit.text && hasExplicitBg) {
+            const syncedStyle = resolveDrawingStylePatchFromText('box', drawingInit.text, drawingInit.style);
+            if (syncedStyle) drawingInit.style = syncedStyle;
+          }
           if (drawingInit.text && !isContextZone) {
-            drawingInit.text.halign = 'center';
-            drawingInit.text.valign = 'middle';
-            drawingInit.text.align = 'center';
+            drawingInit.text = normalizeDrawingText(
+              { hAlign: 'center', vAlign: 'center' },
+              drawingInit.text
+            );
           }
         }
 
@@ -2916,28 +2986,44 @@ export class ChartDrawingController {
           }
         }
 
-        // Kotak selain posisi long & short (tipe 'box') dipastikan 100% transparan;
-        // khusus context_zone tidak dipaksa rata tengah agar label tetap di sisi kanan luar
+        // Kotak selain posisi long & short (tipe 'box') default 100% transparan
+        // kecuali user mengatur `backgroundColor` eksplisit; khusus context_zone
+        // tidak dipaksa rata tengah agar label tetap di sisi luar
         for (const d of this.activeDrawings) {
           if (d && d.type === 'box') {
             const meta = d.metadata || (d.id ? this.planLifecycle.getDrawingMetadata?.(d.id) : undefined);
             const isContextZone = meta?.role === 'context_zone';
-            if (d.style && d.style.fillColor !== 'transparent' && d.style.fillColor !== 'rgba(0, 0, 0, 0)') {
+            const hasExplicitBg = hasExplicitTextBackground(d.text);
+            if (
+              !hasExplicitBg &&
+              d.style &&
+              d.style.fillColor !== 'transparent' &&
+              d.style.fillColor !== 'rgba(0, 0, 0, 0)'
+            ) {
               d.style.fillColor = 'transparent';
               const chartItem = typeof activeChart.drawings.get === 'function' ? activeChart.drawings.get(d.id) : null;
               if (chartItem && chartItem.style) {
                 chartItem.style.fillColor = 'transparent';
               }
             }
-            if (d.text && !isContextZone) {
-              d.text.halign = 'center';
-              d.text.valign = 'middle';
-              d.text.align = 'center';
+            if (d.text) {
+              const rawTextObj = typeof d.text === 'object' ? (d.text as Record<string, unknown>) : null;
+              const hasExplicitAlign = Boolean(
+                rawTextObj &&
+                  (rawTextObj.hAlign !== undefined ||
+                    rawTextObj.halign !== undefined ||
+                    rawTextObj.vAlign !== undefined ||
+                    rawTextObj.valign !== undefined ||
+                    rawTextObj.align !== undefined)
+              );
+              const normalized =
+                isContextZone || hasExplicitAlign
+                  ? normalizeDrawingText(d.text)
+                  : normalizeDrawingText({ hAlign: 'center', vAlign: 'center' }, d.text);
+              d.text = normalized;
               const chartItem = typeof activeChart.drawings.get === 'function' ? activeChart.drawings.get(d.id) : null;
-              if (chartItem && chartItem.text) {
-                chartItem.text.halign = 'center';
-                chartItem.text.valign = 'middle';
-                chartItem.text.align = 'center';
+              if (chartItem) {
+                chartItem.text = { ...normalized };
               }
             }
           }

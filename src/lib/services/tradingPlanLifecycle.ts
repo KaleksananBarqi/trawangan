@@ -29,6 +29,7 @@ import { getAdaptiveTickSize, roundToTickSize } from './priceSnapService';
 import { computeRiskPercent } from './tradePlanFormService';
 import { safeClone } from '../utils/safeClone';
 import { isSameInstrument } from './instrumentIdentity';
+import { normalizeDrawingText } from './drawingTextHelper';
 
 export const CONTEXT_ZONE_STYLES = {
   bull: {
@@ -311,10 +312,10 @@ export interface TradingPlanHostPort {
   recordUndoAction?(tx: PlanUndoTransaction): void;
   saveToVault?(record: SavedTradingPlanRecord): void;
   hasActiveAlerts?(planId: string): boolean;
-  addPlanAlerts?(plan: ActiveTradingPlan, symbol: string): void;
+  addPlanAlerts?(plan: ActiveTradingPlan, symbol: string, providerId?: string): void;
   reconcilePlanAlerts?(
     plan: ActiveTradingPlan,
-    options: { enabled: boolean; fallbackSymbol: string }
+    options: { enabled: boolean; fallbackSymbol: string; fallbackProviderId?: string }
   ): void;
   syncPlanAlertPrices?(plan: ActiveTradingPlan): void;
   deleteAlertsByPlanId?(planId: string): void;
@@ -569,10 +570,14 @@ export class TradingPlanLifecycle {
   }
 
   private createAlerts(plan: ActiveTradingPlan, symbol: string): void {
+    const fallbackProviderId =
+      (plan as ActiveTradingPlan & { providerId?: string }).providerId ||
+      this.host.getContext().providerId ||
+      undefined;
     if (this.host.addPlanAlerts) {
-      this.host.addPlanAlerts(plan, symbol);
+      this.host.addPlanAlerts(plan, symbol, fallbackProviderId);
     } else {
-      alertService.addPlanAlerts(plan, symbol);
+      alertService.addPlanAlerts(plan, symbol, fallbackProviderId);
     }
   }
 
@@ -580,10 +585,15 @@ export class TradingPlanLifecycle {
     plan: ActiveTradingPlan,
     options: { enabled: boolean; fallbackSymbol: string }
   ): void {
+    const fallbackProviderId =
+      (plan as ActiveTradingPlan & { providerId?: string }).providerId ||
+      this.host.getContext().providerId ||
+      undefined;
+    const nextOptions = { ...options, fallbackProviderId };
     if (this.host.reconcilePlanAlerts) {
-      this.host.reconcilePlanAlerts(plan, options);
+      this.host.reconcilePlanAlerts(plan, nextOptions);
     } else {
-      alertService.reconcilePlanAlerts(plan, options);
+      alertService.reconcilePlanAlerts(plan, nextOptions);
     }
   }
 
@@ -758,13 +768,12 @@ export class TradingPlanLifecycle {
             lineColor: zoneStyle.lineColor,
             lineWidth: 1
           },
-          text: {
+          text: normalizeDrawingText({
             value: labelText,
             color: zoneStyle.textColor,
-            halign: 'center',
-            valign: 'middle',
-            align: 'center'
-          },
+            hAlign: 'center',
+            vAlign: 'center'
+          }),
           metadata: {
             planId,
             role: 'entry_zone',

@@ -124,10 +124,13 @@ The internal companion to Local MCP Bridge: discuss charts directly inside the r
   <img src="docs/assets/screenshots/ide-editor.png" alt="Side-by-Side Pine Script v6 IDE" width="95%">
 </p>
 
-### 6. Price Alerts, Draggable Lines & Background Alert Engine
+### 6. Price Alerts, Draggable Lines, Background Engine & Cloud Relay 24/7 (Telegram)
 <p align="center">
   <img src="docs/assets/screenshots/alert.png" alt="Price alerts management" width="95%">
 </p>
+
+- **Zero False Triggers & Provider Isolation:** Crossing alerts (`crossing`, `crossing_up`, `crossing_down`, `above`, `below`) require a baseline tick before triggering, isolate state per `providerId:symbol` (SQLite v9 migration), and pause evaluation while dragging alert lines on the chart.
+- **Optional 24/7 Cloud Alert Relay (Free Cloudflare Workers + Telegram):** Sync active horizontal Price Alerts to your own self-hosted Cloudflare Worker (1-minute Cron + `ALERTS_KV`) so Telegram notifications keep arriving even when your laptop is off. Copy the ready-to-paste Worker JS directly from `Settings → General` — no repo clone required! See the [Click-by-Click Setup Guide (ID)](docs/guides/cloud-alert-relay-telegram.md).
 
 ### 7. Terminal Settings, Language, Audio Chime & Broker Bridge
 <p align="center">

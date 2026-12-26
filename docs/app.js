@@ -92,6 +92,9 @@ const I18N_LANDING = {
     rembugModTitle: 'Ruang Rembug AI Nang Dock Tengen Tanpa Server Tengah',
     rembugModDesc:
       'Diskusi chart langsung nganggo Ollama, LM Studio, llama.cpp, OpenRouter, DeepSeek, Groq, OpenAI, Anthropic (Prompt Caching), Google Gemini, utawa URL kustom. Dilengkapi 5 persona (Kresna default, Titen, Bedah, Cangkruk, Bagong), 8 /slash command bawaan, Vision privat (< 25 KB thumbnail lokal), konfirmasi batch Ask Before Mutate, ekspor Markdown, metrik token/cache, lan Context Budget Guard gawe model lokal 8K-16K. API key dienkripsi lokal ChaCha20-Poly1305 lan tetep nol akses order broker (ADR-0031).',
+    relayModTitle: 'Price Alert Anti False Trigger & Notif Telegram 24/7',
+    relayModDesc:
+      'Evaluasi alert lokal wajib duwe baseline tick & terisolasi per providerId:symbol (anti ketuker lintas bursa) lengkap karo drag pause guard. Butuh notif senajan laptop mati? Aktifno Cloud Alert Relay 24/7 opsional nganggo Cloudflare Workers gratis + Telegram Bot — kode Worker siap tempel langsung teko tombol Salin Kode Worker nang Setelan, tanpa perlu bukak repo!',
     mod3Desc: 'Tahan Shift+D utawa ~ terus goresno kursor nang chart gawe nggawe Trendline, Ray, Box, utawa Fibonacci otomatis. Coret zig-zag gawe mbusek objek sak detik!',
     mod4Desc: 'Bukak editor CodeMirror 6 nang sebelah chart (Alt+E) lengkap karo Console & Strategy Backtester sing mlaku terisolasi nang Web Worker lokal.',
     mod5Desc: 'Dilengkapi tutorial interaktif pas pertama mbukak aplikasi lan pilihan 3 basa instan: Jawa Ngoko Arekan Cadas (Default), Bahasa Indonesia, lan English.',
@@ -252,6 +255,9 @@ const I18N_LANDING = {
     rembugModTitle: 'Ruang Diskusi AI Rembug di Dock Kanan Tanpa Server Perantara',
     rembugModDesc:
       'Diskusikan chart langsung memakai Ollama, LM Studio, llama.cpp, OpenRouter, DeepSeek, Groq, OpenAI, Anthropic (Prompt Caching), Google Gemini, atau URL kustom. Dilengkapi 5 persona (Kresna default, Titen, Bedah, Cangkruk, Bagong), 8 /slash command bawaan, Vision privat (thumbnail lokal < 25 KB), konfirmasi batch Ask Before Mutate, ekspor Markdown, metrik token/cache, serta Context Budget Guard untuk model lokal 8K-16K. API key dienkripsi lokal ChaCha20-Poly1305 dengan blokir mutlak order broker (ADR-0031).',
+    relayModTitle: 'Price Alert Anti False Trigger & Notif Telegram 24/7',
+    relayModDesc:
+      'Evaluasi alert lokal wajib memiliki baseline tick dan terisolasi per providerId:symbol (tidak tertukar lintas bursa) beserta drag pause guard. Butuh notif saat laptop mati? Aktifkan Cloud Alert Relay 24/7 opsional berbasis Cloudflare Workers gratis + Telegram Bot — kode Worker siap tempel langsung dari tombol Salin Kode Worker di Pengaturan tanpa membuka repo.',
     mod3Desc: 'Tahan Shift+D atau ~ dan goreskan kursor di kanvas untuk menggambar Trendline, Ray, Box, atau Fibonacci instan; coret zig-zag untuk menghapus.',
     mod4Desc: 'Buka editor CodeMirror 6 berdampingan dengan grafik (Alt+E) beserta Console & Backtester di dalam Web Worker lokal.',
     mod5Desc: 'Dilengkapi tur orientasi interaktif saat peluncuran awal dan dukungan tiga bahasa instan (Jawa Arekan Default, Indonesia, Inggris).',
@@ -412,6 +418,9 @@ const I18N_LANDING = {
     rembugModTitle: 'Rembug In-App AI Chat in the Right Dock with Zero Middlemen',
     rembugModDesc:
       'Discuss charts directly using Ollama, LM Studio, llama.cpp, OpenRouter, DeepSeek, Groq, OpenAI, Anthropic (Prompt Caching), Google Gemini, or any custom URL. Includes 5 personas (Kresna default, Titen, Bedah, Cangkruk, Bagong), 8 built-in /slash commands, private Vision (< 25 KB local thumbnails), inline Ask Before Mutate batch approval, Markdown export, token/cache metrics, and Context Budget Guard for 8K-16K local models. API keys stay encrypted locally with ChaCha20-Poly1305 and zero broker order access (ADR-0031).',
+    relayModTitle: 'Zero False-Trigger Price Alerts & 24/7 Telegram Relay',
+    relayModDesc:
+      'Local alert evaluation requires a baseline tick and isolates state per providerId:symbol with a drag pause guard. Need alerts while your laptop is off? Enable the optional 24/7 Cloud Alert Relay on free Cloudflare Workers + Telegram Bot — copy the ready-to-paste Worker JS directly from Settings with zero repo setup.',
     mod3Desc: 'Hold Shift+D or ~ and sketch on the canvas to create Trendlines, Boxes, or Fibs automatically; scribble zig-zag to erase.',
     mod4Desc: 'Open the side-by-side CodeMirror 6 IDE (Alt+E) with Console & Strategy Backtester running in an isolated Web Worker.',
     mod5Desc: 'Includes a 6-step interactive first-run Spotlight Tour and instant switching across Javanese Arekan (Default), Indonesian, and English.',

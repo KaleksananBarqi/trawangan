@@ -684,9 +684,8 @@
 /* Bilah Aksi Objek Gambar Terpilih (#246 Neo-Quant Tonal Shell) */
 .selected-drawing-bar {
   position: absolute;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 8px;
+  right: 98px;
   z-index: 40;
   display: inline-flex;
   align-items: center;
@@ -781,7 +780,8 @@
 .sdb-popover-wrap {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
+  right: 0;
+  left: auto;
   z-index: 60;
 }
 

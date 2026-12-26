@@ -54,6 +54,15 @@
     ensureNotificationPermission,
     extractNotificationChannelsConfig,
   } from '../lib/services/systemNotificationService';
+  import {
+    cancelPendingCloudRelaySync,
+    extractCloudRelayConfig,
+    isCloudRelayAutoSyncHeld,
+    isValidCloudRelayConfig,
+    runStartupPullBeforeAutoSync,
+    setCloudRelayAutoSyncHeld,
+    syncHorizontalAlertsToRelay,
+  } from '../lib/services/cloudAlertRelayService';
   import { marketFeed } from '../lib/services/market';
   import { ActiveInstrumentContext } from '../lib/services/activeInstrumentContext';
   import { replaySession, type ReplaySnapshot } from '../lib/services/replay';
@@ -745,9 +754,17 @@
       workspaceShellService.reloadFromPersistence();
       hydrateDrawingToolsFromPersistence();
 
+      // Tahan auto-sync PUT /alerts pertama hingga pull status triggered saat startup selesai dicoba
+      setCloudRelayAutoSyncHeld(true);
       unsubAlertsList = alertService.subscribe((list) => {
         allAlerts = list;
         mcpBridge.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
+        if (isPersistenceBootstrapped && !isCloudRelayAutoSyncHeld()) {
+          const relayConfig = extractCloudRelayConfig(appSettings);
+          if (isValidCloudRelayConfig(relayConfig)) {
+            void syncHorizontalAlertsToRelay(list, relayConfig);
+          }
+        }
       });
 
       // Muat preferensi aplikasi tersimpan dari cache sinkron PersistenceService pasca-bootstrap
@@ -818,6 +835,22 @@
       alertService.setSoundEnabled(appSettings.soundEnabled);
       alertService.setSystemNotificationEnabled(appSettings.systemNotificationEnabled !== false);
       alertService.setNotificationChannelsConfig(extractNotificationChannelsConfig(appSettings));
+      const startupRelayConfig = extractCloudRelayConfig(appSettings);
+      if (isValidCloudRelayConfig(startupRelayConfig)) {
+        void runStartupPullBeforeAutoSync(startupRelayConfig, (statuses) =>
+          alertService.applyExternalTriggerStatuses(statuses)
+        )
+          .then((res) => {
+            if (res.ok && res.updatedCount > 0 && isPageActive) {
+              addSystemLog(`Cloud Relay: ${res.updatedCount} alert telah terpicu saat offline.`, 'info');
+            }
+          })
+          .finally(() => {
+            setCloudRelayAutoSyncHeld(false);
+          });
+      } else {
+        setCloudRelayAutoSyncHeld(false);
+      }
       pineAlertBridge.setNotificationsEnabled(appSettings.indicatorNotificationsEnabled !== false);
       const initialMutedIndicatorKeys = readMutedIndicatorAlertKeys(storage);
       pineAlertBridge.hydrateMutedIndicators(initialMutedIndicatorKeys);
@@ -1741,6 +1774,18 @@
       newSettings.discordWebhookUrl !== undefined
     ) {
       alertService.setNotificationChannelsConfig(extractNotificationChannelsConfig(nextSettings));
+    }
+    if (
+      newSettings.cloudRelayEnabled !== undefined ||
+      newSettings.cloudRelayWorkerUrl !== undefined ||
+      newSettings.cloudRelaySecret !== undefined
+    ) {
+      const nextRelayConfig = extractCloudRelayConfig(nextSettings);
+      if (isValidCloudRelayConfig(nextRelayConfig)) {
+        void syncHorizontalAlertsToRelay(alertService.getAlerts(), nextRelayConfig);
+      } else {
+        cancelPendingCloudRelaySync();
+      }
     }
     persistAppSettings();
     addSystemLog(`Pengaturan aplikasi diperbarui.`, 'info');
@@ -2730,6 +2775,7 @@
     <CreateAlertModalComp
       isOpen={isCreateAlertModalOpen}
       chartSymbol={activeSymbol}
+      providerId={activeProviderId}
       chartTickSize={ticker?.price ? getAdaptiveTickSize(ticker.price, undefined, activeSymbol) : undefined}
       initialSymbol={createAlertSymbol}
       initialPrice={createAlertTargetPrice}

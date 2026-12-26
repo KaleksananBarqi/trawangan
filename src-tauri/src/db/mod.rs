@@ -1191,4 +1191,107 @@ mod tests {
         assert_eq!(tl_geo["extendRight"].as_bool(), Some(true));
         assert_eq!(tl_geo["drawingType"].as_str(), Some("ray"));
     }
+
+    #[test]
+    fn test_migration_v8_to_v9_adds_provider_id_and_backfills_perp_symbols() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulasikan database v8 yang memiliki price_alerts tanpa kolom provider_id
+        conn.execute_batch(
+            "CREATE TABLE price_alerts (
+                id TEXT PRIMARY KEY,
+                symbol TEXT NOT NULL,
+                target_price REAL NOT NULL,
+                condition TEXT NOT NULL,
+                frequency TEXT NOT NULL,
+                label TEXT NOT NULL,
+                active INTEGER NOT NULL,
+                triggered INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                triggered_at INTEGER,
+                triggered_price REAL,
+                plan_id TEXT,
+                plan_role TEXT,
+                sort_order INTEGER NOT NULL,
+                alert_kind TEXT DEFAULT 'price',
+                drawing_id TEXT,
+                geometry_json TEXT
+            );",
+        )
+        .unwrap();
+        candles::create_table(&conn).unwrap();
+        providers::create_table(&conn).unwrap();
+        scripts::create_table(&conn).unwrap();
+        trading_plans::create_table(&conn).unwrap();
+        watchlists::create_tables(&conn).unwrap();
+        preferences::create_table(&conn).unwrap();
+        drawings::create_table(&conn).unwrap();
+        workspaces::create_table(&conn).unwrap();
+        drawing_templates::create_table(&conn).unwrap();
+        ai_chat::create_tables(&conn).unwrap();
+        ai_chat::create_commands_table(&conn).unwrap();
+
+        conn.execute(
+            "INSERT INTO price_alerts (id, symbol, target_price, condition, frequency, label, active, triggered, created_at, sort_order)
+             VALUES ('alt-perp', 'BTCUSDT.P', 90000.0, 'crossing_up', 'once', 'Perp Legacy', 1, 0, 1000, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO price_alerts (id, symbol, target_price, condition, frequency, label, active, triggered, created_at, sort_order)
+             VALUES ('alt-spot', 'ETHUSDT', 3200.0, 'crossing_down', 'once', 'Spot Legacy', 1, 0, 1001, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch("PRAGMA user_version = 8;").unwrap();
+
+        init_connection(&conn).unwrap();
+        let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
+
+        // Jalankan ulang untuk memastikan migrasi idempoten
+        init_connection(&conn).unwrap();
+
+        let list = alerts::list_price_alerts(&conn).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].get("id").and_then(|v| v.as_str()), Some("alt-perp"));
+        assert_eq!(list[0].get("providerId").and_then(|v| v.as_str()), Some("bitunix"));
+        assert_eq!(list[1].get("id").and_then(|v| v.as_str()), Some("alt-spot"));
+        assert!(list[1].get("providerId").is_none());
+    }
+
+    #[test]
+    fn test_price_alerts_provider_id_round_trip() {
+        let conn = setup_v1_test_db();
+        let payload = serde_json::json!([
+            {
+                "id": "alt-bn-1",
+                "symbol": "BTCUSDT",
+                "providerId": "Binance",
+                "targetPrice": 95000.0,
+                "condition": "crossing_up",
+                "frequency": "once",
+                "label": "Binance BTC",
+                "active": true,
+                "triggered": false,
+                "createdAt": 1000
+            },
+            {
+                "id": "alt-legacy-1",
+                "symbol": "SOLUSDT",
+                "targetPrice": 180.0,
+                "condition": "crossing",
+                "frequency": "once",
+                "label": "Tanpa provider",
+                "active": true,
+                "triggered": false,
+                "createdAt": 2000
+            }
+        ]);
+
+        alerts::replace_price_alerts(&conn, &payload.to_string()).unwrap();
+        let loaded = alerts::list_price_alerts(&conn).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].get("providerId").and_then(|v| v.as_str()), Some("binance"));
+        assert!(loaded[1].get("providerId").is_none());
+    }
 }

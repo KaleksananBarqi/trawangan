@@ -19,7 +19,7 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte';
   import './chart.css';
-  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate, Settings, Trash2 } from '@lucide/svelte';
+  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate, Type } from '@lucide/svelte';
   import { ChartSessionController } from '../services/chartSessionController';
   import {
     chartDrawingController,
@@ -28,9 +28,14 @@
     type GestureCreationState,
   } from '../services/chartDrawingController';
   import { drawingTemplateService } from '../services/drawingTemplateService';
+  import {
+    isTextCapableDrawingType,
+    normalizeDrawingText,
+  } from '../services/drawingTextHelper';
   import { getToolMeta } from '../services/drawingToolsService';
   import { onPersistenceReady } from '../services/persistence';
   import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
+  import DrawingTextPopover from './DrawingTextPopover.svelte';
   import { filterPlansByContractSymbol } from '../services/instrumentIdentity';
   import { priceScaleOverlayController } from '../services/priceScaleOverlayController';
   import { telemetryService } from '../services/telemetryService';
@@ -240,8 +245,11 @@
   let currentActiveDrawingTool = $state<DrawingToolType | null>(null);
   let selectedDrawingId = $state<string | null>(null);
   let activeDrawingsSnapshot = $state.raw<ChartDrawingItem[]>([]);
+  let drawingStateTick = $state(0);
   let isSelectedTemplatesOpen = $state(false);
+  let isSelectedTextSettingsOpen = $state(false);
   let selectedDrawing = $derived.by(() => {
+    void drawingStateTick;
     if (!selectedDrawingId) return null;
     return activeDrawingsSnapshot.find((d) => d?.id === selectedDrawingId) ?? null;
   });
@@ -249,6 +257,11 @@
     const t = selectedDrawing?.type;
     if (!t) return '';
     return getToolMeta(t as DrawingToolType)?.label || t;
+  });
+  let isSelectedTextCapable = $derived(isTextCapableDrawingType(selectedDrawing?.type));
+  let selectedDrawingText = $derived.by(() => {
+    void drawingStateTick;
+    return normalizeDrawingText(selectedDrawing?.text);
   });
   let isSelectedTrendlineAlertable = $derived.by(() => {
     return extractTrendlineGeometryFromDrawing(selectedDrawing) !== null;
@@ -301,6 +314,14 @@
 
   function handleWindowPointerRelease() {
     priceScaleOverlayController.stopLiveSync(280);
+    // Pastikan drag alert yang dibatalkan atau dilepas di luar badge tidak meninggalkan alert tertahan paused
+    if (draggingAlertId !== null) {
+      const pausedId = draggingAlertId;
+      draggingAlertId = null;
+      draggingAlertPrice = null;
+      snapInfo = null;
+      alertService.setAlertDragPaused(pausedId, false);
+    }
   }
   function formatPrice(p: number | null): string { return priceScaleOverlayController.formatPrice(p); }
   function getPriceY(p: number | null): number | null {
@@ -479,9 +500,12 @@
         selectedDrawingId = st.selectedDrawingId;
         if (!st.selectedDrawingId) {
           isSelectedTemplatesOpen = false;
+          isSelectedTextSettingsOpen = false;
         }
       }
       activeDrawingsSnapshot = (st.activeDrawings || []) as ChartDrawingItem[];
+      // Naikkan tick agar derived tipografi ikut segar meski Vela memutasi instance drawing yang sama
+      drawingStateTick += 1;
       const nextHandpull = st.activeTool === 'handpull';
       if (isHandpullActive !== nextHandpull) isHandpullActive = nextHandpull;
       const prevGesture = isGestureActive;
@@ -925,6 +949,8 @@
     e.stopPropagation();
     draggingAlertId = alert.id;
     draggingAlertPrice = alert.targetPrice;
+    // Jeda evaluasi alert selama garis sedang digeser agar tidak memicu false trigger di tengah drag
+    alertService.setAlertDragPaused(alert.id, true);
     (e.target as HTMLElement)?.setPointerCapture?.(e.pointerId);
     refreshCachedCandles();
   }
@@ -967,13 +993,36 @@
 
   function handleAlertPointerUp(e: PointerEvent, alert: PriceAlert) {
     if (draggingAlertId === alert.id) {
-      if (draggingAlertPrice && Math.abs(draggingAlertPrice - alert.targetPrice) > 0.000001) {
-        alertService.updateAlert(alert.id, { targetPrice: draggingAlertPrice });
-      }
+      const alertId = alert.id;
+      const nextPrice = draggingAlertPrice;
+      const shouldUpdate = Boolean(nextPrice && Math.abs(nextPrice - alert.targetPrice) > 0.000001);
       draggingAlertId = null;
       draggingAlertPrice = null;
       snapInfo = null;
       try { (e.target as HTMLElement)?.releasePointerCapture?.(e.pointerId); } catch (_) {}
+
+      if (shouldUpdate && nextPrice !== null) {
+        // Lepas jeda evaluasi setelah koordinat baru selesai dipersist agar tidak memicu evaluasi prematur
+        void Promise.resolve(alertService.updateAlert(alertId, { targetPrice: nextPrice }))
+          .catch(() => {})
+          .finally(() => {
+            alertService.setAlertDragPaused(alertId, false);
+          });
+      } else {
+        alertService.setAlertDragPaused(alertId, false);
+      }
+    }
+  }
+
+  function handleAlertPointerCancel(e: PointerEvent, alert: PriceAlert) {
+    if (draggingAlertId === alert.id) {
+      const alertId = alert.id;
+      draggingAlertId = null;
+      draggingAlertPrice = null;
+      snapInfo = null;
+      try { (e.target as HTMLElement)?.releasePointerCapture?.(e.pointerId); } catch (_) {}
+      // Drag dibatalkan: buang harga sementara dan pastikan alert tidak tertahan di pausedAlertIds
+      alertService.setAlertDragPaused(alertId, false);
     }
   }
   /**
@@ -1491,7 +1540,7 @@
             onpointerdown={(e) => handleAlertPointerDown(e, a)}
             onpointermove={(e) => handleAlertPointerMove(e, a)}
             onpointerup={(e) => handleAlertPointerUp(e, a)}
-            onpointercancel={(e) => handleAlertPointerUp(e, a)}
+            onpointercancel={(e) => handleAlertPointerCancel(e, a)}
             ondblclick={(e) => {
               e.stopPropagation();
               onRequestEditAlert?.(a);
@@ -1617,6 +1666,40 @@
     >
       <span class="sdb-tool-pill">{selectedDrawingLabel}</span>
       <div class="sdb-divider"></div>
+
+      {#if isSelectedTextCapable}
+        <div class="sdb-template-anchor">
+          <button
+            type="button"
+            class="sdb-btn {isSelectedTextSettingsOpen ? 'active' : ''}"
+            title={$tr('Atur Teks & Tipografi', 'Atur Teks & Tipografi', 'Text & Typography')}
+            onclick={(e) => {
+              e.stopPropagation();
+              isSelectedTextSettingsOpen = !isSelectedTextSettingsOpen;
+              if (isSelectedTextSettingsOpen) isSelectedTemplatesOpen = false;
+            }}
+          >
+            <Type size={12} />
+            <span>{$tr('Teks', 'Teks', 'Text')}</span>
+          </button>
+
+          {#if isSelectedTextSettingsOpen}
+            <div class="sdb-popover-wrap">
+              <DrawingTextPopover
+                drawing={selectedDrawing}
+                drawingText={selectedDrawingText}
+                onUpdateText={(patch) => {
+                  if (selectedDrawing?.id) {
+                    chartDrawingController.updateDrawingText(selectedDrawing.id, patch);
+                  }
+                }}
+                onClose={() => (isSelectedTextSettingsOpen = false)}
+              />
+            </div>
+          {/if}
+        </div>
+      {/if}
+
       <div class="sdb-template-anchor">
         <button
           type="button"
@@ -1625,6 +1708,7 @@
           onclick={(e) => {
             e.stopPropagation();
             isSelectedTemplatesOpen = !isSelectedTemplatesOpen;
+            if (isSelectedTemplatesOpen) isSelectedTextSettingsOpen = false;
           }}
         >
           <LayoutTemplate size={12} />
@@ -1671,30 +1755,6 @@
           {/if}
         </button>
       {/if}
-
-      <button
-        type="button"
-        class="sdb-btn icon-only"
-        title={$tr('Setelan Objek Gambar', 'Pengaturan Objek Gambar', 'Drawing Settings')}
-        onclick={(e) => {
-          e.stopPropagation();
-          if (selectedDrawing?.id) chartDrawingController.openDrawingSettings(selectedDrawing.id);
-        }}
-      >
-        <Settings size={12} />
-      </button>
-
-      <button
-        type="button"
-        class="sdb-btn icon-only danger"
-        title={$tr('Busek Objek Gambar', 'Hapus Objek Gambar', 'Delete Drawing')}
-        onclick={(e) => {
-          e.stopPropagation();
-          if (selectedDrawing?.id) chartDrawingController.deleteDrawing(selectedDrawing.id);
-        }}
-      >
-        <Trash2 size={12} />
-      </button>
     </div>
   {/if}
 

@@ -275,8 +275,12 @@
         ? inferAlertConditionFromPrice(p, curP)
         : newAlertCondition;
 
+    const resolvedProvider = resolveInstrumentIdentity(targetSym, {
+      activeVenue: activeProviderId || undefined,
+    }).providerId;
     await alertService.addAlert({
       symbol: targetSym,
+      providerId: resolvedProvider,
       targetPrice: p,
       condition: cond,
       frequency: 'once',

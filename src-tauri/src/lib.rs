@@ -240,6 +240,7 @@ pub fn run() {
             commands::get_process_memory,
             commands::http_get,
             commands::http_post,
+            commands::http_put,
             commands::fetch_dukascopy_candles,
             commands::fetch_dukascopy_latest_tick,
             commands::get_default_snapshot_directory,

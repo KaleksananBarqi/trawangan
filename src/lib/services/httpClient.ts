@@ -11,7 +11,7 @@ export interface UniversalResponse {
 }
 
 export interface UniversalFetchOptions {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'POST' | 'PUT';
   body?: string;
   timeoutMs?: number;
   headers?: Record<string, string>;
@@ -38,17 +38,22 @@ export async function universalFetch(
   url: string,
   options?: UniversalFetchOptions
 ): Promise<UniversalResponse> {
-  const method = (options?.method || 'GET').toUpperCase() as 'GET' | 'POST';
+  const method = (options?.method || 'GET').toUpperCase() as 'GET' | 'POST' | 'PUT';
 
-  // Jalur Tauri native IPC meneruskan GET via http_get dan POST via http_post agar bebas CORS di desktop
-  if (isTauriEnvironment() && (method === 'GET' || method === 'POST')) {
+  // Di lingkungan desktop Tauri, arahkan seluruh GET/POST/PUT (termasuk header Authorization Bearer)
+  // lewat native Rust reqwest IPC agar kebal CORS dan tidak memicu "Load failed" di WebKitGTK.
+  if (isTauriEnvironment() && (method === 'GET' || method === 'POST' || method === 'PUT')) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const timeoutSecs = Math.max(1, Math.ceil((options?.timeoutMs || DEFAULT_HTTP_TIMEOUT_MS) / 1000));
       const bodyText =
         method === 'GET'
-          ? await invoke<string>('http_get', { url, timeoutSecs })
-          : await invoke<string>('http_post', {
+          ? await invoke<string>('http_get', {
+              url,
+              headers: options?.headers,
+              timeoutSecs,
+            })
+          : await invoke<string>(method === 'PUT' ? 'http_put' : 'http_post', {
               url,
               body: options?.body ?? '',
               headers: options?.headers,
@@ -85,10 +90,8 @@ export async function universalFetch(
     }
   }
 
-  // Fallback ke global fetch (Node.js test environment, browser biasa, atau permintaan non-GET pada Tauri)
-  const defaultHeaders: Record<string, string> = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-  };
+  // Fallback ke global fetch (Node.js test environment atau browser biasa; hindari forbidden header User-Agent)
+  const defaultHeaders: Record<string, string> = {};
 
   const timeoutMs = options?.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
   const externalSignal = options?.signal;
@@ -110,7 +113,7 @@ export async function universalFetch(
     ...(options?.headers || {}),
   };
   const hasContentType = Object.keys(mergedHeaders).some((k) => k.toLowerCase() === 'content-type');
-  if (method === 'POST' && options?.body !== undefined && !hasContentType) {
+  if ((method === 'POST' || method === 'PUT') && options?.body !== undefined && !hasContentType) {
     mergedHeaders['Content-Type'] = 'application/json';
   }
 

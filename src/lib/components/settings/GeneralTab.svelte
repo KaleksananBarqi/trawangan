@@ -15,8 +15,19 @@
     Eye,
     EyeOff,
     Globe,
-    Play
+    Play,
+    Cloud,
+    Copy,
+    Check,
+    BookOpen,
+    ChevronDown,
+    ChevronUp,
+    Download,
+    Code2,
+    ExternalLink
   } from '@lucide/svelte';
+  import { openExternalUrl } from '../../services/urlService';
+  import workerDashboardCode from '../../../../workers/trawangan-alert-relay/worker-dashboard.js?raw';
   import { THEME_PRESETS, resolveThemeConfig } from '../../constants/themes';
   import { t, tr, trInstant, SUPPORTED_LANGUAGES } from '../../i18n';
   import {
@@ -26,6 +37,19 @@
     sendTestNotification,
     sendTestTelegramNotification
   } from '../../services/systemNotificationService';
+  import {
+    extractCloudRelayConfig,
+    getCloudRelayStatusSnapshot,
+    isCloudRelayAutoSyncHeld,
+    isValidCloudRelayConfig,
+    normalizeWorkerBaseUrl,
+    subscribeCloudRelayStatus,
+    syncHorizontalAlertsToRelay,
+    testCloudRelayConnection,
+    type CloudRelayStatusSnapshot
+  } from '../../services/cloudAlertRelayService';
+  import { alertService } from '../../services/alertService';
+  import { onMount } from 'svelte';
   import type { AppSettings } from '../../types/market';
   import {
     SUPPORTED_WORLD_CITIES,
@@ -38,6 +62,9 @@
     pickSnapshotDirectory
   } from '../../services/chartSnapshotService';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
+
+  const CLOUD_RELAY_GUIDE_URL =
+    'https://github.com/KaleksananBarqi/trawangan/blob/main/docs/guides/cloud-alert-relay-telegram.md';
 
   interface Props {
     settings: AppSettings;
@@ -57,6 +84,23 @@
   let isTestingDiscord = $state(false);
   let showDiscordWebhook = $state(false);
 
+  let cloudRelayTestFeedback = $state<{ ok: boolean; text: string } | null>(null);
+  let isTestingCloudRelay = $state(false);
+  let showCloudRelaySecret = $state(false);
+  let copiedCloudRelaySecret = $state(false);
+  let showCloudRelayGuide = $state(false);
+  let showWorkerCodePreview = $state(false);
+  let copiedWorkerCode = $state(false);
+  let workerCodeFeedback = $state<string | null>(null);
+  let cloudRelayStatus = $state<CloudRelayStatusSnapshot>(getCloudRelayStatusSnapshot());
+
+  onMount(() => {
+    const unsub = subscribeCloudRelayStatus((snap) => {
+      cloudRelayStatus = snap;
+    });
+    return unsub;
+  });
+
   const timezoneOptions = $derived.by(() => {
     const now = new Date();
     const list = getTimezoneCatalog(now);
@@ -72,6 +116,13 @@
   );
   const hasDiscordInput = $derived(Boolean((settings.discordWebhookUrl || '').trim()));
   const isDiscordUrlValid = $derived(isValidDiscordWebhookUrl(settings.discordWebhookUrl));
+
+  const hasCloudRelayUrlInput = $derived(Boolean((settings.cloudRelayWorkerUrl || '').trim()));
+  const isCloudRelayUrlValid = $derived(Boolean(normalizeWorkerBaseUrl(settings.cloudRelayWorkerUrl)));
+  const isCloudRelayReadyForTest = $derived(
+    Boolean(normalizeWorkerBaseUrl(settings.cloudRelayWorkerUrl) && (settings.cloudRelaySecret || '').trim())
+  );
+  const isCloudRelayActive = $derived(isValidCloudRelayConfig(extractCloudRelayConfig(settings)));
 
   function handleToggleCity(tz: string) {
     const current = settings.worldClockCities ?? DEFAULT_WORLD_CLOCK_CITIES;
@@ -142,6 +193,139 @@
       (fb) => (discordTestFeedback = fb),
       () => sendTestDiscordNotification(settings.discordWebhookUrl || '')
     );
+  }
+
+  async function handleTestCloudRelay() {
+    if (isTestingCloudRelay || !isCloudRelayReadyForTest) return;
+    isTestingCloudRelay = true;
+    cloudRelayTestFeedback = {
+      ok: true,
+      text: trInstant('Ngetes koneksi Worker & ngirim tes Telegram...', 'Menguji koneksi Worker & kirim tes Telegram...', 'Testing Worker connection & Telegram delivery...')
+    };
+    const res = await testCloudRelayConnection(
+      {
+        cloudRelayEnabled: true,
+        cloudRelayWorkerUrl: settings.cloudRelayWorkerUrl || '',
+        cloudRelaySecret: settings.cloudRelaySecret || ''
+      },
+      { sendTestNotification: true }
+    );
+    isTestingCloudRelay = false;
+    if (res.ok) {
+      let syncNote = '';
+      if (settings.cloudRelayEnabled && !isCloudRelayAutoSyncHeld()) {
+        const syncRes = await syncHorizontalAlertsToRelay(
+          alertService.getAlerts(),
+          {
+            cloudRelayEnabled: true,
+            cloudRelayWorkerUrl: settings.cloudRelayWorkerUrl || '',
+            cloudRelaySecret: settings.cloudRelaySecret || ''
+          },
+          { debounceMs: 0 }
+        );
+        if (!syncRes.ok) {
+          cloudRelayTestFeedback = {
+            ok: false,
+            text: `⚠ ${trInstant('Koneksi & tes Telegram OK, tapi gagal sync:', 'Koneksi & tes Telegram OK, tetapi gagal sync:', 'Connection & Telegram test OK, but sync failed:')} ${syncRes.error || ''}`
+          };
+          setTimeout(() => {
+            cloudRelayTestFeedback = null;
+          }, 7000);
+          return;
+        }
+        syncNote = ` · ${syncRes.syncedCount ?? 0}`;
+      }
+      cloudRelayTestFeedback = {
+        ok: true,
+        text: trInstant(
+          `✓ Nyambung & tes terkirim! (${res.activeCount ?? 0} alert aktif nang cloud${syncNote ? ` → ${syncNote.slice(3)} tersinkron` : ''})`,
+          `✓ Terhubung & tes terkirim! (${res.activeCount ?? 0} alert aktif di cloud${syncNote ? ` → ${syncNote.slice(3)} tersinkron` : ''})`,
+          `✓ Connected & test delivered! (${res.activeCount ?? 0} active alerts in cloud${syncNote ? ` → ${syncNote.slice(3)} synced` : ''})`
+        )
+      };
+    } else {
+      cloudRelayTestFeedback = {
+        ok: false,
+        text: `⚠ ${res.error || trInstant('Gagal nyambung nang Worker', 'Gagal menghubungi Worker', 'Failed to reach Worker')}`
+      };
+    }
+    setTimeout(() => {
+      cloudRelayTestFeedback = null;
+    }, 7000);
+  }
+
+  async function handleCopyCloudRelaySecret() {
+    const val = (settings.cloudRelaySecret || '').trim();
+    if (!val || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      copiedCloudRelaySecret = true;
+      setTimeout(() => {
+        copiedCloudRelaySecret = false;
+      }, 2000);
+    } catch {
+      // Abaikan bila izin clipboard ditolak
+    }
+  }
+
+  async function handleCopyWorkerCode() {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      workerCodeFeedback = trInstant(
+        'Clipboard ora kasedhiya — gunakno tombol Unduh .js utawa Lihat Kode.',
+        'Clipboard tidak tersedia — gunakan tombol Unduh .js atau Lihat Kode.',
+        'Clipboard unavailable — use Download .js or View Code.'
+      );
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(workerDashboardCode);
+      copiedWorkerCode = true;
+      workerCodeFeedback = trInstant(
+        '✓ Kode Worker tersalin! Tempel nang editor Edit code Cloudflare, klik Deploy.',
+        '✓ Kode Worker tersalin! Tempel di editor Edit code Cloudflare, lalu klik Deploy.',
+        '✓ Worker code copied! Paste into Cloudflare Edit code, then click Deploy.'
+      );
+      setTimeout(() => {
+        copiedWorkerCode = false;
+        workerCodeFeedback = null;
+      }, 4500);
+    } catch {
+      workerCodeFeedback = trInstant(
+        'Gagal nyalin otomatis — klik Lihat Kode utawa Unduh .js.',
+        'Gagal menyalin otomatis — klik Lihat Kode atau Unduh .js.',
+        'Auto-copy failed — click View Code or Download .js.'
+      );
+    }
+  }
+
+  function handleDownloadWorkerCode() {
+    if (typeof document === 'undefined' || typeof Blob === 'undefined') return;
+    const blob = new Blob([workerDashboardCode], { type: 'text/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'trawangan-alert-relay.js';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    workerCodeFeedback = trInstant(
+      '✓ File trawangan-alert-relay.js diunduh.',
+      '✓ File trawangan-alert-relay.js berhasil diunduh.',
+      '✓ trawangan-alert-relay.js downloaded.'
+    );
+    setTimeout(() => {
+      workerCodeFeedback = null;
+    }, 4000);
+  }
+
+  function formatSyncTime(ts: number | null): string {
+    if (!ts) return trInstant('Durung tau sync', 'Belum pernah sinkronisasi', 'Never synced');
+    return new Date(ts).toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
   }
 
   async function handlePickSnapshotDirectory() {
@@ -432,6 +616,210 @@
           {/if}
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- Cloud Alert Relay 24/7 (Opsional — Laptop Mati Tetap Aktif) -->
+  <div class="setting-row cloud-relay-header">
+    <div class="setting-info">
+      <span class="setting-label channel-title-inline">
+        <Cloud size={13} />
+        <span>{$tr('Cloud Alert Relay 24/7 (Opsional — Laptop Mati Tetap Aktif)', 'Cloud Alert Relay 24/7 (Opsional — Laptop Mati Tetap Aktif)', 'Cloud Alert Relay 24/7 (Optional — Always On)')}</span>
+        <span class="optional-badge">{$tr('OPSIONAL', 'OPSIONAL', 'OPTIONAL')}</span>
+      </span>
+      <span class="setting-desc">{$tr('Sambungno nang Cloudflare Worker duwekmu dhewe (gratis). Khusus Price Alert horizontal, dicek saben 1 menit.', 'Hubungkan ke Cloudflare Worker mandiri milik Anda (gratis). Khusus Price Alert horizontal aktif, interval cek 1 menit.', 'Connect to your self-hosted Cloudflare Worker (free tier). Horizontal active Price Alerts only, 1-minute Cron check.')}</span>
+      <div class="relay-status-line mono-nums">
+        <span class="sync-badge {isCloudRelayActive ? cloudRelayStatus.state : 'idle'}">
+          {#if !isCloudRelayActive}
+            {$tr('Nonaktif', 'Nonaktif', 'Disabled')}
+          {:else if cloudRelayStatus.state === 'syncing'}
+            {$tr('Nyinkronno...', 'Menyinkronkan...', 'Syncing...')}
+          {:else if cloudRelayStatus.state === 'synced'}
+            ✓ {$tr('Sync', 'Tersinkron', 'Synced')} ({cloudRelayStatus.syncedCount}) · {formatSyncTime(cloudRelayStatus.lastSyncAt)}
+          {:else if cloudRelayStatus.state === 'error'}
+            ⚠ {$tr('Error sync', 'Gagal sync', 'Sync error')}: {cloudRelayStatus.lastError || '-'}
+          {:else}
+            {$tr('Siap sync', 'Siap sinkronisasi', 'Ready to sync')}
+          {/if}
+        </span>
+      </div>
+      {#if cloudRelayTestFeedback}
+        <span class="notification-test-feedback {cloudRelayTestFeedback.ok ? '' : 'error'} mono-nums">
+          {cloudRelayTestFeedback.text}
+        </span>
+      {:else if hasCloudRelayUrlInput && !isCloudRelayUrlValid}
+        <span class="notification-test-feedback error mono-nums">
+          ⚠ {$tr('Worker URL kudu diawali https://', 'Worker URL wajib diawali https://', 'Worker URL must start with https://')}
+        </span>
+      {/if}
+    </div>
+    <div class="setting-action-group">
+      <button
+        type="button"
+        class="btn-test-notification"
+        disabled={isTestingCloudRelay || !isCloudRelayReadyForTest}
+        onclick={handleTestCloudRelay}
+        title={isCloudRelayReadyForTest ? $tr('Tes koneksi Worker & kirim notif uji coba nang Telegram', 'Uji koneksi Worker & kirim notifikasi uji coba ke Telegram', 'Test Worker health & send Telegram test alert') : $tr('Isien dhisik Worker URL karo Shared Secret', 'Isi Worker URL & Shared Secret terlebih dahulu', 'Enter Worker URL & Shared Secret first')}
+      >
+        <Cloud size={12} />
+        <span>{isTestingCloudRelay ? $tr('Ngetes...', 'Menguji...', 'Testing...') : $tr('Tes Koneksi & Tes Telegram', 'Tes Koneksi & Tes Telegram', 'Test Relay & Telegram')}</span>
+      </button>
+      <ToggleSwitch
+        checked={Boolean(settings.cloudRelayEnabled)}
+        ariaLabel="Cloud Alert Relay 24/7"
+        onchange={(next) => onUpdateSettings({ cloudRelayEnabled: next })}
+      />
+    </div>
+  </div>
+
+  <div class="setting-sub-row channel-config-row">
+    <div class="channel-fields-grid">
+      <div class="channel-field">
+        <label class="setting-label-sub" for="cloud-relay-url">Worker URL</label>
+        <input
+          id="cloud-relay-url"
+          type="text"
+          class="channel-input mono-nums {hasCloudRelayUrlInput && !isCloudRelayUrlValid ? 'input-invalid' : ''}"
+          placeholder="https://trawangan-alert-relay.akun.workers.dev"
+          value={settings.cloudRelayWorkerUrl || ''}
+          oninput={(e) => onUpdateSettings({ cloudRelayWorkerUrl: e.currentTarget.value })}
+          onchange={(e) => onUpdateSettings({ cloudRelayWorkerUrl: e.currentTarget.value.trim() })}
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="channel-field">
+        <label class="setting-label-sub" for="cloud-relay-secret">Shared Secret (RELAY_SECRET)</label>
+        <div class="secret-input-wrap">
+          <input
+            id="cloud-relay-secret"
+            type={showCloudRelaySecret ? 'text' : 'password'}
+            class="channel-input mono-nums"
+            placeholder={$tr('Tempel RELAY_SECRET...', 'Tempel RELAY_SECRET...', 'Paste RELAY_SECRET...')}
+            value={settings.cloudRelaySecret || ''}
+            oninput={(e) => onUpdateSettings({ cloudRelaySecret: e.currentTarget.value })}
+            onchange={(e) => onUpdateSettings({ cloudRelaySecret: e.currentTarget.value.trim() })}
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            class="secret-toggle-btn"
+            onclick={handleCopyCloudRelaySecret}
+            title={$tr('Salin Shared Secret', 'Salin Shared Secret', 'Copy Shared Secret')}
+          >
+            {#if copiedCloudRelaySecret}
+              <Check size={13} />
+            {:else}
+              <Copy size={13} />
+            {/if}
+          </button>
+          <button
+            type="button"
+            class="secret-toggle-btn"
+            onclick={() => (showCloudRelaySecret = !showCloudRelaySecret)}
+            title={showCloudRelaySecret ? $tr('Singidno Secret', 'Sembunyikan Secret', 'Hide Secret') : $tr('Delok Secret', 'Lihat Secret', 'Show Secret')}
+          >
+            {#if showCloudRelaySecret}
+              <EyeOff size={13} />
+            {:else}
+              <Eye size={13} />
+            {/if}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="relay-worker-code-bar">
+      <span class="relay-worker-code-label">
+        <Code2 size={12} />
+        <span>{$tr('Kode Worker Cloudflare (siap tempel):', 'Kode Worker Cloudflare (siap tempel):', 'Cloudflare Worker code (ready to paste):')}</span>
+      </span>
+      <div class="relay-worker-code-actions">
+        <button
+          type="button"
+          class="relay-code-btn primary"
+          onclick={handleCopyWorkerCode}
+        >
+          {#if copiedWorkerCode}
+            <Check size={11} />
+            <span>{$tr('Tersalin!', 'Tersalin!', 'Copied!')}</span>
+          {:else}
+            <Copy size={11} />
+            <span>{$tr('Salin Kode Worker (.js)', 'Salin Kode Worker (.js)', 'Copy Worker Code (.js)')}</span>
+          {/if}
+        </button>
+        <button
+          type="button"
+          class="relay-code-btn"
+          onclick={handleDownloadWorkerCode}
+        >
+          <Download size={11} />
+          <span>{$tr('Unduh .js', 'Unduh .js', 'Download .js')}</span>
+        </button>
+        <button
+          type="button"
+          class="relay-code-btn"
+          onclick={() => (showWorkerCodePreview = !showWorkerCodePreview)}
+        >
+          {#if showWorkerCodePreview}
+            <EyeOff size={11} />
+            <span>{$tr('Tutup Kode', 'Tutup Kode', 'Hide Code')}</span>
+          {:else}
+            <Eye size={11} />
+            <span>{$tr('Lihat Kode', 'Lihat Kode', 'View Code')}</span>
+          {/if}
+        </button>
+      </div>
+    </div>
+
+    {#if workerCodeFeedback}
+      <div class="relay-worker-feedback">{workerCodeFeedback}</div>
+    {/if}
+
+    {#if showWorkerCodePreview}
+      <pre class="relay-worker-code-preview mono-nums"><code>{workerDashboardCode}</code></pre>
+    {/if}
+
+    <div class="relay-guide-wrap">
+      <button
+        type="button"
+        class="relay-guide-toggle"
+        onclick={() => (showCloudRelayGuide = !showCloudRelayGuide)}
+      >
+        <span class="channel-title-inline">
+          <BookOpen size={12} />
+          <span>{$tr('Panduan Setup Cloudflare & Telegram 24/7', 'Panduan Setup Cloudflare & Telegram 24/7', 'Cloudflare & Telegram 24/7 Setup Guide')}</span>
+        </span>
+        {#if showCloudRelayGuide}
+          <ChevronUp size={13} />
+        {:else}
+          <ChevronDown size={13} />
+        {/if}
+      </button>
+
+      {#if showCloudRelayGuide}
+        <div class="relay-guide-body">
+          <ol class="relay-guide-steps">
+            <li>{$tr('Siapno Bot Telegram (Token + Chat ID soko @BotFather — podo karo kolom Telegram nang dhuwur).', 'Siapkan Bot Telegram (Token + Chat ID dari @BotFather — sama seperti kolom Telegram di atas).', 'Prepare a Telegram Bot (Token + Chat ID from @BotFather — same as the Telegram fields above).')}</li>
+            <li>{$tr('Daftar Cloudflare gratis (tanpa kartu kredit) nang dash.cloudflare.com, terus gawe KV jenenge ALERTS_KV (Storage & Databases → KV).', 'Daftar Cloudflare gratis (tanpa kartu kredit) di dash.cloudflare.com, lalu buat KV bernama ALERTS_KV (Storage & Databases → KV).', 'Sign up free at dash.cloudflare.com (no card required), then create a KV namespace named ALERTS_KV (Storage & Databases → KV).')}</li>
+            <li>{$tr('Gawe Worker anyar (Workers & Pages → Create Worker → Deploy → Edit code), hapus isine, klik "Salin Kode Worker (.js)" nang dhuwur, tempel nang editor → klik Deploy.', 'Buat Worker baru (Workers & Pages → Create Worker → Deploy → Edit code), hapus contohnya, klik "Salin Kode Worker (.js)" di atas, tempel di editor → klik Deploy.', 'Create a Worker (Workers & Pages → Create Worker → Deploy → Edit code), clear sample code, click "Copy Worker Code (.js)" above, paste into the editor → click Deploy.')}</li>
+            <li>{$tr('Nang tab Settings Worker: (a) Bindings → sambungno KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET, TELEGRAM_BOT_TOKEN, lan TELEGRAM_CHAT_ID.', 'Di tab Settings Worker: (a) Bindings → hubungkan KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET, TELEGRAM_BOT_TOKEN, dan TELEGRAM_CHAT_ID.', 'In Worker Settings: (a) Bindings → bind KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → add Secrets RELAY_SECRET, TELEGRAM_BOT_TOKEN, and TELEGRAM_CHAT_ID.')}</li>
+            <li>{$tr('Salin URL workers.dev lan RELAY_SECRET nang kolom dhuwur, aktifno toggle, terus klik "Tes Koneksi & Tes Telegram".', 'Salin URL workers.dev dan RELAY_SECRET ke kolom di atas, aktifkan toggle, lalu klik "Tes Koneksi & Tes Telegram".', 'Paste your workers.dev URL and RELAY_SECRET above, enable the toggle, then click "Test Relay & Telegram".')}</li>
+          </ol>
+          <div class="relay-guide-doc-path">
+            <span>{$tr('Panduan lengkap klik-per-klik', 'Panduan lengkap klik-per-klik', 'Full click-by-click guide')}:</span>
+            <button
+              type="button"
+              class="relay-guide-link-btn"
+              onclick={() => openExternalUrl(CLOUD_RELAY_GUIDE_URL)}
+              title={CLOUD_RELAY_GUIDE_URL}
+            >
+              <span>{$tr('Bukak nang GitHub', 'Buka di GitHub', 'Open on GitHub')}</span>
+              <ExternalLink size={11} />
+            </button>
+          </div>
+        </div>
+      {/if}
     </div>
   </div>
 
@@ -818,6 +1206,197 @@
   .secret-toggle-btn:hover {
     background-color: var(--bg-hover);
     color: var(--text-main);
+  }
+
+  .channel-title-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .optional-badge {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background-color: color-mix(in srgb, var(--text-dim) 18%, transparent);
+    color: var(--text-muted);
+  }
+
+  .relay-status-line {
+    margin-top: 3px;
+  }
+
+  .sync-badge {
+    display: inline-block;
+    font-size: 10px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    background-color: var(--bg-elevated);
+    color: var(--text-muted);
+  }
+
+  .sync-badge.synced {
+    background-color: color-mix(in srgb, var(--bull-color, #00f090) 14%, transparent);
+    color: var(--bull-color, #00f090);
+  }
+
+  .sync-badge.syncing {
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
+    color: var(--brand-primary);
+  }
+
+  .sync-badge.error {
+    background-color: color-mix(in srgb, var(--bear-color, #ff4466) 14%, transparent);
+    color: var(--bear-color, #ff4466);
+  }
+
+  .relay-guide-wrap {
+    margin-top: 4px;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .relay-guide-toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 7px 10px;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .relay-guide-toggle:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-main);
+  }
+
+  .relay-guide-body {
+    padding: 0 12px 10px 12px;
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.5;
+  }
+
+  .relay-guide-steps {
+    margin: 2px 0 6px 16px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .relay-guide-doc-path {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 10.5px;
+    color: var(--text-dim);
+  }
+
+  .relay-guide-link-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-elevated);
+    color: var(--brand-cyan, #38bdf8);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+
+  .relay-guide-link-btn:hover {
+    background-color: var(--bg-hover);
+  }
+
+  .relay-worker-code-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    background-color: var(--bg-container);
+    border-radius: var(--radius-md, 6px);
+  }
+
+  .relay-worker-code-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-main);
+  }
+
+  .relay-worker-code-actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .relay-code-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 9px;
+    border: none;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-elevated);
+    color: var(--text-main);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .relay-code-btn:hover {
+    background-color: var(--bg-hover);
+  }
+
+  .relay-code-btn.primary {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 18%, var(--bg-elevated));
+    color: var(--brand-cyan, #38bdf8);
+  }
+
+  .relay-code-btn.primary:hover {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 28%, var(--bg-elevated));
+  }
+
+  .relay-worker-feedback {
+    font-size: 10.5px;
+    color: var(--bull-color, #22c55e);
+    padding: 0 2px;
+  }
+
+  .relay-worker-code-preview {
+    max-height: 260px;
+    margin: 0;
+    padding: 10px;
+    overflow: auto;
+    background-color: var(--bg-darkest, #0f0f0f);
+    color: var(--text-main);
+    border: none;
+    border-radius: var(--radius-md, 6px);
+    font-size: 10px;
+    line-height: 1.45;
+    user-select: text;
+    white-space: pre;
   }
 
   /* Sub-Row Pilihan Bursa Jam Dunia */

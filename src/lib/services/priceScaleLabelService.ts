@@ -318,7 +318,7 @@ export function extractDrawingPriceBadges(
           color: col,
           bgColor: col,
           kind: 'drawing',
-          title: d.text?.content || 'Price',
+          title: d.text?.value || d.text?.content || 'Price',
           y: priceToY ? priceToY(p) : null,
         });
       }

@@ -221,7 +221,34 @@ test('Helper Fase 3 menormalisasi drawing alias, menyematkan source mcp, dan mem
   const fvg = normalizeMcpDrawingSpec({ type: 'fvg', text: 'FVG H4' });
   assert.equal(fvg.type, 'box');
   assert.equal(fvg.metadata.source, 'mcp');
-  assert.equal(fvg.text.content, 'FVG H4');
+  assert.equal(fvg.text.value, 'FVG H4');
+  assert.equal(fvg.text.size, 'small');
+  assert.equal(fvg.text.hAlign, 'left');
+  assert.equal(fvg.text.vAlign, 'top');
+
+  const styledText = normalizeMcpDrawingSpec({
+    type: 'text',
+    text: {
+      value: 'BOS Bullish',
+      fontSize: 24,
+      bold: true,
+      italic: true,
+      halign: 'center',
+      valign: 'middle',
+      color: '#22C55E',
+      backgroundColor: '#052E16',
+      backgroundOpacity: 0.7,
+    },
+  });
+  assert.equal(styledText.text.value, 'BOS Bullish');
+  assert.equal(styledText.text.fontSize, 24);
+  assert.equal(styledText.text.size, 'huge');
+  assert.equal(styledText.text.hAlign, 'center');
+  assert.equal(styledText.text.vAlign, 'center');
+  assert.equal(styledText.text.bold, true);
+  assert.equal(styledText.text.italic, true);
+  assert.equal(styledText.text.backgroundColor, '#052E16');
+  assert.equal(styledText.text.backgroundOpacity, 0.7);
 
   const jsonPlan = buildMcpTradingPlanObject(
     {

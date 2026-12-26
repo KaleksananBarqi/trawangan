@@ -1160,7 +1160,6 @@ mod tests {
 
         let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(ver, crate::db::migrations::CURRENT_SCHEMA_VERSION);
-        assert_eq!(ver, 8);
 
         // Upsert profil dengan API key terenkripsi AEAD
         let prof = upsert_profile(
@@ -1366,10 +1365,10 @@ mod tests {
         create_commands_table(&conn).unwrap();
         conn.execute_batch("PRAGMA user_version = 7;").unwrap();
 
-        // Jalankan migrasi otomatis -> harus naik ke v8 dan menambah context_window
+        // Jalankan migrasi otomatis -> harus naik ke CURRENT_SCHEMA_VERSION dan menambah context_window
         crate::db::migrations::migrate(&conn).unwrap();
         let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(ver, 8);
+        assert_eq!(ver, crate::db::migrations::CURRENT_SCHEMA_VERSION);
 
         let cols = {
             let mut stmt = conn.prepare("PRAGMA table_info(ai_profiles)").unwrap();
