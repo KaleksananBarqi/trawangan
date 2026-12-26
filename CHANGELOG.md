@@ -5,6 +5,38 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.78.0] - 2026-12-26
+
+### 🚀 Ditambahkan (Added)
+- **Cloud Alert Relay 24/7 via Telegram (Opsional, Gratis):**
+  - Kini Anda bisa menghubungkan **trawangan** ke *Cloudflare Worker* pribadi (paket gratis) agar **Price Alert horizontal** tetap dipantau setiap 1 menit dan dikirim ke **Telegram** meskipun laptop sedang mati atau aplikasi ditutup.
+  - Kode *Worker* siap pakai sudah tersedia langsung di menu **Pengaturan → Umum** lewat tombol **Salin Kode Worker (.js)**, **Unduh .js**, dan pratinjau kode — tanpa perlu membuka repositori. Tersedia pula tombol **Panduan Setup Cloudflare & Telegram 24/7** dengan langkah klik-per-klik berbahasa Indonesia, badge status **Tersinkron**, tombol **Tes Koneksi & Tes Telegram**, serta sinkronisasi otomatis status alert yang sudah terpicu di cloud saat aplikasi kembali dibuka.
+- **Kustomisasi Tipografi Teks pada Objek Gambar & Dukungan AI/MCP:**
+  - Bilah objek gambar yang dipilih kini lebih ringkas dengan tombol **Teks** terpadu untuk mengatur ukuran huruf (*Tiny*, *Small*, *Normal*, *Large*, *Huge*), tebal (**Bold**), miring (*Italic*), warna teks, serta warna latar, transparansi, dan garis tepi pada bentuk kotak/label (seperti *Rectangle*, *Callout*, dan *Note*).
+  - Gaya tipografi teks ikut tersimpan di dalam **Template Gambar** dan dapat diatur langsung lewat **Rembug (AI Chat)** maupun jembatan **MCP** saat membuat atau memperbarui gambar grafik.
+- **Peringatan Kondisi Terlewati pada Modal Buat Alert:**
+  - Saat membuat alert dengan kondisi *lebih besar dari* atau *lebih kecil dari* yang sudah terlewati oleh harga pasar saat ini, jendela pembuatan alert kini menampilkan banner peringatan agar Anda tidak salah pasang target.
+
+### 🔄 Diubah (Changed)
+- **Bilah Objek Terpilih Lebih Ringkas & Tidak Menumpuk:**
+  - Menghapus duplikasi tombol teks dan memindahkan posisi bilah objek terpilih ke kanan atas grafik agar tidak menutupi baris harga OHLC maupun bilah alat bawaan grafik.
+- **Dokumentasi, README, & Halaman Web Diperbarui:**
+  - Menambahkan panduan lengkap pemula untuk *Cloud Alert Relay 24/7* (lengkap dengan alur kerja pengecekan harga tiap 1 menit dan pemecahan masalah umum) serta menyoroti fitur *Alert Engine & Cloud Relay 24/7* di README (Indonesia, Inggris, Jawa) dan halaman utama proyek.
+
+### 🐛 Diperbaiki (Fixed)
+- **Alert Crossing Tidak Lagi Memicu Sinyal Palsu & Terisolasi per Bursa:**
+  - Kondisi persilangan harga (*crossing*, *crossing up/down*, *above/below*) kini selalu menunggu harga patokan awal sebelum mengevaluasi tembusan, sehingga tidak lagi langsung berbunyi saat aplikasi baru dibuka, dimuat ulang, atau alert baru dibuat.
+  - Evaluasi alert kini terisolasi per bursa dan simbol (termasuk kontrak perpetual `.P`), sehingga lonjakan harga di satu bursa tidak pernah memicu alert milik bursa lain.
+  - Evaluasi alert otomatis dijeda sementara saat Anda menyeret garis target di grafik agar tidak terpicu sebelum dilepas.
+- **Alert Berfrekuensi `Setiap Kali` Tetap Aktif & Bisa Terpicu Ulang:**
+  - Memperbaiki bug yang sebelumnya membuat alert berfrekuensi *every time* berpindah ke riwayat terpicu, berhenti dievaluasi lokal, dan berhenti tersinkronisasi ke Cloud Relay setelah terpicu sekali.
+- **Pane Gabungan Indikator Tidak Lagi Pecah Sendiri:**
+  - Tata letak panel indikator gabungan (seperti *Stochastic* + *Quarterly Theory*) kini tetap terjaga saat aplikasi dibuka ulang, berpindah ruang kerja, mengganti simbol/timeframe, atau menyembunyikan/menampilkan indikator.
+- **Koneksi Sinkronisasi Cloud Relay Lebih Andal di Linux Desktop:**
+  - Permintaan koneksi dan sinkronisasi ke *Cloudflare Worker* kini melewati jalur jaringan native aplikasi sehingga tidak lagi gagal dengan pesan `Load failed`, sekaligus membersihkan pesan error lama secara otomatis setelah pengujian koneksi berhasil.
+- **Tampilan Mode Pengembangan Lebih Stabil:**
+  - Memperbaiki kendala pemuatan gaya antarmuka yang sempat membuat layar aplikasi tidak rapi saat dijalankan di mode pengembangan.
+
 ## [0.77.0] - 2026-12-23
 
 ### 🚀 Ditambahkan (Added)
