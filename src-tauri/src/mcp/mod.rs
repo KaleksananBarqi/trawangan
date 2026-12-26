@@ -525,7 +525,6 @@ mod tests {
         let serialized_alerts = alerts_call.to_string();
         assert!(!serialized_alerts.contains("SECRET_TELEGRAM_TOKEN_DO_NOT_LEAK"));
         assert!(!serialized_alerts.contains("SECRET_WEBHOOK"));
-        assert!(!serialized_alerts.contains("SECRET_BITUNIX_HOOK"));
         assert!(!serialized_alerts.contains("SECRET_CLOUD_RELAY_TOKEN"));
         assert!(!serialized_alerts.contains("SECRET_BROKER_API_KEY"));
 

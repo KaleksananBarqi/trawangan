@@ -331,10 +331,14 @@ export async function testCloudRelayConnection(
       healthJson = {};
     }
 
-    if (!options?.sendTestNotification) {
+    const clearStaleErrorStatus = () => {
       if (lastStatus.state === 'error') {
         emitStatus({ state: 'idle', lastError: null });
       }
+    };
+
+    if (!options?.sendTestNotification) {
+      clearStaleErrorStatus();
       return {
         ok: true,
         version: healthJson.version,
@@ -362,9 +366,7 @@ export async function testCloudRelayConnection(
       };
     }
 
-    if (lastStatus.state === 'error') {
-      emitStatus({ state: 'idle', lastError: null });
-    }
+    clearStaleErrorStatus();
     return {
       ok: true,
       version: healthJson.version,

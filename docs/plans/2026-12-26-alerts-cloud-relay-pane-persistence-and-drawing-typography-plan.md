@@ -1,8 +1,14 @@
 # Plan Implementasi: Perbaikan Alert Engine, Bitunix Webhook & Cloud Relay 24/7, Stabilisasi Pane Gabungan, dan Tipografi Drawing Terpadu
 
 **Tanggal:** 2026-12-26  
-**Status:** Siap Eksekusi (Hasil Grilling Round 1 & Round 2 Terkunci)  
-**Dokumen Terkait:** `ADR-0010` (Alert Management), `ADR-0017` (Background Alert Engine), `ADR-0023` (Workspace State v2 & Pane Layout), `ADR-0025` (SQLite Persistence), `ADR-0027` (DrawingScope & Active Plan Ownership)
+**Status:** Selesai dengan Revisi Pasca-Testing  
+**Dokumen Terkait:** `ADR-0010` (Alert Management), `ADR-0017` (Background Alert Engine), `ADR-0023` (Workspace State v2 & Pane Layout), `ADR-0025` (SQLite Persistence), `ADR-0027` (DrawingScope & Active Plan Ownership), `ADR-0038` (Unified Drawing Typography Contract)
+
+> [!NOTE]
+> **Revisi Pasca-Testing (2026-12-26):**
+> 1. **WS2 — Bitunix Super Alert Webhook dihapus:** Pengujian langsung terhadap endpoint `openapi.bitunix.com/.../tv/webhook` terkena blokir WAF/Cloudflare `HTTP 403`. Cloud Alert Relay 24/7 kini fokus penuh pada **Telegram Bot** (`docs/guides/cloud-alert-relay-telegram.md`) dan menyediakan kode Worker siap tempel (`worker-dashboard.js`) langsung di Settings.
+> 2. **WS4 — Kustomisasi Tipografi Drawing:** Disesuaikan dengan kapabilitas native `@luxalgo/vela@0.8.3` (5 preset ukuran `tiny`..`huge`, bold, italic, warna, serta `rgba` background/opacity & border untuk shape bergaya box). Rincian lengkap ada di `docs/adr/0038-unified-drawing-typography-contract.md`.
+> 3. **Native HTTP IPC:** Seluruh request `GET`/`POST`/`PUT` ber-header kustom dirutekan melalui Rust `reqwest` (`http_get`, `http_post`, `http_put`) untuk menghindari error WebKitGTK `Load failed`.
 
 ---
 

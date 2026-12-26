@@ -41,59 +41,25 @@ impl MarketService {
         self.get_with_headers(url, None, timeout_secs).await
     }
 
-    /// Mengirimkan HTTP GET dengan header kustom opsional via native reqwest (bebas CORS WebKitGTK)
-    pub async fn get_with_headers(
-        &self,
-        url: &str,
-        headers: Option<std::collections::HashMap<String, String>>,
-        timeout_secs: Option<u64>,
-    ) -> Result<String, String> {
-        let mut req = self.client.get(url);
-        if let Some(secs) = timeout_secs {
-            req = req.timeout(std::time::Duration::from_secs(secs));
-        }
-        if let Some(hdrs) = headers {
-            for (k, v) in hdrs {
-                req = req.header(&k, &v);
-            }
-        }
-
-        let res = req
-            .send()
-            .await
-            .map_err(|e| format!("Gagal menghubungi endpoint: {}", e))?;
-
-        let status = res.status();
-        let text = res.text().await.unwrap_or_default();
-
-        if !status.is_success() {
-            let detail = if text.trim().is_empty() {
-                status.canonical_reason().unwrap_or("").to_string()
-            } else {
-                text
-            };
-            return Err(format!(
-                "Server mengembalikan status HTTP {}: {}",
-                status.as_u16(),
-                detail
-            ));
-        }
-
-        Ok(text)
-    }
-
-    /// Helper internal untuk mengirim payload HTTP POST/PUT via native reqwest (bebas CORS)
-    async fn send_with_body(
+    /// Helper terpusat untuk eksekusi HTTP request via native reqwest (validasi skema, batas timeout, dan pemotongan error body)
+    async fn execute_http_request(
         &self,
         method: reqwest::Method,
         url: &str,
-        body: &str,
+        body: Option<&str>,
         headers: Option<std::collections::HashMap<String, String>>,
         timeout_secs: Option<u64>,
     ) -> Result<String, String> {
-        let mut req = self.client.request(method, url).body(body.to_string());
+        let trimmed_url = url.trim();
+        let lower_url = trimmed_url.to_ascii_lowercase();
+        if !lower_url.starts_with("http://") && !lower_url.starts_with("https://") {
+            return Err("Skema URL tidak diizinkan (hanya http:// atau https://)".to_string());
+        }
+
+        let mut req = self.client.request(method, trimmed_url);
         if let Some(secs) = timeout_secs {
-            req = req.timeout(std::time::Duration::from_secs(secs));
+            let clamped = secs.clamp(1, 60);
+            req = req.timeout(std::time::Duration::from_secs(clamped));
         }
 
         let mut has_content_type = false;
@@ -105,8 +71,12 @@ impl MarketService {
                 req = req.header(&k, &v);
             }
         }
-        if !has_content_type {
-            req = req.header("Content-Type", "application/json");
+
+        if let Some(raw_body) = body {
+            if !has_content_type {
+                req = req.header("Content-Type", "application/json");
+            }
+            req = req.body(raw_body.to_string());
         }
 
         let res = req
@@ -121,7 +91,12 @@ impl MarketService {
             let detail = if text.trim().is_empty() {
                 status.canonical_reason().unwrap_or("").to_string()
             } else {
-                text
+                let truncated: String = text.chars().take(400).collect();
+                if text.chars().count() > 400 {
+                    format!("{}…", truncated)
+                } else {
+                    truncated
+                }
             };
             return Err(format!(
                 "Server mengembalikan status HTTP {}: {}",
@@ -133,6 +108,17 @@ impl MarketService {
         Ok(text)
     }
 
+    /// Mengirimkan HTTP GET dengan header kustom opsional via native reqwest (bebas CORS WebKitGTK)
+    pub async fn get_with_headers(
+        &self,
+        url: &str,
+        headers: Option<std::collections::HashMap<String, String>>,
+        timeout_secs: Option<u64>,
+    ) -> Result<String, String> {
+        self.execute_http_request(reqwest::Method::GET, url, None, headers, timeout_secs)
+            .await
+    }
+
     /// Mengirimkan payload HTTP POST (mis. Telegram Bot API / Discord Webhook) via native reqwest (bebas CORS)
     pub async fn post(
         &self,
@@ -141,7 +127,7 @@ impl MarketService {
         headers: Option<std::collections::HashMap<String, String>>,
         timeout_secs: Option<u64>,
     ) -> Result<String, String> {
-        self.send_with_body(reqwest::Method::POST, url, body, headers, timeout_secs)
+        self.execute_http_request(reqwest::Method::POST, url, Some(body), headers, timeout_secs)
             .await
     }
 
@@ -153,7 +139,7 @@ impl MarketService {
         headers: Option<std::collections::HashMap<String, String>>,
         timeout_secs: Option<u64>,
     ) -> Result<String, String> {
-        self.send_with_body(reqwest::Method::PUT, url, body, headers, timeout_secs)
+        self.execute_http_request(reqwest::Method::PUT, url, Some(body), headers, timeout_secs)
             .await
     }
 

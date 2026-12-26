@@ -173,6 +173,53 @@ describe('WS1: Perbaikan Alert Engine & Isolasi Provider', () => {
     });
   });
 
+  describe('Slice 3b: Alert frekuensi every_time tetap aktif dan dapat terpicu ulang', () => {
+    test('evaluateAlerts & applyExternalTriggerStatuses menjaga triggered=false untuk every_time', async () => {
+      const alert = await alertService.addAlert({
+        symbol: 'BTCUSDT',
+        providerId: 'binance',
+        targetPrice: 95_000,
+        condition: 'crossing_up',
+        frequency: 'every_time',
+      });
+
+      // Baseline tick lalu crossing pertama
+      assert.equal(alertService.evaluateAlerts('BTCUSDT', 94_000, 1_700_000_000_000, 'binance').length, 0);
+      const firstFire = alertService.evaluateAlerts('BTCUSDT', 95_500, 1_700_000_001_000, 'binance');
+      assert.equal(firstFire.length, 1);
+
+      const afterFirst = alertService.getAlerts().find((a) => a.id === alert.id);
+      assert.ok(afterFirst);
+      assert.equal(afterFirst.active, true);
+      assert.equal(afterFirst.triggered, false);
+      assert.equal(afterFirst.triggeredAt, 1_700_000_001_000);
+      assert.equal(afterFirst.triggeredPrice, 95_500);
+
+      // Update eksternal dari Cloud Relay juga tidak boleh mematikan alert every_time
+      const updatedCount = await alertService.applyExternalTriggerStatuses([
+        {
+          id: alert.id,
+          triggered: true,
+          triggeredAt: 1_700_000_002_000,
+          triggeredPrice: 95_600,
+        },
+      ]);
+      assert.equal(updatedCount, 1);
+      const afterCloud = alertService.getAlerts().find((a) => a.id === alert.id);
+      assert.ok(afterCloud);
+      assert.equal(afterCloud.active, true);
+      assert.equal(afterCloud.triggered, false);
+      assert.equal(afterCloud.triggeredAt, 1_700_000_002_000);
+      assert.equal(afterCloud.triggeredPrice, 95_600);
+
+      // Turun di bawah target lalu tembus lagi -> harus bisa terpicu ulang
+      assert.equal(alertService.evaluateAlerts('BTCUSDT', 94_500, 1_700_000_003_000, 'binance').length, 0);
+      const secondFire = alertService.evaluateAlerts('BTCUSDT', 95_200, 1_700_000_004_000, 'binance');
+      assert.equal(secondFire.length, 1);
+      assert.equal(secondFire[0].id, alert.id);
+    });
+  });
+
   describe('Slice 4: Propagasi providerId dari MarketFeedService', () => {
     test('pollTick meneruskan providerId per bursa dan mem-polling bursa milik alert aktif', async () => {
       const feed = new MarketFeedService();

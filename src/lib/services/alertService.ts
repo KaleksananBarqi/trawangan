@@ -899,15 +899,21 @@ class AlertService {
     this.alerts = this.alerts.map((alert) => {
       const ext = statusById.get(alert.id);
       if (!ext) return alert;
-      // Lewati bila alert lokal sudah berstatus triggered dengan timestamp yang sama atau lebih baru
-      if (alert.triggered && (alert.triggeredAt || 0) >= (ext.triggeredAt || 0)) {
+      const isEveryTime = alert.frequency === 'every_time';
+      // Lewati bila event cloud yang sama/lebih lama sudah tercatat agar tidak menulis ulang DB
+      if (isEveryTime) {
+        if ((alert.triggeredAt || 0) >= (ext.triggeredAt || 0) && ext.triggeredAt !== undefined) {
+          return alert;
+        }
+      } else if (alert.triggered && (alert.triggeredAt || 0) >= (ext.triggeredAt || 0)) {
         return alert;
       }
       updatedCount++;
       return {
         ...alert,
-        triggered: true,
-        active: alert.frequency === 'every_time',
+        // Alert every_time tetap berstatus belum selesai (triggered: false) agar terus dievaluasi & tersinkron ke cloud
+        triggered: !isEveryTime,
+        active: isEveryTime,
         triggeredAt: ext.triggeredAt ?? alert.triggeredAt ?? Date.now(),
         triggeredPrice: ext.triggeredPrice ?? alert.triggeredPrice,
       };
@@ -1041,13 +1047,15 @@ class AlertService {
 
       if (isMet) {
         hasChanges = true;
+        const isEveryTime = alert.frequency === 'every_time';
         const updatedAlert: PriceAlert = {
           ...alert,
           targetPrice: effectiveTarget,
-          triggered: true,
+          // Alert every_time tetap aktif & belum selesai agar dapat terpicu ulang dan tetap tersinkron ke cloud
+          triggered: !isEveryTime,
           triggeredAt: evalTs,
           triggeredPrice: currentPrice,
-          active: alert.frequency === 'every_time', // Jika every_time, tetap aktif
+          active: isEveryTime,
         };
 
         triggeredList.push(updatedAlert);

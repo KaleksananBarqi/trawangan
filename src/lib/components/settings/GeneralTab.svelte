@@ -28,9 +28,6 @@
   } from '@lucide/svelte';
   import { openExternalUrl } from '../../services/urlService';
   import workerDashboardCode from '../../../../workers/trawangan-alert-relay/worker-dashboard.js?raw';
-
-  const CLOUD_RELAY_GUIDE_URL =
-    'https://github.com/KaleksananBarqi/trawangan/blob/main/docs/guides/cloud-alert-relay-telegram.md';
   import { THEME_PRESETS, resolveThemeConfig } from '../../constants/themes';
   import { t, tr, trInstant, SUPPORTED_LANGUAGES } from '../../i18n';
   import {
@@ -43,6 +40,7 @@
   import {
     extractCloudRelayConfig,
     getCloudRelayStatusSnapshot,
+    isCloudRelayAutoSyncHeld,
     isValidCloudRelayConfig,
     normalizeWorkerBaseUrl,
     subscribeCloudRelayStatus,
@@ -64,6 +62,9 @@
     pickSnapshotDirectory
   } from '../../services/chartSnapshotService';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
+
+  const CLOUD_RELAY_GUIDE_URL =
+    'https://github.com/KaleksananBarqi/trawangan/blob/main/docs/guides/cloud-alert-relay-telegram.md';
 
   interface Props {
     settings: AppSettings;
@@ -211,8 +212,9 @@
     );
     isTestingCloudRelay = false;
     if (res.ok) {
-      if (settings.cloudRelayEnabled) {
-        void syncHorizontalAlertsToRelay(
+      let syncNote = '';
+      if (settings.cloudRelayEnabled && !isCloudRelayAutoSyncHeld()) {
+        const syncRes = await syncHorizontalAlertsToRelay(
           alertService.getAlerts(),
           {
             cloudRelayEnabled: true,
@@ -221,13 +223,24 @@
           },
           { debounceMs: 0 }
         );
+        if (!syncRes.ok) {
+          cloudRelayTestFeedback = {
+            ok: false,
+            text: `⚠ ${trInstant('Koneksi & tes Telegram OK, tapi gagal sync:', 'Koneksi & tes Telegram OK, tetapi gagal sync:', 'Connection & Telegram test OK, but sync failed:')} ${syncRes.error || ''}`
+          };
+          setTimeout(() => {
+            cloudRelayTestFeedback = null;
+          }, 7000);
+          return;
+        }
+        syncNote = ` · ${syncRes.syncedCount ?? 0}`;
       }
       cloudRelayTestFeedback = {
         ok: true,
         text: trInstant(
-          `✓ Nyambung & tes terkirim! (${res.activeCount ?? 0} alert aktif nang cloud)`,
-          `✓ Terhubung & tes terkirim! (${res.activeCount ?? 0} alert aktif di cloud)`,
-          `✓ Connected & test delivered! (${res.activeCount ?? 0} active alerts in cloud)`
+          `✓ Nyambung & tes terkirim! (${res.activeCount ?? 0} alert aktif nang cloud${syncNote ? ` → ${syncNote.slice(3)} tersinkron` : ''})`,
+          `✓ Terhubung & tes terkirim! (${res.activeCount ?? 0} alert aktif di cloud${syncNote ? ` → ${syncNote.slice(3)} tersinkron` : ''})`,
+          `✓ Connected & test delivered! (${res.activeCount ?? 0} active alerts in cloud${syncNote ? ` → ${syncNote.slice(3)} synced` : ''})`
         )
       };
     } else {
@@ -1378,7 +1391,7 @@
     overflow: auto;
     background-color: var(--bg-darkest, #0f0f0f);
     color: var(--text-main);
-    border: 1px solid var(--border-subtle, #202020);
+    border: none;
     border-radius: var(--radius-md, 6px);
     font-size: 10px;
     line-height: 1.45;
