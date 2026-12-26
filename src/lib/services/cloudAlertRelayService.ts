@@ -42,6 +42,7 @@ export interface CloudRelayPullResult {
   ok: boolean;
   updatedCount: number;
   triggered: RelayTriggeredStatus[];
+  serverNow?: number;
   error?: string;
 }
 
@@ -56,6 +57,8 @@ const DEFAULT_DEBOUNCE_MS = 1500;
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingResolvers: Array<(res: CloudRelaySyncResult) => void> = [];
+let autoSyncHeld = false;
+let lastPulledServerAt: number | null = null;
 let lastStatus: CloudRelayStatusSnapshot = {
   state: 'idle',
   lastSyncAt: null,
@@ -182,12 +185,37 @@ export function cancelPendingCloudRelaySync(): void {
 }
 
 /**
+ * Menahan atau melepas auto-sync `PUT /alerts` selama pull startup berlangsung.
+ */
+export function setCloudRelayAutoSyncHeld(held: boolean): void {
+  autoSyncHeld = held;
+}
+
+export function isCloudRelayAutoSyncHeld(): boolean {
+  return autoSyncHeld;
+}
+
+/**
+ * Mengatur ulang state koordinasi sync (dipakai saat cleanup/unit test).
+ */
+export function resetCloudRelaySyncState(): void {
+  cancelPendingCloudRelaySync();
+  autoSyncHeld = false;
+  lastPulledServerAt = null;
+}
+
+/**
  * Mengirim daftar alert horizontal aktif ke `PUT /alerts` pada Cloudflare Worker dengan debounce 1500ms.
  */
 export function syncHorizontalAlertsToRelay(
   alerts: PriceAlert[],
   config: CloudRelayConfig,
-  options?: { debounceMs?: number; fetchImpl?: CloudRelayFetchFn }
+  options?: {
+    debounceMs?: number;
+    fetchImpl?: CloudRelayFetchFn;
+    syncedAt?: number | null;
+    ackTriggeredIds?: string[];
+  }
 ): Promise<CloudRelaySyncResult> {
   const baseUrl = normalizeWorkerBaseUrl(config.cloudRelayWorkerUrl);
   const secret = (config.cloudRelaySecret || '').trim();
@@ -198,6 +226,11 @@ export function syncHorizontalAlertsToRelay(
   const fetchImpl = options?.fetchImpl ?? universalFetch;
   const debounceMs = options?.debounceMs ?? DEFAULT_DEBOUNCE_MS;
   const payloadAlerts = filterHorizontalActiveAlerts(alerts);
+  const effectiveSyncedAt =
+    options?.syncedAt !== undefined ? options.syncedAt : lastPulledServerAt;
+  const ackTriggeredIds = Array.isArray(options?.ackTriggeredIds)
+    ? options.ackTriggeredIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
+    : [];
 
   return new Promise<CloudRelaySyncResult>((resolve) => {
     pendingResolvers.push(resolve);
@@ -214,10 +247,18 @@ export function syncHorizontalAlertsToRelay(
       let result: CloudRelaySyncResult;
 
       try {
+        const bodyPayload: Record<string, unknown> = { alerts: payloadAlerts };
+        if (typeof effectiveSyncedAt === 'number' && Number.isFinite(effectiveSyncedAt)) {
+          bodyPayload.syncedAt = effectiveSyncedAt;
+        }
+        if (ackTriggeredIds.length > 0) {
+          bodyPayload.ackTriggeredIds = ackTriggeredIds;
+        }
+
         const res = await fetchImpl(`${baseUrl}/alerts`, {
           method: 'PUT',
           headers: buildAuthHeaders(secret, true),
-          body: JSON.stringify({ alerts: payloadAlerts }),
+          body: JSON.stringify(bodyPayload),
           timeoutMs: 10000,
         });
 
@@ -368,9 +409,16 @@ export async function pullTriggeredStatusFromRelay(
     const triggered: RelayTriggeredStatus[] = Array.isArray(parsed?.triggered)
       ? parsed.triggered.filter((item: any) => item && typeof item.id === 'string' && item.triggered)
       : [];
+    const serverNow =
+      typeof parsed?.serverNow === 'number' && Number.isFinite(parsed.serverNow)
+        ? parsed.serverNow
+        : undefined;
+    if (serverNow !== undefined) {
+      lastPulledServerAt = serverNow;
+    }
 
     const updatedCount = applyStatuses && triggered.length > 0 ? await applyStatuses(triggered) : 0;
-    return { ok: true, updatedCount, triggered };
+    return { ok: true, updatedCount, triggered, ...(serverNow !== undefined ? { serverNow } : {}) };
   } catch (err: any) {
     return {
       ok: false,
@@ -378,5 +426,26 @@ export async function pullTriggeredStatusFromRelay(
       triggered: [],
       error: err?.message || String(err),
     };
+  }
+}
+
+/**
+ * Menjalankan pull status triggered saat startup sambil menahan auto-sync `PUT /alerts`.
+ * Tahanan selalu dilepas pada blok `finally` baik sukses maupun gagal agar tidak deadlock.
+ */
+export async function runStartupPullBeforeAutoSync(
+  config: CloudRelayConfig,
+  applyStatuses?: (statuses: RelayTriggeredStatus[]) => Promise<number> | number,
+  fetchImpl: CloudRelayFetchFn = universalFetch
+): Promise<CloudRelayPullResult> {
+  if (!isValidCloudRelayConfig(config)) {
+    setCloudRelayAutoSyncHeld(false);
+    return { ok: false, updatedCount: 0, triggered: [], error: 'Cloud Relay belum aktif.' };
+  }
+  setCloudRelayAutoSyncHeld(true);
+  try {
+    return await pullTriggeredStatusFromRelay(config, applyStatuses, fetchImpl);
+  } finally {
+    setCloudRelayAutoSyncHeld(false);
   }
 }

@@ -23,7 +23,7 @@ Authorization: Bearer <RELAY_SECRET>
 
 | Nama | Wajib | Keterangan |
 |---|---|---|
-| `RELAY_SECRET` | Ya | Secret acak untuk autentikasi dari Trawangan Desktop |
+| `RELAY_SECRET` | Ya | Secret acak untuk autentikasi dari trawangan Desktop |
 | `BITUNIX_WEBHOOK_URL` | Disarankan | URL Bitunix Super Alert Webhook (`https://...`) |
 | `BITUNIX_WEBHOOK_TEMPLATE` | Opsional | Template JSON/teks (`{{symbol}}`, `{{price}}`, `{{target}}`, `{{condition}}`, `{{label}}`, `{{time}}`) |
 | `TELEGRAM_BOT_TOKEN` | Opsional | Token bot Telegram dari `@BotFather` |
@@ -40,6 +40,12 @@ npx wrangler secret put RELAY_SECRET
 npx wrangler secret put BITUNIX_WEBHOOK_URL
 npx wrangler deploy
 ```
+
+## Catatan Sumber Harga `bitunix-cfd` & Timeout
+
+- Setiap request harga dan pengiriman webhook/Telegram dibatasi timeout **8 detik** (`AbortController`) agar eksekusi Cron tidak menggantung.
+- Untuk `providerId: 'bitunix-cfd'`, Worker memanggil endpoint REST TradFi CFD Bitunix (`https://api.bitunix.com/b/cfd-kline/api/protected/v1/agg/realtime`) dengan validasi envelope ganda (`code === '0'` dan `msg === 'SUCCESS'`). Worker **tidak pernah** jatuh ke endpoint Spot Crypto untuk simbol Forex/Gold seperti `XAUUSD`. Bila endpoint CFD mengembalikan error/envelope tidak valid/diblokir WAF, alert terkait di-skip dengan log diagnostik `console.warn`.
+- Untuk simbol kripto tanpa `providerId` eksplisit: akhiran `.P` dipetakan ke `bitunix` (selaras dengan `alertService.ts`), selain itu default eksplisitnya `binance` khusus spot kripto umum. Sertakan `providerId` eksplisit untuk instrumen non-Binance (`bybit`, `okx`, `bitunix`, `bitunix-cfd`).
 
 ## Pengujian Unit Lokal
 

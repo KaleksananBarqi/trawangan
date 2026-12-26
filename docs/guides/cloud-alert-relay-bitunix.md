@@ -99,7 +99,7 @@ Buka Worker Anda → **Settings → Variables and Secrets → Add** (pilih tipe 
 
 | Nama Variable | Wajib? | Isi |
 |---|---|---|
-| `RELAY_SECRET` | **Wajib** | Shared Secret acak buatan Anda (akan ditempel juga di Trawangan) |
+| `RELAY_SECRET` | **Wajib** | Shared Secret acak buatan Anda (akan ditempel juga di trawangan) |
 | `BITUNIX_WEBHOOK_URL` | Disarankan | URL Bitunix Super Alert Webhook dari Langkah 1 |
 | `BITUNIX_WEBHOOK_TEMPLATE` | Opsional | Template pesan kustom (`{{symbol}}`, `{{price}}`, `{{target}}`, `{{condition}}`, `{{label}}`, `{{time}}`) |
 | `TELEGRAM_BOT_TOKEN` | Opsional | Token Bot Telegram dari `@BotFather` jika ingin backup notif Telegram |
@@ -119,7 +119,7 @@ npx wrangler secret put TELEGRAM_CHAT_ID
 
 ---
 
-## Langkah 5: Hubungkan di Trawangan Settings
+## Langkah 5: Hubungkan di trawangan Settings
 
 1. Buka `trawangan` → klik ikon **Settings** → pilih tab **General**.
 2. Gulir ke bagian **Cloud Alert Relay 24/7 (Opsional — Laptop Mati Tetap Aktif)**.
@@ -166,6 +166,10 @@ npx wrangler secret put TELEGRAM_CHAT_ID
 - Worker juga melakukan **deduplikasi query harga per `providerId:symbol`**, jadi 10 alert pada `BTCUSDT` di `binance` hanya mengambil 1 request harga per menit.
 - Batas gratis KV write adalah 1.000 write/hari pada sebagian kuota lama — Worker hanya menulis ulang `relay:alerts` dan `relay:triggered` ketika ada alert yang benar-benar terpicu, dan jika suatu saat perlu lebih hemat lagi Anda dapat mengubah Cron menjadi `*/2 * * * *` (setiap 2 menit) atau `*/5 * * * *` (setiap 5 menit) di `wrangler.toml`.
 
-### 6. Keamanan & Privasi
+### 6. Catatan Simbol `bitunix-cfd` (Forex/Emas/Indeks) & Timeout
+- Worker memakai timeout **8 detik** (`AbortController`) untuk setiap pengambilan harga maupun pengiriman notifikasi agar Cron tidak menggantung.
+- Untuk alert dengan `providerId: 'bitunix-cfd'`, Worker memanggil endpoint REST TradFi CFD Bitunix (`/b/cfd-kline/api/protected/v1/agg/realtime`) dan tidak pernah fallback ke endpoint Spot Crypto. Jika endpoint CFD tidak merespons valid atau dibatasi WAF Cloudflare, alert `bitunix-cfd` akan di-skip dengan aman dan pesan diagnostik dicatat pada log Cron Worker.
+
+### 7. Keamanan & Privasi
 - `bitunixWebhookUrl`, `telegramBotToken`, dan `cloudRelaySecret` **tidak pernah diekspos** ke MCP Bridge lokal (`trawangan://alerts/list` maupun tool `list_price_alerts`).
 - Anda bisa memutar ulang (rotate) `RELAY_SECRET` kapan saja di Cloudflare Secrets lalu memperbaruinya di Settings `trawangan`.

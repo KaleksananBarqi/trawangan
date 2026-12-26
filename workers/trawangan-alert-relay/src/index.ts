@@ -156,18 +156,60 @@ export function evaluateRelayCondition(params: {
   }
 }
 
+const FETCH_TIMEOUT_MS = 8000;
+const BITUNIX_CFD_KLINE_URL = 'https://api.bitunix.com/b/cfd-kline/api/protected/v1/agg/realtime';
+
+/**
+ * Wrapper fetch dengan AbortController timeout agar Cron Worker tidak menggantung.
+ */
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error(`Timeout setelah ${timeoutMs}ms`)), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Escape karakter khusus HTML agar aman dipakai di Telegram `parse_mode: 'HTML'`.
+ */
+export function escapeHtml(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function normalizeSymbol(raw: string): string {
   const trimmed = raw.trim().toUpperCase();
   const withoutPrefix = trimmed.includes(':') ? trimmed.split(':').slice(1).join(':') : trimmed;
   return withoutPrefix.replace(/\.P$/, '').replace(/[^A-Z0-9]/g, '');
 }
 
-function resolveProviderId(alert: Pick<RelayAlertItem, 'symbol' | 'providerId'>): string {
+/**
+ * Menentukan providerId efektif dengan paritas terhadap `resolveAlertIsolationProvider` di `alertService.ts`.
+ * - Jika `providerId` eksplisit diisi, selalu gunakan itu.
+ * - Jika simbol memakai prefix `EXCHANGE:SYMBOL`, gunakan prefix tersebut.
+ * - Jika simbol berakhiran `.P`, petakan ke `'bitunix'`.
+ * - Selain itu, Worker tidak memiliki konteks default provider desktop sehingga memakai `'binance'`
+ *   hanya sebagai fallback eksplisit untuk spot kripto umum (simbol non-Binance wajib mengisi `providerId`).
+ */
+export function resolveProviderId(alert: Pick<RelayAlertItem, 'symbol' | 'providerId'>): string {
   const rawProvider = (alert.providerId || '').trim().toLowerCase();
   if (rawProvider) return rawProvider;
   const sym = (alert.symbol || '').trim();
-  if (sym.includes(':')) {
-    return sym.split(':')[0].trim().toLowerCase() || 'binance';
+  const colonIdx = sym.indexOf(':');
+  if (colonIdx > 0) {
+    const prefix = sym.slice(0, colonIdx).trim().toLowerCase();
+    if (prefix) return prefix;
   }
   if (sym.toUpperCase().endsWith('.P')) return 'bitunix';
   return 'binance';
@@ -311,7 +353,7 @@ async function sendNotifications(
   if (isValidHttpsUrl(channels.bitunixWebhookUrl)) {
     const payload = formatWebhookPayload({ ...params, template: channels.bitunixWebhookTemplate });
     tasks.push(
-      fetchImpl(channels.bitunixWebhookUrl!, {
+      fetchWithTimeout(fetchImpl, channels.bitunixWebhookUrl!, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -326,13 +368,18 @@ async function sendNotifications(
   }
 
   if (channels.telegramBotToken && channels.telegramChatId) {
-    const timeStr = new Date(params.timeMs).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+    const timeStr = escapeHtml(new Date(params.timeMs).toISOString().replace('T', ' ').slice(0, 19) + ' UTC');
+    const safeSymbol = escapeHtml(params.symbol);
+    const safeTarget = escapeHtml(formatPrice(params.target));
+    const safePrice = escapeHtml(formatPrice(params.price));
+    const safeCondition = escapeHtml(params.condition);
+    const safeLabel = params.label ? escapeHtml(params.label) : '';
     const text = [
-      `<b>🔔 Price Alert (Cloud 24/7): ${params.symbol}</b>`,
-      `<b>Target:</b> <code>$${formatPrice(params.target)}</code>`,
-      `<b>Harga Terpicu:</b> <code>$${formatPrice(params.price)}</code>`,
-      `<b>Kondisi:</b> ${params.condition}`,
-      params.label ? `<b>Catatan:</b> ${params.label}` : '',
+      `<b>🔔 Price Alert (Cloud 24/7): ${safeSymbol}</b>`,
+      `<b>Target:</b> <code>$${safeTarget}</code>`,
+      `<b>Harga Terpicu:</b> <code>$${safePrice}</code>`,
+      `<b>Kondisi:</b> ${safeCondition}`,
+      safeLabel ? `<b>Catatan:</b> ${safeLabel}` : '',
       `<b>Waktu:</b> <code>${timeStr}</code>`,
       `<i>trawangan-alert-relay</i>`,
     ]
@@ -340,7 +387,7 @@ async function sendNotifications(
       .join('\n');
 
     tasks.push(
-      fetchImpl(`https://api.telegram.org/bot${channels.telegramBotToken}/sendMessage`, {
+      fetchWithTimeout(fetchImpl, `https://api.telegram.org/bot${channels.telegramBotToken}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -372,10 +419,44 @@ async function fetchSinglePrice(
   if (!clean) return null;
 
   try {
-    if (providerId === 'bitunix' || providerId === 'bitunix-cfd') {
-      const isPerp = symbol.toUpperCase().endsWith('.P') || providerId === 'bitunix';
+    // Endpoint khusus TradFi CFD Bitunix (envelope ganda code === '0' && msg === 'SUCCESS').
+    // Jangan pernah fallback ke endpoint Spot Crypto untuk simbol Forex/Gold seperti XAUUSD.
+    if (providerId === 'bitunix-cfd') {
+      const qs = new URLSearchParams({
+        end: '0',
+        interval: '1min',
+        limit: '1',
+        symbol: clean,
+        price_type: 'bid',
+      });
+      const res = await fetchWithTimeout(fetchImpl, `${BITUNIX_CFD_KLINE_URL}?${qs.toString()}`);
+      if (!res.ok) {
+        console.warn(`[trawangan-alert-relay] Skip bitunix-cfd ${clean}: HTTP ${res.status}`);
+        return null;
+      }
+      const json = (await res.json()) as { code?: unknown; msg?: unknown; data?: unknown };
+      const code = String(json?.code ?? '');
+      const msg = String(json?.msg ?? '').toUpperCase();
+      if (code !== '0' || msg !== 'SUCCESS' || !Array.isArray(json?.data) || json.data.length === 0) {
+        console.warn(
+          `[trawangan-alert-relay] Skip bitunix-cfd ${clean}: envelope tidak valid (code=${code}, msg=${String(json?.msg ?? '')})`
+        );
+        return null;
+      }
+      const lastRow = json.data[json.data.length - 1];
+      const px = Array.isArray(lastRow) ? Number(lastRow[4]) : NaN;
+      if (!Number.isFinite(px) || px <= 0) {
+        console.warn(`[trawangan-alert-relay] Skip bitunix-cfd ${clean}: harga close tidak valid.`);
+        return null;
+      }
+      return px;
+    }
+
+    if (providerId === 'bitunix') {
+      const isPerp = symbol.toUpperCase().endsWith('.P');
       if (isPerp) {
-        const res = await fetchImpl(
+        const res = await fetchWithTimeout(
+          fetchImpl,
           `https://fapi.bitunix.com/api/v1/futures/market/tickers?symbols=${encodeURIComponent(clean)}`
         );
         if (res.ok) {
@@ -385,7 +466,8 @@ async function fetchSinglePrice(
           if (Number.isFinite(px) && px > 0) return px;
         }
       }
-      const spotRes = await fetchImpl(
+      const spotRes = await fetchWithTimeout(
+        fetchImpl,
         `https://openapi.bitunix.com/api/spot/v1/market/ticker/price?symbol=${encodeURIComponent(clean)}`
       );
       if (spotRes.ok) {
@@ -397,7 +479,8 @@ async function fetchSinglePrice(
     }
 
     if (providerId === 'bybit') {
-      const res = await fetchImpl(
+      const res = await fetchWithTimeout(
+        fetchImpl,
         `https://api.bybit.com/v5/market/tickers?category=linear&symbol=${encodeURIComponent(clean)}`
       );
       if (!res.ok) return null;
@@ -408,7 +491,8 @@ async function fetchSinglePrice(
 
     if (providerId === 'okx') {
       const okxSym = clean.endsWith('USDT') ? `${clean.slice(0, -4)}-USDT-SWAP` : clean;
-      const res = await fetchImpl(
+      const res = await fetchWithTimeout(
+        fetchImpl,
         `https://www.okx.com/api/v5/market/ticker?instId=${encodeURIComponent(okxSym)}`
       );
       if (!res.ok) return null;
@@ -417,17 +501,18 @@ async function fetchSinglePrice(
       return Number.isFinite(px) && px > 0 ? px : null;
     }
 
-    // Default: Binance Spot / Futures
+    // Default: Binance Spot / Futures (untuk simbol kripto umum tanpa providerId eksplisit)
     const isPerp = symbol.toUpperCase().endsWith('.P');
     const url = isPerp
       ? `https://fapi.binance.com/fapi/v1/ticker/price?symbol=${encodeURIComponent(clean)}`
       : `https://api.binance.com/api/v3/ticker/price?symbol=${encodeURIComponent(clean)}`;
-    const res = await fetchImpl(url);
+    const res = await fetchWithTimeout(fetchImpl, url);
     if (!res.ok) return null;
     const json = (await res.json()) as any;
     const px = Number(json?.price);
     return Number.isFinite(px) && px > 0 ? px : null;
-  } catch {
+  } catch (err) {
+    console.warn(`[trawangan-alert-relay] Gagal mengambil harga ${providerId}:${clean}: ${String(err)}`);
     return null;
   }
 }
@@ -615,6 +700,7 @@ export async function handleRequest(
     return jsonResponse({
       ok: true,
       version: RELAY_VERSION,
+      serverNow: Date.now(),
       lastCronAt: meta.lastCronAt,
       lastSyncAt: meta.lastSyncAt,
       alerts,
@@ -634,11 +720,43 @@ export async function handleRequest(
     const meta = await readJsonKV<RelayMeta>(env.ALERTS_KV, KV_KEY_META, { lastCronAt: null, lastSyncAt: null });
     const prevTriggered = await readJsonKV<RelayTriggeredRecord[]>(env.ALERTS_KV, KV_KEY_TRIGGERED, []);
 
-    // Hapus riwayat triggered bagi alert yang telah diaktifkan ulang dari Trawangan lokal
-    const activeIds = new Set(incomingAlerts.map((a) => a.id));
-    const prunedTriggered = prevTriggered.filter((t) => !activeIds.has(t.id));
+    const ackTriggeredIds =
+      body && typeof body === 'object' && Array.isArray(body.ackTriggeredIds)
+        ? new Set<string>(body.ackTriggeredIds.filter((id: unknown): id is string => typeof id === 'string'))
+        : new Set<string>();
+    const clientSyncedAt =
+      body && typeof body === 'object' && typeof body.syncedAt === 'number' && Number.isFinite(body.syncedAt)
+        ? body.syncedAt
+        : null;
 
-    await writeJsonKV(env.ALERTS_KV, KV_KEY_ALERTS, incomingAlerts);
+    // Pertahankan entri triggered agar sync awal sebelum GET /status tidak menghapus riwayat offline trigger.
+    // Entri hanya dihapus jika di-acknowledge eksplisit atau client sudah pull setelah triggeredAt lalu mengaktifkan ulang.
+    const activeIds = new Set(incomingAlerts.map((a) => a.id));
+    const prunedTriggered = prevTriggered.filter((t) => {
+      if (ackTriggeredIds.has(t.id)) return false;
+      if (activeIds.has(t.id) && clientSyncedAt !== null && t.triggeredAt <= clientSyncedAt) {
+        return false;
+      }
+      return true;
+    });
+
+    const keptTriggeredById = new Map(prunedTriggered.map((t) => [t.id, t]));
+    const mergedAlerts = incomingAlerts.map((alert) => {
+      const kept = keptTriggeredById.get(alert.id);
+      if (kept && alert.frequency !== 'every_time') {
+        // Jaga agar alert `once` yang belum di-ack/re-arm tidak memicu ulang di Cron berikutnya
+        return {
+          ...alert,
+          active: false,
+          triggered: true,
+          triggeredAt: kept.triggeredAt,
+          triggeredPrice: kept.triggeredPrice,
+        };
+      }
+      return alert;
+    });
+
+    await writeJsonKV(env.ALERTS_KV, KV_KEY_ALERTS, mergedAlerts);
     if (prunedTriggered.length !== prevTriggered.length) {
       await writeJsonKV(env.ALERTS_KV, KV_KEY_TRIGGERED, prunedTriggered);
     }

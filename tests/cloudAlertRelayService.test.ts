@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import {
   cancelPendingCloudRelaySync,
   filterHorizontalActiveAlerts,
+  isCloudRelayAutoSyncHeld,
   isValidCloudRelayConfig,
   normalizeWorkerBaseUrl,
   pullTriggeredStatusFromRelay,
+  resetCloudRelaySyncState,
+  runStartupPullBeforeAutoSync,
   syncHorizontalAlertsToRelay,
   testCloudRelayConnection,
   type CloudRelayFetchFn,
@@ -204,6 +207,63 @@ describe('cloudAlertRelayService (WS2B)', () => {
       assert.equal(updatedLocal.triggeredAt, 1731661234567);
     } finally {
       await alertService.deleteAlert(created.id);
+      resetCloudRelaySyncState();
+    }
+  });
+
+  test('runStartupPullBeforeAutoSync menahan auto-sync selama pull dan selalu melepas tahanan saat sukses maupun gagal', async () => {
+    resetCloudRelaySyncState();
+    const seenHeldDuringFetch: boolean[] = [];
+
+    const okFetch: CloudRelayFetchFn = async () => {
+      seenHeldDuringFetch.push(isCloudRelayAutoSyncHeld());
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: async () => JSON.stringify({ ok: true, serverNow: 1731669999000, triggered: [] }),
+        json: async <T = any>() => ({ ok: true, serverNow: 1731669999000, triggered: [] }) as T,
+      };
+    };
+
+    try {
+      const okRes = await runStartupPullBeforeAutoSync(baseConfig, undefined, okFetch);
+      assert.equal(okRes.ok, true);
+      assert.equal(okRes.serverNow, 1731669999000);
+      assert.deepEqual(seenHeldDuringFetch, [true]);
+      assert.equal(isCloudRelayAutoSyncHeld(), false);
+
+      // Pastikan syncedAt hasil pull otomatis diteruskan pada PUT /alerts berikutnya
+      let sentBody: any = null;
+      const putFetch: CloudRelayFetchFn = async (_url, opts) => {
+        sentBody = JSON.parse(opts?.body || '{}');
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          text: async () => JSON.stringify({ ok: true, syncedCount: 1, lastSyncAt: 1731670000000 }),
+          json: async <T = any>() => ({ ok: true, syncedCount: 1, lastSyncAt: 1731670000000 }) as T,
+        };
+      };
+      await syncHorizontalAlertsToRelay([makeAlert({ id: 'sync_after_pull' })], baseConfig, {
+        debounceMs: 10,
+        ackTriggeredIds: ['ack_1'],
+        fetchImpl: putFetch,
+      });
+      assert.equal(sentBody.syncedAt, 1731669999000);
+      assert.deepEqual(sentBody.ackTriggeredIds, ['ack_1']);
+
+      // Simulasi error jaringan saat pull startup -> tahanan tetap wajib dilepas (tidak deadlock)
+      const failFetch: CloudRelayFetchFn = async () => {
+        seenHeldDuringFetch.push(isCloudRelayAutoSyncHeld());
+        throw new Error('Network unreachable');
+      };
+      const failRes = await runStartupPullBeforeAutoSync(baseConfig, undefined, failFetch);
+      assert.equal(failRes.ok, false);
+      assert.equal(isCloudRelayAutoSyncHeld(), false);
+      assert.deepEqual(seenHeldDuringFetch, [true, true]);
+    } finally {
+      resetCloudRelaySyncState();
     }
   });
 });

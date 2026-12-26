@@ -57,8 +57,10 @@
   import {
     cancelPendingCloudRelaySync,
     extractCloudRelayConfig,
+    isCloudRelayAutoSyncHeld,
     isValidCloudRelayConfig,
-    pullTriggeredStatusFromRelay,
+    runStartupPullBeforeAutoSync,
+    setCloudRelayAutoSyncHeld,
     syncHorizontalAlertsToRelay,
   } from '../lib/services/cloudAlertRelayService';
   import { marketFeed } from '../lib/services/market';
@@ -752,10 +754,12 @@
       workspaceShellService.reloadFromPersistence();
       hydrateDrawingToolsFromPersistence();
 
+      // Tahan auto-sync PUT /alerts pertama hingga pull status triggered saat startup selesai dicoba
+      setCloudRelayAutoSyncHeld(true);
       unsubAlertsList = alertService.subscribe((list) => {
         allAlerts = list;
         mcpBridge.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
-        if (isPersistenceBootstrapped) {
+        if (isPersistenceBootstrapped && !isCloudRelayAutoSyncHeld()) {
           const relayConfig = extractCloudRelayConfig(appSettings);
           if (isValidCloudRelayConfig(relayConfig)) {
             void syncHorizontalAlertsToRelay(list, relayConfig);
@@ -833,13 +837,19 @@
       alertService.setNotificationChannelsConfig(extractNotificationChannelsConfig(appSettings));
       const startupRelayConfig = extractCloudRelayConfig(appSettings);
       if (isValidCloudRelayConfig(startupRelayConfig)) {
-        void pullTriggeredStatusFromRelay(startupRelayConfig, (statuses) =>
+        void runStartupPullBeforeAutoSync(startupRelayConfig, (statuses) =>
           alertService.applyExternalTriggerStatuses(statuses)
-        ).then((res) => {
-          if (res.ok && res.updatedCount > 0 && isPageActive) {
-            addSystemLog(`Cloud Relay: ${res.updatedCount} alert telah terpicu saat offline.`, 'info');
-          }
-        });
+        )
+          .then((res) => {
+            if (res.ok && res.updatedCount > 0 && isPageActive) {
+              addSystemLog(`Cloud Relay: ${res.updatedCount} alert telah terpicu saat offline.`, 'info');
+            }
+          })
+          .finally(() => {
+            setCloudRelayAutoSyncHeld(false);
+          });
+      } else {
+        setCloudRelayAutoSyncHeld(false);
       }
       pineAlertBridge.setNotificationsEnabled(appSettings.indicatorNotificationsEnabled !== false);
       const initialMutedIndicatorKeys = readMutedIndicatorAlertKeys(storage);

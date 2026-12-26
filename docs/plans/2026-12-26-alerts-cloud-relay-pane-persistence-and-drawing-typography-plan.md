@@ -99,7 +99,7 @@ Sebelum mengubah kode, lakukan dua verifikasi cepat di mesin lokal:
 ### 2B. Opsional Cloud Relay 24/7 (Self-Hosted Cloudflare Worker)
 
 1. **Template Cloudflare Worker (`workers/trawangan-alert-relay/`)**
-   Buat folder mandiri ringan (tanpa menambah dependency runtime desktop Trawangan — patuh `ADR-0003`):
+   Buat folder mandiri ringan (tanpa menambah dependency runtime desktop trawangan — patuh `ADR-0003`):
    - `workers/trawangan-alert-relay/wrangler.toml`:
      - Konfigurasi Worker + KV Namespace binding (`ALERTS_KV`) + `[triggers] crons = ["* * * * *"]` (1 menit, kompatibel Cloudflare Free Tier).
    - `workers/trawangan-alert-relay/src/index.ts`:
@@ -112,10 +112,10 @@ Sebelum mengubah kode, lakukan dua verifikasi cepat di mesin lokal:
        - Deduplikasi query harga per `providerId:symbol` dan fetch ticker publik (prioritas: `bitunix` Futures/Spot, `bitunix-cfd` REST ticker, `binance` Spot/Futures, `bybit`, `okx`).
        - Terapkan logika evaluasi yang **sama persis** dengan WS1 (wajib baseline tick pertama agar tidak pernah *false trigger*).
        - Jika terpicu: tembak Bitunix Super Alert Webhook dan/atau Telegram Bot, tandai `triggered: true` (untuk `frequency === 'once'`) dan simpan `triggeredAt` + `triggeredPrice` di KV.
-       - Sediakan `GET /status` agar saat Trawangan dibuka kembali, aplikasi bisa menarik status alert yang sudah terpicu saat laptop mati dan menyinkronkan statusnya di UI lokal.
+       - Sediakan `GET /status` agar saat trawangan dibuka kembali, aplikasi bisa menarik status alert yang sudah terpicu saat laptop mati dan menyinkronkan statusnya di UI lokal.
    - `workers/trawangan-alert-relay/README.md`: ringkasan teknis deployment via Wrangler CLI maupun Cloudflare Dashboard.
 
-2. **Client Sync di Trawangan (`src/lib/services/cloudAlertRelayService.ts`)**
+2. **Client Sync di trawangan (`src/lib/services/cloudAlertRelayService.ts`)**
    - Deep module kecil untuk komunikasi dengan Worker milik user:
      - `testCloudRelayConnection(config)`: panggil `GET /health` (+ opsi `POST /test` untuk tes kirim ke Bitunix).
      - `syncHorizontalAlertsToRelay(alerts, config)`: filter hanya alert horizontal aktif (`alertKind !== 'trendline' && planRole !== 'pine_alert'`), debounce 1500ms, kirim `PUT /alerts`.
@@ -136,7 +136,7 @@ Sebelum mengubah kode, lakukan dua verifikasi cepat di mesin lokal:
      2. Cara daftar akun **Cloudflare Workers gratis** (tanpa kartu kredit untuk free tier).
      3. Cara membuat **KV Namespace (`ALERTS_KV`)** dan men-deploy `workers/trawangan-alert-relay` (dua jalur: via Cloudflare Dashboard copy-paste 1 file **atau** via `npx wrangler deploy`).
      4. Cara mengisi Environment Secrets di Cloudflare (`RELAY_SECRET`, `BITUNIX_WEBHOOK_URL`, opsional `TELEGRAM_BOT_TOKEN` & `TELEGRAM_CHAT_ID`).
-     5. Cara menghubungkan `Worker URL` & `Shared Secret` di `Trawangan → Settings → General`.
+     5. Cara menghubungkan `Worker URL` & `Shared Secret` di `trawangan → Settings → General`.
      6. Cara verifikasi end-to-end (tes tombol kirim → cek pop-up di HP Bitunix App → tutup laptop / tes dengan target dekat).
      7. Troubleshooting umum (error 401 secret salah, KV belum di-bind, Cron belum aktif, batas 100.000 request/hari free tier).
 

@@ -2,7 +2,9 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   evaluateRelayCondition,
+  escapeHtml,
   handleRequest,
+  resolveProviderId,
   runScheduledCheck,
   timingSafeEqual,
   type KVNamespaceLike,
@@ -299,5 +301,295 @@ describe('trawangan-alert-relay Cloudflare Worker', () => {
     const body = (await res.json()) as any;
     assert.equal(body.ok, true);
     assert.equal(webhookPayloads.length, 1);
+  });
+
+  test('PUT /alerts mempertahankan riwayat triggered sampai di-acknowledge atau syncedAt >= triggeredAt', async () => {
+    const kv = createMemoryKV();
+    const env: WorkerEnv = {
+      ALERTS_KV: kv,
+      RELAY_SECRET: 'my-secret',
+    };
+
+    // Simpan alert dan simulasikan sudah terpicu di cloud pada t=50000
+    await handleRequest(
+      new Request('https://relay.test/alerts', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer my-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          alerts: [
+            {
+              id: 'offline_1',
+              symbol: 'BTCUSDT',
+              providerId: 'binance',
+              targetPrice: 95000,
+              condition: 'crossing_up',
+              frequency: 'once',
+              label: 'Offline Hit',
+              active: true,
+              triggered: false,
+            },
+          ],
+        }),
+      }),
+      env
+    );
+
+    let px = 94000;
+    const mockFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ symbol: 'BTCUSDT', price: String(px) }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    await runScheduledCheck(env, 10000, mockFetch);
+    px = 95500;
+    const hit = await runScheduledCheck(env, 50000, mockFetch);
+    assert.equal(hit.triggeredCount, 1);
+
+    // Sync awal tanpa syncedAt / ackTriggeredIds: entri triggered wajib dipertahankan!
+    await handleRequest(
+      new Request('https://relay.test/alerts', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer my-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          alerts: [
+            {
+              id: 'offline_1',
+              symbol: 'BTCUSDT',
+              providerId: 'binance',
+              targetPrice: 95000,
+              condition: 'crossing_up',
+              frequency: 'once',
+              label: 'Offline Hit',
+              active: true,
+              triggered: false,
+            },
+          ],
+        }),
+      }),
+      env
+    );
+
+    let statusBody = (await (
+      await handleRequest(new Request('https://relay.test/status', { headers: { Authorization: 'Bearer my-secret' } }), env)
+    ).json()) as any;
+    assert.equal(statusBody.triggered.length, 1);
+    assert.equal(statusBody.triggered[0].id, 'offline_1');
+    assert.equal(statusBody.alerts[0].triggered, true);
+    assert.equal(statusBody.alerts[0].active, false);
+    assert.equal(typeof statusBody.serverNow, 'number');
+
+    // Sync dengan syncedAt lama (< triggeredAt): tetap dipertahankan!
+    await handleRequest(
+      new Request('https://relay.test/alerts', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer my-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          syncedAt: 40000,
+          alerts: [
+            {
+              id: 'offline_1',
+              symbol: 'BTCUSDT',
+              providerId: 'binance',
+              targetPrice: 95000,
+              condition: 'crossing_up',
+              frequency: 'once',
+              label: 'Offline Hit',
+              active: true,
+              triggered: false,
+            },
+          ],
+        }),
+      }),
+      env
+    );
+
+    statusBody = (await (
+      await handleRequest(new Request('https://relay.test/status', { headers: { Authorization: 'Bearer my-secret' } }), env)
+    ).json()) as any;
+    assert.equal(statusBody.triggered.length, 1);
+
+    // Sync setelah client pull (syncedAt >= triggeredAt) atau ackTriggeredIds: barulah dibuang dan diaktifkan ulang
+    await handleRequest(
+      new Request('https://relay.test/alerts', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer my-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          syncedAt: 60000,
+          alerts: [
+            {
+              id: 'offline_1',
+              symbol: 'BTCUSDT',
+              providerId: 'binance',
+              targetPrice: 95000,
+              condition: 'crossing_up',
+              frequency: 'once',
+              label: 'Offline Hit',
+              active: true,
+              triggered: false,
+            },
+          ],
+        }),
+      }),
+      env
+    );
+
+    statusBody = (await (
+      await handleRequest(new Request('https://relay.test/status', { headers: { Authorization: 'Bearer my-secret' } }), env)
+    ).json()) as any;
+    assert.equal(statusBody.triggered.length, 0);
+    assert.equal(statusBody.alerts[0].active, true);
+    assert.equal(statusBody.alerts[0].triggered, false);
+  });
+
+  test('Telegram HTML escape mengamankan label berisi <script>&" agar tidak merusak parse_mode HTML', async () => {
+    assert.equal(escapeHtml('<script>&"test"'), '&lt;script&gt;&amp;&quot;test&quot;');
+
+    const kv = createMemoryKV();
+    const env: WorkerEnv = {
+      ALERTS_KV: kv,
+      RELAY_SECRET: 'my-secret',
+      TELEGRAM_BOT_TOKEN: '123:ABC',
+      TELEGRAM_CHAT_ID: '999',
+    };
+
+    await handleRequest(
+      new Request('https://relay.test/alerts', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer my-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          alerts: [
+            {
+              id: 'xss_1',
+              symbol: 'BTCUSDT',
+              providerId: 'binance',
+              targetPrice: 90000,
+              condition: 'greater_than',
+              frequency: 'once',
+              label: 'Break <script>&"alert"',
+              active: true,
+              triggered: false,
+            },
+          ],
+        }),
+      }),
+      env
+    );
+
+    let telegramBody: any = null;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('api.binance.com')) {
+        return new Response(JSON.stringify({ symbol: 'BTCUSDT', price: '91000' }), { status: 200 });
+      }
+      if (url.includes('api.telegram.org')) {
+        telegramBody = JSON.parse(String(init?.body || '{}'));
+        return new Response('{"ok":true}', { status: 200 });
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const res = await runScheduledCheck(env, 10000, mockFetch);
+    assert.equal(res.triggeredCount, 1);
+    assert.ok(telegramBody);
+    assert.equal(telegramBody.parse_mode, 'HTML');
+    assert.ok(telegramBody.text.includes('&lt;script&gt;&amp;&quot;alert&quot;'));
+    assert.ok(!telegramBody.text.includes('<script>'));
+  });
+
+  test('bitunix-cfd memakai endpoint REST CFD nyata tanpa fallback ke Spot Crypto', async () => {
+    const kv = createMemoryKV();
+    const env: WorkerEnv = {
+      ALERTS_KV: kv,
+      RELAY_SECRET: 'my-secret',
+    };
+
+    await handleRequest(
+      new Request('https://relay.test/alerts', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer my-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          alerts: [
+            {
+              id: 'cfd_1',
+              symbol: 'XAUUSD',
+              providerId: 'bitunix-cfd',
+              targetPrice: 2700,
+              condition: 'greater_than',
+              frequency: 'once',
+              label: 'Gold',
+              active: true,
+              triggered: false,
+            },
+          ],
+        }),
+      }),
+      env
+    );
+
+    const calledUrls: string[] = [];
+    const okFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      calledUrls.push(url);
+      if (url.includes('/b/cfd-kline/api/protected/v1/agg/realtime')) {
+        return new Response(
+          JSON.stringify({ code: '0', msg: 'SUCCESS', data: [['1700000000', '2701', '2705', '2700', '2704.5']] }),
+          { status: 200 }
+        );
+      }
+      return new Response('Should not call spot', { status: 500 });
+    };
+
+    const res = await runScheduledCheck(env, 10000, okFetch);
+    assert.equal(res.pricesFetched, 1);
+    assert.equal(res.triggeredCount, 1);
+    assert.equal(calledUrls.length, 1);
+    assert.ok(calledUrls[0].includes('api.bitunix.com/b/cfd-kline/api/protected/v1/agg/realtime'));
+    assert.ok(calledUrls[0].includes('symbol=XAUUSD'));
+    assert.ok(!calledUrls[0].includes('openapi.bitunix.com'));
+
+    // Saat endpoint CFD gagal, wajib skip tanpa fallback ke Spot Crypto
+    const failUrls: string[] = [];
+    const failFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      failUrls.push(url);
+      return new Response(JSON.stringify({ code: '1', msg: 'SYMBOL NOT ENABLED' }), { status: 200 });
+    };
+    await handleRequest(
+      new Request('https://relay.test/alerts', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer my-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ackTriggeredIds: ['cfd_1'],
+          alerts: [
+            {
+              id: 'cfd_1',
+              symbol: 'XAUUSD',
+              providerId: 'bitunix-cfd',
+              targetPrice: 2700,
+              condition: 'greater_than',
+              frequency: 'once',
+              label: 'Gold',
+              active: true,
+              triggered: false,
+            },
+          ],
+        }),
+      }),
+      env
+    );
+    const failRes = await runScheduledCheck(env, 20000, failFetch);
+    assert.equal(failRes.pricesFetched, 0);
+    assert.equal(failRes.triggeredCount, 0);
+    assert.equal(failUrls.length, 1);
+    assert.ok(!failUrls[0].includes('openapi.bitunix.com'));
+  });
+
+  test('resolveProviderId selaras dengan alertService: prefix eksplisit, .P -> bitunix, fallback spot binance', () => {
+    assert.equal(resolveProviderId({ symbol: 'BTCUSDT', providerId: 'bybit' }), 'bybit');
+    assert.equal(resolveProviderId({ symbol: 'OKX:ETHUSDT' }), 'okx');
+    assert.equal(resolveProviderId({ symbol: 'BTCUSDT.P' }), 'bitunix');
+    assert.equal(resolveProviderId({ symbol: 'XAUUSD', providerId: 'bitunix-cfd' }), 'bitunix-cfd');
+    assert.equal(resolveProviderId({ symbol: 'BTCUSDT' }), 'binance');
   });
 });

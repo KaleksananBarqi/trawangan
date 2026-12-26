@@ -29,6 +29,7 @@ import { getAdaptiveTickSize, roundToTickSize } from './priceSnapService';
 import { computeRiskPercent } from './tradePlanFormService';
 import { safeClone } from '../utils/safeClone';
 import { isSameInstrument } from './instrumentIdentity';
+import { normalizeDrawingText } from './drawingTextHelper';
 
 export const CONTEXT_ZONE_STYLES = {
   bull: {
@@ -767,13 +768,12 @@ export class TradingPlanLifecycle {
             lineColor: zoneStyle.lineColor,
             lineWidth: 1
           },
-          text: {
+          text: normalizeDrawingText({
             value: labelText,
             color: zoneStyle.textColor,
-            halign: 'center',
-            valign: 'middle',
-            align: 'center'
-          },
+            hAlign: 'center',
+            vAlign: 'center'
+          }),
           metadata: {
             planId,
             role: 'entry_zone',

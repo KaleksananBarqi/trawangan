@@ -2099,9 +2099,8 @@ export class ChartSessionController implements WorkspaceChartPort {
           const settledState = this.isPaneTopologySettledByCell.get(cell);
           if (settledState === false) return;
           if (settledState === true) {
-            const changed = this.capturePaneLayoutIfChanged(cell);
-            if (!changed) return;
-            this.emitPersistableChange('pane:changed');
+            // capturePaneLayoutIfChanged sudah memancarkan 'paneLayout' bila layout berubah
+            this.capturePaneLayoutIfChanged(cell);
             return;
           }
           this.capturePaneLayoutIfChanged(cell, { silent: true });

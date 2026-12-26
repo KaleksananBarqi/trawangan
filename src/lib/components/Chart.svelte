@@ -312,6 +312,14 @@
 
   function handleWindowPointerRelease() {
     priceScaleOverlayController.stopLiveSync(280);
+    // Pastikan drag alert yang dibatalkan atau dilepas di luar badge tidak meninggalkan alert tertahan paused
+    if (draggingAlertId !== null) {
+      const pausedId = draggingAlertId;
+      draggingAlertId = null;
+      draggingAlertPrice = null;
+      snapInfo = null;
+      alertService.setAlertDragPaused(pausedId, false);
+    }
   }
   function formatPrice(p: number | null): string { return priceScaleOverlayController.formatPrice(p); }
   function getPriceY(p: number | null): number | null {
@@ -981,14 +989,36 @@
 
   function handleAlertPointerUp(e: PointerEvent, alert: PriceAlert) {
     if (draggingAlertId === alert.id) {
-      if (draggingAlertPrice && Math.abs(draggingAlertPrice - alert.targetPrice) > 0.000001) {
-        alertService.updateAlert(alert.id, { targetPrice: draggingAlertPrice });
-      }
-      alertService.setAlertDragPaused(alert.id, false);
+      const alertId = alert.id;
+      const nextPrice = draggingAlertPrice;
+      const shouldUpdate = Boolean(nextPrice && Math.abs(nextPrice - alert.targetPrice) > 0.000001);
       draggingAlertId = null;
       draggingAlertPrice = null;
       snapInfo = null;
       try { (e.target as HTMLElement)?.releasePointerCapture?.(e.pointerId); } catch (_) {}
+
+      if (shouldUpdate && nextPrice !== null) {
+        // Lepas jeda evaluasi setelah koordinat baru selesai dipersist agar tidak memicu evaluasi prematur
+        void Promise.resolve(alertService.updateAlert(alertId, { targetPrice: nextPrice }))
+          .catch(() => {})
+          .finally(() => {
+            alertService.setAlertDragPaused(alertId, false);
+          });
+      } else {
+        alertService.setAlertDragPaused(alertId, false);
+      }
+    }
+  }
+
+  function handleAlertPointerCancel(e: PointerEvent, alert: PriceAlert) {
+    if (draggingAlertId === alert.id) {
+      const alertId = alert.id;
+      draggingAlertId = null;
+      draggingAlertPrice = null;
+      snapInfo = null;
+      try { (e.target as HTMLElement)?.releasePointerCapture?.(e.pointerId); } catch (_) {}
+      // Drag dibatalkan: buang harga sementara dan pastikan alert tidak tertahan di pausedAlertIds
+      alertService.setAlertDragPaused(alertId, false);
     }
   }
   /**
@@ -1506,7 +1536,7 @@
             onpointerdown={(e) => handleAlertPointerDown(e, a)}
             onpointermove={(e) => handleAlertPointerMove(e, a)}
             onpointerup={(e) => handleAlertPointerUp(e, a)}
-            onpointercancel={(e) => handleAlertPointerUp(e, a)}
+            onpointercancel={(e) => handleAlertPointerCancel(e, a)}
             ondblclick={(e) => {
               e.stopPropagation();
               onRequestEditAlert?.(a);
