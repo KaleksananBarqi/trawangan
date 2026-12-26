@@ -332,6 +332,9 @@ export async function testCloudRelayConnection(
     }
 
     if (!options?.sendTestNotification) {
+      if (lastStatus.state === 'error') {
+        emitStatus({ state: 'idle', lastError: null });
+      }
       return {
         ok: true,
         version: healthJson.version,
@@ -359,6 +362,9 @@ export async function testCloudRelayConnection(
       };
     }
 
+    if (lastStatus.state === 'error') {
+      emitStatus({ state: 'idle', lastError: null });
+    }
     return {
       ok: true,
       version: healthJson.version,

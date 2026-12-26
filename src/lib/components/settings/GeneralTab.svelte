@@ -46,9 +46,11 @@
     isValidCloudRelayConfig,
     normalizeWorkerBaseUrl,
     subscribeCloudRelayStatus,
+    syncHorizontalAlertsToRelay,
     testCloudRelayConnection,
     type CloudRelayStatusSnapshot
   } from '../../services/cloudAlertRelayService';
+  import { alertService } from '../../services/alertService';
   import { onMount } from 'svelte';
   import type { AppSettings } from '../../types/market';
   import {
@@ -209,6 +211,17 @@
     );
     isTestingCloudRelay = false;
     if (res.ok) {
+      if (settings.cloudRelayEnabled) {
+        void syncHorizontalAlertsToRelay(
+          alertService.getAlerts(),
+          {
+            cloudRelayEnabled: true,
+            cloudRelayWorkerUrl: settings.cloudRelayWorkerUrl || '',
+            cloudRelaySecret: settings.cloudRelaySecret || ''
+          },
+          { debounceMs: 0 }
+        );
+      }
       cloudRelayTestFeedback = {
         ok: true,
         text: trInstant(
