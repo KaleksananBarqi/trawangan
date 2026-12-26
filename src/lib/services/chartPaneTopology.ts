@@ -25,12 +25,47 @@ export function buildNativeTypeMap(chart: any): Map<string, string> {
 }
 
 /**
+ * Normalisasi nama dasar indikator dengan menghapus suffix parameter dinamis dalam tanda kurung di akhir
+ * (contoh: "Stochastic (14, 3, 3)" -> "stochastic").
+ */
+export function normalizeIndicatorBaseTitle(raw?: string | null): string {
+  let cleaned = String(raw || '').trim();
+  while (cleaned.length > 0) {
+    const next = cleaned.replace(/\s*\([^()]*\)\s*$/, '').trim();
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  return cleaned.replace(/\s+/g, ' ').toLowerCase();
+}
+
+type PaneLiveItem = { id?: string; title?: string; shorttitle?: string };
+
+function matchesExactTitle(item: PaneLiveItem, targetTitle: string): boolean {
+  if (!targetTitle) return false;
+  const t1 = String(item.title || '').trim();
+  const t2 = String(item.shorttitle || '').trim();
+  return t1 === targetTitle || t2 === targetTitle;
+}
+
+function matchesBaseTitle(item: PaneLiveItem, targetBase: string): boolean {
+  if (!targetBase) return false;
+  const b1 = normalizeIndicatorBaseTitle(item.title);
+  const b2 = normalizeIndicatorBaseTitle(item.shorttitle);
+  return b1 === targetBase || b2 === targetBase;
+}
+
+/**
  * Memeriksa apakah sebuah item indikator live pada pane cocok dengan anggota target `PaneIndicatorMember`.
+ * Urutan prioritas:
+ * 1. `nativeType` exact match
+ * 2. `title` / `shorttitle` exact match
+ * 3. Normalized base title tanpa suffix parameter dalam tanda kurung (hanya jika tidak ambigu pada `candidates`).
  */
 export function matchesPaneMember(
-  item: { id?: string; title?: string; shorttitle?: string } | null | undefined,
+  item: PaneLiveItem | null | undefined,
   member: PaneIndicatorMember,
-  nativeTypeById: Map<string, string>
+  nativeTypeById: Map<string, string>,
+  candidates?: PaneLiveItem[]
 ): boolean {
   if (!item) return false;
   if (member.nativeType && item.id && nativeTypeById.get(item.id) === member.nativeType) {
@@ -38,9 +73,66 @@ export function matchesPaneMember(
   }
   const targetTitle = (member.title || '').trim();
   if (!targetTitle) return false;
-  const t1 = String(item.title || '').trim();
-  const t2 = String(item.shorttitle || '').trim();
-  return t1 === targetTitle || t2 === targetTitle;
+  if (matchesExactTitle(item, targetTitle)) {
+    return true;
+  }
+
+  const targetBase = normalizeIndicatorBaseTitle(targetTitle);
+  if (!targetBase || !matchesBaseTitle(item, targetBase)) {
+    return false;
+  }
+
+  if (Array.isArray(candidates)) {
+    // Jika ada kandidat exact match lain atau lebih dari satu kandidat base title, tolak fallback ambigu
+    if (candidates.some((cand) => cand && matchesExactTitle(cand, targetTitle))) {
+      return false;
+    }
+    const baseMatches = candidates.filter((cand) => cand && matchesBaseTitle(cand, targetBase));
+    return baseMatches.length === 1;
+  }
+
+  return true;
+}
+
+/**
+ * Mencari indeks item live terbaik untuk satu `PaneIndicatorMember` berdasarkan prioritas 3 tahap.
+ */
+function findBestMemberMatchIndex(
+  items: PaneLiveItem[],
+  member: PaneIndicatorMember,
+  nativeTypeById: Map<string, string>,
+  usedIndexes: Set<number>
+): number {
+  const available = items.filter((_, i) => !usedIndexes.has(i));
+
+  // Tahap 1: nativeType exact
+  if (member.nativeType) {
+    const idx = items.findIndex(
+      (item, i) => !usedIndexes.has(i) && Boolean(item?.id) && nativeTypeById.get(item.id!) === member.nativeType
+    );
+    if (idx >= 0) return idx;
+  }
+
+  // Tahap 2: title / shorttitle exact
+  const targetTitle = (member.title || '').trim();
+  if (targetTitle) {
+    const idx = items.findIndex(
+      (item, i) => !usedIndexes.has(i) && matchesExactTitle(item, targetTitle)
+    );
+    if (idx >= 0) return idx;
+  }
+
+  // Tahap 3: normalized base title hanya jika unik di antara kandidat tersedia
+  const targetBase = normalizeIndicatorBaseTitle(targetTitle);
+  if (targetBase) {
+    const matchingAvailable = available.filter((cand) => matchesBaseTitle(cand, targetBase));
+    if (matchingAvailable.length === 1) {
+      const targetCand = matchingAvailable[0];
+      return items.findIndex((item, i) => !usedIndexes.has(i) && item === targetCand);
+    }
+  }
+
+  return -1;
 }
 
 /**
@@ -95,13 +187,76 @@ export function arePaneTargetMembersReady(
 
   const usedIndexes = new Set<number>();
   for (const member of targetMembers) {
-    const idx = availableItems.findIndex(
-      (item, i) => !usedIndexes.has(i) && matchesPaneMember(item, member, nativeTypeById)
-    );
+    const idx = findBestMemberMatchIndex(availableItems, member, nativeTypeById, usedIndexes);
     if (idx < 0) return false;
     usedIndexes.add(idx);
   }
   return true;
+}
+
+/**
+ * Memeriksa apakah keanggotaan pane live menyimpang dari `entries` yang diinginkan
+ * (misalnya indikator gabungan QT+Stochastic terpecah kembali pasca remount saat ganti simbol/timeframe/toggle),
+ * tanpa menganggap indikator baru di study pane terpisah sebagai drift.
+ */
+export function hasPaneTopologyDrift(chart: any, entries: PaneLayoutEntry[]): boolean {
+  if (!Array.isArray(entries) || entries.length === 0) return false;
+  const listed = typeof chart?.panes?.list === 'function' ? chart.panes.list() || [] : null;
+  if (!listed || listed.length === 0) return false;
+
+  const nativeTypeById = buildNativeTypeMap(chart);
+  const liveItems: Array<{ id: string; title?: string; shorttitle?: string; ownScale: boolean; paneId: string }> = [];
+  for (const p of listed) {
+    for (const item of p?.indicators || []) {
+      if (!item?.id) continue;
+      liveItems.push({ ...item, ownScale: Boolean(item.ownScale), paneId: p.id });
+    }
+  }
+
+  const usedIndexes = new Set<number>();
+
+  for (const entry of entries) {
+    if (!entry) continue;
+    if (entry.signature === 'price') {
+      for (const member of entry.indicators || []) {
+        const idx = findBestMemberMatchIndex(liveItems, member, nativeTypeById, usedIndexes);
+        if (idx < 0) continue;
+        usedIndexes.add(idx);
+        if (liveItems[idx].paneId !== 'price') return true;
+      }
+      continue;
+    }
+
+    if (entry.signature.startsWith('study:')) continue;
+    const members = extractPaneMembers(entry);
+    if (members.length === 0) continue;
+
+    const orderedMembers = [
+      ...members.filter((m) => !m.ownScale),
+      ...members.filter((m) => m.ownScale),
+    ];
+
+    const resolved: Array<{ member: PaneIndicatorMember; live: (typeof liveItems)[number] }> = [];
+    for (const member of orderedMembers) {
+      const idx = findBestMemberMatchIndex(liveItems, member, nativeTypeById, usedIndexes);
+      if (idx < 0) continue;
+      usedIndexes.add(idx);
+      resolved.push({ member, live: liveItems[idx] });
+    }
+    if (resolved.length === 0) continue;
+
+    const expectedPaneId = resolved[0].live.paneId;
+    if (expectedPaneId === 'price') return true;
+
+    for (let i = 0; i < resolved.length; i++) {
+      const item = resolved[i].live;
+      if (item.paneId !== expectedPaneId) return true;
+      if (i === 0 && item.ownScale) return true;
+      if (i > 0 && !item.ownScale) return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -128,23 +283,17 @@ export function reconcilePaneTopology(chart: any, native: any, entries: PaneLayo
     member: PaneIndicatorMember
   ): { id: string; paneId: string; ownScale: boolean } | null => {
     const panes = getPaneSnapshot();
-    // Prioritaskan kecocokan nativeType, lalu fallback pencocokan judul exact
-    const passOrder = member.nativeType ? [true, false] : [false];
-    for (const matchNativeOnly of passOrder) {
-      for (const p of panes) {
-        for (const item of p.indicators || []) {
-          if (!item?.id || claimedIds.has(item.id)) continue;
-          if (matchNativeOnly) {
-            if (nativeTypeById.get(item.id) === member.nativeType) {
-              return { id: item.id, paneId: p.id, ownScale: Boolean(item.ownScale) };
-            }
-          } else if (matchesPaneMember(item, member, nativeTypeById)) {
-            return { id: item.id, paneId: p.id, ownScale: Boolean(item.ownScale) };
-          }
-        }
+    const candidates: Array<{ id: string; title?: string; shorttitle?: string; ownScale?: boolean; paneId: string }> = [];
+    for (const p of panes) {
+      for (const item of p.indicators || []) {
+        if (!item?.id || claimedIds.has(item.id)) continue;
+        candidates.push({ ...item, paneId: p.id });
       }
     }
-    return null;
+    const idx = findBestMemberMatchIndex(candidates, member, nativeTypeById, new Set<number>());
+    if (idx < 0) return null;
+    const hit = candidates[idx];
+    return { id: hit.id, paneId: hit.paneId, ownScale: Boolean(hit.ownScale) };
   };
 
   const locateById = (id: string) => {

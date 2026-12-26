@@ -781,4 +781,240 @@ describe('Fase 2: Persistensi Tata Letak Panel Bawah (paneLayout)', () => {
       ]
     );
   });
+
+  it('15. WS3 Sticky Guard: indikator QT yang selesai mount melewati timeout tetap otomatis digabung ke Stochastic tanpa auto-save palsu', async () => {
+    const h = createFakePaneChartHarness({ withMoveIndicator: true });
+    const persistReasons: string[] = [];
+    const controller = new ChartSessionController({
+      onPersistableStateChange: (reason) => persistReasons.push(reason),
+    });
+    controller.attach(createMockChartContainer(), { workspaceFactory: () => h.ws });
+
+    const savedLayout = [
+      { signature: 'price', weight: 3.4 },
+      {
+        signature: 'Quarterly Theory (SMC Prompt)|Stochastic',
+        weight: 0.85,
+        indicators: [
+          { title: 'Stochastic', ownScale: false },
+          { title: 'Quarterly Theory (SMC Prompt)', ownScale: true },
+        ],
+      },
+    ];
+
+    // Hanya Stochastic yang mount sebelum timeout
+    h.spawnStudyPane('ind_stoch', 'Stochastic', 1);
+    persistReasons.length = 0;
+
+    // Timeout berakhir saat QT belum ter-mount
+    await controller.applyPaneLayout(savedLayout, { timeoutMs: 25 });
+    assert.equal(h.chart.panes.list().length, 2, 'Sementara baru ada price + Stochastic');
+
+    // Simulasi QT selesai kompilasi/mount SETELAH timeout berakhir (seperti detik ke-5 pada runtime)
+    h.spawnStudyPane('ind_qt', 'Quarterly Theory (SMC Prompt)', 1);
+
+    const panesAfterLateMount = h.chart.panes.list();
+    assert.equal(
+      panesAfterLateMount.length,
+      2,
+      'QT yang telat mount wajib otomatis digabungkan kembali ke pane Stochastic'
+    );
+    assert.deepEqual(
+      panesAfterLateMount[1].indicators.map((it: any) => ({ title: it.title, ownScale: it.ownScale })),
+      [
+        { title: 'Stochastic', ownScale: false },
+        { title: 'Quarterly Theory (SMC Prompt)', ownScale: true },
+      ]
+    );
+    assert.equal(h.panesMap.get('price')!.heightWeight, 3.4);
+    assert.equal(h.panesMap.get(panesAfterLateMount[1].id)!.heightWeight, 0.85);
+    assert.equal(
+      persistReasons.length,
+      0,
+      `Rekonsiliasi sticky mount telat tidak boleh memicu auto-save palsu (got: ${persistReasons.join(', ')})`
+    );
+  });
+
+  it('16. WS3 Auto-Save Guard: saat mount parsial, pane:changed tidak memicu auto-save dan getPaneLayout/snapshot mengembalikan desiredPaneLayout', async () => {
+    const h = createFakePaneChartHarness({ withMoveIndicator: true });
+    const persistReasons: string[] = [];
+    const controller = new ChartSessionController({
+      onPersistableStateChange: (reason) => persistReasons.push(reason),
+    });
+    controller.attach(createMockChartContainer(), { workspaceFactory: () => h.ws });
+
+    const savedLayout = [
+      { signature: 'price', weight: 3.3 },
+      {
+        signature: 'Quarterly Theory (SMC Prompt)|Stochastic',
+        weight: 0.9,
+        indicators: [
+          { title: 'Stochastic', ownScale: false },
+          { title: 'Quarterly Theory (SMC Prompt)', ownScale: true },
+        ],
+      },
+    ];
+
+    // Hanya Stochastic yang mount (mount parsial)
+    h.spawnStudyPane('ind_stoch', 'Stochastic', 1);
+    persistReasons.length = 0;
+
+    await controller.applyPaneLayout(savedLayout, { timeoutMs: 20 });
+
+    // Simulasi event pane:changed saat QT belum ter-mount
+    h.panesMap.get('pane-ind_stoch')!.heightWeight = 1.0;
+    assert.equal(controller.capturePaneLayoutIfChanged(h.cell), false);
+    assert.deepEqual(controller.getPaneLayout(h.cell), savedLayout);
+    assert.deepEqual(controller.captureWorkspaceSnapshot().paneLayout, savedLayout);
+    assert.equal(persistReasons.length, 0, 'Mount parsial tidak boleh memicu auto-save');
+  });
+
+  it('17. WS3 Explicit User Split: setelah settled, aksi user memisah pane memperbarui desiredPaneLayout dan memancarkan paneLayout', async () => {
+    const h = createFakePaneChartHarness({ withMoveIndicator: true });
+    const persistReasons: string[] = [];
+    const controller = new ChartSessionController({
+      onPersistableStateChange: (reason) => persistReasons.push(reason),
+    });
+    controller.attach(createMockChartContainer(), { workspaceFactory: () => h.ws });
+
+    const savedLayout = [
+      { signature: 'price', weight: 3.2 },
+      {
+        signature: 'Quarterly Theory (SMC Prompt)|Stochastic',
+        weight: 0.8,
+        indicators: [
+          { title: 'Stochastic', ownScale: false },
+          { title: 'Quarterly Theory (SMC Prompt)', ownScale: true },
+        ],
+      },
+    ];
+
+    h.spawnStudyPane('ind_stoch', 'Stochastic', 1);
+    h.spawnStudyPane('ind_qt', 'Quarterly Theory (SMC Prompt)', 1);
+    await controller.applyPaneLayout(savedLayout, { timeoutMs: 200 });
+    assert.equal(h.chart.panes.list().length, 2);
+
+    persistReasons.length = 0;
+    // User secara eksplisit memisahkan QT ke pane baru
+    h.chart.panes.moveIndicator('ind_qt', { newPane: true });
+
+    assert.equal(h.chart.panes.list().length, 3);
+    assert.ok(
+      persistReasons.includes('paneLayout'),
+      `Split eksplisit user wajib memancarkan emitPersistableChange('paneLayout') (got: ${persistReasons.join(', ')})`
+    );
+    const updatedLayout = controller.getPaneLayout(h.cell);
+    assert.equal(updatedLayout.length, 3);
+
+    // Simulasi remount setelah split eksplisit: tidak boleh memaksa QT kembali gabung ke Stochastic!
+    h.spawnStudyPane('ind_extra', 'RSI', 1);
+    assert.equal(h.chart.panes.list().length, 4);
+  });
+
+  it('18. WS3 Symbol/Timeframe/Visibility: desiredPaneLayout dipertahankan dan direkonsiliasi ulang pasca remount di multi-chart per-cell', async () => {
+    const h1 = createFakePaneChartHarness({ withMoveIndicator: true, cellId: 'c1' });
+    const h2 = createFakePaneChartHarness({ withMoveIndicator: true, cellId: 'c2' });
+
+    const remountSplitQt = (harness: ReturnType<typeof createFakePaneChartHarness>, prefix: string) => {
+      // Simulasikan engine membongkar QT & me-remount QT ke pane baru terpisah
+      for (const [id, meta] of Array.from(harness.indicatorsMeta.entries())) {
+        if (meta.title === 'Quarterly Theory (SMC Prompt)') {
+          harness.indicatorsMeta.delete(id);
+        }
+      }
+      harness.spawnStudyPane(`${prefix}_qt_remount`, 'Quarterly Theory (SMC Prompt)', 1);
+    };
+
+    const ws: any = {
+      cells: () => [h1.cell, h2.cell],
+      cell: (id: string) => (id === 'c2' ? h2.cell : h1.cell),
+      active: h1.cell,
+      on: () => () => {},
+    };
+    (h1.cell as any).setSymbol = (sym: string) => {
+      h1.cell.symbol = sym;
+      remountSplitQt(h1, 'sym');
+    };
+    (h1.cell as any).setTimeframe = (tf: string) => {
+      h1.cell.timeframe = tf;
+      remountSplitQt(h1, 'tf');
+    };
+
+    const persistReasons: string[] = [];
+    const controller = new ChartSessionController({
+      layout: '2v',
+      syncConfig: { crosshair: true, viewport: true, symbol: false, timeframe: false, drawings: true, indicators: false },
+      onPersistableStateChange: (reason) => persistReasons.push(reason),
+    });
+    controller.attach(createMockChartContainer(), { workspaceFactory: () => ws });
+
+    // c1 menggabungkan QT + Stochastic, sedangkan c2 memiliki RSI + MACD terpisah
+    h1.spawnStudyPane('c1_stoch', 'Stochastic (14, 3, 3)', 1);
+    h1.spawnStudyPane('c1_qt', 'Quarterly Theory (SMC Prompt)', 1);
+    h2.spawnStudyPane('c2_rsi', 'RSI', 1);
+    h2.spawnStudyPane('c2_macd', 'MACD', 1);
+
+    await controller.applyPaneLayout(
+      [
+        { signature: 'price', weight: 3.1 },
+        {
+          signature: 'Quarterly Theory (SMC Prompt)|Stochastic (14, 3, 3)',
+          weight: 0.9,
+          indicators: [
+            { title: 'Stochastic (14, 3, 3)', ownScale: false },
+            { title: 'Quarterly Theory (SMC Prompt)', ownScale: true },
+          ],
+        },
+      ],
+      { timeoutMs: 200 },
+      h1.cell
+    );
+    await controller.applyPaneLayout(
+      [
+        { signature: 'price', weight: 3.0 },
+        { signature: 'RSI', weight: 0.7, indicators: [{ title: 'RSI', ownScale: false }] },
+        { signature: 'MACD', weight: 0.7, indicators: [{ title: 'MACD', ownScale: false }] },
+      ],
+      { timeoutMs: 200 },
+      h2.cell
+    );
+
+    assert.equal(h1.chart.panes.list().length, 2);
+    assert.equal(h2.chart.panes.list().length, 3);
+    persistReasons.length = 0;
+
+    // 1. Ganti simbol di c1 yang memicu remount terpisah
+    await controller.setSymbol('ETHUSDT');
+    assert.equal(h1.chart.panes.list().length, 2, 'Ganti simbol harus mempertahankan QT+Stochastic di 1 pane');
+    assert.equal(h2.chart.panes.list().length, 3, 'Sel c2 tidak boleh terganggu');
+
+    // 2. Ganti timeframe di c1 yang memicu remount terpisah
+    controller.setTimeframe('1h');
+    assert.equal(h1.chart.panes.list().length, 2, 'Ganti timeframe harus mempertahankan QT+Stochastic di 1 pane');
+    assert.equal(
+      persistReasons.filter((r) => r === 'paneLayout' || r === 'pane:changed' || r === 'indicator:moved').length,
+      0,
+      'Remount saat ganti simbol/timeframe tidak boleh memicu auto-save pane palsu'
+    );
+
+    // 3. Simulasi toggle hide/show yang memicu remount terpisah
+    controller.toggleIndicatorVisibility('c1_qt');
+    persistReasons.length = 0;
+    remountSplitQt(h1, 'vis');
+    assert.equal(h1.chart.panes.list().length, 2, 'Toggle hide/show harus mempertahankan QT+Stochastic di 1 pane');
+    assert.equal(
+      h1.chart.panes.list()[1].indicators.length,
+      2,
+      'Anggota pane gabungan harus tetap 2 setelah ganti simbol, timeframe, dan toggle visibilitas'
+    );
+    assert.deepEqual(
+      h2.chart.panes.list().slice(1).map((p: any) => p.indicators[0].title),
+      ['RSI', 'MACD']
+    );
+    assert.equal(
+      persistReasons.filter((r) => r === 'paneLayout' || r === 'pane:changed' || r === 'indicator:moved').length,
+      0,
+      `Remount otomatis tidak boleh memicu auto-save pane palsu (got: ${persistReasons.join(', ')})`
+    );
+  });
 });
