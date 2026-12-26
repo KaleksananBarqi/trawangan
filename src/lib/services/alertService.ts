@@ -38,6 +38,32 @@ interface PreviousPriceTick {
   timestampMs: number;
 }
 
+function normalizeOptionalProviderId(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.trim().toLowerCase();
+  return clean || undefined;
+}
+
+function extractSymbolProviderPrefix(rawSymbol?: string): string | undefined {
+  if (typeof rawSymbol !== 'string') return undefined;
+  const trimmed = rawSymbol.trim();
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx <= 0) return undefined;
+  return normalizeOptionalProviderId(trimmed.slice(0, colonIdx));
+}
+
+function resolveAlertIsolationProvider(alert: Pick<PriceAlert, 'symbol' | 'providerId'>): string | undefined {
+  const explicit = normalizeOptionalProviderId(alert.providerId);
+  if (explicit) return explicit;
+  const prefixed = extractSymbolProviderPrefix(alert.symbol);
+  if (prefixed) return prefixed;
+  // Alert legacy berakhiran .P diisolasi ke bitunix agar tidak terpicu oleh feed spot bursa lain
+  if (alert.symbol && alert.symbol.trim().toUpperCase().endsWith('.P')) {
+    return 'bitunix';
+  }
+  return undefined;
+}
+
 function normalizeTrendlineGeometry(geometry: TrendlineAlertGeometry): TrendlineAlertGeometry {
   const dtype = typeof geometry.drawingType === 'string'
     ? geometry.drawingType.trim().toLowerCase()
@@ -85,26 +111,21 @@ function evaluateRelativeCondition(params: {
   switch (condition) {
     case 'crossing_up':
     case 'above':
-      if (prevDiff !== null) {
-        return prevDiff < 0 && currDiff >= 0;
-      }
-      return hasPrevTick ? false : currDiff >= 0;
+      // Wajib punya minimal satu tick baseline agar tidak terjadi false trigger saat startup/reload
+      if (!hasPrevTick || prevDiff === null) return false;
+      return prevDiff < 0 && currDiff >= 0;
 
     case 'crossing_down':
     case 'below':
-      if (prevDiff !== null) {
-        return prevDiff > 0 && currDiff <= 0;
-      }
-      return hasPrevTick ? false : currDiff <= 0;
+      if (!hasPrevTick || prevDiff === null) return false;
+      return prevDiff > 0 && currDiff <= 0;
 
-    case 'crossing':
-      if (prevDiff !== null) {
-        const crossedUp = prevDiff < 0 && currDiff >= 0;
-        const crossedDown = prevDiff > 0 && currDiff <= 0;
-        return crossedUp || crossedDown;
-      }
-      if (hasPrevTick) return false;
-      return currTarget > 0 ? Math.abs(currDiff) / currTarget < 0.0005 : currDiff === 0;
+    case 'crossing': {
+      if (!hasPrevTick || prevDiff === null) return false;
+      const crossedUp = prevDiff < 0 && currDiff >= 0;
+      const crossedDown = prevDiff > 0 && currDiff <= 0;
+      return crossedUp || crossedDown;
+    }
 
     case 'greater_than':
       return currDiff >= 0;
@@ -120,6 +141,7 @@ function evaluateRelativeCondition(params: {
 class AlertService {
   private alerts: PriceAlert[] = [];
   private previousTicks = new Map<string, PreviousPriceTick>();
+  private pausedAlertIds = new Set<string>();
   private triggerListeners = new Set<TriggerListener>();
   private changeListeners = new Set<AlertChangeListener>();
   private isLoaded = false;
@@ -192,6 +214,35 @@ class AlertService {
     return this.alerts.filter((a) => a.drawingId === drawingId);
   }
 
+  public setAlertDragPaused(alertId: string, paused: boolean): void {
+    if (!alertId) return;
+    if (paused) {
+      this.pausedAlertIds.add(alertId);
+    } else {
+      this.pausedAlertIds.delete(alertId);
+    }
+  }
+
+  /**
+   * Mengembalikan daftar target unik (simbol + providerId opsional) dari seluruh alert aktif
+   * agar polling background memantau bursa yang benar untuk tiap alert.
+   */
+  public getActiveAlertTargets(): Array<{ symbol: string; providerId?: string }> {
+    const seen = new Set<string>();
+    const targets: Array<{ symbol: string; providerId?: string }> = [];
+    for (const alert of this.alerts) {
+      if (!alert.active || alert.triggered || !alert.symbol) continue;
+      const clean = normalizeSymbolForMatching(alert.symbol);
+      if (!clean) continue;
+      const providerId = resolveAlertIsolationProvider(alert);
+      const dedupeKey = `${providerId || 'default'}:${clean}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      targets.push({ symbol: clean, ...(providerId ? { providerId } : {}) });
+    }
+    return targets;
+  }
+
   /**
    * Mengembalikan daftar simbol unik dari seluruh alert yang berstatus aktif dan belum terpicu
    */
@@ -240,6 +291,7 @@ class AlertService {
    */
   public async addAlert(params: {
     symbol: string;
+    providerId?: string;
     targetPrice: number;
     condition?: AlertCondition;
     frequency?: AlertFrequency;
@@ -249,9 +301,12 @@ class AlertService {
   }): Promise<PriceAlert> {
     const cleanSymbol = params.symbol.trim().toUpperCase();
     const cleanTargetPrice = roundToTickSize(params.targetPrice, undefined, cleanSymbol);
+    const resolvedProviderId =
+      normalizeOptionalProviderId(params.providerId) || extractSymbolProviderPrefix(params.symbol);
     const newAlert: PriceAlert = {
       id: 'alt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       symbol: cleanSymbol,
+      ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
       targetPrice: cleanTargetPrice,
       condition: params.condition || 'crossing',
       frequency: params.frequency || 'once',
@@ -274,6 +329,7 @@ class AlertService {
    */
   public async addTrendlineAlert(params: {
     symbol: string;
+    providerId?: string;
     drawingId: string;
     trendline: TrendlineAlertGeometry;
     condition?: AlertCondition;
@@ -285,10 +341,13 @@ class AlertService {
     const normalizedGeometry = normalizeTrendlineGeometry(params.trendline);
     const refTs = params.referenceTimestampMs ?? Date.now();
     const refPrice = resolveTrendlineReferencePrice(normalizedGeometry, cleanSymbol, refTs);
+    const resolvedProviderId =
+      normalizeOptionalProviderId(params.providerId) || extractSymbolProviderPrefix(params.symbol);
 
     const newAlert: PriceAlert = {
       id: 'alt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       symbol: cleanSymbol,
+      ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
       targetPrice: refPrice,
       condition: params.condition || 'crossing',
       frequency: params.frequency || 'once',
@@ -466,13 +525,18 @@ class AlertService {
    * ketika sebuah Trade Plan diterapkan ke grafik (ADR-0019)
    */
   public async addPlanAlerts(
-    plan: ParsedTradingPlan & { id?: string; symbol?: string },
-    fallbackSymbol = 'BTCUSDT'
+    plan: ParsedTradingPlan & { id?: string; symbol?: string; providerId?: string },
+    fallbackSymbol = 'BTCUSDT',
+    fallbackProviderId?: string
   ): Promise<PriceAlert[]> {
     const specs = this.buildExpectedPlanAlertSpecs(plan, fallbackSymbol);
     if (specs.length === 0) return [];
     const planId = plan.id || `plan_${Date.now()}`;
     const now = Date.now();
+    const resolvedProviderId =
+      normalizeOptionalProviderId(plan.providerId) ||
+      normalizeOptionalProviderId(fallbackProviderId) ||
+      extractSymbolProviderPrefix(plan.symbol || fallbackSymbol);
 
     // Bersihkan alert aktif lama dengan planId yang sama agar tidak duplikat
     this.alerts = this.alerts.filter((a) => !(a.planId === planId && !a.triggered));
@@ -480,6 +544,7 @@ class AlertService {
     const created: PriceAlert[] = specs.map((spec) => ({
       id: `alt_${now}_${spec.planRole}_${Math.random().toString(36).slice(2, 6)}`,
       symbol: spec.symbol,
+      ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
       targetPrice: spec.targetPrice,
       condition: spec.condition,
       frequency: 'once',
@@ -504,8 +569,8 @@ class AlertService {
    * - Menghapus alert non-triggered untuk role yang dihapus, atau menghapus semuanya jika `enabled === false`
    */
   public async reconcilePlanAlerts(
-    plan: ParsedTradingPlan & { id: string; symbol?: string },
-    options?: { enabled?: boolean; fallbackSymbol?: string }
+    plan: ParsedTradingPlan & { id: string; symbol?: string; providerId?: string },
+    options?: { enabled?: boolean; fallbackSymbol?: string; fallbackProviderId?: string }
   ): Promise<PriceAlert[]> {
     if (!plan || !plan.id) return [];
 
@@ -516,6 +581,10 @@ class AlertService {
 
     const specs = this.buildExpectedPlanAlertSpecs(plan, options?.fallbackSymbol || 'BTCUSDT');
     if (specs.length === 0) return [];
+    const resolvedProviderId =
+      normalizeOptionalProviderId(plan.providerId) ||
+      normalizeOptionalProviderId(options?.fallbackProviderId) ||
+      extractSymbolProviderPrefix(plan.symbol || options?.fallbackSymbol);
 
     const expectedByRole = new Map(specs.map((s) => [s.planRole, s]));
     const matchedRoles = new Set<string>();
@@ -541,6 +610,7 @@ class AlertService {
 
       if (
         a.symbol !== spec.symbol ||
+        (resolvedProviderId && a.providerId !== resolvedProviderId) ||
         a.targetPrice !== spec.targetPrice ||
         a.condition !== spec.condition ||
         a.label !== spec.label
@@ -549,6 +619,7 @@ class AlertService {
         nextAlerts.push({
           ...a,
           symbol: spec.symbol,
+          ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
           targetPrice: spec.targetPrice,
           condition: spec.condition,
           label: spec.label,
@@ -566,6 +637,7 @@ class AlertService {
         created.push({
           id: `alt_${now}_${spec.planRole}_${Math.random().toString(36).slice(2, 6)}`,
           symbol: spec.symbol,
+          ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
           targetPrice: spec.targetPrice,
           condition: spec.condition,
           frequency: 'once',
@@ -739,6 +811,7 @@ class AlertService {
    * Hapus alert berdasarkan ID
    */
   public async deleteAlert(id: string): Promise<void> {
+    this.pausedAlertIds.delete(id);
     this.alerts = this.alerts.filter((a) => a.id !== id);
     await this.save();
   }
@@ -789,6 +862,7 @@ class AlertService {
   public async clearAllAlerts(): Promise<void> {
     this.alerts = [];
     this.previousTicks.clear();
+    this.pausedAlertIds.clear();
     await this.save();
   }
 
@@ -861,22 +935,32 @@ class AlertService {
   public evaluateAlerts(
     symbol: string,
     currentPrice: number,
-    timestampMs = Date.now()
+    timestampMs = Date.now(),
+    providerId?: string
   ): PriceAlert[] {
     if (!currentPrice || isNaN(currentPrice) || currentPrice <= 0) return [];
 
     const normSym = normalizeSymbolForMatching(symbol);
+    const incomingProvider =
+      normalizeOptionalProviderId(providerId) || extractSymbolProviderPrefix(symbol);
+    const tickKey = `${incomingProvider || 'default'}:${normSym}`;
     const normalizedTs = normalizeTrendlineTimestampMs(timestampMs);
     const evalTs = Number.isFinite(normalizedTs) ? normalizedTs : Date.now();
-    const prevTick = this.previousTicks.get(normSym);
-    this.previousTicks.set(normSym, { price: currentPrice, timestampMs: evalTs });
+    const prevTick = this.previousTicks.get(tickKey);
+    this.previousTicks.set(tickKey, { price: currentPrice, timestampMs: evalTs });
 
     const triggeredList: PriceAlert[] = [];
 
     let hasChanges = false;
     this.alerts = this.alerts.map((alert) => {
       const aNorm = normalizeSymbolForMatching(alert.symbol);
-      if (aNorm !== normSym || !alert.active || alert.triggered) {
+      if (aNorm !== normSym || !alert.active || alert.triggered || this.pausedAlertIds.has(alert.id)) {
+        return alert;
+      }
+
+      const alertProvider = resolveAlertIsolationProvider(alert);
+      // Isolasi lintas provider: jika keduanya teridentifikasi dan berbeda bursa, lewati evaluasi
+      if (alertProvider && incomingProvider && alertProvider !== incomingProvider) {
         return alert;
       }
 

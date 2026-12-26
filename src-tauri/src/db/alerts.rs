@@ -2,7 +2,7 @@
 use rusqlite::{params, Connection, Result};
 use serde_json::{Map, Value};
 
-/// Pastikan tabel price_alerts tersedia beserta seluruh kolom trendline alert
+/// Pastikan tabel price_alerts tersedia beserta seluruh kolom trendline alert dan provider_id
 pub fn create_table(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS price_alerts (
@@ -22,12 +22,13 @@ pub fn create_table(conn: &Connection) -> Result<()> {
             sort_order INTEGER NOT NULL,
             alert_kind TEXT DEFAULT 'price',
             drawing_id TEXT,
-            geometry_json TEXT
+            geometry_json TEXT,
+            provider_id TEXT
         );",
     )
 }
 
-/// Pastikan kolom trendline alert (`alert_kind`, `drawing_id`, `geometry_json`) tersedia secara idempoten
+/// Pastikan kolom trendline alert dan `provider_id` tersedia secara idempoten
 pub fn ensure_columns(conn: &Connection) -> Result<()> {
     let mut existing = std::collections::HashSet::new();
     {
@@ -51,6 +52,20 @@ pub fn ensure_columns(conn: &Connection) -> Result<()> {
     if !existing.contains("geometry_json") {
         conn.execute("ALTER TABLE price_alerts ADD COLUMN geometry_json TEXT", [])?;
     }
+    if !existing.contains("provider_id") {
+        conn.execute("ALTER TABLE price_alerts ADD COLUMN provider_id TEXT", [])?;
+    }
+    Ok(())
+}
+
+/// Backfill `provider_id` secara idempoten untuk baris legacy: simbol `.P` -> `'bitunix'`
+pub fn backfill_provider_ids(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "UPDATE price_alerts
+         SET provider_id = 'bitunix'
+         WHERE provider_id IS NULL AND UPPER(TRIM(symbol)) LIKE '%.P'",
+        [],
+    )?;
     Ok(())
 }
 
@@ -61,8 +76,8 @@ pub fn insert_alerts_from_values(conn: &Connection, items: &[Value]) -> Result<(
         "INSERT OR REPLACE INTO price_alerts (
             id, symbol, target_price, condition, frequency, label,
             active, triggered, created_at, triggered_at, triggered_price,
-            plan_id, plan_role, sort_order, alert_kind, drawing_id, geometry_json
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            plan_id, plan_role, sort_order, alert_kind, drawing_id, geometry_json, provider_id
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
     )?;
 
     for (idx, item) in items.iter().enumerate() {
@@ -97,6 +112,11 @@ pub fn insert_alerts_from_values(conn: &Connection, items: &[Value]) -> Result<(
             .get("trendline")
             .filter(|v| !v.is_null())
             .and_then(|v| serde_json::to_string(v).ok());
+        let provider_id: Option<String> = item
+            .get("providerId")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty());
 
         stmt.execute(params![
             id,
@@ -115,7 +135,8 @@ pub fn insert_alerts_from_values(conn: &Connection, items: &[Value]) -> Result<(
             idx as i64,
             alert_kind,
             drawing_id,
-            geometry_json
+            geometry_json,
+            provider_id
         ])?;
     }
     Ok(())
@@ -136,7 +157,7 @@ pub fn list_price_alerts(conn: &Connection) -> Result<Vec<Value>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, symbol, target_price, condition, frequency, label,
                 active, triggered, created_at, triggered_at, triggered_price,
-                plan_id, plan_role, alert_kind, drawing_id, geometry_json
+                plan_id, plan_role, alert_kind, drawing_id, geometry_json, provider_id
          FROM price_alerts
          ORDER BY sort_order ASC",
     )?;
@@ -176,6 +197,12 @@ pub fn list_price_alerts(conn: &Connection) -> Result<Vec<Value>> {
         if let Some(geo_raw) = row.get::<_, Option<String>>(15)? {
             if let Ok(geo_val) = serde_json::from_str::<Value>(&geo_raw) {
                 obj.insert("trendline".to_string(), geo_val);
+            }
+        }
+        if let Some(provider_id) = row.get::<_, Option<String>>(16)? {
+            let clean = provider_id.trim().to_lowercase();
+            if !clean.is_empty() {
+                obj.insert("providerId".to_string(), Value::String(clean));
             }
         }
         list.push(Value::Object(obj));

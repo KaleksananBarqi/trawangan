@@ -31,6 +31,7 @@
     isOpen: boolean;
     chartSymbol?: string;
     chartTickSize?: number;
+    providerId?: string;
     initialSymbol?: string;
     initialPrice?: number;
     currentMarketPrice?: number;
@@ -46,6 +47,7 @@
     isOpen,
     chartSymbol,
     chartTickSize,
+    providerId,
     initialSymbol = 'BTCUSDT',
     initialPrice,
     currentMarketPrice = 0,
@@ -98,6 +100,18 @@
   );
   let parsedTargetPrice = $derived(parseAlertPriceInput(targetPrice));
   let priceDiff = $derived(computeAlertPriceDiff(targetPrice, referenceMarketPrice));
+  let immediateTriggerWarning = $derived.by(() => {
+    if (isTrendlineMode || !parsedTargetPrice || parsedTargetPrice <= 0 || referenceMarketPrice <= 0) {
+      return '';
+    }
+    if (condition === 'greater_than' && referenceMarketPrice >= parsedTargetPrice) {
+      return 'Kondisi sudah terpenuhi: harga pasar saat ini ≥ target. Alert akan langsung terpicu saat disimpan.';
+    }
+    if (condition === 'less_than' && referenceMarketPrice <= parsedTargetPrice) {
+      return 'Kondisi sudah terpenuhi: harga pasar saat ini ≤ target. Alert akan langsung terpicu saat disimpan.';
+    }
+    return '';
+  });
   let activeTrendlineGeometry = $derived.by(() => {
     if (editingAlert?.alertKind === 'trendline') {
       return editingAlert.trendline ?? null;
@@ -321,8 +335,12 @@
           onUpdated?.(updated);
         }
       } else {
+        const resolvedProvider = resolveInstrumentIdentity(finalSymbol, {
+          activeVenue: providerId || 'binance',
+        }).providerId;
         const newA = await alertService.addTrendlineAlert({
           symbol: finalSymbol,
+          providerId: resolvedProvider,
           drawingId: activeTrendlineDrawingId,
           trendline: activeTrendlineGeometry,
           condition,
@@ -360,8 +378,12 @@
         onUpdated?.(updated);
       }
     } else {
+      const resolvedProvider = resolveInstrumentIdentity(finalSymbol, {
+        activeVenue: providerId || 'binance',
+      }).providerId;
       const newA = await alertService.addAlert({
         symbol: finalSymbol,
+        providerId: resolvedProvider,
         targetPrice: snappedPrice,
         condition,
         frequency,
@@ -684,6 +706,12 @@
             class="text-input"
           />
         </div>
+
+        {#if immediateTriggerWarning}
+          <div class="condition-warning-banner" role="status">
+            {immediateTriggerWarning}
+          </div>
+        {/if}
 
         {#if validationError}
           <div class="validation-error-banner" role="alert">
@@ -1070,6 +1098,16 @@
     border: 1px solid rgba(246, 70, 93, 0.35);
     border-radius: var(--radius-xs);
     padding: 6px 8px;
+  }
+
+  .condition-warning-banner {
+    font-size: 11px;
+    color: #f59e0b;
+    background-color: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.38);
+    border-radius: var(--radius-xs);
+    padding: 6px 8px;
+    line-height: 1.35;
   }
 
   .macro-scope-hint {

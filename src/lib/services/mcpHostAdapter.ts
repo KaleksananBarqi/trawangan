@@ -668,8 +668,10 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
         .replace(/^\[(MCP|Rembug)\]\s*/i, '')
         .trim();
       const mcpLabel = `${prefix} ${cleanBody}`;
+      const activeProviderId = deps.getActiveContext().providerId;
       const created = await alertService.addAlert({
         symbol,
+        providerId: activeProviderId || undefined,
         targetPrice,
         condition: (condition as any) || 'crossing',
         frequency: (frequency as any) || 'once',

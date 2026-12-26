@@ -74,7 +74,8 @@ describe('Background Alert Engine Suite (#146)', () => {
         frequency: 'once',
       });
 
-      // Simulasikan pemicuan alert ADAUSDT
+      // Simulasikan pemicuan alert ADAUSDT (baseline tick di bawah target lalu menembus ke atas)
+      alertService.evaluateAlerts('ADAUSDT', 0.45);
       alertService.evaluateAlerts('ADAUSDT', 0.55);
 
       const symbols = (alertService as any).getActiveAlertSymbols();

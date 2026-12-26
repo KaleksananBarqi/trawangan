@@ -925,6 +925,8 @@
     e.stopPropagation();
     draggingAlertId = alert.id;
     draggingAlertPrice = alert.targetPrice;
+    // Jeda evaluasi alert selama garis sedang digeser agar tidak memicu false trigger di tengah drag
+    alertService.setAlertDragPaused(alert.id, true);
     (e.target as HTMLElement)?.setPointerCapture?.(e.pointerId);
     refreshCachedCandles();
   }
@@ -970,6 +972,7 @@
       if (draggingAlertPrice && Math.abs(draggingAlertPrice - alert.targetPrice) > 0.000001) {
         alertService.updateAlert(alert.id, { targetPrice: draggingAlertPrice });
       }
+      alertService.setAlertDragPaused(alert.id, false);
       draggingAlertId = null;
       draggingAlertPrice = null;
       snapInfo = null;

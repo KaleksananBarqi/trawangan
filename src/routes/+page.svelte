@@ -2730,6 +2730,7 @@
     <CreateAlertModalComp
       isOpen={isCreateAlertModalOpen}
       chartSymbol={activeSymbol}
+      providerId={activeProviderId}
       chartTickSize={ticker?.price ? getAdaptiveTickSize(ticker.price, undefined, activeSymbol) : undefined}
       initialSymbol={createAlertSymbol}
       initialPrice={createAlertTargetPrice}
