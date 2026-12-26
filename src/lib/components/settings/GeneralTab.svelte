@@ -24,7 +24,7 @@
     ChevronUp,
     Download,
     Code2,
-    ExternalLink
+    ArrowUpRight
   } from '@lucide/svelte';
   import { openExternalUrl } from '../../services/urlService';
   import workerDashboardCode from '../../../../workers/trawangan-alert-relay/worker-dashboard.js?raw';
@@ -271,9 +271,9 @@
   async function handleCopyWorkerCode() {
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
       workerCodeFeedback = trInstant(
-        'Clipboard ora kasedhiya — gunakno tombol Unduh .js utawa Lihat Kode.',
-        'Clipboard tidak tersedia — gunakan tombol Unduh .js atau Lihat Kode.',
-        'Clipboard unavailable — use Download .js or View Code.'
+        'Fitur salin otomatis ora kasedhiya, gunakno tombol Unduh .js utawa Lihat Kode.',
+        'Fitur salin otomatis tidak tersedia, gunakan tombol Unduh .js atau Lihat Kode.',
+        'Auto-copy unavailable, use Download .js or View Code.'
       );
       return;
     }
@@ -815,7 +815,7 @@
               title={CLOUD_RELAY_GUIDE_URL}
             >
               <span>{$tr('Bukak nang GitHub', 'Buka di GitHub', 'Open on GitHub')}</span>
-              <ExternalLink size={11} />
+              <ArrowUpRight size={11} />
             </button>
           </div>
         </div>

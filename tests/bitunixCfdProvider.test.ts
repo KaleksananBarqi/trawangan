@@ -229,6 +229,8 @@ describe('Bitunix CFD Catalog & Provider', () => {
     const provider = new BitunixCfdProvider({
       pollIntervalMs: 30,
       wsUrl: 'wss://mock.bitunix.test/cfd',
+      // Pastikan test deterministik meski dijalankan saat akhir pekan
+      isMarketOpen: () => true,
       wsFactory: () => {
         wsInstance = {
           readyState: 1,
