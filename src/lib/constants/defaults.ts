@@ -99,9 +99,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   telegramChatId: '',
   discordNotificationEnabled: false,
   discordWebhookUrl: '',
-  bitunixWebhookEnabled: false,
-  bitunixWebhookUrl: '',
-  bitunixWebhookTemplate: '',
   cloudRelayEnabled: false,
   cloudRelayWorkerUrl: '',
   cloudRelaySecret: '',
@@ -356,18 +353,6 @@ export function resolveAppSettings(saved?: Partial<AppSettings> | null): AppSett
       typeof saved.discordWebhookUrl === 'string'
         ? saved.discordWebhookUrl
         : (DEFAULT_APP_SETTINGS.discordWebhookUrl ?? ''),
-    bitunixWebhookEnabled:
-      typeof saved.bitunixWebhookEnabled === 'boolean'
-        ? saved.bitunixWebhookEnabled
-        : (DEFAULT_APP_SETTINGS.bitunixWebhookEnabled ?? false),
-    bitunixWebhookUrl:
-      typeof saved.bitunixWebhookUrl === 'string'
-        ? saved.bitunixWebhookUrl
-        : (DEFAULT_APP_SETTINGS.bitunixWebhookUrl ?? ''),
-    bitunixWebhookTemplate:
-      typeof saved.bitunixWebhookTemplate === 'string'
-        ? saved.bitunixWebhookTemplate
-        : (DEFAULT_APP_SETTINGS.bitunixWebhookTemplate ?? ''),
     cloudRelayEnabled:
       typeof saved.cloudRelayEnabled === 'boolean'
         ? saved.cloudRelayEnabled

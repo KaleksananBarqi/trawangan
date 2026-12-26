@@ -22,7 +22,6 @@
     BookOpen,
     ChevronDown,
     ChevronUp,
-    Webhook,
     Download,
     Code2,
     ExternalLink
@@ -31,14 +30,12 @@
   import workerDashboardCode from '../../../../workers/trawangan-alert-relay/worker-dashboard.js?raw';
 
   const CLOUD_RELAY_GUIDE_URL =
-    'https://github.com/KaleksananBarqi/trawangan/blob/main/docs/guides/cloud-alert-relay-bitunix.md';
+    'https://github.com/KaleksananBarqi/trawangan/blob/main/docs/guides/cloud-alert-relay-telegram.md';
   import { THEME_PRESETS, resolveThemeConfig } from '../../constants/themes';
   import { t, tr, trInstant, SUPPORTED_LANGUAGES } from '../../i18n';
   import {
-    isValidBitunixWebhookUrl,
     isValidDiscordWebhookUrl,
     isValidTelegramConfig,
-    sendTestBitunixWebhookNotification,
     sendTestDiscordNotification,
     sendTestNotification,
     sendTestTelegramNotification
@@ -84,10 +81,6 @@
   let isTestingDiscord = $state(false);
   let showDiscordWebhook = $state(false);
 
-  let bitunixTestFeedback = $state<{ ok: boolean; text: string } | null>(null);
-  let isTestingBitunix = $state(false);
-  let showBitunixWebhook = $state(false);
-
   let cloudRelayTestFeedback = $state<{ ok: boolean; text: string } | null>(null);
   let isTestingCloudRelay = $state(false);
   let showCloudRelaySecret = $state(false);
@@ -120,9 +113,6 @@
   );
   const hasDiscordInput = $derived(Boolean((settings.discordWebhookUrl || '').trim()));
   const isDiscordUrlValid = $derived(isValidDiscordWebhookUrl(settings.discordWebhookUrl));
-
-  const hasBitunixInput = $derived(Boolean((settings.bitunixWebhookUrl || '').trim()));
-  const isBitunixUrlValid = $derived(isValidBitunixWebhookUrl(settings.bitunixWebhookUrl));
 
   const hasCloudRelayUrlInput = $derived(Boolean((settings.cloudRelayWorkerUrl || '').trim()));
   const isCloudRelayUrlValid = $derived(Boolean(normalizeWorkerBaseUrl(settings.cloudRelayWorkerUrl)));
@@ -202,26 +192,12 @@
     );
   }
 
-  function handleSendTestBitunix() {
-    return runExternalChannelTest(
-      'Bitunix',
-      () => isTestingBitunix,
-      (v) => (isTestingBitunix = v),
-      (fb) => (bitunixTestFeedback = fb),
-      () =>
-        sendTestBitunixWebhookNotification(
-          settings.bitunixWebhookUrl || '',
-          settings.bitunixWebhookTemplate || ''
-        )
-    );
-  }
-
   async function handleTestCloudRelay() {
     if (isTestingCloudRelay || !isCloudRelayReadyForTest) return;
     isTestingCloudRelay = true;
     cloudRelayTestFeedback = {
       ok: true,
-      text: trInstant('Ngetes koneksi Worker & ngirim tes Bitunix...', 'Menguji koneksi Worker & kirim tes Bitunix...', 'Testing Worker connection & Bitunix delivery...')
+      text: trInstant('Ngetes koneksi Worker & ngirim tes Telegram...', 'Menguji koneksi Worker & kirim tes Telegram...', 'Testing Worker connection & Telegram delivery...')
     };
     const res = await testCloudRelayConnection(
       {
@@ -229,7 +205,7 @@
         cloudRelayWorkerUrl: settings.cloudRelayWorkerUrl || '',
         cloudRelaySecret: settings.cloudRelaySecret || ''
       },
-      { sendBitunixTest: true }
+      { sendTestNotification: true }
     );
     isTestingCloudRelay = false;
     if (res.ok) {
@@ -617,86 +593,6 @@
     </div>
   </div>
 
-  <!-- Bitunix Super Alert Webhook -->
-  <div class="setting-row">
-    <div class="setting-info">
-      <span class="setting-label channel-title-inline">
-        <Webhook size={13} />
-        <span>{$tr('Bitunix Super Alert Webhook', 'Bitunix Super Alert Webhook', 'Bitunix Super Alert Webhook')}</span>
-      </span>
-      <span class="setting-desc">{$tr('Kirim push notif alert langsung nang aplikasi HP Bitunix pas laptop urip', 'Kirim notifikasi alert langsung ke aplikasi Bitunix Mobile saat aplikasi terbuka', 'Deliver alert push notifications to the Bitunix Mobile app while trawangan is running')}</span>
-      {#if bitunixTestFeedback}
-        <span class="notification-test-feedback {bitunixTestFeedback.ok ? '' : 'error'} mono-nums">
-          {bitunixTestFeedback.text}
-        </span>
-      {:else if hasBitunixInput && !isBitunixUrlValid}
-        <span class="notification-test-feedback error mono-nums">
-          ⚠ {$tr('URL kudu diawali https:// karo domain valid', 'URL wajib diawali https:// dengan domain valid', 'URL must start with https:// and a valid domain')}
-        </span>
-      {/if}
-    </div>
-    <div class="setting-action-group">
-      <button
-        type="button"
-        class="btn-test-notification"
-        disabled={isTestingBitunix || !isBitunixUrlValid}
-        onclick={handleSendTestBitunix}
-        title={isBitunixUrlValid ? $tr('Kirim pesen tes nang Bitunix Webhook', 'Kirim pesan tes ke Bitunix Super Alert Webhook', 'Send test message to Bitunix Super Alert Webhook') : $tr('Lebokno URL Bitunix Webhook sing bener dhisik', 'Masukkan URL Bitunix Webhook yang valid terlebih dahulu', 'Enter a valid Bitunix Webhook URL first')}
-      >
-        <Send size={12} />
-        <span>{isTestingBitunix ? $tr('Ngirim...', 'Mengirim...', 'Sending...') : $tr('Tes Kirim ke Bitunix', 'Tes Kirim ke Bitunix', 'Test Bitunix')}</span>
-      </button>
-      <ToggleSwitch
-        checked={Boolean(settings.bitunixWebhookEnabled)}
-        ariaLabel="Bitunix Super Alert Webhook"
-        onchange={(next) => onUpdateSettings({ bitunixWebhookEnabled: next })}
-      />
-    </div>
-  </div>
-
-  <div class="setting-sub-row channel-config-row">
-    <div class="channel-field full-width">
-      <label class="setting-label-sub" for="bitunix-webhook-url">Bitunix Webhook URL</label>
-      <div class="secret-input-wrap">
-        <input
-          id="bitunix-webhook-url"
-          type={showBitunixWebhook ? 'text' : 'password'}
-          class="channel-input mono-nums {hasBitunixInput && !isBitunixUrlValid ? 'input-invalid' : ''}"
-          placeholder="https://www.bitunix.com/..."
-          value={settings.bitunixWebhookUrl || ''}
-          oninput={(e) => onUpdateSettings({ bitunixWebhookUrl: e.currentTarget.value })}
-          onchange={(e) => onUpdateSettings({ bitunixWebhookUrl: e.currentTarget.value.trim() })}
-          autocomplete="off"
-        />
-        <button
-          type="button"
-          class="secret-toggle-btn"
-          onclick={() => (showBitunixWebhook = !showBitunixWebhook)}
-          title={showBitunixWebhook ? $tr('Singidno URL', 'Sembunyikan URL', 'Hide URL') : $tr('Delok URL', 'Lihat URL', 'Show URL')}
-        >
-          {#if showBitunixWebhook}
-            <EyeOff size={13} />
-          {:else}
-            <Eye size={13} />
-          {/if}
-        </button>
-      </div>
-    </div>
-    <div class="channel-field full-width">
-      <label class="setting-label-sub" for="bitunix-webhook-template">{$tr('Template Pesen Opsional', 'Template Pesan Opsional', 'Optional Message Template')}</label>
-      <input
-        id="bitunix-webhook-template"
-        type="text"
-        class="channel-input mono-nums"
-        placeholder={'{"message":"{{symbol}} @ {{price}} ({{condition}}) {{label}}"}'}
-        value={settings.bitunixWebhookTemplate || ''}
-        oninput={(e) => onUpdateSettings({ bitunixWebhookTemplate: e.currentTarget.value })}
-        autocomplete="off"
-      />
-      <span class="setting-desc">{$tr('Placeholder: {{symbol}}, {{price}}, {{target}}, {{condition}}, {{label}}, {{time}} (kosongno kanggo format default)', 'Placeholder: {{symbol}}, {{price}}, {{target}}, {{condition}}, {{label}}, {{time}} (kosongkan untuk format bawaan)', 'Placeholders: {{symbol}}, {{price}}, {{target}}, {{condition}}, {{label}}, {{time}} (leave empty for default JSON)')}</span>
-    </div>
-  </div>
-
   <!-- Cloud Alert Relay 24/7 (Opsional — Laptop Mati Tetap Aktif) -->
   <div class="setting-row cloud-relay-header">
     <div class="setting-info">
@@ -737,10 +633,10 @@
         class="btn-test-notification"
         disabled={isTestingCloudRelay || !isCloudRelayReadyForTest}
         onclick={handleTestCloudRelay}
-        title={isCloudRelayReadyForTest ? $tr('Tes koneksi Worker & kirim notif uji coba nang Bitunix', 'Uji koneksi Worker & kirim notifikasi uji coba ke Bitunix', 'Test Worker health & send Bitunix test alert') : $tr('Isien dhisik Worker URL karo Shared Secret', 'Isi Worker URL & Shared Secret terlebih dahulu', 'Enter Worker URL & Shared Secret first')}
+        title={isCloudRelayReadyForTest ? $tr('Tes koneksi Worker & kirim notif uji coba nang Telegram', 'Uji koneksi Worker & kirim notifikasi uji coba ke Telegram', 'Test Worker health & send Telegram test alert') : $tr('Isien dhisik Worker URL karo Shared Secret', 'Isi Worker URL & Shared Secret terlebih dahulu', 'Enter Worker URL & Shared Secret first')}
       >
         <Cloud size={12} />
-        <span>{isTestingCloudRelay ? $tr('Ngetes...', 'Menguji...', 'Testing...') : $tr('Tes Koneksi & Tes Bitunix', 'Tes Koneksi & Tes Bitunix', 'Test Relay & Bitunix')}</span>
+        <span>{isTestingCloudRelay ? $tr('Ngetes...', 'Menguji...', 'Testing...') : $tr('Tes Koneksi & Tes Telegram', 'Tes Koneksi & Tes Telegram', 'Test Relay & Telegram')}</span>
       </button>
       <ToggleSwitch
         checked={Boolean(settings.cloudRelayEnabled)}
@@ -866,7 +762,7 @@
       >
         <span class="channel-title-inline">
           <BookOpen size={12} />
-          <span>{$tr('Panduan Setup Cloudflare & Bitunix', 'Panduan Setup Cloudflare & Bitunix', 'Cloudflare & Bitunix Setup Guide')}</span>
+          <span>{$tr('Panduan Setup Cloudflare & Telegram 24/7', 'Panduan Setup Cloudflare & Telegram 24/7', 'Cloudflare & Telegram 24/7 Setup Guide')}</span>
         </span>
         {#if showCloudRelayGuide}
           <ChevronUp size={13} />
@@ -878,11 +774,11 @@
       {#if showCloudRelayGuide}
         <div class="relay-guide-body">
           <ol class="relay-guide-steps">
-            <li>{$tr('Bukak Bitunix web → Chart → Super Alert → tab TradingView, salin Webhook URL & aktifno Push Notification nang HP.', 'Buka Bitunix web → Chart → Super Alert → tab TradingView, salin Webhook URL & aktifkan Push Notification di Bitunix App.', 'Open Bitunix web → Chart → Super Alert → TradingView tab, copy Webhook URL & enable Push Notification in the Bitunix App.')}</li>
+            <li>{$tr('Siapno Bot Telegram (Token + Chat ID soko @BotFather — podo karo kolom Telegram nang dhuwur).', 'Siapkan Bot Telegram (Token + Chat ID dari @BotFather — sama seperti kolom Telegram di atas).', 'Prepare a Telegram Bot (Token + Chat ID from @BotFather — same as the Telegram fields above).')}</li>
             <li>{$tr('Daftar Cloudflare gratis (tanpa kartu kredit) nang dash.cloudflare.com, terus gawe KV jenenge ALERTS_KV (Storage & Databases → KV).', 'Daftar Cloudflare gratis (tanpa kartu kredit) di dash.cloudflare.com, lalu buat KV bernama ALERTS_KV (Storage & Databases → KV).', 'Sign up free at dash.cloudflare.com (no card required), then create a KV namespace named ALERTS_KV (Storage & Databases → KV).')}</li>
             <li>{$tr('Gawe Worker anyar (Workers & Pages → Create Worker → Deploy → Edit code), hapus isine, klik "Salin Kode Worker (.js)" nang dhuwur, tempel nang editor → klik Deploy.', 'Buat Worker baru (Workers & Pages → Create Worker → Deploy → Edit code), hapus contohnya, klik "Salin Kode Worker (.js)" di atas, tempel di editor → klik Deploy.', 'Create a Worker (Workers & Pages → Create Worker → Deploy → Edit code), clear sample code, click "Copy Worker Code (.js)" above, paste into the editor → click Deploy.')}</li>
-            <li>{$tr('Nang tab Settings Worker: (a) Bindings → sambungno KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET & BITUNIX_WEBHOOK_URL.', 'Di tab Settings Worker: (a) Bindings → hubungkan KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET & BITUNIX_WEBHOOK_URL.', 'In Worker Settings: (a) Bindings → bind KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → add Secrets RELAY_SECRET & BITUNIX_WEBHOOK_URL.')}</li>
-            <li>{$tr('Salin URL workers.dev lan RELAY_SECRET nang kolom dhuwur, aktifno toggle, terus klik "Tes Koneksi & Tes Bitunix".', 'Salin URL workers.dev dan RELAY_SECRET ke kolom di atas, aktifkan toggle, lalu klik "Tes Koneksi & Tes Bitunix".', 'Paste your workers.dev URL and RELAY_SECRET above, enable the toggle, then click "Test Relay & Bitunix".')}</li>
+            <li>{$tr('Nang tab Settings Worker: (a) Bindings → sambungno KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET, TELEGRAM_BOT_TOKEN, lan TELEGRAM_CHAT_ID.', 'Di tab Settings Worker: (a) Bindings → hubungkan KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → isi Secret RELAY_SECRET, TELEGRAM_BOT_TOKEN, dan TELEGRAM_CHAT_ID.', 'In Worker Settings: (a) Bindings → bind KV ALERTS_KV; (b) Trigger Events → Cron * * * * *; (c) Variables & Secrets → add Secrets RELAY_SECRET, TELEGRAM_BOT_TOKEN, and TELEGRAM_CHAT_ID.')}</li>
+            <li>{$tr('Salin URL workers.dev lan RELAY_SECRET nang kolom dhuwur, aktifno toggle, terus klik "Tes Koneksi & Tes Telegram".', 'Salin URL workers.dev dan RELAY_SECRET ke kolom di atas, aktifkan toggle, lalu klik "Tes Koneksi & Tes Telegram".', 'Paste your workers.dev URL and RELAY_SECRET above, enable the toggle, then click "Test Relay & Telegram".')}</li>
           </ol>
           <div class="relay-guide-doc-path">
             <span>{$tr('Panduan lengkap klik-per-klik', 'Panduan lengkap klik-per-klik', 'Full click-by-click guide')}:</span>

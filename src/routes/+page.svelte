@@ -831,7 +831,7 @@
         autoLoadLastWorkspace: appSettings.autoLoadLastWorkspace !== false,
       });
 
-      // Sinkronisasi preferensi audio notifikasi, desktop sistem, serta kanal eksternal (Telegram, Discord, Bitunix)
+      // Sinkronisasi preferensi audio notifikasi, desktop sistem, serta kanal eksternal (Telegram & Discord)
       alertService.setSoundEnabled(appSettings.soundEnabled);
       alertService.setSystemNotificationEnabled(appSettings.systemNotificationEnabled !== false);
       alertService.setNotificationChannelsConfig(extractNotificationChannelsConfig(appSettings));
@@ -1771,10 +1771,7 @@
       newSettings.telegramBotToken !== undefined ||
       newSettings.telegramChatId !== undefined ||
       newSettings.discordNotificationEnabled !== undefined ||
-      newSettings.discordWebhookUrl !== undefined ||
-      newSettings.bitunixWebhookEnabled !== undefined ||
-      newSettings.bitunixWebhookUrl !== undefined ||
-      newSettings.bitunixWebhookTemplate !== undefined
+      newSettings.discordWebhookUrl !== undefined
     ) {
       alertService.setNotificationChannelsConfig(extractNotificationChannelsConfig(nextSettings));
     }

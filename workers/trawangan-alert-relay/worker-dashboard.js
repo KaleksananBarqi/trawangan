@@ -174,17 +174,6 @@ export function normalizeRelayAlerts(rawAlerts) {
     }
     return out;
 }
-function isValidHttpsUrl(url) {
-    if (!url)
-        return false;
-    try {
-        const parsed = new URL(url.trim());
-        return parsed.protocol === 'https:' && parsed.hostname.includes('.');
-    }
-    catch {
-        return false;
-    }
-}
 async function readJsonKV(kv, key, fallback) {
     const raw = await kv.get(key);
     if (!raw)
@@ -206,69 +195,15 @@ function formatPrice(val) {
         return val.toFixed(4);
     return val.toFixed(6);
 }
-function formatWebhookPayload(params) {
-    const timeStr = new Date(params.timeMs).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-    const label = (params.label || '').trim();
-    const tpl = (params.template || '').trim();
-    if (tpl) {
-        const map = {
-            symbol: params.symbol,
-            price: String(params.price),
-            target: String(params.target),
-            condition: params.condition,
-            label,
-            time: timeStr,
-        };
-        const rendered = tpl.replace(/\{\{\s*(symbol|price|target|condition|label|time)\s*\}\}/g, (_, k) => map[k] ?? '');
-        try {
-            const parsed = JSON.parse(rendered);
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                return parsed;
-            }
-        }
-        catch {
-            // Template berupa teks biasa
-        }
-        return { source: 'trawangan-relay', symbol: params.symbol, price: params.price, target: params.target, message: rendered };
-    }
-    return {
-        source: 'trawangan-relay',
-        kind: 'price',
-        symbol: params.symbol,
-        price: params.price,
-        target: params.target,
-        condition: params.condition,
-        label,
-        time: timeStr,
-        message: `[trawangan 24/7] Price Alert ${params.symbol}: ${params.condition} target ${formatPrice(params.target)} (harga ${formatPrice(params.price)})${label ? ` - ${label}` : ''} @ ${timeStr}`,
-    };
-}
 async function resolveChannels(env) {
     const stored = await readJsonKV(env.ALERTS_KV, KV_KEY_CHANNELS, {});
     return {
-        bitunixWebhookUrl: (env.BITUNIX_WEBHOOK_URL || stored.bitunixWebhookUrl || '').trim(),
-        bitunixWebhookTemplate: (env.BITUNIX_WEBHOOK_TEMPLATE || stored.bitunixWebhookTemplate || '').trim(),
         telegramBotToken: (env.TELEGRAM_BOT_TOKEN || stored.telegramBotToken || '').trim(),
         telegramChatId: (env.TELEGRAM_CHAT_ID || stored.telegramChatId || '').trim(),
     };
 }
 async function sendNotifications(channels, params, fetchImpl) {
     const results = {};
-    const tasks = [];
-    if (isValidHttpsUrl(channels.bitunixWebhookUrl)) {
-        const payload = formatWebhookPayload({ ...params, template: channels.bitunixWebhookTemplate });
-        tasks.push(fetchWithTimeout(fetchImpl, channels.bitunixWebhookUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-        })
-            .then((res) => {
-            results.bitunix = res.ok ? 'ok' : `http_${res.status}`;
-        })
-            .catch((err) => {
-            results.bitunix = `error:${String(err)}`;
-        }));
-    }
     if (channels.telegramBotToken && channels.telegramChatId) {
         const timeStr = escapeHtml(new Date(params.timeMs).toISOString().replace('T', ' ').slice(0, 19) + ' UTC');
         const safeSymbol = escapeHtml(params.symbol);
@@ -287,24 +222,23 @@ async function sendNotifications(channels, params, fetchImpl) {
         ]
             .filter(Boolean)
             .join('\n');
-        tasks.push(fetchWithTimeout(fetchImpl, `https://api.telegram.org/bot${channels.telegramBotToken}/sendMessage`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                chat_id: channels.telegramChatId,
-                text,
-                parse_mode: 'HTML',
-                disable_web_page_preview: true,
-            }),
-        })
-            .then((res) => {
+        try {
+            const res = await fetchWithTimeout(fetchImpl, `https://api.telegram.org/bot${channels.telegramBotToken}/sendMessage`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    chat_id: channels.telegramChatId,
+                    text,
+                    parse_mode: 'HTML',
+                    disable_web_page_preview: true,
+                }),
+            });
             results.telegram = res.ok ? 'ok' : `http_${res.status}`;
-        })
-            .catch((err) => {
+        }
+        catch (err) {
             results.telegram = `error:${String(err)}`;
-        }));
+        }
     }
-    await Promise.all(tasks);
     return results;
 }
 async function fetchSinglePrice(providerId, symbol, fetchImpl) {
@@ -599,10 +533,6 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
         // Simpan override kanal opsional jika dikirim dari client
         if (body && typeof body === 'object' && body.channels && typeof body.channels === 'object') {
             const ch = {};
-            if (typeof body.channels.bitunixWebhookUrl === 'string')
-                ch.bitunixWebhookUrl = body.channels.bitunixWebhookUrl.trim();
-            if (typeof body.channels.bitunixWebhookTemplate === 'string')
-                ch.bitunixWebhookTemplate = body.channels.bitunixWebhookTemplate;
             if (typeof body.channels.telegramBotToken === 'string')
                 ch.telegramBotToken = body.channels.telegramBotToken.trim();
             if (typeof body.channels.telegramChatId === 'string')
@@ -619,10 +549,10 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
     }
     if (request.method === 'POST' && path === '/test') {
         const channels = await resolveChannels(env);
-        if (!isValidHttpsUrl(channels.bitunixWebhookUrl) && !(channels.telegramBotToken && channels.telegramChatId)) {
+        if (!(channels.telegramBotToken && channels.telegramChatId)) {
             return jsonResponse({
                 ok: false,
-                error: 'Belum ada kanal notifikasi yang terkonfigurasi di Worker (isi BITUNIX_WEBHOOK_URL atau TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID).',
+                error: 'Telegram belum terkonfigurasi di Worker (isi Secret TELEGRAM_BOT_TOKEN dan TELEGRAM_CHAT_ID).',
             }, 400);
         }
         const results = await sendNotifications(channels, {
@@ -633,7 +563,7 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
             label: 'Tes Cloud Alert Relay 24/7 dari Cloudflare Worker',
             timeMs: Date.now(),
         }, fetchImpl);
-        const anyOk = results.bitunix === 'ok' || results.telegram === 'ok';
+        const anyOk = results.telegram === 'ok';
         return jsonResponse({ ok: anyOk, results }, anyOk ? 200 : 502);
     }
     return jsonResponse({ ok: false, error: 'Endpoint tidak ditemukan.' }, 404);

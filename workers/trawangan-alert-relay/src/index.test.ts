@@ -179,12 +179,13 @@ describe('trawangan-alert-relay Cloudflare Worker', () => {
     assert.equal(statusBody.alerts[0].id, 'a1');
   });
 
-  test('scheduled() deduplikasi query harga, tidak false-trigger tick 1, trigger sekali untuk once, dan tembak Bitunix Webhook', async () => {
+  test('scheduled() deduplikasi query harga, tidak false-trigger tick 1, trigger sekali untuk once, dan tembak Telegram', async () => {
     const kv = createMemoryKV();
     const env: WorkerEnv = {
       ALERTS_KV: kv,
       RELAY_SECRET: 'my-secret',
-      BITUNIX_WEBHOOK_URL: 'https://www.bitunix.com/webhook/super-alert/test',
+      TELEGRAM_BOT_TOKEN: '123456:ABCDEF_test_token',
+      TELEGRAM_CHAT_ID: '987654321',
     };
 
     await handleRequest(
@@ -237,9 +238,9 @@ describe('trawangan-alert-relay Cloudflare Worker', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (url.includes('bitunix.com/webhook')) {
+      if (url.includes('api.telegram.org')) {
         webhookCalls++;
-        return new Response('{"code":0}', { status: 200 });
+        return new Response('{"ok":true}', { status: 200 });
       }
       return new Response('Not Found', { status: 404 });
     };
@@ -276,17 +277,18 @@ describe('trawangan-alert-relay Cloudflare Worker', () => {
     assert.equal(a1.triggeredPrice, 95200);
   });
 
-  test('POST /test menembak notifikasi tes ke Bitunix Webhook dari Worker', async () => {
-    const webhookPayloads: string[] = [];
+  test('POST /test menembak notifikasi tes ke Telegram dari Worker', async () => {
+    const telegramPayloads: string[] = [];
     const env: WorkerEnv = {
       ALERTS_KV: createMemoryKV(),
       RELAY_SECRET: 'my-secret',
-      BITUNIX_WEBHOOK_URL: 'https://www.bitunix.com/webhook/super-alert/test',
+      TELEGRAM_BOT_TOKEN: '123456:ABCDEF_test_token',
+      TELEGRAM_CHAT_ID: '987654321',
     };
 
     const mockFetch: typeof fetch = async (_input, init) => {
-      webhookPayloads.push(String(init?.body || ''));
-      return new Response('{"code":0}', { status: 200 });
+      telegramPayloads.push(String(init?.body || ''));
+      return new Response('{"ok":true}', { status: 200 });
     };
 
     const res = await handleRequest(
@@ -300,7 +302,7 @@ describe('trawangan-alert-relay Cloudflare Worker', () => {
     assert.equal(res.status, 200);
     const body = (await res.json()) as any;
     assert.equal(body.ok, true);
-    assert.equal(webhookPayloads.length, 1);
+    assert.equal(telegramPayloads.length, 1);
   });
 
   test('PUT /alerts mempertahankan riwayat triggered sampai di-acknowledge atau syncedAt >= triggeredAt', async () => {

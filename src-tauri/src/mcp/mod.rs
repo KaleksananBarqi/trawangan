@@ -197,7 +197,6 @@ mod tests {
             &json!({
                 "telegramBotToken": "SECRET_TELEGRAM_TOKEN_DO_NOT_LEAK",
                 "discordWebhookUrl": "https://discord.com/api/webhooks/SECRET_WEBHOOK",
-                "bitunixWebhookUrl": "https://www.bitunix.com/webhook/SECRET_BITUNIX_HOOK",
                 "cloudRelaySecret": "SECRET_CLOUD_RELAY_TOKEN"
             })
             .to_string(),

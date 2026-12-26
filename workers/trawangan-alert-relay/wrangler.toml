@@ -14,7 +14,6 @@ id = "REPLACE_WITH_KV_NAMESPACE_ID"
 preview_id = "REPLACE_WITH_PREVIEW_KV_NAMESPACE_ID"
 
 # Secrets (WAJIB diset lewat `npx wrangler secret put ...` atau Cloudflare Dashboard → Settings → Variables and Secrets):
-# - RELAY_SECRET        : Shared secret untuk autentikasi Bearer dari Trawangan Desktop
-# - BITUNIX_WEBHOOK_URL : URL Bitunix Super Alert Webhook (opsional jika Telegram dipakai)
-# - TELEGRAM_BOT_TOKEN  : Token Bot Telegram dari @BotFather (opsional)
-# - TELEGRAM_CHAT_ID    : Chat ID Telegram tujuan (opsional)
+# - RELAY_SECRET       : Shared secret untuk autentikasi Bearer dari trawangan desktop
+# - TELEGRAM_BOT_TOKEN : Token Bot Telegram dari @BotFather
+# - TELEGRAM_CHAT_ID   : Chat ID Telegram tujuan

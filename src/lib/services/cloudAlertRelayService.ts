@@ -298,7 +298,7 @@ export function syncHorizontalAlertsToRelay(
  */
 export async function testCloudRelayConnection(
   config: CloudRelayConfig,
-  options?: { sendBitunixTest?: boolean; fetchImpl?: CloudRelayFetchFn }
+  options?: { sendTestNotification?: boolean; fetchImpl?: CloudRelayFetchFn }
 ): Promise<CloudRelayTestResult> {
   const baseUrl = normalizeWorkerBaseUrl(config.cloudRelayWorkerUrl);
   const secret = (config.cloudRelaySecret || '').trim();
@@ -331,7 +331,7 @@ export async function testCloudRelayConnection(
       healthJson = {};
     }
 
-    if (!options?.sendBitunixTest) {
+    if (!options?.sendTestNotification) {
       return {
         ok: true,
         version: healthJson.version,

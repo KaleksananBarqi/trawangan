@@ -129,12 +129,12 @@ describe('cloudAlertRelayService (WS2B)', () => {
         ok: true,
         status: 200,
         statusText: 'OK',
-        text: async () => JSON.stringify({ ok: true, results: { bitunix: 'ok' } }),
-        json: async <T = any>() => ({ ok: true, results: { bitunix: 'ok' } }) as T,
+        text: async () => JSON.stringify({ ok: true, results: { telegram: 'ok' } }),
+        json: async <T = any>() => ({ ok: true, results: { telegram: 'ok' } }) as T,
       };
     };
 
-    const res = await testCloudRelayConnection(baseConfig, { sendBitunixTest: true, fetchImpl: mockFetch });
+    const res = await testCloudRelayConnection(baseConfig, { sendTestNotification: true, fetchImpl: mockFetch });
     assert.equal(res.ok, true);
     assert.equal(res.activeCount, 3);
     assert.equal(res.testSent, true);
