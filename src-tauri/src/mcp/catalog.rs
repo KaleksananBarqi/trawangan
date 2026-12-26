@@ -280,6 +280,44 @@ struct ManageChartIndicatorsArgs {
     cell_index: Option<usize>,
 }
 
+/// Spesifikasi objek tipografi teks terpadu pada drawing (`WS4` / `ADR-0038`).
+#[derive(Debug, Clone, Deserialize, serde::Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct DrawingTextSpec {
+    /// Isi teks anotasi.
+    value: Option<String>,
+    /// Ukuran font dalam piksel (8-48). Disinkronkan dua arah dengan enum `size` Vela.
+    font_size: Option<f64>,
+    /// Enum ukuran Vela valid: `tiny` | `small` | `normal` | `large` | `huge` | `auto`.
+    size: Option<String>,
+    /// Warna teks (CSS hex/rgba).
+    color: Option<String>,
+    /// Teks tebal (bold).
+    bold: Option<bool>,
+    /// Teks miring (italic).
+    italic: Option<bool>,
+    /// Perataan horizontal: `left` | `center` | `right` (mendukung legacy `middle` -> `center`).
+    h_align: Option<String>,
+    /// Perataan vertikal: `top` | `center` | `bottom` (mendukung legacy `middle` -> `center`).
+    v_align: Option<String>,
+    /// Warna latar opsional untuk tipe bentuk/anotasi (mis. `#0F172A` atau `transparent`).
+    background_color: Option<String>,
+    /// Opasitas latar opsional (`0.0` - `1.0`).
+    background_opacity: Option<f64>,
+    /// Warna border opsional.
+    border_color: Option<String>,
+    /// Ketebalan border opsional dalam piksel.
+    border_width: Option<f64>,
+}
+
+/// Input teks drawing: string polos atau objek tipografi terpadu (`DrawingTextSpec`).
+#[derive(Debug, Clone, Deserialize, serde::Serialize, JsonSchema)]
+#[serde(untagged)]
+enum DrawingTextInput {
+    Plain(String),
+    Rich(DrawingTextSpec),
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct DrawingSpecItem {
@@ -288,7 +326,8 @@ struct DrawingSpecItem {
     anchors: Option<Vec<Value>>,
     price: Option<f64>,
     style: Option<Value>,
-    text: Option<Value>,
+    /// String teks atau objek tipografi `{ value, fontSize (8-48), size, color, bold, italic, hAlign, vAlign, backgroundColor, backgroundOpacity, borderColor, borderWidth }`.
+    text: Option<DrawingTextInput>,
     pane_id: Option<String>,
     entry: Option<f64>,
     stop_loss: Option<f64>,
@@ -311,7 +350,8 @@ struct UpdateChartDrawingArgs {
     anchors: Option<Value>,
     price: Option<f64>,
     style: Option<Value>,
-    text: Option<Value>,
+    /// Pembaruan parsial teks atau tipografi `{ value, fontSize (8-48), size, color, bold, italic, hAlign, vAlign, backgroundColor, backgroundOpacity, borderColor, borderWidth }`. Properti yang tidak dikirim (termasuk `value`) dipertahankan.
+    text: Option<DrawingTextInput>,
     visible: Option<bool>,
 }
 
@@ -529,13 +569,13 @@ pub fn all_tool_definitions() -> Vec<ToolDefinition> {
         ),
         mu::<AddChartDrawingsArgs>(
             "add_chart_drawings",
-            "Requires mutation permission. Draw up to 20 AI-authored technical annotations on the canvas in 1 Undo transaction.",
+            "Requires mutation permission. Draw up to 20 AI-authored technical annotations in 1 Undo transaction. Field `text` accepts a plain string or typography object `{ value, fontSize (8-48), size ('tiny'|'small'|'normal'|'large'|'huge'|'auto'), color, bold, italic, hAlign, vAlign, backgroundColor, backgroundOpacity (0-1), borderColor, borderWidth }`.",
             false,
             false,
         ),
         mu::<UpdateChartDrawingArgs>(
             "update_chart_drawing",
-            "Requires mutation permission. Update coordinates, style, text, or visibility of an AI-authored drawing.",
+            "Requires mutation permission. Update coordinates, style, visible, or partial `text` typography `{ value, fontSize (8-48), size, color, bold, italic, hAlign, vAlign, backgroundColor, backgroundOpacity, borderColor, borderWidth }` of an AI-authored drawing (omitted text fields are preserved).",
             false,
             false,
         ),
@@ -910,12 +950,16 @@ async fn dispatch_tool_raw(
                 .drawings
                 .into_iter()
                 .map(|item| {
+                    let text_val = item
+                        .text
+                        .and_then(|t| serde_json::to_value(t).ok())
+                        .unwrap_or(Value::Null);
                     json!({
                         "type": item.drawing_type,
                         "anchors": item.anchors,
                         "price": item.price,
                         "style": item.style,
-                        "text": item.text,
+                        "text": if text_val.is_null() { Value::Null } else { text_val },
                         "paneId": item.pane_id,
                         "entry": item.entry,
                         "stopLoss": item.stop_loss,
@@ -931,7 +975,8 @@ async fn dispatch_tool_raw(
         }
         "update_chart_drawing" => {
             let a: UpdateChartDrawingArgs = parse_tool_args(args)?;
-            update_chart_drawing_data(ctx, &a.id, a.anchors, a.price, a.style, a.text, a.visible)
+            let text_val = a.text.and_then(|t| serde_json::to_value(t).ok());
+            update_chart_drawing_data(ctx, &a.id, a.anchors, a.price, a.style, text_val, a.visible)
                 .await
                 .map(ToolExecOutput::Json)
                 .map_err(ToolExecError::Execution)
@@ -1157,5 +1202,55 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(err, ToolExecError::Execution(msg) if msg.contains("MCP Mutation Gate")));
+    }
+
+    #[test]
+    fn test_drawing_text_schema_supports_plain_and_rich_typography() {
+        let plain: AddChartDrawingsArgs = serde_json::from_value(json!({
+            "drawings": [{ "type": "hline", "price": 90000, "text": "Key Level" }]
+        }))
+        .expect("Plain string text wajib diterima");
+        assert!(matches!(plain.drawings[0].text, Some(DrawingTextInput::Plain(ref s)) if s == "Key Level"));
+
+        let rich: UpdateChartDrawingArgs = serde_json::from_value(json!({
+            "id": "dw-1",
+            "text": {
+                "fontSize": 24,
+                "bold": true,
+                "italic": true,
+                "hAlign": "center",
+                "vAlign": "center",
+                "color": "#38BDF8",
+                "backgroundColor": "#0F172A",
+                "backgroundOpacity": 0.6,
+                "borderColor": "#38BDF8",
+                "borderWidth": 1.5
+            }
+        }))
+        .expect("Rich typography partial update wajib diterima");
+        match rich.text {
+            Some(DrawingTextInput::Rich(spec)) => {
+                assert_eq!(spec.font_size, Some(24.0));
+                assert_eq!(spec.bold, Some(true));
+                assert_eq!(spec.italic, Some(true));
+                assert_eq!(spec.h_align.as_deref(), Some("center"));
+                assert_eq!(spec.v_align.as_deref(), Some("center"));
+                assert_eq!(spec.background_color.as_deref(), Some("#0F172A"));
+                assert_eq!(spec.background_opacity, Some(0.6));
+                assert_eq!(spec.border_width, Some(1.5));
+                assert!(spec.value.is_none());
+            }
+            other => panic!("Seharusnya Rich typography spec, dapat: {:?}", other),
+        }
+
+        let defs = all_tool_definitions();
+        let upd_def = defs
+            .iter()
+            .find(|d| d.name == "update_chart_drawing")
+            .expect("update_chart_drawing wajib terdaftar");
+        let schema_str = serde_json::to_string(&upd_def.parameters).unwrap();
+        for key in ["fontSize", "bold", "italic", "hAlign", "vAlign", "backgroundColor", "backgroundOpacity", "borderColor", "borderWidth"] {
+            assert!(schema_str.contains(key), "Schema update_chart_drawing wajib memuat field '{}'", key);
+        }
     }
 }

@@ -7,6 +7,11 @@ import type {
 import { storage } from './persistence';
 import type { IPersistenceService } from './persistence/types';
 import { safeClone } from '../utils/safeClone';
+import {
+  mergeDrawingTextTemplateStyle,
+  normalizeDrawingText,
+  resolveDrawingStylePatchFromText,
+} from './drawingTextHelper';
 
 export type DrawingTemplatePersistencePort = Pick<
   IPersistenceService,
@@ -64,7 +69,9 @@ function extractTemplatePayload(drawing: DrawingLike, includeText: boolean): {
   const style: DrawingTemplateStyle =
     drawing.style && typeof drawing.style === 'object' ? safeClone(drawing.style) : {};
   const text: DrawingTemplateText | null =
-    includeText && drawing.text && typeof drawing.text === 'object' ? safeClone(drawing.text) : null;
+    includeText && drawing.text && typeof drawing.text === 'object'
+      ? (normalizeDrawingText(drawing.text) as unknown as DrawingTemplateText)
+      : null;
   const props: Record<string, unknown> | null =
     drawing.props && typeof drawing.props === 'object' ? safeClone(drawing.props) : null;
   return { style, text, props };
@@ -72,8 +79,9 @@ function extractTemplatePayload(drawing: DrawingLike, includeText: boolean): {
 
 /**
  * Membangun patch parsial untuk `chart.drawings.update(id, patch)` dari template.
- * Jika `template.includeText === false`, properti `text` sengaja tidak disertakan
- * agar teks manual pengguna tidak pernah tertimpa.
+ * - Jika `template.includeText === false`, properti `text` tidak disertakan agar teks manual tetap utuh.
+ * - Jika `template.includeText === true`, gaya tipografi template diterapkan tanpa menimpa
+ *   `text.value` eksisting yang non-kosong (`template.text.value` hanya dipakai saat drawing kosong).
  */
 export function buildPatchFromTemplate(
   template: DrawingTemplate,
@@ -83,7 +91,7 @@ export function buildPatchFromTemplate(
     existingDrawing?.style && typeof existingDrawing.style === 'object'
       ? safeClone(existingDrawing.style)
       : {};
-  const mergedStyle: DrawingTemplateStyle = {
+  let mergedStyle: DrawingTemplateStyle = {
     ...baseStyle,
     ...safeClone(template.style || {}),
   };
@@ -104,7 +112,17 @@ export function buildPatchFromTemplate(
   }
 
   if (template.includeText && template.text && typeof template.text === 'object') {
-    patch.text = safeClone(template.text);
+    const mergedText = mergeDrawingTextTemplateStyle(template.text, existingDrawing?.text);
+    patch.text = mergedText as unknown as DrawingTemplateText;
+    const styleFromText = resolveDrawingStylePatchFromText(
+      template.toolType || existingDrawing?.type,
+      mergedText,
+      mergedStyle
+    );
+    if (styleFromText) {
+      mergedStyle = styleFromText as DrawingTemplateStyle;
+      patch.style = mergedStyle;
+    }
   }
 
   return patch;

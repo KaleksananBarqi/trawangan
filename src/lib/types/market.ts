@@ -765,12 +765,17 @@ export interface DrawingTemplateStyle {
 export interface DrawingTemplateText {
   value?: string;
   content?: string;
+  fontSize?: number;
   color?: string;
   size?: 'tiny' | 'small' | 'normal' | 'large' | 'huge' | 'auto' | string;
   hAlign?: 'left' | 'center' | 'right' | string;
   vAlign?: 'top' | 'center' | 'bottom' | string;
   bold?: boolean;
   italic?: boolean;
+  backgroundColor?: string;
+  backgroundOpacity?: number;
+  borderColor?: string;
+  borderWidth?: number;
   [key: string]: unknown;
 }
 

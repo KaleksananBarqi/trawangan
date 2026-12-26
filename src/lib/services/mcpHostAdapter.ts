@@ -24,6 +24,10 @@ import {
   type McpSourceTag,
 } from './mcpBridgeService';
 import { validateAndDryRunPineScript } from './pineValidationService';
+import {
+  normalizeDrawingText,
+  resolveDrawingStylePatchFromText,
+} from './drawingTextHelper';
 import type {
   AppSettings,
   SnapshotThesisLayout,
@@ -431,10 +435,16 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
         patch.style = { ...(existing.style || {}), ...style };
       }
       if (text !== undefined) {
-        patch.text =
-          typeof text === 'string'
-            ? { ...(existing.text || {}), content: text, value: text }
-            : text;
+        const normalizedText = normalizeDrawingText(text, existing.text);
+        patch.text = normalizedText;
+        const styleFromText = resolveDrawingStylePatchFromText(
+          existing.type,
+          normalizedText,
+          patch.style || existing.style
+        );
+        if (styleFromText) {
+          patch.style = styleFromText;
+        }
       }
       if (typeof visible === 'boolean') {
         patch.visible = visible;

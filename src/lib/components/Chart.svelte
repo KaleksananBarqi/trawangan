@@ -19,7 +19,7 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte';
   import './chart.css';
-  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate, Settings, Trash2 } from '@lucide/svelte';
+  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate, Settings, Trash2, Type, Bold, Italic } from '@lucide/svelte';
   import { ChartSessionController } from '../services/chartSessionController';
   import {
     chartDrawingController,
@@ -28,9 +28,17 @@
     type GestureCreationState,
   } from '../services/chartDrawingController';
   import { drawingTemplateService } from '../services/drawingTemplateService';
+  import {
+    DRAWING_FONT_SIZE_PRESETS,
+    clampDrawingFontSize,
+    fontSizeToVelaSize,
+    isTextCapableDrawingType,
+    normalizeDrawingText,
+  } from '../services/drawingTextHelper';
   import { getToolMeta } from '../services/drawingToolsService';
   import { onPersistenceReady } from '../services/persistence';
   import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
+  import DrawingTextPopover from './DrawingTextPopover.svelte';
   import { filterPlansByContractSymbol } from '../services/instrumentIdentity';
   import { priceScaleOverlayController } from '../services/priceScaleOverlayController';
   import { telemetryService } from '../services/telemetryService';
@@ -241,6 +249,7 @@
   let selectedDrawingId = $state<string | null>(null);
   let activeDrawingsSnapshot = $state.raw<ChartDrawingItem[]>([]);
   let isSelectedTemplatesOpen = $state(false);
+  let isSelectedTextSettingsOpen = $state(false);
   let selectedDrawing = $derived.by(() => {
     if (!selectedDrawingId) return null;
     return activeDrawingsSnapshot.find((d) => d?.id === selectedDrawingId) ?? null;
@@ -250,6 +259,8 @@
     if (!t) return '';
     return getToolMeta(t as DrawingToolType)?.label || t;
   });
+  let isSelectedTextCapable = $derived(isTextCapableDrawingType(selectedDrawing?.type));
+  let selectedDrawingText = $derived.by(() => normalizeDrawingText(selectedDrawing?.text));
   let isSelectedTrendlineAlertable = $derived.by(() => {
     return extractTrendlineGeometryFromDrawing(selectedDrawing) !== null;
   });
@@ -479,6 +490,7 @@
         selectedDrawingId = st.selectedDrawingId;
         if (!st.selectedDrawingId) {
           isSelectedTemplatesOpen = false;
+          isSelectedTextSettingsOpen = false;
         }
       }
       activeDrawingsSnapshot = (st.activeDrawings || []) as ChartDrawingItem[];
@@ -1620,6 +1632,133 @@
     >
       <span class="sdb-tool-pill">{selectedDrawingLabel}</span>
       <div class="sdb-divider"></div>
+
+      {#if isSelectedTextCapable}
+        <div class="sdb-font-group">
+          <select
+            class="sdb-font-select mono-nums"
+            title={$tr('Preset Ukuran Font', 'Preset Ukuran Font', 'Font Size Preset')}
+            aria-label={$tr('Preset ukuran font', 'Preset ukuran font', 'Font size preset')}
+            value={DRAWING_FONT_SIZE_PRESETS.includes(selectedDrawingText.fontSize as any)
+              ? String(selectedDrawingText.fontSize)
+              : ''}
+            onchange={(e) => {
+              const px = clampDrawingFontSize((e.currentTarget as HTMLSelectElement).value);
+              if (selectedDrawing?.id) {
+                chartDrawingController.updateDrawingText(selectedDrawing.id, {
+                  fontSize: px,
+                  size: fontSizeToVelaSize(px),
+                });
+              }
+            }}
+          >
+            <option value="" disabled>{selectedDrawingText.fontSize}px</option>
+            {#each DRAWING_FONT_SIZE_PRESETS as preset (preset)}
+              <option value={String(preset)}>{preset}px</option>
+            {/each}
+          </select>
+          <input
+            type="number"
+            class="sdb-font-input mono-nums"
+            min="8"
+            max="48"
+            value={selectedDrawingText.fontSize}
+            title={$tr('Ukuran Font (8-48px)', 'Ukuran Font (8-48px)', 'Font Size (8-48px)')}
+            aria-label={$tr('Ukuran font', 'Ukuran font', 'Font size')}
+            onchange={(e) => {
+              const px = clampDrawingFontSize((e.currentTarget as HTMLInputElement).value);
+              if (selectedDrawing?.id) {
+                chartDrawingController.updateDrawingText(selectedDrawing.id, {
+                  fontSize: px,
+                  size: fontSizeToVelaSize(px),
+                });
+              }
+            }}
+          />
+        </div>
+
+        <button
+          type="button"
+          class="sdb-btn icon-only {selectedDrawingText.bold ? 'active' : ''}"
+          title={$tr('Kandel (Bold)', 'Tebal (Bold)', 'Bold')}
+          onclick={(e) => {
+            e.stopPropagation();
+            if (selectedDrawing?.id) {
+              chartDrawingController.updateDrawingText(selectedDrawing.id, {
+                bold: !selectedDrawingText.bold,
+              });
+            }
+          }}
+        >
+          <Bold size={12} />
+        </button>
+
+        <button
+          type="button"
+          class="sdb-btn icon-only {selectedDrawingText.italic ? 'active' : ''}"
+          title={$tr('Miring (Italic)', 'Miring (Italic)', 'Italic')}
+          onclick={(e) => {
+            e.stopPropagation();
+            if (selectedDrawing?.id) {
+              chartDrawingController.updateDrawingText(selectedDrawing.id, {
+                italic: !selectedDrawingText.italic,
+              });
+            }
+          }}
+        >
+          <Italic size={12} />
+        </button>
+
+        <label
+          class="sdb-color-wrap"
+          title={$tr('Werna Teks', 'Warna Teks', 'Text Color')}
+        >
+          <input
+            type="color"
+            value={selectedDrawingText.color || '#f7f7f7'}
+            aria-label={$tr('Werna teks', 'Warna teks', 'Text color')}
+            oninput={(e) => {
+              if (selectedDrawing?.id) {
+                chartDrawingController.updateDrawingText(selectedDrawing.id, {
+                  color: (e.currentTarget as HTMLInputElement).value,
+                });
+              }
+            }}
+          />
+        </label>
+
+        <div class="sdb-template-anchor">
+          <button
+            type="button"
+            class="sdb-btn {isSelectedTextSettingsOpen ? 'active' : ''}"
+            title={$tr('Setelan Teks Lengkap', 'Pengaturan Teks Lengkap', 'Full Text Settings')}
+            onclick={(e) => {
+              e.stopPropagation();
+              isSelectedTextSettingsOpen = !isSelectedTextSettingsOpen;
+              if (isSelectedTextSettingsOpen) isSelectedTemplatesOpen = false;
+            }}
+          >
+            <Type size={12} />
+            <span>{$tr('Teks', 'Teks', 'Text')}</span>
+          </button>
+
+          {#if isSelectedTextSettingsOpen}
+            <div class="sdb-popover-wrap">
+              <DrawingTextPopover
+                drawing={selectedDrawing}
+                onUpdateText={(patch) => {
+                  if (selectedDrawing?.id) {
+                    chartDrawingController.updateDrawingText(selectedDrawing.id, patch);
+                  }
+                }}
+                onClose={() => (isSelectedTextSettingsOpen = false)}
+              />
+            </div>
+          {/if}
+        </div>
+        <div class="sdb-divider"></div>
+      {/if}
+
       <div class="sdb-template-anchor">
         <button
           type="button"
@@ -1628,6 +1767,7 @@
           onclick={(e) => {
             e.stopPropagation();
             isSelectedTemplatesOpen = !isSelectedTemplatesOpen;
+            if (isSelectedTemplatesOpen) isSelectedTextSettingsOpen = false;
           }}
         >
           <LayoutTemplate size={12} />

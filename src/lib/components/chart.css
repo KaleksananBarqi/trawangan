@@ -785,6 +785,56 @@
   z-index: 60;
 }
 
+.sdb-font-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sdb-font-select,
+.sdb-font-input {
+  height: 22px;
+  background-color: var(--bg-elevated, #1e1e1e);
+  color: var(--text-main, #f7f7f7);
+  border: none;
+  border-radius: var(--radius-xs, 4px);
+  font-size: 10.5px;
+  font-weight: 600;
+  outline: none;
+}
+
+.sdb-font-select {
+  padding: 0 3px;
+  cursor: pointer;
+}
+
+.sdb-font-input {
+  width: 36px;
+  text-align: center;
+  padding: 0 2px;
+}
+
+.sdb-color-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs, 4px);
+  background-color: var(--bg-elevated, #1e1e1e);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.sdb-color-wrap input[type='color'] {
+  width: 18px;
+  height: 18px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
 /* ============================================================================
  * #263: Legend Indikator Chart: Tombol Eye & Edit Langsung (Neo-Quant Tonal Shell, ADR-0029)
  * ============================================================================ */
