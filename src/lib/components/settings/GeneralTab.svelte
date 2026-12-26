@@ -15,17 +15,36 @@
     Eye,
     EyeOff,
     Globe,
-    Play
+    Play,
+    Cloud,
+    Copy,
+    Check,
+    BookOpen,
+    ChevronDown,
+    ChevronUp,
+    Webhook
   } from '@lucide/svelte';
   import { THEME_PRESETS, resolveThemeConfig } from '../../constants/themes';
   import { t, tr, trInstant, SUPPORTED_LANGUAGES } from '../../i18n';
   import {
+    isValidBitunixWebhookUrl,
     isValidDiscordWebhookUrl,
     isValidTelegramConfig,
+    sendTestBitunixWebhookNotification,
     sendTestDiscordNotification,
     sendTestNotification,
     sendTestTelegramNotification
   } from '../../services/systemNotificationService';
+  import {
+    extractCloudRelayConfig,
+    getCloudRelayStatusSnapshot,
+    isValidCloudRelayConfig,
+    normalizeWorkerBaseUrl,
+    subscribeCloudRelayStatus,
+    testCloudRelayConnection,
+    type CloudRelayStatusSnapshot
+  } from '../../services/cloudAlertRelayService';
+  import { onMount } from 'svelte';
   import type { AppSettings } from '../../types/market';
   import {
     SUPPORTED_WORLD_CITIES,
@@ -57,6 +76,24 @@
   let isTestingDiscord = $state(false);
   let showDiscordWebhook = $state(false);
 
+  let bitunixTestFeedback = $state<{ ok: boolean; text: string } | null>(null);
+  let isTestingBitunix = $state(false);
+  let showBitunixWebhook = $state(false);
+
+  let cloudRelayTestFeedback = $state<{ ok: boolean; text: string } | null>(null);
+  let isTestingCloudRelay = $state(false);
+  let showCloudRelaySecret = $state(false);
+  let copiedCloudRelaySecret = $state(false);
+  let showCloudRelayGuide = $state(false);
+  let cloudRelayStatus = $state<CloudRelayStatusSnapshot>(getCloudRelayStatusSnapshot());
+
+  onMount(() => {
+    const unsub = subscribeCloudRelayStatus((snap) => {
+      cloudRelayStatus = snap;
+    });
+    return unsub;
+  });
+
   const timezoneOptions = $derived.by(() => {
     const now = new Date();
     const list = getTimezoneCatalog(now);
@@ -72,6 +109,16 @@
   );
   const hasDiscordInput = $derived(Boolean((settings.discordWebhookUrl || '').trim()));
   const isDiscordUrlValid = $derived(isValidDiscordWebhookUrl(settings.discordWebhookUrl));
+
+  const hasBitunixInput = $derived(Boolean((settings.bitunixWebhookUrl || '').trim()));
+  const isBitunixUrlValid = $derived(isValidBitunixWebhookUrl(settings.bitunixWebhookUrl));
+
+  const hasCloudRelayUrlInput = $derived(Boolean((settings.cloudRelayWorkerUrl || '').trim()));
+  const isCloudRelayUrlValid = $derived(Boolean(normalizeWorkerBaseUrl(settings.cloudRelayWorkerUrl)));
+  const isCloudRelayReadyForTest = $derived(
+    Boolean(normalizeWorkerBaseUrl(settings.cloudRelayWorkerUrl) && (settings.cloudRelaySecret || '').trim())
+  );
+  const isCloudRelayActive = $derived(isValidCloudRelayConfig(extractCloudRelayConfig(settings)));
 
   function handleToggleCity(tz: string) {
     const current = settings.worldClockCities ?? DEFAULT_WORLD_CLOCK_CITIES;
@@ -142,6 +189,79 @@
       (fb) => (discordTestFeedback = fb),
       () => sendTestDiscordNotification(settings.discordWebhookUrl || '')
     );
+  }
+
+  function handleSendTestBitunix() {
+    return runExternalChannelTest(
+      'Bitunix',
+      () => isTestingBitunix,
+      (v) => (isTestingBitunix = v),
+      (fb) => (bitunixTestFeedback = fb),
+      () =>
+        sendTestBitunixWebhookNotification(
+          settings.bitunixWebhookUrl || '',
+          settings.bitunixWebhookTemplate || ''
+        )
+    );
+  }
+
+  async function handleTestCloudRelay() {
+    if (isTestingCloudRelay || !isCloudRelayReadyForTest) return;
+    isTestingCloudRelay = true;
+    cloudRelayTestFeedback = {
+      ok: true,
+      text: trInstant('Ngetes koneksi Worker & ngirim tes Bitunix...', 'Menguji koneksi Worker & kirim tes Bitunix...', 'Testing Worker connection & Bitunix delivery...')
+    };
+    const res = await testCloudRelayConnection(
+      {
+        cloudRelayEnabled: true,
+        cloudRelayWorkerUrl: settings.cloudRelayWorkerUrl || '',
+        cloudRelaySecret: settings.cloudRelaySecret || ''
+      },
+      { sendBitunixTest: true }
+    );
+    isTestingCloudRelay = false;
+    if (res.ok) {
+      cloudRelayTestFeedback = {
+        ok: true,
+        text: trInstant(
+          `✓ Nyambung & tes terkirim! (${res.activeCount ?? 0} alert aktif nang cloud)`,
+          `✓ Terhubung & tes terkirim! (${res.activeCount ?? 0} alert aktif di cloud)`,
+          `✓ Connected & test delivered! (${res.activeCount ?? 0} active alerts in cloud)`
+        )
+      };
+    } else {
+      cloudRelayTestFeedback = {
+        ok: false,
+        text: `⚠ ${res.error || trInstant('Gagal nyambung nang Worker', 'Gagal menghubungi Worker', 'Failed to reach Worker')}`
+      };
+    }
+    setTimeout(() => {
+      cloudRelayTestFeedback = null;
+    }, 7000);
+  }
+
+  async function handleCopyCloudRelaySecret() {
+    const val = (settings.cloudRelaySecret || '').trim();
+    if (!val || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      copiedCloudRelaySecret = true;
+      setTimeout(() => {
+        copiedCloudRelaySecret = false;
+      }, 2000);
+    } catch {
+      // Abaikan bila izin clipboard ditolak
+    }
+  }
+
+  function formatSyncTime(ts: number | null): string {
+    if (!ts) return trInstant('Durung tau sync', 'Belum pernah sinkronisasi', 'Never synced');
+    return new Date(ts).toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
   }
 
   async function handlePickSnapshotDirectory() {
@@ -432,6 +552,230 @@
           {/if}
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- Bitunix Super Alert Webhook -->
+  <div class="setting-row">
+    <div class="setting-info">
+      <span class="setting-label channel-title-inline">
+        <Webhook size={13} />
+        <span>{$tr('Bitunix Super Alert Webhook', 'Bitunix Super Alert Webhook', 'Bitunix Super Alert Webhook')}</span>
+      </span>
+      <span class="setting-desc">{$tr('Kirim push notif alert langsung nang aplikasi HP Bitunix pas laptop urip', 'Kirim notifikasi alert langsung ke aplikasi Bitunix Mobile saat aplikasi terbuka', 'Deliver alert push notifications to the Bitunix Mobile app while trawangan is running')}</span>
+      {#if bitunixTestFeedback}
+        <span class="notification-test-feedback {bitunixTestFeedback.ok ? '' : 'error'} mono-nums">
+          {bitunixTestFeedback.text}
+        </span>
+      {:else if hasBitunixInput && !isBitunixUrlValid}
+        <span class="notification-test-feedback error mono-nums">
+          ⚠ {$tr('URL kudu diawali https:// karo domain valid', 'URL wajib diawali https:// dengan domain valid', 'URL must start with https:// and a valid domain')}
+        </span>
+      {/if}
+    </div>
+    <div class="setting-action-group">
+      <button
+        type="button"
+        class="btn-test-notification"
+        disabled={isTestingBitunix || !isBitunixUrlValid}
+        onclick={handleSendTestBitunix}
+        title={isBitunixUrlValid ? $tr('Kirim pesen tes nang Bitunix Webhook', 'Kirim pesan tes ke Bitunix Super Alert Webhook', 'Send test message to Bitunix Super Alert Webhook') : $tr('Lebokno URL Bitunix Webhook sing bener dhisik', 'Masukkan URL Bitunix Webhook yang valid terlebih dahulu', 'Enter a valid Bitunix Webhook URL first')}
+      >
+        <Send size={12} />
+        <span>{isTestingBitunix ? $tr('Ngirim...', 'Mengirim...', 'Sending...') : $tr('Tes Kirim ke Bitunix', 'Tes Kirim ke Bitunix', 'Test Bitunix')}</span>
+      </button>
+      <ToggleSwitch
+        checked={Boolean(settings.bitunixWebhookEnabled)}
+        ariaLabel="Bitunix Super Alert Webhook"
+        onchange={(next) => onUpdateSettings({ bitunixWebhookEnabled: next })}
+      />
+    </div>
+  </div>
+
+  <div class="setting-sub-row channel-config-row">
+    <div class="channel-field full-width">
+      <label class="setting-label-sub" for="bitunix-webhook-url">Bitunix Webhook URL</label>
+      <div class="secret-input-wrap">
+        <input
+          id="bitunix-webhook-url"
+          type={showBitunixWebhook ? 'text' : 'password'}
+          class="channel-input mono-nums {hasBitunixInput && !isBitunixUrlValid ? 'input-invalid' : ''}"
+          placeholder="https://www.bitunix.com/..."
+          value={settings.bitunixWebhookUrl || ''}
+          oninput={(e) => onUpdateSettings({ bitunixWebhookUrl: e.currentTarget.value })}
+          onchange={(e) => onUpdateSettings({ bitunixWebhookUrl: e.currentTarget.value.trim() })}
+          autocomplete="off"
+        />
+        <button
+          type="button"
+          class="secret-toggle-btn"
+          onclick={() => (showBitunixWebhook = !showBitunixWebhook)}
+          title={showBitunixWebhook ? $tr('Singidno URL', 'Sembunyikan URL', 'Hide URL') : $tr('Delok URL', 'Lihat URL', 'Show URL')}
+        >
+          {#if showBitunixWebhook}
+            <EyeOff size={13} />
+          {:else}
+            <Eye size={13} />
+          {/if}
+        </button>
+      </div>
+    </div>
+    <div class="channel-field full-width">
+      <label class="setting-label-sub" for="bitunix-webhook-template">{$tr('Template Pesen Opsional', 'Template Pesan Opsional', 'Optional Message Template')}</label>
+      <input
+        id="bitunix-webhook-template"
+        type="text"
+        class="channel-input mono-nums"
+        placeholder={'{"message":"{{symbol}} @ {{price}} ({{condition}}) {{label}}"}'}
+        value={settings.bitunixWebhookTemplate || ''}
+        oninput={(e) => onUpdateSettings({ bitunixWebhookTemplate: e.currentTarget.value })}
+        autocomplete="off"
+      />
+      <span class="setting-desc">{$tr('Placeholder: {{symbol}}, {{price}}, {{target}}, {{condition}}, {{label}}, {{time}} (kosongno kanggo format default)', 'Placeholder: {{symbol}}, {{price}}, {{target}}, {{condition}}, {{label}}, {{time}} (kosongkan untuk format bawaan)', 'Placeholders: {{symbol}}, {{price}}, {{target}}, {{condition}}, {{label}}, {{time}} (leave empty for default JSON)')}</span>
+    </div>
+  </div>
+
+  <!-- Cloud Alert Relay 24/7 (Opsional — Laptop Mati Tetap Aktif) -->
+  <div class="setting-row cloud-relay-header">
+    <div class="setting-info">
+      <span class="setting-label channel-title-inline">
+        <Cloud size={13} />
+        <span>{$tr('Cloud Alert Relay 24/7 (Opsional — Laptop Mati Tetap Aktif)', 'Cloud Alert Relay 24/7 (Opsional — Laptop Mati Tetap Aktif)', 'Cloud Alert Relay 24/7 (Optional — Always On)')}</span>
+        <span class="optional-badge">{$tr('OPSIONAL', 'OPSIONAL', 'OPTIONAL')}</span>
+      </span>
+      <span class="setting-desc">{$tr('Sambungno nang Cloudflare Worker duwekmu dhewe (gratis). Khusus Price Alert horizontal, dicek saben 1 menit.', 'Hubungkan ke Cloudflare Worker mandiri milik Anda (gratis). Khusus Price Alert horizontal aktif, interval cek 1 menit.', 'Connect to your self-hosted Cloudflare Worker (free tier). Horizontal active Price Alerts only, 1-minute Cron check.')}</span>
+      <div class="relay-status-line mono-nums">
+        <span class="sync-badge {isCloudRelayActive ? cloudRelayStatus.state : 'idle'}">
+          {#if !isCloudRelayActive}
+            {$tr('Nonaktif', 'Nonaktif', 'Disabled')}
+          {:else if cloudRelayStatus.state === 'syncing'}
+            {$tr('Nyinkronno...', 'Menyinkronkan...', 'Syncing...')}
+          {:else if cloudRelayStatus.state === 'synced'}
+            ✓ {$tr('Sync', 'Tersinkron', 'Synced')} ({cloudRelayStatus.syncedCount}) · {formatSyncTime(cloudRelayStatus.lastSyncAt)}
+          {:else if cloudRelayStatus.state === 'error'}
+            ⚠ {$tr('Error sync', 'Gagal sync', 'Sync error')}: {cloudRelayStatus.lastError || '-'}
+          {:else}
+            {$tr('Siap sync', 'Siap sinkronisasi', 'Ready to sync')}
+          {/if}
+        </span>
+      </div>
+      {#if cloudRelayTestFeedback}
+        <span class="notification-test-feedback {cloudRelayTestFeedback.ok ? '' : 'error'} mono-nums">
+          {cloudRelayTestFeedback.text}
+        </span>
+      {:else if hasCloudRelayUrlInput && !isCloudRelayUrlValid}
+        <span class="notification-test-feedback error mono-nums">
+          ⚠ {$tr('Worker URL kudu diawali https://', 'Worker URL wajib diawali https://', 'Worker URL must start with https://')}
+        </span>
+      {/if}
+    </div>
+    <div class="setting-action-group">
+      <button
+        type="button"
+        class="btn-test-notification"
+        disabled={isTestingCloudRelay || !isCloudRelayReadyForTest}
+        onclick={handleTestCloudRelay}
+        title={isCloudRelayReadyForTest ? $tr('Tes koneksi Worker & kirim notif uji coba nang Bitunix', 'Uji koneksi Worker & kirim notifikasi uji coba ke Bitunix', 'Test Worker health & send Bitunix test alert') : $tr('Isien dhisik Worker URL karo Shared Secret', 'Isi Worker URL & Shared Secret terlebih dahulu', 'Enter Worker URL & Shared Secret first')}
+      >
+        <Cloud size={12} />
+        <span>{isTestingCloudRelay ? $tr('Ngetes...', 'Menguji...', 'Testing...') : $tr('Tes Koneksi & Tes Bitunix', 'Tes Koneksi & Tes Bitunix', 'Test Relay & Bitunix')}</span>
+      </button>
+      <ToggleSwitch
+        checked={Boolean(settings.cloudRelayEnabled)}
+        ariaLabel="Cloud Alert Relay 24/7"
+        onchange={(next) => onUpdateSettings({ cloudRelayEnabled: next })}
+      />
+    </div>
+  </div>
+
+  <div class="setting-sub-row channel-config-row">
+    <div class="channel-fields-grid">
+      <div class="channel-field">
+        <label class="setting-label-sub" for="cloud-relay-url">Worker URL</label>
+        <input
+          id="cloud-relay-url"
+          type="text"
+          class="channel-input mono-nums {hasCloudRelayUrlInput && !isCloudRelayUrlValid ? 'input-invalid' : ''}"
+          placeholder="https://trawangan-alert-relay.akun.workers.dev"
+          value={settings.cloudRelayWorkerUrl || ''}
+          oninput={(e) => onUpdateSettings({ cloudRelayWorkerUrl: e.currentTarget.value })}
+          onchange={(e) => onUpdateSettings({ cloudRelayWorkerUrl: e.currentTarget.value.trim() })}
+          autocomplete="off"
+        />
+      </div>
+
+      <div class="channel-field">
+        <label class="setting-label-sub" for="cloud-relay-secret">Shared Secret (RELAY_SECRET)</label>
+        <div class="secret-input-wrap">
+          <input
+            id="cloud-relay-secret"
+            type={showCloudRelaySecret ? 'text' : 'password'}
+            class="channel-input mono-nums"
+            placeholder={$tr('Tempel RELAY_SECRET...', 'Tempel RELAY_SECRET...', 'Paste RELAY_SECRET...')}
+            value={settings.cloudRelaySecret || ''}
+            oninput={(e) => onUpdateSettings({ cloudRelaySecret: e.currentTarget.value })}
+            onchange={(e) => onUpdateSettings({ cloudRelaySecret: e.currentTarget.value.trim() })}
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            class="secret-toggle-btn"
+            onclick={handleCopyCloudRelaySecret}
+            title={$tr('Salin Shared Secret', 'Salin Shared Secret', 'Copy Shared Secret')}
+          >
+            {#if copiedCloudRelaySecret}
+              <Check size={13} />
+            {:else}
+              <Copy size={13} />
+            {/if}
+          </button>
+          <button
+            type="button"
+            class="secret-toggle-btn"
+            onclick={() => (showCloudRelaySecret = !showCloudRelaySecret)}
+            title={showCloudRelaySecret ? $tr('Singidno Secret', 'Sembunyikan Secret', 'Hide Secret') : $tr('Delok Secret', 'Lihat Secret', 'Show Secret')}
+          >
+            {#if showCloudRelaySecret}
+              <EyeOff size={13} />
+            {:else}
+              <Eye size={13} />
+            {/if}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="relay-guide-wrap">
+      <button
+        type="button"
+        class="relay-guide-toggle"
+        onclick={() => (showCloudRelayGuide = !showCloudRelayGuide)}
+      >
+        <span class="channel-title-inline">
+          <BookOpen size={12} />
+          <span>{$tr('Panduan Setup Cloudflare & Bitunix', 'Panduan Setup Cloudflare & Bitunix', 'Cloudflare & Bitunix Setup Guide')}</span>
+        </span>
+        {#if showCloudRelayGuide}
+          <ChevronUp size={13} />
+        {:else}
+          <ChevronDown size={13} />
+        {/if}
+      </button>
+
+      {#if showCloudRelayGuide}
+        <div class="relay-guide-body">
+          <ol class="relay-guide-steps">
+            <li>{$tr('Bukak Bitunix web → Chart → Super Alert → tab TradingView, salin Webhook URL & aktifno Push Notification nang Bitunix App.', 'Buka Bitunix web → Chart → Super Alert → tab TradingView, salin Webhook URL & aktifkan Push Notification di Bitunix Mobile App.', 'Open Bitunix web → Chart → Super Alert → TradingView tab, copy Webhook URL & enable Push Notification in the Bitunix App.')}</li>
+            <li>{$tr('Daftar akun Cloudflare Workers gratis (ora perlu kartu kredit) nang dash.cloudflare.com.', 'Daftar akun Cloudflare Workers gratis (tanpa kartu kredit) di dash.cloudflare.com.', 'Create a free Cloudflare Workers account (no credit card required) at dash.cloudflare.com.')}</li>
+            <li>{$tr('Gawe KV Namespace jenenge ALERTS_KV, terus deploy worker soko folder workers/trawangan-alert-relay/ nganggo Cron * * * * *.', 'Buat KV Namespace bernama ALERTS_KV, lalu deploy Worker dari folder workers/trawangan-alert-relay/ dengan Cron * * * * *.', 'Create a KV Namespace named ALERTS_KV, then deploy the Worker from workers/trawangan-alert-relay/ with Cron * * * * *.')}</li>
+            <li>{$tr('Isi Cloudflare Secrets: RELAY_SECRET, BITUNIX_WEBHOOK_URL (opsional: TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID).', 'Isi Cloudflare Secrets: RELAY_SECRET, BITUNIX_WEBHOOK_URL (opsional: TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID).', 'Set Cloudflare Secrets: RELAY_SECRET, BITUNIX_WEBHOOK_URL (optional: TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID).')}</li>
+            <li>{$tr('Tempel Worker URL & RELAY_SECRET nang dhuwur, aktifno toggle, terus klik "Tes Koneksi & Tes Bitunix".', 'Tempel Worker URL & RELAY_SECRET di atas, aktifkan toggle, lalu klik "Tes Koneksi & Tes Bitunix".', 'Paste Worker URL & RELAY_SECRET above, enable the toggle, then click "Test Relay & Bitunix".')}</li>
+          </ol>
+          <div class="relay-guide-doc-path mono-nums">
+            {$tr('Panduan lengkap', 'Panduan lengkap', 'Full guide')}: <code>docs/guides/cloud-alert-relay-bitunix.md</code>
+          </div>
+        </div>
+      {/if}
     </div>
   </div>
 
@@ -818,6 +1162,97 @@
   .secret-toggle-btn:hover {
     background-color: var(--bg-hover);
     color: var(--text-main);
+  }
+
+  .channel-title-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .optional-badge {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background-color: color-mix(in srgb, var(--text-dim) 18%, transparent);
+    color: var(--text-muted);
+  }
+
+  .relay-status-line {
+    margin-top: 3px;
+  }
+
+  .sync-badge {
+    display: inline-block;
+    font-size: 10px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    background-color: var(--bg-elevated);
+    color: var(--text-muted);
+  }
+
+  .sync-badge.synced {
+    background-color: color-mix(in srgb, var(--bull-color, #00f090) 14%, transparent);
+    color: var(--bull-color, #00f090);
+  }
+
+  .sync-badge.syncing {
+    background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent);
+    color: var(--brand-primary);
+  }
+
+  .sync-badge.error {
+    background-color: color-mix(in srgb, var(--bear-color, #ff4466) 14%, transparent);
+    color: var(--bear-color, #ff4466);
+  }
+
+  .relay-guide-wrap {
+    margin-top: 4px;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .relay-guide-toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 7px 10px;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .relay-guide-toggle:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-main);
+  }
+
+  .relay-guide-body {
+    padding: 0 12px 10px 12px;
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.5;
+  }
+
+  .relay-guide-steps {
+    margin: 2px 0 6px 16px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .relay-guide-doc-path {
+    font-size: 10.5px;
+    color: var(--text-dim);
   }
 
   /* Sub-Row Pilihan Bursa Jam Dunia */

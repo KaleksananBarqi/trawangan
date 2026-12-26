@@ -466,6 +466,12 @@ export interface AppSettings {
   telegramChatId?: string;
   discordNotificationEnabled?: boolean;
   discordWebhookUrl?: string;
+  bitunixWebhookEnabled?: boolean;
+  bitunixWebhookUrl?: string;
+  bitunixWebhookTemplate?: string;
+  cloudRelayEnabled?: boolean;
+  cloudRelayWorkerUrl?: string;
+  cloudRelaySecret?: string;
   showWatermark: boolean;
   showGrid: boolean;
   gridMode?: GridMode;

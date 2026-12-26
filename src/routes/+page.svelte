@@ -54,6 +54,13 @@
     ensureNotificationPermission,
     extractNotificationChannelsConfig,
   } from '../lib/services/systemNotificationService';
+  import {
+    cancelPendingCloudRelaySync,
+    extractCloudRelayConfig,
+    isValidCloudRelayConfig,
+    pullTriggeredStatusFromRelay,
+    syncHorizontalAlertsToRelay,
+  } from '../lib/services/cloudAlertRelayService';
   import { marketFeed } from '../lib/services/market';
   import { ActiveInstrumentContext } from '../lib/services/activeInstrumentContext';
   import { replaySession, type ReplaySnapshot } from '../lib/services/replay';
@@ -748,6 +755,12 @@
       unsubAlertsList = alertService.subscribe((list) => {
         allAlerts = list;
         mcpBridge.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
+        if (isPersistenceBootstrapped) {
+          const relayConfig = extractCloudRelayConfig(appSettings);
+          if (isValidCloudRelayConfig(relayConfig)) {
+            void syncHorizontalAlertsToRelay(list, relayConfig);
+          }
+        }
       });
 
       // Muat preferensi aplikasi tersimpan dari cache sinkron PersistenceService pasca-bootstrap
@@ -814,10 +827,20 @@
         autoLoadLastWorkspace: appSettings.autoLoadLastWorkspace !== false,
       });
 
-      // Sinkronisasi preferensi audio notifikasi, desktop sistem, serta kanal eksternal (Telegram & Discord)
+      // Sinkronisasi preferensi audio notifikasi, desktop sistem, serta kanal eksternal (Telegram, Discord, Bitunix)
       alertService.setSoundEnabled(appSettings.soundEnabled);
       alertService.setSystemNotificationEnabled(appSettings.systemNotificationEnabled !== false);
       alertService.setNotificationChannelsConfig(extractNotificationChannelsConfig(appSettings));
+      const startupRelayConfig = extractCloudRelayConfig(appSettings);
+      if (isValidCloudRelayConfig(startupRelayConfig)) {
+        void pullTriggeredStatusFromRelay(startupRelayConfig, (statuses) =>
+          alertService.applyExternalTriggerStatuses(statuses)
+        ).then((res) => {
+          if (res.ok && res.updatedCount > 0 && isPageActive) {
+            addSystemLog(`Cloud Relay: ${res.updatedCount} alert telah terpicu saat offline.`, 'info');
+          }
+        });
+      }
       pineAlertBridge.setNotificationsEnabled(appSettings.indicatorNotificationsEnabled !== false);
       const initialMutedIndicatorKeys = readMutedIndicatorAlertKeys(storage);
       pineAlertBridge.hydrateMutedIndicators(initialMutedIndicatorKeys);
@@ -1738,9 +1761,24 @@
       newSettings.telegramBotToken !== undefined ||
       newSettings.telegramChatId !== undefined ||
       newSettings.discordNotificationEnabled !== undefined ||
-      newSettings.discordWebhookUrl !== undefined
+      newSettings.discordWebhookUrl !== undefined ||
+      newSettings.bitunixWebhookEnabled !== undefined ||
+      newSettings.bitunixWebhookUrl !== undefined ||
+      newSettings.bitunixWebhookTemplate !== undefined
     ) {
       alertService.setNotificationChannelsConfig(extractNotificationChannelsConfig(nextSettings));
+    }
+    if (
+      newSettings.cloudRelayEnabled !== undefined ||
+      newSettings.cloudRelayWorkerUrl !== undefined ||
+      newSettings.cloudRelaySecret !== undefined
+    ) {
+      const nextRelayConfig = extractCloudRelayConfig(nextSettings);
+      if (isValidCloudRelayConfig(nextRelayConfig)) {
+        void syncHorizontalAlertsToRelay(alertService.getAlerts(), nextRelayConfig);
+      } else {
+        cancelPendingCloudRelaySync();
+      }
     }
     persistAppSettings();
     addSystemLog(`Pengaturan aplikasi diperbarui.`, 'info');

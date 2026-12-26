@@ -880,6 +880,46 @@ class AlertService {
   }
 
   /**
+   * Menerapkan status alert yang sudah terpicu di Cloud Alert Relay saat laptop mati.
+   * Tidak memicu ulang notifikasi lokal agar tidak terjadi duplikasi alert.
+   */
+  public async applyExternalTriggerStatuses(
+    statuses: Array<{
+      id: string;
+      triggered: boolean;
+      triggeredAt?: number;
+      triggeredPrice?: number;
+    }>
+  ): Promise<number> {
+    if (!Array.isArray(statuses) || statuses.length === 0) return 0;
+    const statusById = new Map(statuses.filter((s) => s && s.id && s.triggered).map((s) => [s.id, s]));
+    if (statusById.size === 0) return 0;
+
+    let updatedCount = 0;
+    this.alerts = this.alerts.map((alert) => {
+      const ext = statusById.get(alert.id);
+      if (!ext) return alert;
+      // Lewati bila alert lokal sudah berstatus triggered dengan timestamp yang sama atau lebih baru
+      if (alert.triggered && (alert.triggeredAt || 0) >= (ext.triggeredAt || 0)) {
+        return alert;
+      }
+      updatedCount++;
+      return {
+        ...alert,
+        triggered: true,
+        active: alert.frequency === 'every_time',
+        triggeredAt: ext.triggeredAt ?? alert.triggeredAt ?? Date.now(),
+        triggeredPrice: ext.triggeredPrice ?? alert.triggeredPrice,
+      };
+    });
+
+    if (updatedCount > 0) {
+      await this.save();
+    }
+    return updatedCount;
+  }
+
+  /**
    * Mengirimkan alert Pine Script langsung ke pipeline alert terminal (in-app toast & audio chime)
    */
   public dispatchPineAlert(params: {
