@@ -1,8 +1,11 @@
 // Cloudflare Worker mandiri: trawangan-alert-relay (24/7 Horizontal Price Alert Relay)
 // Zero external dependencies — kompatibel Cloudflare Dashboard copy-paste & Wrangler CLI.
 
-export const RELAY_VERSION = '1.0.0';
+export const RELAY_VERSION = '1.1.0';
+export const META_HEARTBEAT_INTERVAL_MS = 30 * 60 * 1000;
 
+const KV_KEY_STATE = 'relay:state';
+// Key legacy v1.0.0 — tetap dibaca sebagai fallback satu kali saat upgrade agar alert lama tidak hilang.
 const KV_KEY_ALERTS = 'relay:alerts';
 const KV_KEY_PREV_PRICES = 'relay:prev_prices';
 const KV_KEY_TRIGGERED = 'relay:triggered';
@@ -55,6 +58,33 @@ export interface RelayMeta {
   lastCronAt: number | null;
   lastSyncAt: number | null;
   lastError?: string;
+}
+
+export interface RelayState {
+  alerts: RelayAlertItem[];
+  prevPrices: Record<string, number>;
+  triggered: RelayTriggeredRecord[];
+  channels: RelayChannelOverrides;
+  meta: RelayMeta;
+}
+
+const lastCronAtMemoryByKV = new WeakMap<KVNamespaceLike, number>();
+
+function getEffectiveLastCronAt(kv: KVNamespaceLike, meta: RelayMeta): number | null {
+  const mem = lastCronAtMemoryByKV.get(kv) ?? null;
+  if (mem === null) return meta.lastCronAt;
+  if (meta.lastCronAt === null) return mem;
+  return Math.max(meta.lastCronAt, mem);
+}
+
+function isCrossingCondition(condition: RelayAlertCondition): boolean {
+  return (
+    condition === 'crossing' ||
+    condition === 'crossing_up' ||
+    condition === 'crossing_down' ||
+    condition === 'above' ||
+    condition === 'below'
+  );
 }
 
 export interface KVNamespaceLike {
@@ -259,14 +289,59 @@ async function writeJsonKV(kv: KVNamespaceLike, key: string, value: unknown): Pr
   await kv.put(key, JSON.stringify(value));
 }
 
+async function readRelayState(kv: KVNamespaceLike): Promise<RelayState> {
+  const raw = await kv.get(KV_KEY_STATE);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<RelayState>;
+      if (parsed && typeof parsed === 'object') {
+        return {
+          alerts: Array.isArray(parsed.alerts) ? parsed.alerts : [],
+          prevPrices:
+            parsed.prevPrices && typeof parsed.prevPrices === 'object' && !Array.isArray(parsed.prevPrices)
+              ? parsed.prevPrices
+              : {},
+          triggered: Array.isArray(parsed.triggered) ? parsed.triggered : [],
+          channels:
+            parsed.channels && typeof parsed.channels === 'object' && !Array.isArray(parsed.channels)
+              ? parsed.channels
+              : {},
+          meta:
+            parsed.meta && typeof parsed.meta === 'object'
+              ? {
+                  lastCronAt: typeof parsed.meta.lastCronAt === 'number' ? parsed.meta.lastCronAt : null,
+                  lastSyncAt: typeof parsed.meta.lastSyncAt === 'number' ? parsed.meta.lastSyncAt : null,
+                  ...(typeof parsed.meta.lastError === 'string' ? { lastError: parsed.meta.lastError } : {}),
+                }
+              : { lastCronAt: null, lastSyncAt: null },
+        };
+      }
+    } catch {
+      // Lanjut fallback ke key legacy jika JSON rusak
+    }
+  }
+
+  const [alerts, prevPrices, triggered, channels, meta] = await Promise.all([
+    readJsonKV<RelayAlertItem[]>(kv, KV_KEY_ALERTS, []),
+    readJsonKV<Record<string, number>>(kv, KV_KEY_PREV_PRICES, {}),
+    readJsonKV<RelayTriggeredRecord[]>(kv, KV_KEY_TRIGGERED, []),
+    readJsonKV<RelayChannelOverrides>(kv, KV_KEY_CHANNELS, {}),
+    readJsonKV<RelayMeta>(kv, KV_KEY_META, { lastCronAt: null, lastSyncAt: null }),
+  ]);
+  return { alerts, prevPrices, triggered, channels, meta };
+}
+
+async function writeRelayState(kv: KVNamespaceLike, state: RelayState): Promise<void> {
+  await writeJsonKV(kv, KV_KEY_STATE, state);
+}
+
 function formatPrice(val: number): string {
   if (val >= 1000) return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (val >= 1) return val.toFixed(4);
   return val.toFixed(6);
 }
 
-async function resolveChannels(env: WorkerEnv): Promise<RelayChannelOverrides> {
-  const stored = await readJsonKV<RelayChannelOverrides>(env.ALERTS_KV, KV_KEY_CHANNELS, {});
+function resolveChannels(env: WorkerEnv, stored: RelayChannelOverrides): RelayChannelOverrides {
   return {
     telegramBotToken: (env.TELEGRAM_BOT_TOKEN || stored.telegramBotToken || '').trim(),
     telegramChatId: (env.TELEGRAM_CHAT_ID || stored.telegramChatId || '').trim(),
@@ -469,20 +544,41 @@ export async function fetchProviderPrices(
 
 /**
  * Eksekusi Cron 1 menit: evaluasi seluruh horizontal alert aktif terhadap harga terbaru.
+ * Hemat kuota KV Free Tier (1.000 put/hari): hanya menulis ke KV (1 key tunggal `relay:state`)
+ * saat ada alert terpicu, baseline harga pertama/berpindah sisi target, atau heartbeat 30 menit.
  */
 export async function runScheduledCheck(
   env: WorkerEnv,
   nowMs = Date.now(),
   fetchImpl: typeof fetch = fetch
-): Promise<{ checkedCount: number; triggeredCount: number; pricesFetched: number }> {
-  const alerts = await readJsonKV<RelayAlertItem[]>(env.ALERTS_KV, KV_KEY_ALERTS, []);
-  const prevPrices = await readJsonKV<Record<string, number>>(env.ALERTS_KV, KV_KEY_PREV_PRICES, {});
-  const triggeredRecords = await readJsonKV<RelayTriggeredRecord[]>(env.ALERTS_KV, KV_KEY_TRIGGERED, []);
-  const meta = await readJsonKV<RelayMeta>(env.ALERTS_KV, KV_KEY_META, { lastCronAt: null, lastSyncAt: null });
+): Promise<{ checkedCount: number; triggeredCount: number; pricesFetched: number; kvWritten: boolean }> {
+  const state = await readRelayState(env.ALERTS_KV);
+  const { alerts, prevPrices, triggered: triggeredRecords, channels: storedChannels, meta } = state;
+
+  lastCronAtMemoryByKV.set(env.ALERTS_KV, nowMs);
 
   const activeAlerts = alerts.filter((a) => a.active && !a.triggered);
+  const heartbeatDue =
+    meta.lastCronAt === null || nowMs - meta.lastCronAt >= META_HEARTBEAT_INTERVAL_MS;
+
+  // Fast path saat tidak ada alert aktif: 0 fetch harga & 0 KV put kecuali heartbeat berkala.
+  if (activeAlerts.length === 0) {
+    if (heartbeatDue) {
+      await writeRelayState(env.ALERTS_KV, {
+        ...state,
+        meta: { ...meta, lastCronAt: nowMs },
+      });
+    }
+    return {
+      checkedCount: 0,
+      triggeredCount: 0,
+      pricesFetched: 0,
+      kvWritten: heartbeatDue,
+    };
+  }
+
   const priceMap = await fetchProviderPrices(activeAlerts, fetchImpl);
-  const channels = await resolveChannels(env);
+  const channels = resolveChannels(env, storedChannels);
 
   let triggeredCount = 0;
   let alertsDirty = false;
@@ -539,9 +635,41 @@ export async function runScheduledCheck(
     };
   });
 
-  // Perbarui baseline harga setelah seluruh alert untuk key tersebut selesai dievaluasi
-  for (const [key, px] of priceMap.entries()) {
-    prevPrices[key] = px;
+  // Perbarui baseline harga HANYA jika simbol belum punya baseline atau berpindah sisi relatif
+  // terhadap target alert crossing yang masih aktif (secara matematis identik dengan update tiap menit).
+  const remainingActiveKeys = new Set<string>();
+  const remainingCrossingByKey = new Map<string, RelayAlertItem[]>();
+  for (const alert of nextAlerts) {
+    if (!alert.active || alert.triggered) continue;
+    const key = `${resolveProviderId(alert)}:${normalizeSymbol(alert.symbol)}`;
+    remainingActiveKeys.add(key);
+    if (isCrossingCondition(alert.condition)) {
+      const list = remainingCrossingByKey.get(key);
+      if (list) list.push(alert);
+      else remainingCrossingByKey.set(key, [alert]);
+    }
+  }
+
+  const nextPrevPrices: Record<string, number> = { ...prevPrices };
+  let prevPricesDirty = false;
+  for (const [key, currentPrice] of priceMap.entries()) {
+    const crossingAlerts = remainingCrossingByKey.get(key);
+    if (!crossingAlerts || crossingAlerts.length === 0) continue;
+
+    if (!Object.prototype.hasOwnProperty.call(prevPrices, key)) {
+      nextPrevPrices[key] = currentPrice;
+      prevPricesDirty = true;
+      continue;
+    }
+
+    const prevPrice = prevPrices[key];
+    const sideChanged = crossingAlerts.some(
+      (a) => Math.sign(prevPrice - a.targetPrice) !== Math.sign(currentPrice - a.targetPrice)
+    );
+    if (sideChanged) {
+      nextPrevPrices[key] = currentPrice;
+      prevPricesDirty = true;
+    }
   }
 
   // Kirim notifikasi untuk alert yang baru terpicu pada siklus ini
@@ -567,17 +695,29 @@ export async function runScheduledCheck(
     );
   }
 
-  await writeJsonKV(env.ALERTS_KV, KV_KEY_PREV_PRICES, prevPrices);
-  if (alertsDirty) {
-    await writeJsonKV(env.ALERTS_KV, KV_KEY_ALERTS, nextAlerts);
-    await writeJsonKV(env.ALERTS_KV, KV_KEY_TRIGGERED, Array.from(triggeredMap.values()).slice(-200));
+  const shouldWrite = alertsDirty || prevPricesDirty || heartbeatDue;
+  if (shouldWrite) {
+    // Bersihkan key prevPrices yang sudah tidak punya alert aktif saat state memang sedang ditulis
+    for (const existingKey of Object.keys(nextPrevPrices)) {
+      if (!remainingActiveKeys.has(existingKey)) {
+        delete nextPrevPrices[existingKey];
+      }
+    }
+
+    await writeRelayState(env.ALERTS_KV, {
+      alerts: alertsDirty ? nextAlerts : alerts,
+      prevPrices: nextPrevPrices,
+      triggered: alertsDirty ? Array.from(triggeredMap.values()).slice(-200) : triggeredRecords,
+      channels: storedChannels,
+      meta: { ...meta, lastCronAt: nowMs },
+    });
   }
-  await writeJsonKV(env.ALERTS_KV, KV_KEY_META, { ...meta, lastCronAt: nowMs });
 
   return {
     checkedCount: activeAlerts.length,
     triggeredCount,
     pricesFetched: priceMap.size,
+    kvWritten: shouldWrite,
   };
 }
 
@@ -601,30 +741,27 @@ export async function handleRequest(
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
   if (request.method === 'GET' && path === '/health') {
-    const alerts = await readJsonKV<RelayAlertItem[]>(env.ALERTS_KV, KV_KEY_ALERTS, []);
-    const meta = await readJsonKV<RelayMeta>(env.ALERTS_KV, KV_KEY_META, { lastCronAt: null, lastSyncAt: null });
-    const activeCount = alerts.filter((a) => a.active && !a.triggered).length;
+    const state = await readRelayState(env.ALERTS_KV);
+    const activeCount = state.alerts.filter((a) => a.active && !a.triggered).length;
     return jsonResponse({
       ok: true,
       version: RELAY_VERSION,
       activeCount,
-      lastCronAt: meta.lastCronAt,
-      lastSyncAt: meta.lastSyncAt,
+      lastCronAt: getEffectiveLastCronAt(env.ALERTS_KV, state.meta),
+      lastSyncAt: state.meta.lastSyncAt,
     });
   }
 
   if (request.method === 'GET' && path === '/status') {
-    const alerts = await readJsonKV<RelayAlertItem[]>(env.ALERTS_KV, KV_KEY_ALERTS, []);
-    const triggered = await readJsonKV<RelayTriggeredRecord[]>(env.ALERTS_KV, KV_KEY_TRIGGERED, []);
-    const meta = await readJsonKV<RelayMeta>(env.ALERTS_KV, KV_KEY_META, { lastCronAt: null, lastSyncAt: null });
+    const state = await readRelayState(env.ALERTS_KV);
     return jsonResponse({
       ok: true,
       version: RELAY_VERSION,
       serverNow: Date.now(),
-      lastCronAt: meta.lastCronAt,
-      lastSyncAt: meta.lastSyncAt,
-      alerts,
-      triggered,
+      lastCronAt: getEffectiveLastCronAt(env.ALERTS_KV, state.meta),
+      lastSyncAt: state.meta.lastSyncAt,
+      alerts: state.alerts,
+      triggered: state.triggered,
     });
   }
 
@@ -637,8 +774,8 @@ export async function handleRequest(
     }
 
     const incomingAlerts = normalizeRelayAlerts(Array.isArray(body) ? body : body?.alerts);
-    const meta = await readJsonKV<RelayMeta>(env.ALERTS_KV, KV_KEY_META, { lastCronAt: null, lastSyncAt: null });
-    const prevTriggered = await readJsonKV<RelayTriggeredRecord[]>(env.ALERTS_KV, KV_KEY_TRIGGERED, []);
+    const state = await readRelayState(env.ALERTS_KV);
+    const prevTriggered = state.triggered;
 
     const ackTriggeredIds =
       body && typeof body === 'object' && Array.isArray(body.ackTriggeredIds)
@@ -676,21 +813,51 @@ export async function handleRequest(
       return alert;
     });
 
-    await writeJsonKV(env.ALERTS_KV, KV_KEY_ALERTS, mergedAlerts);
-    if (prunedTriggered.length !== prevTriggered.length) {
-      await writeJsonKV(env.ALERTS_KV, KV_KEY_TRIGGERED, prunedTriggered);
+    // Reset baseline simbol bila ada alert baru, diubah target/kondisinya, atau diaktifkan ulang
+    // agar prevPrice lama tidak memicu false-trigger pada tick pertama.
+    const prevAlertsById = new Map(state.alerts.map((a) => [a.id, a]));
+    const nextPrevPrices: Record<string, number> = { ...state.prevPrices };
+    const nextActiveKeys = new Set<string>();
+    for (const alert of mergedAlerts) {
+      if (!alert.active || alert.triggered) continue;
+      const key = `${resolveProviderId(alert)}:${normalizeSymbol(alert.symbol)}`;
+      nextActiveKeys.add(key);
+      const prev = prevAlertsById.get(alert.id);
+      const isNewOrModified =
+        !prev ||
+        prev.targetPrice !== alert.targetPrice ||
+        prev.condition !== alert.condition ||
+        prev.symbol !== alert.symbol ||
+        resolveProviderId(prev) !== resolveProviderId(alert) ||
+        !prev.active ||
+        prev.triggered;
+      if (isNewOrModified) {
+        delete nextPrevPrices[key];
+      }
+    }
+    for (const existingKey of Object.keys(nextPrevPrices)) {
+      if (!nextActiveKeys.has(existingKey)) {
+        delete nextPrevPrices[existingKey];
+      }
     }
 
     // Simpan override kanal opsional jika dikirim dari client
+    let nextChannels = state.channels;
     if (body && typeof body === 'object' && body.channels && typeof body.channels === 'object') {
       const ch: RelayChannelOverrides = {};
       if (typeof body.channels.telegramBotToken === 'string') ch.telegramBotToken = body.channels.telegramBotToken.trim();
       if (typeof body.channels.telegramChatId === 'string') ch.telegramChatId = body.channels.telegramChatId.trim();
-      await writeJsonKV(env.ALERTS_KV, KV_KEY_CHANNELS, ch);
+      nextChannels = ch;
     }
 
     const nowMs = Date.now();
-    await writeJsonKV(env.ALERTS_KV, KV_KEY_META, { ...meta, lastSyncAt: nowMs });
+    await writeRelayState(env.ALERTS_KV, {
+      alerts: mergedAlerts,
+      prevPrices: nextPrevPrices,
+      triggered: prunedTriggered,
+      channels: nextChannels,
+      meta: { ...state.meta, lastSyncAt: nowMs },
+    });
 
     return jsonResponse({
       ok: true,
@@ -700,7 +867,8 @@ export async function handleRequest(
   }
 
   if (request.method === 'POST' && path === '/test') {
-    const channels = await resolveChannels(env);
+    const state = await readRelayState(env.ALERTS_KV);
+    const channels = resolveChannels(env, state.channels);
     if (!(channels.telegramBotToken && channels.telegramChatId)) {
       return jsonResponse(
         {

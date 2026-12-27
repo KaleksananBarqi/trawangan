@@ -4,6 +4,7 @@ import {
   evaluateRelayCondition,
   escapeHtml,
   handleRequest,
+  META_HEARTBEAT_INTERVAL_MS,
   resolveProviderId,
   runScheduledCheck,
   timingSafeEqual,
@@ -11,20 +12,25 @@ import {
   type WorkerEnv,
 } from './index';
 
-function createMemoryKV(): KVNamespaceLike & { store: Map<string, string> } {
+function createMemoryKV(): KVNamespaceLike & { store: Map<string, string>; putCount: number; getCount: number } {
   const store = new Map<string, string>();
-  return {
+  const kv = {
     store,
+    putCount: 0,
+    getCount: 0,
     async get(key: string) {
+      kv.getCount++;
       return store.get(key) ?? null;
     },
     async put(key: string, value: string) {
+      kv.putCount++;
       store.set(key, value);
     },
     async delete(key: string) {
       store.delete(key);
     },
   };
+  return kv;
 }
 
 describe('trawangan-alert-relay Cloudflare Worker', () => {
@@ -593,5 +599,163 @@ describe('trawangan-alert-relay Cloudflare Worker', () => {
     assert.equal(resolveProviderId({ symbol: 'BTCUSDT.P' }), 'bitunix');
     assert.equal(resolveProviderId({ symbol: 'XAUUSD', providerId: 'bitunix-cfd' }), 'bitunix-cfd');
     assert.equal(resolveProviderId({ symbol: 'BTCUSDT' }), 'binance');
+  });
+
+  test('hemat kuota KV Free Tier: 60 menit Cron tanpa crossing hanya menulis baseline + heartbeat 30 menit', async () => {
+    const kv = createMemoryKV();
+    const env: WorkerEnv = {
+      ALERTS_KV: kv,
+      RELAY_SECRET: 'my-secret',
+    };
+
+    await handleRequest(
+      new Request('https://relay.test/alerts', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer my-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          alerts: [
+            {
+              id: 'budget_1',
+              symbol: 'BTCUSDT',
+              providerId: 'binance',
+              targetPrice: 95000,
+              condition: 'crossing_up',
+              frequency: 'once',
+              label: 'Target 95k',
+              active: true,
+              triggered: false,
+            },
+          ],
+        }),
+      }),
+      env
+    );
+    assert.equal(kv.putCount, 1, 'PUT /alerts hanya boleh melakukan 1 KV put ke relay:state');
+
+    let px = 94000;
+    const mockFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ symbol: 'BTCUSDT', price: String(px) }), { status: 200 });
+
+    const baseTime = 1_700_000_000_000;
+    // Simulasikan 60 menit penuh (60 tick Cron) dengan harga bergerak di bawah target 95000
+    for (let m = 0; m < 60; m++) {
+      px = 94000 + (m % 5) * 100;
+      await runScheduledCheck(env, baseTime + m * 60_000, mockFetch);
+    }
+
+    // 1 put dari PUT /alerts + 1 put baseline tick 0 + 1 put heartbeat menit ke-30 = 3 put (bukan 120+!)
+    assert.equal(kv.putCount, 3, `Total KV put dalam 60 menit harus 3, bukan ${kv.putCount}`);
+  });
+
+  test('crossing_up tetap akurat saat harga turun melewati target dulu lalu naik lagi (side-change tracking)', async () => {
+    const kv = createMemoryKV();
+    const env: WorkerEnv = {
+      ALERTS_KV: kv,
+      RELAY_SECRET: 'my-secret',
+      TELEGRAM_BOT_TOKEN: '123:ABC',
+      TELEGRAM_CHAT_ID: '999',
+    };
+
+    await handleRequest(
+      new Request('https://relay.test/alerts', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer my-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          alerts: [
+            {
+              id: 'rearm_1',
+              symbol: 'BTCUSDT',
+              providerId: 'binance',
+              targetPrice: 95000,
+              condition: 'crossing_up',
+              frequency: 'every_time',
+              label: 'Break 95k',
+              active: true,
+              triggered: false,
+            },
+          ],
+        }),
+      }),
+      env
+    );
+
+    let px = 95500;
+    let tgCalls = 0;
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('api.telegram.org')) {
+        tgCalls++;
+        return new Response('{"ok":true}', { status: 200 });
+      }
+      return new Response(JSON.stringify({ symbol: 'BTCUSDT', price: String(px) }), { status: 200 });
+    };
+
+    const t0 = 1_700_000_000_000;
+    // Tick 1: baseline di atas target (95500) -> 1 put
+    const r1 = await runScheduledCheck(env, t0, mockFetch);
+    assert.equal(r1.triggeredCount, 0);
+    assert.equal(r1.kvWritten, true);
+
+    // Tick 2: masih di atas target (95800) -> 0 put
+    px = 95800;
+    const r2 = await runScheduledCheck(env, t0 + 60_000, mockFetch);
+    assert.equal(r2.triggeredCount, 0);
+    assert.equal(r2.kvWritten, false);
+
+    // Tick 3: turun ke bawah target (94800) -> belum trigger crossing_up, tapi sisi berubah -> wajib persist!
+    px = 94800;
+    const r3 = await runScheduledCheck(env, t0 + 120_000, mockFetch);
+    assert.equal(r3.triggeredCount, 0);
+    assert.equal(r3.kvWritten, true);
+
+    // Tick 4: naik tembus target lagi (95100) -> wajib trigger!
+    px = 95100;
+    const r4 = await runScheduledCheck(env, t0 + 180_000, mockFetch);
+    assert.equal(r4.triggeredCount, 1);
+    assert.equal(r4.kvWritten, true);
+    assert.equal(tgCalls, 1);
+  });
+
+  test('migrasi transparan dari key KV legacy v1.0.0 ke relay:state v1.1.0 tanpa kehilangan alert', async () => {
+    const kv = createMemoryKV();
+    kv.store.set(
+      'relay:alerts',
+      JSON.stringify([
+        {
+          id: 'legacy_1',
+          symbol: 'BTCUSDT',
+          providerId: 'binance',
+          targetPrice: 95000,
+          condition: 'greater_than',
+          frequency: 'once',
+          label: 'Legacy Alert',
+          active: true,
+          triggered: false,
+        },
+      ])
+    );
+    kv.store.set('relay:meta', JSON.stringify({ lastCronAt: 1000, lastSyncAt: 500 }));
+
+    const env: WorkerEnv = {
+      ALERTS_KV: kv,
+      RELAY_SECRET: 'my-secret',
+    };
+
+    const healthRes = await handleRequest(
+      new Request('https://relay.test/health', {
+        headers: { Authorization: 'Bearer my-secret' },
+      }),
+      env
+    );
+    const health = (await healthRes.json()) as any;
+    assert.equal(health.ok, true);
+    assert.equal(health.activeCount, 1);
+    assert.equal(health.lastCronAt, 1000);
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ symbol: 'BTCUSDT', price: '95100' }), { status: 200 });
+    const runRes = await runScheduledCheck(env, 1000 + META_HEARTBEAT_INTERVAL_MS, mockFetch);
+    assert.equal(runRes.triggeredCount, 1);
+    assert.ok(kv.store.has('relay:state'), 'Harus menulis state terkonsolidasi ke relay:state');
   });
 });
