@@ -5,6 +5,42 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.79.0] - 2026-12-27
+
+### 🚀 Ditambahkan (Added)
+- **Pencarian Setelan Instan & Lompat Otomatis di Pengaturan:**
+  - Kini Anda bisa mencari lebih dari 60 pengaturan lintas semua tab langsung dari kolom pencarian di bagian atas panel kiri Pengaturan (tekan **`/`** atau **`Ctrl+K`** saat jendela Pengaturan terbuka).
+  - Hasil pencarian tampil lengkap dengan jalur kategori dan jumlah kecocokan di tiap tab. Klik salah satu hasil untuk langsung berpindah ke tab terkait, menggulir ke baris setelan, dan memberi sorotan singkat agar mudah ditemukan.
+- **Mode *Intip Chart* (Live Peek) Saat Mengubah Tampilan & Grafik:**
+  - Di tab **Tampilan** dan **Grafik**, kini tersedia tombol **Intip Chart** di header Pengaturan. Saat aktif, latar belakang menjadi transparan dan jendela Pengaturan bergeser rapi agar Anda bisa mencoba tema, palet warna, atau setelan grafik sambil langsung melihat hasilnya pada grafik di belakangnya.
+- **Tab Notifikasi & Alert Relay Terpisah:**
+  - Seluruh pengaturan notifikasi lokal, Telegram, Discord, dan **Cloud Alert Relay 24/7** kini memiliki tab **Notifikasi** sendiri yang lebih lapang dan tertata, sehingga tidak lagi menumpuk di tab Umum.
+- **Editor Teks Gambar Terpadu Satu Pintu (`F2` & Klik Ganda):**
+  - Cukup klik tombol **`T`** pada bilah melayang di dekat objek gambar, **klik ganda** objek gambar, atau tekan **`F2`** saat objek terpilih untuk langsung menulis label dengan kursor otomatis aktif di kotak teks.
+  - Mendukung ukuran huruf presisi **8–48 px** (stepper `-/+` dan chip ukuran cepat), tebal (**Bold**), miring (*Italic*), warna teks, posisi perataan **3×3**, serta **Latar Label (Pill)** tersendiri dengan pengaturan warna, transparansi, dan garis tepi tanpa mengubah warna isi kotak.
+  - Kini berlaku lebih luas pada berbagai alat gambar: garis mendatar, sinar mendatar, garis vertikal, garis silang (*cross line*), *trend line*, kanal (*parallel channel*), *Fibonacci*, *Gann*, kotak ukur (*measure box*), serta berbagai kotak dan catatan.
+  - Gunakan **`Ctrl+Enter`** untuk selesai cepat, **`Enter`** untuk baris baru, dan **`Esc`** untuk menutup editor sementara semua perubahan tampil langsung di grafik.
+
+### 🔄 Diubah (Changed)
+- **Tampilan & Navigasi Pengaturan Dibenahi Total:**
+  - 12 tab Pengaturan kini tersusun rapi dalam 4 kelompok jelas (**Workspace**, **Notifikasi & Ekspor**, **Konektivitas & AI**, dan **Sistem**) dengan ukuran jendela yang stabil dan tombol *Selesai* ganda yang dihilangkan (karena semua perubahan sudah tersimpan otomatis).
+  - Pengaturan **Tipografi** kini menjadi sub-tab di dalam **Tampilan** bersama galeri tema dan studio palet warna agar lebih ringkas dan cepat dinavigasi.
+  - Tampilan seluruh tab Pengaturan kini seragam, lebih bersih, bebas duplikasi kontrol (Snapshot, Watermark, dan Timeframe), serta lebih enak dibaca baik di tema gelap maupun tema terang.
+  - Akses deep-link ke pengaturan broker kini langsung mengarah tepat ke bagian yang dituju, label kontrol diselaraskan, dan aksesibilitas navigasi keyboard diperbaiki.
+- **Cloud Alert Relay v1.1.0 Jauh Lebih Hemat Kuota Gratis Cloudflare KV:**
+  - Status relay kini disatukan dalam satu penyimpanan efisien sehingga pemantauan harga setiap 1 menit sepanjang jam tanpa alert terpicu hanya menulis data *baseline* dan detak berkala tiap 30 menit (jauh di bawah batas harian paket gratis Cloudflare).
+  - Pengguna relay versi lama akan otomatis dimigrasikan secara transparan tanpa kehilangan daftar alert yang sudah tersimpan.
+- **Bilah Objek Gambar Lebih Ringkas & Selaras dengan Tema Aplikasi:**
+  - Menghilangkan duplikasi tombol teks di pojok kanan atas dan menyelaraskan warna bilah melayang objek gambar dengan token tema **trawangan** di seluruh 37 preset tema, termasuk tema terang.
+
+### 🐛 Diperbaiki (Fixed)
+- **Label Teks Gambar Kini Presisi & Tidak Hilang Saat Grafik Digeser:**
+  - Memperbaiki posisi label pada garis mendatar, sinar mendatar, garis vertikal, dan garis silang agar selalu mengikuti bidang pandang grafik saat digeser (*pan*) atau diubah ukurannya.
+  - Mengatasi masalah huruf pada kanvas yang kadang tidak mengikuti jenis font pilihan pengguna, teks pada kotak yang luber keluar batas, serta isi teks pada *Template Gambar* yang sebelumnya belum otomatis diterapkan dan ditampilkan pada pratinjau.
+  - Menyelaraskan pratinjau teks di panel **Layers** serta memperbaiki kontras, fokus keyboard, dan batas bingkai label agar tetap tajam di semua tema.
+- **Deteksi Alert `Crossing Up / Down` pada Cloud Relay Lebih Akurat:**
+  - Menggunakan pelacakan perpindahan sisi harga agar alert berfrekuensi *setiap kali* tetap akurat saat harga turun melewati target lalu menembus naik kembali, dan otomatis mereset patokan ketika target atau kondisi alert diubah.
+
 ## [0.78.0] - 2026-12-26
 
 ### 🚀 Ditambahkan (Added)
