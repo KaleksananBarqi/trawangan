@@ -45,6 +45,7 @@ export const TEXT_CAPABLE_DRAWING_TYPES: ReadonlySet<string> = new Set([
   'hline',
   'vline',
   'hray',
+  'crossline',
   'extendedline',
   'infoline',
   'trendangle',
@@ -93,6 +94,7 @@ export const LABEL_PILL_DRAWING_TYPES: ReadonlySet<string> = new Set([
   'hline',
   'hray',
   'vline',
+  'crossline',
   'trendline',
   'ray',
   'extendedline',
@@ -105,6 +107,17 @@ export const LABEL_PILL_DRAWING_TYPES: ReadonlySet<string> = new Set([
   'ellipse',
   'triangle',
   'parallelchannel',
+  'disjointchannel',
+  'flattopbottom',
+  'regressionchannel',
+  'fibretracement',
+  'fibextension',
+  'fibextensiontrend',
+  'fibchannel',
+  'fibfan',
+  'gannbox',
+  'gannsquare',
+  'datepricerange',
 ]);
 
 /**
@@ -117,9 +130,21 @@ export const ALIGNMENT_CAPABLE_DRAWING_TYPES: ReadonlySet<string> = new Set([
   'ellipse',
   'triangle',
   'parallelchannel',
+  'disjointchannel',
+  'flattopbottom',
+  'regressionchannel',
+  'fibretracement',
+  'fibextension',
+  'fibextensiontrend',
+  'fibchannel',
+  'fibfan',
+  'gannbox',
+  'gannsquare',
+  'datepricerange',
   'hline',
   'hray',
   'vline',
+  'crossline',
   'trendline',
   'ray',
   'extendedline',
@@ -143,7 +168,7 @@ export const LINEAR_DRAWING_TYPES: ReadonlySet<string> = new Set([
 /**
  * Daftar tipe drawing garis horizontal.
  */
-export const HORIZONTAL_LINE_TYPES: ReadonlySet<string> = new Set(['hline', 'hray']);
+export const HORIZONTAL_LINE_TYPES: ReadonlySet<string> = new Set(['hline', 'hray', 'crossline']);
 
 /**
  * Alias kompatibilitas mundur menuju `PLATE_STYLE_DRAWING_TYPES`.

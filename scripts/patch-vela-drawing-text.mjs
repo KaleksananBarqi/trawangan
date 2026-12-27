@@ -21,7 +21,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const LEGACY_PATCH_MARKER_V1 = '/* TRAWANGAN_VELA_TEXT_PATCH_V1 */';
-export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V2 */';
+export const LEGACY_PATCH_MARKER_V2 = '/* TRAWANGAN_VELA_TEXT_PATCH_V2 */';
+export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V3 */';
 export const EXPECTED_VELA_VERSION = '0.8.3';
 
 const DEFAULT_CHUNK_REL = path.join('node_modules', '@luxalgo', 'vela', 'dist', 'chunk-HMHA733L.js');
@@ -184,7 +185,8 @@ function labelLayout(d, proj, ctx) {
   switch (d.type) {
     case "text":
       return pts[0] ? { x: pts[0][0] + 2, top: pts[0][1] + 2, align: "left" } : null;
-    case "hline": {
+    case "hline":
+    case "crossline": {
       if (!pts[0]) return null;
       const hAlign = normalizeLabelHAlign(text.hAlign, "left");
       const vAlign = normalizeLabelVAlign(text.vAlign, "top");
@@ -259,7 +261,18 @@ function labelLayout(d, proj, ctx) {
     case "rotatedrect":
     case "ellipse":
     case "triangle":
-    case "parallelchannel": {
+    case "parallelchannel":
+    case "disjointchannel":
+    case "flattopbottom":
+    case "regressionchannel":
+    case "fibretracement":
+    case "fibextension":
+    case "fibextensiontrend":
+    case "fibchannel":
+    case "fibfan":
+    case "gannbox":
+    case "gannsquare":
+    case "datepricerange": {
       if (pts.length < 2) return null;
       let minX = Infinity;
       let maxX = -Infinity;
@@ -486,6 +499,44 @@ const NEW_V2_PILL_BLOCK = `    if (bgFill) {
       }
     }`;
 
+const OLD_MEASURE_BOX_CALL = `    if (d instanceof MeasureBox) {
+      this.paintMeasureBox(ctx, d, proj, theme);
+      return;
+    }`;
+
+const NEW_MEASURE_BOX_CALL = `    if (d instanceof MeasureBox) {
+      this.paintMeasureBox(ctx, d, proj, theme);
+      this.paintLabel(ctx, d, proj, theme);
+      return;
+    }`;
+
+const OLD_V2_HLINE_CASE = `    case "hline": {
+      if (!pts[0]) return null;`;
+const NEW_V3_HLINE_CASE = `    case "hline":
+    case "crossline": {
+      if (!pts[0]) return null;`;
+
+const OLD_V2_MULTI_CASE = `    case "rotatedrect":
+    case "ellipse":
+    case "triangle":
+    case "parallelchannel": {`;
+
+const NEW_V3_MULTI_CASE = `    case "rotatedrect":
+    case "ellipse":
+    case "triangle":
+    case "parallelchannel":
+    case "disjointchannel":
+    case "flattopbottom":
+    case "regressionchannel":
+    case "fibretracement":
+    case "fibextension":
+    case "fibextensiontrend":
+    case "fibchannel":
+    case "fibfan":
+    case "gannbox":
+    case "gannsquare":
+    case "datepricerange": {`;
+
 /**
  * Memeriksa apakah seluruh transformasi patch sudah ada di dalam kode sumber chunk.
  * @param {string} source
@@ -501,6 +552,9 @@ export function verifyVelaTextPatch(source) {
     missing.push('resolveTextFontSize-callsites');
   }
   if (!source.includes('function labelLayout(d, proj, ctx)')) missing.push('labelLayout');
+  if (!source.includes(NEW_V3_HLINE_CASE)) missing.push('labelLayout-crossline');
+  if (!source.includes(NEW_V3_MULTI_CASE)) missing.push('labelLayout-extended-types');
+  if (!source.includes(NEW_MEASURE_BOX_CALL)) missing.push('measureBox-paintLabel');
   if (!source.includes('resolveTextBackgroundFill(text)')) missing.push('paintLabel-pill');
   if (!source.includes('if (bgFill) {') || source.includes('if (bgFill || (borderColor && borderWidth > 0)) {')) {
     missing.push('paintLabel-pill-guard-v2');
@@ -511,7 +565,7 @@ export function verifyVelaTextPatch(source) {
 
 /**
  * Menerapkan seluruh transformasi patch secara idempoten ke teks sumber `chunk-HMHA733L.js`,
- * termasuk upgrade aman dari marker V1 ke V2.
+ * termasuk upgrade aman dari marker V1/V2 ke V3.
  * @param {string} source
  * @returns {{ content: string; alreadyPatched: boolean }}
  */
@@ -524,15 +578,26 @@ export function applyVelaTextPatch(source) {
     return { content: source, alreadyPatched: true };
   }
 
-  // Upgrade in-place dari patch V1 ke V2 tanpa harus mengembalikan file asli terlebih dahulu
-  if (source.includes(LEGACY_PATCH_MARKER_V1)) {
-    let upgraded = source.replace(LEGACY_PATCH_MARKER_V1, PATCH_MARKER);
+  // Upgrade in-place dari patch V1 atau V2 ke V3 tanpa harus mengembalikan file asli terlebih dahulu
+  if (source.includes(LEGACY_PATCH_MARKER_V1) || source.includes(LEGACY_PATCH_MARKER_V2)) {
+    let upgraded = source
+      .replace(LEGACY_PATCH_MARKER_V1, PATCH_MARKER)
+      .replace(LEGACY_PATCH_MARKER_V2, PATCH_MARKER);
     if (upgraded.includes(OLD_V1_PILL_BLOCK)) {
       upgraded = upgraded.replace(OLD_V1_PILL_BLOCK, NEW_V2_PILL_BLOCK);
     }
+    if (!upgraded.includes(NEW_V3_HLINE_CASE) && upgraded.includes(OLD_V2_HLINE_CASE)) {
+      upgraded = upgraded.replace(OLD_V2_HLINE_CASE, NEW_V3_HLINE_CASE);
+    }
+    if (!upgraded.includes(NEW_V3_MULTI_CASE) && upgraded.includes(OLD_V2_MULTI_CASE)) {
+      upgraded = upgraded.replace(OLD_V2_MULTI_CASE, NEW_V3_MULTI_CASE);
+    }
+    if (upgraded.includes(OLD_MEASURE_BOX_CALL)) {
+      upgraded = upgraded.replace(OLD_MEASURE_BOX_CALL, NEW_MEASURE_BOX_CALL);
+    }
     const check = verifyVelaTextPatch(upgraded);
     if (!check.ok) {
-      throw new Error(`Upgrade patch V1 ke V2 gagal: ${check.missing.join(', ')}`);
+      throw new Error(`Upgrade patch ke V3 gagal: ${check.missing.join(', ')}`);
     }
     return { content: upgraded, alreadyPatched: false };
   }
@@ -569,6 +634,12 @@ export function applyVelaTextPatch(source) {
     throw new Error('Anchor UserDrawingController.dblClick tidak ditemukan secara unik di chunk Vela.');
   }
   out = out.replace(OLD_DBL_CLICK, NEW_DBL_CLICK);
+
+  // 6. Pastikan MeasureBox (datepricerange) ikut memanggil paintLabel
+  if (countOccurrences(out, OLD_MEASURE_BOX_CALL) !== 1) {
+    throw new Error('Anchor MeasureBox di DrawingSceneRenderer tidak ditemukan secara unik di chunk Vela.');
+  }
+  out = out.replace(OLD_MEASURE_BOX_CALL, NEW_MEASURE_BOX_CALL);
 
   const check = verifyVelaTextPatch(out);
   if (!check.ok) {

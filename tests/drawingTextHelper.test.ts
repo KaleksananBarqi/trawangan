@@ -225,15 +225,19 @@ describe('WS4: drawingTextHelper (kontrak tipografi terpadu)', () => {
     assert.deepEqual(
       [...LABEL_PILL_DRAWING_TYPES].sort(),
       [
-        'arrow', 'box', 'circle', 'ellipse', 'extendedline', 'hline', 'hray', 'infoline',
-        'parallelchannel', 'ray', 'rotatedrect', 'text', 'trendangle', 'trendline', 'triangle', 'vline',
+        'arrow', 'box', 'circle', 'crossline', 'datepricerange', 'disjointchannel', 'ellipse',
+        'extendedline', 'fibchannel', 'fibextension', 'fibextensiontrend', 'fibfan', 'fibretracement',
+        'flattopbottom', 'gannbox', 'gannsquare', 'hline', 'hray', 'infoline', 'parallelchannel',
+        'ray', 'regressionchannel', 'rotatedrect', 'text', 'trendangle', 'trendline', 'triangle', 'vline',
       ]
     );
     assert.deepEqual(
       [...ALIGNMENT_CAPABLE_DRAWING_TYPES].sort(),
       [
-        'arrow', 'box', 'circle', 'ellipse', 'extendedline', 'hline', 'hray', 'infoline',
-        'parallelchannel', 'ray', 'rotatedrect', 'trendangle', 'trendline', 'triangle', 'vline',
+        'arrow', 'box', 'circle', 'crossline', 'datepricerange', 'disjointchannel', 'ellipse',
+        'extendedline', 'fibchannel', 'fibextension', 'fibextensiontrend', 'fibfan', 'fibretracement',
+        'flattopbottom', 'gannbox', 'gannsquare', 'hline', 'hray', 'infoline', 'parallelchannel',
+        'ray', 'regressionchannel', 'rotatedrect', 'trendangle', 'trendline', 'triangle', 'vline',
       ]
     );
 

@@ -562,7 +562,16 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
     }`;
     const syntheticV1 = patched
       .replace(PATCH_MARKER, LEGACY_PATCH_MARKER_V1)
-      .replace(v2PillSnippet, v1PillSnippet);
+      .replace(v2PillSnippet, v1PillSnippet)
+      .replace('    case "hline":\n    case "crossline": {', '    case "hline": {')
+      .replace(
+        '    case "rotatedrect":\n    case "ellipse":\n    case "triangle":\n    case "parallelchannel":\n    case "disjointchannel":\n    case "flattopbottom":\n    case "regressionchannel":\n    case "fibretracement":\n    case "fibextension":\n    case "fibextensiontrend":\n    case "fibchannel":\n    case "fibfan":\n    case "gannbox":\n    case "gannsquare":\n    case "datepricerange": {',
+        '    case "rotatedrect":\n    case "ellipse":\n    case "triangle":\n    case "parallelchannel": {'
+      )
+      .replace(
+        '    if (d instanceof MeasureBox) {\n      this.paintMeasureBox(ctx, d, proj, theme);\n      this.paintLabel(ctx, d, proj, theme);\n      return;\n    }',
+        '    if (d instanceof MeasureBox) {\n      this.paintMeasureBox(ctx, d, proj, theme);\n      return;\n    }'
+      );
     assert.equal(verifyVelaTextPatch(syntheticV1).ok, false);
     const upgraded = applyVelaTextPatch(syntheticV1);
     assert.equal(upgraded.alreadyPatched, false);
@@ -570,6 +579,47 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
     assert.equal(upgraded.content.includes(LEGACY_PATCH_MARKER_V1), false);
     assert.equal(verifyVelaTextPatch(upgraded.content).ok, true);
     assert.equal(upgraded.content, patched);
+  });
+
+  it('13. crossline, channel/fib/gann, dan datepricerange didukung penuh di labelLayout & MeasureBox', () => {
+    const pane = { x: 0, y: 0, width: 800, height: 400 };
+    const proj = { paneRect: () => pane };
+
+    const cross = rt.labelLayout(
+      {
+        type: 'crossline',
+        paneId: 'price',
+        text: { value: 'Pivot', size: 'normal', hAlign: 'right', vAlign: 'bottom' },
+        handlePoints: () => [[120, 200]],
+      },
+      proj
+    );
+    assert.equal(cross.x, 790);
+    assert.equal(cross.align, 'right');
+    assert.equal(cross.top, 204);
+
+    for (const type of ['disjointchannel', 'flattopbottom', 'regressionchannel', 'fibretracement', 'gannbox', 'datepricerange']) {
+      const lay = rt.labelLayout(
+        {
+          type,
+          paneId: 'price',
+          text: { value: 'Label', size: 'normal', hAlign: 'center', vAlign: 'top' },
+          handlePoints: () => [[100, 100], [300, 200]],
+        },
+        proj
+      );
+      assert.equal(lay.x, 200, `${type} x`);
+      assert.equal(lay.top, 106, `${type} top`);
+      assert.equal(lay.align, 'center', `${type} align`);
+      assert.ok(lay.clip, `${type} harus memiliki clip`);
+    }
+
+    const patchedChunk = applyVelaTextPatch(VELA_CHUNK_SOURCE).content;
+    assert.equal(
+      patchedChunk.includes('this.paintMeasureBox(ctx, d, proj, theme);\n      this.paintLabel(ctx, d, proj, theme);'),
+      true,
+      'MeasureBox (datepricerange) wajib memanggil paintLabel'
+    );
   });
 
   it('12. dblClick memancarkan trawangan:edit-drawing-text dan melewati editTextInline bila preventDefault', () => {

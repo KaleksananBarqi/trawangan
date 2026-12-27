@@ -170,17 +170,41 @@
     switch (type) {
       case 'trendline':
         return { title: withLabel('Garis Tren (Trendline)'), icon: TrendingUp, subtitle: priceStr };
+      case 'ray':
+        return { title: withLabel('Sinar Tren (Ray)'), icon: ArrowUpRight, subtitle: priceStr };
+      case 'extendedline':
+        return { title: withLabel('Garis Diperpanjang'), icon: TrendingUp, subtitle: priceStr };
+      case 'arrow':
+        return { title: withLabel('Panah (Arrow)'), icon: ArrowUpRight, subtitle: priceStr };
       case 'hline':
         return { title: withLabel('Garis Horisontal (H-Line)'), icon: MoveHorizontal, subtitle: priceStr };
       case 'hray':
         return { title: withLabel('Sinar Horisontal (H-Ray)'), icon: ArrowUpRight, subtitle: priceStr };
+      case 'crossline':
+        return { title: withLabel('Garis Silang (Crossline)'), icon: MoveHorizontal, subtitle: priceStr };
       case 'vline':
         return { title: withLabel('Garis Vertikal'), icon: Minus, subtitle: 'Time axis' };
       case 'fibonacci':
-        return { title: 'Fibonacci Retracement', icon: SlidersHorizontal, subtitle: priceStr };
+      case 'fibretracement':
+        return { title: withLabel('Fibonacci Retracement'), icon: SlidersHorizontal, subtitle: priceStr };
+      case 'fibextension':
+      case 'fibextensiontrend':
+      case 'fibchannel':
+      case 'fibfan':
+        return { title: withLabel(drawing.name || drawing.type), icon: SlidersHorizontal, subtitle: priceStr };
       case 'box':
       case 'rectangle':
         return { title: withLabel('Kotak (Rectangle)'), icon: Square, subtitle: priceStr };
+      case 'rotatedrect':
+      case 'circle':
+      case 'ellipse':
+      case 'triangle':
+        return { title: withLabel(drawing.name || drawing.type), icon: Square, subtitle: priceStr };
+      case 'parallelchannel':
+      case 'disjointchannel':
+      case 'flattopbottom':
+      case 'regressionchannel':
+        return { title: withLabel(drawing.name || drawing.type), icon: SlidersHorizontal, subtitle: priceStr };
       case 'position':
         return { title: 'Posisi Long/Short', icon: TrendingUp, subtitle: priceStr };
       case 'text':
