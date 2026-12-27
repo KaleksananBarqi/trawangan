@@ -23,6 +23,25 @@ import {
   withAlpha,
 } from '../utils/colorUtils';
 
+const DEFAULT_CANVAS_FONT_FAMILY =
+  "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif";
+
+/**
+ * Menyelesaikan font-family nyata untuk Canvas 2D (`ctx.font`).
+ * Canvas 2D tidak mendukung sintaksis CSS `var(...)` dan akan menolak seluruh deklarasi font
+ * (termasuk `fontSize`, `bold`, dan `italic`) lalu jatuh ke `10px sans-serif`.
+ */
+export function resolveCanvasFontFamily(): string {
+  if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
+    const rootStyle = getComputedStyle(document.documentElement);
+    const raw = (rootStyle.getPropertyValue('--font-ui') || rootStyle.getPropertyValue('--font-sans')).trim();
+    if (raw && !raw.includes('var(')) {
+      return raw;
+    }
+  }
+  return DEFAULT_CANVAS_FONT_FAMILY;
+}
+
 export interface ActiveThemeCandleColors {
   upColor: string;
   downColor: string;
@@ -207,7 +226,7 @@ export function resolveVisualThemeState(snap: VisualChromeSnapshot): ResolvedVis
       upColor: effectiveUp,
       downColor: effectiveDown,
       fontSize: Math.max(9, Math.min(32, Math.round(snap.fontSize))),
-      fontFamily: "var(--font-sans, 'Plus Jakarta Sans', sans-serif)",
+      fontFamily: resolveCanvasFontFamily(),
     },
     globalRendererPatch,
   };

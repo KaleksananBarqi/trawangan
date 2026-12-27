@@ -294,5 +294,22 @@ describe('Diagnosing Bugs Suite: Workspace Startup Crash, Chart Theme Decoupling
         '+page.svelte wajib mengisolasi customPalette saat mode tema aplikasi dan grafik tidak disinkronkan (decoupled)'
       );
     });
+
+    test('8. resolveCanvasFontFamily dan themeObj.fontFamily tidak pernah mengirim sintaksis CSS var(...) ke Canvas 2D', async () => {
+      const { resolveCanvasFontFamily } = await import('../src/lib/services/chartVisualChromeCoordinator');
+      const family = resolveCanvasFontFamily();
+      assert.ok(family.trim().length > 0, 'fontFamily kanvas tidak boleh kosong');
+      assert.equal(family.includes('var('), false, 'fontFamily kanvas tidak boleh mengandung CSS var(...)');
+
+      const coordinatorContent = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/lib/services/chartVisualChromeCoordinator.ts'),
+        'utf-8'
+      );
+      assert.equal(
+        /fontFamily:\s*["']var\(/.test(coordinatorContent),
+        false,
+        'themeObj.fontFamily tidak boleh di-hardcode memakai var(...)'
+      );
+    });
   });
 });
