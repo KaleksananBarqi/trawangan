@@ -343,8 +343,9 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
     }
   });
 
-  it('7. labelLayout untuk hline, hray, dan vline mengacu ke paneRect dan tetap tampil saat di-pan', () => {
-    const proj = { paneRect: () => ({ x: 0, y: 20, width: 800, height: 400 }) };
+  it('7. labelLayout untuk hline, hray, dan vline mendukung shape asli paneRect Vela ({ top, height } + proj.width/height)', () => {
+    // Shape asli Vela di chunk-HMHA733L.js: paneRect hanya mengembalikan { top, height } tanpa x/y/width
+    const proj = { width: 800, height: 440, paneRect: () => ({ top: 20, height: 400 }) };
     const lh = rt.labelLineHeight(14);
 
     // hline dengan pts[0][0] negatif tetap terlihat di dalam viewport pane
@@ -563,6 +564,22 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
     const syntheticV1 = patched
       .replace(PATCH_MARKER, LEGACY_PATCH_MARKER_V1)
       .replace(v2PillSnippet, v1PillSnippet)
+      .replace(
+        '  const rect = proj?.paneRect?.(d.paneId) ?? null;\n  // Vela native paneRect mengembalikan { top, height } tanpa x/y/width; fallback mendukung keduanya\n  const paneX = Number.isFinite(rect?.x) ? rect.x : 0;\n  const paneW = Number.isFinite(rect?.width) ? rect.width : (Number.isFinite(proj?.width) ? proj.width : null);\n  const paneY = Number.isFinite(rect?.top) ? rect.top : (Number.isFinite(rect?.y) ? rect.y : 0);\n  const paneH = Number.isFinite(rect?.height) ? rect.height : (Number.isFinite(proj?.height) ? proj.height : null);',
+        '  const rect = proj?.paneRect?.(d.paneId) ?? null;'
+      )
+      .replace(
+        '      const x = paneW !== null\n        ? hAlign === "left" ? paneX + 10 : hAlign === "right" ? paneX + paneW - 10 : paneX + paneW / 2\n        : pts[0][0] + 8;',
+        '      const x = rect\n        ? hAlign === "left" ? rect.x + 10 : hAlign === "right" ? rect.x + rect.width - 10 : rect.x + rect.width / 2\n        : pts[0][0] + 8;'
+      )
+      .replace(
+        '      const rightX = paneW !== null ? paneX + paneW - 10 : leftX;',
+        '      const rightX = rect ? rect.x + rect.width - 10 : leftX;'
+      )
+      .replace(
+        '      const top = paneH !== null\n        ? vAlign === "top" ? paneY + 10 : vAlign === "bottom" ? paneY + paneH - 10 - totalH : paneY + paneH / 2 - totalH / 2\n        : pts[0][1] + 10;',
+        '      const top = rect\n        ? vAlign === "top" ? rect.y + 10 : vAlign === "bottom" ? rect.y + rect.height - 10 - totalH : rect.y + rect.height / 2 - totalH / 2\n        : pts[0][1] + 10;'
+      )
       .replace('    case "hline":\n    case "crossline": {', '    case "hline": {')
       .replace(
         '    case "rotatedrect":\n    case "ellipse":\n    case "triangle":\n    case "parallelchannel":\n    case "disjointchannel":\n    case "flattopbottom":\n    case "regressionchannel":\n    case "fibretracement":\n    case "fibextension":\n    case "fibextensiontrend":\n    case "fibchannel":\n    case "fibfan":\n    case "gannbox":\n    case "gannsquare":\n    case "datepricerange": {',
@@ -582,8 +599,7 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
   });
 
   it('13. crossline, channel/fib/gann, dan datepricerange didukung penuh di labelLayout & MeasureBox', () => {
-    const pane = { x: 0, y: 0, width: 800, height: 400 };
-    const proj = { paneRect: () => pane };
+    const proj = { width: 800, height: 400, paneRect: () => ({ top: 0, height: 400 }) };
 
     const cross = rt.labelLayout(
       {

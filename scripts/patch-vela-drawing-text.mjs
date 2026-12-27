@@ -22,7 +22,8 @@ import { pathToFileURL } from 'node:url';
 
 export const LEGACY_PATCH_MARKER_V1 = '/* TRAWANGAN_VELA_TEXT_PATCH_V1 */';
 export const LEGACY_PATCH_MARKER_V2 = '/* TRAWANGAN_VELA_TEXT_PATCH_V2 */';
-export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V3 */';
+export const LEGACY_PATCH_MARKER_V3 = '/* TRAWANGAN_VELA_TEXT_PATCH_V3 */';
+export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V4 */';
 export const EXPECTED_VELA_VERSION = '0.8.3';
 
 const DEFAULT_CHUNK_REL = path.join('node_modules', '@luxalgo', 'vela', 'dist', 'chunk-HMHA733L.js');
@@ -182,6 +183,11 @@ function labelLayout(d, proj, ctx) {
   const lh = labelLineHeight(resolveTextFontSize(text));
   const totalH = lh * linesCount;
   const rect = proj?.paneRect?.(d.paneId) ?? null;
+  // Vela native paneRect mengembalikan { top, height } tanpa x/y/width; fallback mendukung keduanya
+  const paneX = Number.isFinite(rect?.x) ? rect.x : 0;
+  const paneW = Number.isFinite(rect?.width) ? rect.width : (Number.isFinite(proj?.width) ? proj.width : null);
+  const paneY = Number.isFinite(rect?.top) ? rect.top : (Number.isFinite(rect?.y) ? rect.y : 0);
+  const paneH = Number.isFinite(rect?.height) ? rect.height : (Number.isFinite(proj?.height) ? proj.height : null);
   switch (d.type) {
     case "text":
       return pts[0] ? { x: pts[0][0] + 2, top: pts[0][1] + 2, align: "left" } : null;
@@ -190,8 +196,8 @@ function labelLayout(d, proj, ctx) {
       if (!pts[0]) return null;
       const hAlign = normalizeLabelHAlign(text.hAlign, "left");
       const vAlign = normalizeLabelVAlign(text.vAlign, "top");
-      const x = rect
-        ? hAlign === "left" ? rect.x + 10 : hAlign === "right" ? rect.x + rect.width - 10 : rect.x + rect.width / 2
+      const x = paneW !== null
+        ? hAlign === "left" ? paneX + 10 : hAlign === "right" ? paneX + paneW - 10 : paneX + paneW / 2
         : pts[0][0] + 8;
       const y = pts[0][1];
       const top = vAlign === "center" ? y - totalH / 2 : vAlign === "bottom" ? y + 4 : y - 4 - totalH;
@@ -202,7 +208,7 @@ function labelLayout(d, proj, ctx) {
       const hAlign = normalizeLabelHAlign(text.hAlign, "left");
       const vAlign = normalizeLabelVAlign(text.vAlign, "top");
       const leftX = pts[0][0] + 8;
-      const rightX = rect ? rect.x + rect.width - 10 : leftX;
+      const rightX = paneW !== null ? paneX + paneW - 10 : leftX;
       const x = hAlign === "left" ? leftX : hAlign === "right" ? rightX : (leftX + rightX) / 2;
       const y = pts[0][1];
       const top = vAlign === "center" ? y - totalH / 2 : vAlign === "bottom" ? y + 4 : y - 4 - totalH;
@@ -215,8 +221,8 @@ function labelLayout(d, proj, ctx) {
       const px = pts[0][0];
       const x = hAlign === "left" ? px - 6 : hAlign === "right" ? px + 6 : px;
       const align = hAlign === "left" ? "right" : hAlign === "right" ? "left" : "center";
-      const top = rect
-        ? vAlign === "top" ? rect.y + 10 : vAlign === "bottom" ? rect.y + rect.height - 10 - totalH : rect.y + rect.height / 2 - totalH / 2
+      const top = paneH !== null
+        ? vAlign === "top" ? paneY + 10 : vAlign === "bottom" ? paneY + paneH - 10 - totalH : paneY + paneH / 2 - totalH / 2
         : pts[0][1] + 10;
       return { x, top, align, vAlign };
     }
@@ -537,6 +543,91 @@ const NEW_V3_MULTI_CASE = `    case "rotatedrect":
     case "gannsquare":
     case "datepricerange": {`;
 
+const OLD_V3_PANE_GEOM_BLOCK = `  const rect = proj?.paneRect?.(d.paneId) ?? null;
+  switch (d.type) {
+    case "text":
+      return pts[0] ? { x: pts[0][0] + 2, top: pts[0][1] + 2, align: "left" } : null;
+    case "hline":
+    case "crossline": {
+      if (!pts[0]) return null;
+      const hAlign = normalizeLabelHAlign(text.hAlign, "left");
+      const vAlign = normalizeLabelVAlign(text.vAlign, "top");
+      const x = rect
+        ? hAlign === "left" ? rect.x + 10 : hAlign === "right" ? rect.x + rect.width - 10 : rect.x + rect.width / 2
+        : pts[0][0] + 8;
+      const y = pts[0][1];
+      const top = vAlign === "center" ? y - totalH / 2 : vAlign === "bottom" ? y + 4 : y - 4 - totalH;
+      return { x, top, align: hAlign, vAlign };
+    }
+    case "hray": {
+      if (!pts[0]) return null;
+      const hAlign = normalizeLabelHAlign(text.hAlign, "left");
+      const vAlign = normalizeLabelVAlign(text.vAlign, "top");
+      const leftX = pts[0][0] + 8;
+      const rightX = rect ? rect.x + rect.width - 10 : leftX;
+      const x = hAlign === "left" ? leftX : hAlign === "right" ? rightX : (leftX + rightX) / 2;
+      const y = pts[0][1];
+      const top = vAlign === "center" ? y - totalH / 2 : vAlign === "bottom" ? y + 4 : y - 4 - totalH;
+      return { x, top, align: hAlign, vAlign };
+    }
+    case "vline": {
+      if (!pts[0]) return null;
+      const hAlign = normalizeLabelHAlign(text.hAlign, "right");
+      const vAlign = normalizeLabelVAlign(text.vAlign, "top");
+      const px = pts[0][0];
+      const x = hAlign === "left" ? px - 6 : hAlign === "right" ? px + 6 : px;
+      const align = hAlign === "left" ? "right" : hAlign === "right" ? "left" : "center";
+      const top = rect
+        ? vAlign === "top" ? rect.y + 10 : vAlign === "bottom" ? rect.y + rect.height - 10 - totalH : rect.y + rect.height / 2 - totalH / 2
+        : pts[0][1] + 10;
+      return { x, top, align, vAlign };
+    }`;
+
+const NEW_V4_PANE_GEOM_BLOCK = `  const rect = proj?.paneRect?.(d.paneId) ?? null;
+  // Vela native paneRect mengembalikan { top, height } tanpa x/y/width; fallback mendukung keduanya
+  const paneX = Number.isFinite(rect?.x) ? rect.x : 0;
+  const paneW = Number.isFinite(rect?.width) ? rect.width : (Number.isFinite(proj?.width) ? proj.width : null);
+  const paneY = Number.isFinite(rect?.top) ? rect.top : (Number.isFinite(rect?.y) ? rect.y : 0);
+  const paneH = Number.isFinite(rect?.height) ? rect.height : (Number.isFinite(proj?.height) ? proj.height : null);
+  switch (d.type) {
+    case "text":
+      return pts[0] ? { x: pts[0][0] + 2, top: pts[0][1] + 2, align: "left" } : null;
+    case "hline":
+    case "crossline": {
+      if (!pts[0]) return null;
+      const hAlign = normalizeLabelHAlign(text.hAlign, "left");
+      const vAlign = normalizeLabelVAlign(text.vAlign, "top");
+      const x = paneW !== null
+        ? hAlign === "left" ? paneX + 10 : hAlign === "right" ? paneX + paneW - 10 : paneX + paneW / 2
+        : pts[0][0] + 8;
+      const y = pts[0][1];
+      const top = vAlign === "center" ? y - totalH / 2 : vAlign === "bottom" ? y + 4 : y - 4 - totalH;
+      return { x, top, align: hAlign, vAlign };
+    }
+    case "hray": {
+      if (!pts[0]) return null;
+      const hAlign = normalizeLabelHAlign(text.hAlign, "left");
+      const vAlign = normalizeLabelVAlign(text.vAlign, "top");
+      const leftX = pts[0][0] + 8;
+      const rightX = paneW !== null ? paneX + paneW - 10 : leftX;
+      const x = hAlign === "left" ? leftX : hAlign === "right" ? rightX : (leftX + rightX) / 2;
+      const y = pts[0][1];
+      const top = vAlign === "center" ? y - totalH / 2 : vAlign === "bottom" ? y + 4 : y - 4 - totalH;
+      return { x, top, align: hAlign, vAlign };
+    }
+    case "vline": {
+      if (!pts[0]) return null;
+      const hAlign = normalizeLabelHAlign(text.hAlign, "right");
+      const vAlign = normalizeLabelVAlign(text.vAlign, "top");
+      const px = pts[0][0];
+      const x = hAlign === "left" ? px - 6 : hAlign === "right" ? px + 6 : px;
+      const align = hAlign === "left" ? "right" : hAlign === "right" ? "left" : "center";
+      const top = paneH !== null
+        ? vAlign === "top" ? paneY + 10 : vAlign === "bottom" ? paneY + paneH - 10 - totalH : paneY + paneH / 2 - totalH / 2
+        : pts[0][1] + 10;
+      return { x, top, align, vAlign };
+    }`;
+
 /**
  * Memeriksa apakah seluruh transformasi patch sudah ada di dalam kode sumber chunk.
  * @param {string} source
@@ -554,6 +645,7 @@ export function verifyVelaTextPatch(source) {
   if (!source.includes('function labelLayout(d, proj, ctx)')) missing.push('labelLayout');
   if (!source.includes(NEW_V3_HLINE_CASE)) missing.push('labelLayout-crossline');
   if (!source.includes(NEW_V3_MULTI_CASE)) missing.push('labelLayout-extended-types');
+  if (!source.includes('const paneW = Number.isFinite(rect?.width)')) missing.push('labelLayout-pane-geometry-v4');
   if (!source.includes(NEW_MEASURE_BOX_CALL)) missing.push('measureBox-paintLabel');
   if (!source.includes('resolveTextBackgroundFill(text)')) missing.push('paintLabel-pill');
   if (!source.includes('if (bgFill) {') || source.includes('if (bgFill || (borderColor && borderWidth > 0)) {')) {
@@ -565,7 +657,7 @@ export function verifyVelaTextPatch(source) {
 
 /**
  * Menerapkan seluruh transformasi patch secara idempoten ke teks sumber `chunk-HMHA733L.js`,
- * termasuk upgrade aman dari marker V1/V2 ke V3.
+ * termasuk upgrade aman dari marker V1/V2/V3 ke V4.
  * @param {string} source
  * @returns {{ content: string; alreadyPatched: boolean }}
  */
@@ -578,11 +670,16 @@ export function applyVelaTextPatch(source) {
     return { content: source, alreadyPatched: true };
   }
 
-  // Upgrade in-place dari patch V1 atau V2 ke V3 tanpa harus mengembalikan file asli terlebih dahulu
-  if (source.includes(LEGACY_PATCH_MARKER_V1) || source.includes(LEGACY_PATCH_MARKER_V2)) {
+  // Upgrade in-place dari patch V1, V2, atau V3 ke V4 tanpa harus mengembalikan file asli terlebih dahulu
+  if (
+    source.includes(LEGACY_PATCH_MARKER_V1) ||
+    source.includes(LEGACY_PATCH_MARKER_V2) ||
+    source.includes(LEGACY_PATCH_MARKER_V3)
+  ) {
     let upgraded = source
       .replace(LEGACY_PATCH_MARKER_V1, PATCH_MARKER)
-      .replace(LEGACY_PATCH_MARKER_V2, PATCH_MARKER);
+      .replace(LEGACY_PATCH_MARKER_V2, PATCH_MARKER)
+      .replace(LEGACY_PATCH_MARKER_V3, PATCH_MARKER);
     if (upgraded.includes(OLD_V1_PILL_BLOCK)) {
       upgraded = upgraded.replace(OLD_V1_PILL_BLOCK, NEW_V2_PILL_BLOCK);
     }
@@ -595,9 +692,12 @@ export function applyVelaTextPatch(source) {
     if (upgraded.includes(OLD_MEASURE_BOX_CALL)) {
       upgraded = upgraded.replace(OLD_MEASURE_BOX_CALL, NEW_MEASURE_BOX_CALL);
     }
+    if (upgraded.includes(OLD_V3_PANE_GEOM_BLOCK)) {
+      upgraded = upgraded.replace(OLD_V3_PANE_GEOM_BLOCK, NEW_V4_PANE_GEOM_BLOCK);
+    }
     const check = verifyVelaTextPatch(upgraded);
     if (!check.ok) {
-      throw new Error(`Upgrade patch ke V3 gagal: ${check.missing.join(', ')}`);
+      throw new Error(`Upgrade patch ke V4 gagal: ${check.missing.join(', ')}`);
     }
     return { content: upgraded, alreadyPatched: false };
   }
