@@ -23,7 +23,8 @@ import { pathToFileURL } from 'node:url';
 export const LEGACY_PATCH_MARKER_V1 = '/* TRAWANGAN_VELA_TEXT_PATCH_V1 */';
 export const LEGACY_PATCH_MARKER_V2 = '/* TRAWANGAN_VELA_TEXT_PATCH_V2 */';
 export const LEGACY_PATCH_MARKER_V3 = '/* TRAWANGAN_VELA_TEXT_PATCH_V3 */';
-export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V4 */';
+export const LEGACY_PATCH_MARKER_V4 = '/* TRAWANGAN_VELA_TEXT_PATCH_V4 */';
+export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V5 */';
 export const EXPECTED_VELA_VERSION = '0.8.3';
 
 const DEFAULT_CHUNK_REL = path.join('node_modules', '@luxalgo', 'vela', 'dist', 'chunk-HMHA733L.js');
@@ -152,14 +153,14 @@ function normalizeLabelVAlign(value, fallback) {
   if (value === "top" || value === "bottom" || value === "center") return value;
   return fallback;
 }
-function labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx) {
+function labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx, defaultVAlign = "center") {
   const padX = 8;
   const padY = 6;
   const boxW = Math.max(0, maxX - minX);
   const boxH = Math.max(0, maxY - minY);
   const maxWidth = Math.max(0, boxW - padX * 2);
   const hAlign = normalizeLabelHAlign(text.hAlign, "center");
-  const vAlign = normalizeLabelVAlign(text.vAlign, "center");
+  const vAlign = normalizeLabelVAlign(text.vAlign, defaultVAlign);
   const actualLines = ctx && maxWidth > 24 ? wrapTextLines(ctx, text.value ?? "", maxWidth).length : linesCount;
   const totalH = lh * actualLines;
   const x = hAlign === "left" ? minX + padX : hAlign === "right" ? maxX - padX : (minX + maxX) / 2;
@@ -207,8 +208,8 @@ function labelLayout(d, proj, ctx) {
       if (!pts[0]) return null;
       const hAlign = normalizeLabelHAlign(text.hAlign, "left");
       const vAlign = normalizeLabelVAlign(text.vAlign, "top");
-      const leftX = pts[0][0] + 8;
-      const rightX = paneW !== null ? paneX + paneW - 10 : leftX;
+      const leftX = paneW !== null ? Math.max(paneX + 10, pts[0][0] + 8) : pts[0][0] + 8;
+      const rightX = paneW !== null ? Math.max(leftX, paneX + paneW - 10) : leftX;
       const x = hAlign === "left" ? leftX : hAlign === "right" ? rightX : (leftX + rightX) / 2;
       const y = pts[0][1];
       const top = vAlign === "center" ? y - totalH / 2 : vAlign === "bottom" ? y + 4 : y - 4 - totalH;
@@ -255,7 +256,7 @@ function labelLayout(d, proj, ctx) {
       const maxX = Math.max(pts[0][0], pts[1][0]);
       const minY = Math.min(pts[0][1], pts[1][1]);
       const maxY = Math.max(pts[0][1], pts[1][1]);
-      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx);
+      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx, d.type === "datepricerange" ? "top" : "center");
     }
     case "circle": {
       if (pts.length < 2) return null;
@@ -290,7 +291,7 @@ function labelLayout(d, proj, ctx) {
         if (p[1] < minY) minY = p[1];
         if (p[1] > maxY) maxY = p[1];
       }
-      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx);
+      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx, d.type === "datepricerange" ? "top" : "center");
     }
     default:
       return pts[0] ? { x: pts[0][0], top: pts[0][1], align: "left" } : null;
@@ -608,8 +609,8 @@ const NEW_V4_PANE_GEOM_BLOCK = `  const rect = proj?.paneRect?.(d.paneId) ?? nul
       if (!pts[0]) return null;
       const hAlign = normalizeLabelHAlign(text.hAlign, "left");
       const vAlign = normalizeLabelVAlign(text.vAlign, "top");
-      const leftX = pts[0][0] + 8;
-      const rightX = paneW !== null ? paneX + paneW - 10 : leftX;
+      const leftX = paneW !== null ? Math.max(paneX + 10, pts[0][0] + 8) : pts[0][0] + 8;
+      const rightX = paneW !== null ? Math.max(leftX, paneX + paneW - 10) : leftX;
       const x = hAlign === "left" ? leftX : hAlign === "right" ? rightX : (leftX + rightX) / 2;
       const y = pts[0][1];
       const top = vAlign === "center" ? y - totalH / 2 : vAlign === "bottom" ? y + 4 : y - 4 - totalH;
@@ -628,6 +629,37 @@ const NEW_V4_PANE_GEOM_BLOCK = `  const rect = proj?.paneRect?.(d.paneId) ?? nul
       return { x, top, align, vAlign };
     }`;
 
+const OLD_D_CALLSITE_FS = 'const fs = namedFontSize(d.text?.size ?? "normal");';
+const NEW_D_CALLSITE_FS = 'const fs = resolveTextFontSize(d.text, "normal");';
+const EXPECTED_D_CALLSITE_FS_COUNT = 2;
+
+const OLD_V4_BOX_SIG = `function labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx) {
+  const padX = 8;
+  const padY = 6;
+  const boxW = Math.max(0, maxX - minX);
+  const boxH = Math.max(0, maxY - minY);
+  const maxWidth = Math.max(0, boxW - padX * 2);
+  const hAlign = normalizeLabelHAlign(text.hAlign, "center");
+  const vAlign = normalizeLabelVAlign(text.vAlign, "center");`;
+
+const NEW_V5_BOX_SIG = `function labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx, defaultVAlign = "center") {
+  const padX = 8;
+  const padY = 6;
+  const boxW = Math.max(0, maxX - minX);
+  const boxH = Math.max(0, maxY - minY);
+  const maxWidth = Math.max(0, boxW - padX * 2);
+  const hAlign = normalizeLabelHAlign(text.hAlign, "center");
+  const vAlign = normalizeLabelVAlign(text.vAlign, defaultVAlign);`;
+
+const OLD_V4_HRAY_BLOCK = `      const leftX = pts[0][0] + 8;
+      const rightX = paneW !== null ? paneX + paneW - 10 : leftX;`;
+
+const NEW_V5_HRAY_BLOCK = `      const leftX = paneW !== null ? Math.max(paneX + 10, pts[0][0] + 8) : pts[0][0] + 8;
+      const rightX = paneW !== null ? Math.max(leftX, paneX + paneW - 10) : leftX;`;
+
+const OLD_V4_MULTI_RET = `      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx);`;
+const NEW_V5_MULTI_RET = `      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx, d.type === "datepricerange" ? "top" : "center");`;
+
 /**
  * Memeriksa apakah seluruh transformasi patch sudah ada di dalam kode sumber chunk.
  * @param {string} source
@@ -642,10 +674,15 @@ export function verifyVelaTextPatch(source) {
   if (countOccurrences(source, NEW_CALLSITE_FS) !== EXPECTED_CALLSITE_FS_COUNT) {
     missing.push('resolveTextFontSize-callsites');
   }
+  if (countOccurrences(source, NEW_D_CALLSITE_FS) !== EXPECTED_D_CALLSITE_FS_COUNT) {
+    missing.push('resolveTextFontSize-d-callsites');
+  }
   if (!source.includes('function labelLayout(d, proj, ctx)')) missing.push('labelLayout');
   if (!source.includes(NEW_V3_HLINE_CASE)) missing.push('labelLayout-crossline');
   if (!source.includes(NEW_V3_MULTI_CASE)) missing.push('labelLayout-extended-types');
   if (!source.includes('const paneW = Number.isFinite(rect?.width)')) missing.push('labelLayout-pane-geometry-v4');
+  if (!source.includes(NEW_V5_HRAY_BLOCK)) missing.push('labelLayout-hray-clamp-v5');
+  if (!source.includes(NEW_V5_BOX_SIG)) missing.push('labelLayoutBox-default-valign-v5');
   if (!source.includes(NEW_MEASURE_BOX_CALL)) missing.push('measureBox-paintLabel');
   if (!source.includes('resolveTextBackgroundFill(text)')) missing.push('paintLabel-pill');
   if (!source.includes('if (bgFill) {') || source.includes('if (bgFill || (borderColor && borderWidth > 0)) {')) {
@@ -657,7 +694,7 @@ export function verifyVelaTextPatch(source) {
 
 /**
  * Menerapkan seluruh transformasi patch secara idempoten ke teks sumber `chunk-HMHA733L.js`,
- * termasuk upgrade aman dari marker V1/V2/V3 ke V4.
+ * termasuk upgrade aman dari marker V1/V2/V3/V4 ke V5.
  * @param {string} source
  * @returns {{ content: string; alreadyPatched: boolean }}
  */
@@ -670,16 +707,18 @@ export function applyVelaTextPatch(source) {
     return { content: source, alreadyPatched: true };
   }
 
-  // Upgrade in-place dari patch V1, V2, atau V3 ke V4 tanpa harus mengembalikan file asli terlebih dahulu
+  // Upgrade in-place dari patch V1, V2, V3, atau V4 ke V5 tanpa harus mengembalikan file asli terlebih dahulu
   if (
     source.includes(LEGACY_PATCH_MARKER_V1) ||
     source.includes(LEGACY_PATCH_MARKER_V2) ||
-    source.includes(LEGACY_PATCH_MARKER_V3)
+    source.includes(LEGACY_PATCH_MARKER_V3) ||
+    source.includes(LEGACY_PATCH_MARKER_V4)
   ) {
     let upgraded = source
       .replace(LEGACY_PATCH_MARKER_V1, PATCH_MARKER)
       .replace(LEGACY_PATCH_MARKER_V2, PATCH_MARKER)
-      .replace(LEGACY_PATCH_MARKER_V3, PATCH_MARKER);
+      .replace(LEGACY_PATCH_MARKER_V3, PATCH_MARKER)
+      .replace(LEGACY_PATCH_MARKER_V4, PATCH_MARKER);
     if (upgraded.includes(OLD_V1_PILL_BLOCK)) {
       upgraded = upgraded.replace(OLD_V1_PILL_BLOCK, NEW_V2_PILL_BLOCK);
     }
@@ -695,9 +734,31 @@ export function applyVelaTextPatch(source) {
     if (upgraded.includes(OLD_V3_PANE_GEOM_BLOCK)) {
       upgraded = upgraded.replace(OLD_V3_PANE_GEOM_BLOCK, NEW_V4_PANE_GEOM_BLOCK);
     }
+    if (upgraded.includes(OLD_V4_BOX_SIG)) {
+      upgraded = upgraded.replace(OLD_V4_BOX_SIG, NEW_V5_BOX_SIG);
+    }
+    if (upgraded.includes(OLD_V4_HRAY_BLOCK)) {
+      upgraded = upgraded.replace(OLD_V4_HRAY_BLOCK, NEW_V5_HRAY_BLOCK);
+    }
+    if (!upgraded.includes(NEW_V5_MULTI_RET) && upgraded.includes(OLD_V4_MULTI_RET)) {
+      const boxRetIdx = upgraded.indexOf('case "box":');
+      const multiRetIdx = upgraded.indexOf(OLD_V4_MULTI_RET, boxRetIdx + 1);
+      if (multiRetIdx !== -1) {
+        const nextRetIdx = upgraded.indexOf(OLD_V4_MULTI_RET, multiRetIdx + 1);
+        if (nextRetIdx !== -1) {
+          upgraded =
+            upgraded.slice(0, nextRetIdx) +
+            NEW_V5_MULTI_RET +
+            upgraded.slice(nextRetIdx + OLD_V4_MULTI_RET.length);
+        }
+      }
+    }
+    if (countOccurrences(upgraded, OLD_D_CALLSITE_FS) === EXPECTED_D_CALLSITE_FS_COUNT) {
+      upgraded = upgraded.replaceAll(OLD_D_CALLSITE_FS, NEW_D_CALLSITE_FS);
+    }
     const check = verifyVelaTextPatch(upgraded);
     if (!check.ok) {
-      throw new Error(`Upgrade patch ke V4 gagal: ${check.missing.join(', ')}`);
+      throw new Error(`Upgrade patch ke V5 gagal: ${check.missing.join(', ')}`);
     }
     return { content: upgraded, alreadyPatched: false };
   }
@@ -716,6 +777,11 @@ export function applyVelaTextPatch(source) {
     throw new Error(`Jumlah callsite namedFontSize tidak sesuai: ditemukan ${fsCallCount}, diharapkan ${EXPECTED_CALLSITE_FS_COUNT}.`);
   }
   out = out.replaceAll(OLD_CALLSITE_FS, NEW_CALLSITE_FS);
+  const dFsCallCount = countOccurrences(out, OLD_D_CALLSITE_FS);
+  if (dFsCallCount !== EXPECTED_D_CALLSITE_FS_COUNT) {
+    throw new Error(`Jumlah callsite namedFontSize(d.text) tidak sesuai: ditemukan ${dFsCallCount}, diharapkan ${EXPECTED_D_CALLSITE_FS_COUNT}.`);
+  }
+  out = out.replaceAll(OLD_D_CALLSITE_FS, NEW_D_CALLSITE_FS);
 
   // 3. Upgrade labelLayout
   if (countOccurrences(out, OLD_LABEL_LAYOUT) !== 1) {
@@ -774,20 +840,25 @@ function parseCliArgs(argv) {
 
 /**
  * Menghapus cache pre-bundle Vite jika ada agar chunk Vela hasil patch ikut terbaca di dev server.
+ * Memeriksa kode runtime (bukan komentar marker yang dihapus esbuild) dan menurunkan lokasi
+ * `node_modules/.vite` dari `pkgPath` agar aman dipanggil dari direktori kerja mana pun.
  * @param {boolean} force
+ * @param {string} pkgPath
  */
-function invalidateViteCacheIfNeeded(force) {
-  const viteCacheDir = path.resolve('node_modules/.vite');
+function invalidateViteCacheIfNeeded(force, pkgPath) {
+  const nodeModulesDir = path.resolve(path.dirname(pkgPath), '..', '..');
+  const viteCacheDir = path.join(nodeModulesDir, '.vite');
   if (!fs.existsSync(viteCacheDir)) return;
   if (!force) {
     const depsDir = path.join(viteCacheDir, 'deps');
     if (!fs.existsSync(depsDir)) return;
-    const velaChunks = fs
+    const jsChunks = fs
       .readdirSync(depsDir)
-      .filter((name) => name.startsWith('chunk-HMHA733L') && name.endsWith('.js'));
-    const hasStaleChunk = velaChunks.some((name) => {
+      .filter((name) => name.endsWith('.js'));
+    const hasStaleChunk = jsChunks.some((name) => {
       const content = fs.readFileSync(path.join(depsDir, name), 'utf8');
-      return !content.includes(PATCH_MARKER);
+      if (!content.includes('function labelLayout(')) return false;
+      return !content.includes('defaultVAlign = "center"') || !content.includes('const paneW =');
     });
     if (!hasStaleChunk) return;
   }
@@ -850,13 +921,13 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
     const isDefaultTarget = !target && !env.VELA_CHUNK_PATH;
     const { content, alreadyPatched } = applyVelaTextPatch(source);
     if (alreadyPatched) {
-      if (isDefaultTarget) invalidateViteCacheIfNeeded(false);
+      if (isDefaultTarget) invalidateViteCacheIfNeeded(false, pkgPath);
       console.log(`[vela-patch] Sudah terpasang pada ${chunkPath} (idempoten).`);
       return 0;
     }
     fs.writeFileSync(chunkPath, content, 'utf8');
     console.log(`[vela-patch] Berhasil menerapkan patch teks ke ${chunkPath}.`);
-    if (isDefaultTarget) invalidateViteCacheIfNeeded(true);
+    if (isDefaultTarget) invalidateViteCacheIfNeeded(true, pkgPath);
     return 0;
   } catch (err) {
     console.error(`[vela-patch] Gagal menerapkan patch: ${err instanceof Error ? err.message : String(err)}`);

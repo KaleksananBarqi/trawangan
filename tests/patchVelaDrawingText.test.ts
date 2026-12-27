@@ -377,7 +377,7 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
     assert.equal(hlineRight.x, 790);
     assert.equal(hlineRight.top, 204);
 
-    // hray
+    // hray normal
     const hrayMid = rt.labelLayout({
       type: 'hray',
       paneId: 'main',
@@ -386,6 +386,25 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
     }, proj);
     assert.equal(hrayMid.x, (208 + 790) / 2);
     assert.equal(hrayMid.top, 104);
+
+    // hray di-pan jauh ke kiri (pts[0][0] negatif) tetap ter-clamp di dalam viewport
+    const hrayPannedLeft = rt.labelLayout({
+      type: 'hray',
+      paneId: 'main',
+      text: { value: 'Ray', fontSize: 14, hAlign: 'left', vAlign: 'top' },
+      handlePoints: () => [[-500, 100]],
+    }, proj);
+    assert.equal(hrayPannedLeft.x, 10);
+    assert.ok(Number.isFinite(hrayPannedLeft.x) && Number.isFinite(hrayPannedLeft.top));
+
+    // hray di-pan ke kanan melewati lebar pane tidak membalik leftX > rightX
+    const hrayPannedRight = rt.labelLayout({
+      type: 'hray',
+      paneId: 'main',
+      text: { value: 'Ray', fontSize: 14, hAlign: 'right', vAlign: 'top' },
+      handlePoints: () => [[950, 100]],
+    }, proj);
+    assert.equal(hrayPannedRight.x, 958);
 
     // vline
     const vline = rt.labelLayout({
@@ -573,8 +592,8 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
         '      const x = rect\n        ? hAlign === "left" ? rect.x + 10 : hAlign === "right" ? rect.x + rect.width - 10 : rect.x + rect.width / 2\n        : pts[0][0] + 8;'
       )
       .replace(
-        '      const rightX = paneW !== null ? paneX + paneW - 10 : leftX;',
-        '      const rightX = rect ? rect.x + rect.width - 10 : leftX;'
+        '      const leftX = paneW !== null ? Math.max(paneX + 10, pts[0][0] + 8) : pts[0][0] + 8;\n      const rightX = paneW !== null ? Math.max(leftX, paneX + paneW - 10) : leftX;',
+        '      const leftX = pts[0][0] + 8;\n      const rightX = rect ? rect.x + rect.width - 10 : leftX;'
       )
       .replace(
         '      const top = paneH !== null\n        ? vAlign === "top" ? paneY + 10 : vAlign === "bottom" ? paneY + paneH - 10 - totalH : paneY + paneH / 2 - totalH / 2\n        : pts[0][1] + 10;',
@@ -588,7 +607,16 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
       .replace(
         '    if (d instanceof MeasureBox) {\n      this.paintMeasureBox(ctx, d, proj, theme);\n      this.paintLabel(ctx, d, proj, theme);\n      return;\n    }',
         '    if (d instanceof MeasureBox) {\n      this.paintMeasureBox(ctx, d, proj, theme);\n      return;\n    }'
-      );
+      )
+      .replace(
+        'function labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx, defaultVAlign = "center") {\n  const padX = 8;\n  const padY = 6;\n  const boxW = Math.max(0, maxX - minX);\n  const boxH = Math.max(0, maxY - minY);\n  const maxWidth = Math.max(0, boxW - padX * 2);\n  const hAlign = normalizeLabelHAlign(text.hAlign, "center");\n  const vAlign = normalizeLabelVAlign(text.vAlign, defaultVAlign);',
+        'function labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx) {\n  const padX = 8;\n  const padY = 6;\n  const boxW = Math.max(0, maxX - minX);\n  const boxH = Math.max(0, maxY - minY);\n  const maxWidth = Math.max(0, boxW - padX * 2);\n  const hAlign = normalizeLabelHAlign(text.hAlign, "center");\n  const vAlign = normalizeLabelVAlign(text.vAlign, "center");'
+      )
+      .replace(
+        '      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx, d.type === "datepricerange" ? "top" : "center");',
+        '      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx);'
+      )
+      .replaceAll('const fs = resolveTextFontSize(d.text, "normal");', 'const fs = namedFontSize(d.text?.size ?? "normal");');
     assert.equal(verifyVelaTextPatch(syntheticV1).ok, false);
     const upgraded = applyVelaTextPatch(syntheticV1);
     assert.equal(upgraded.alreadyPatched, false);
@@ -636,6 +664,23 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
       true,
       'MeasureBox (datepricerange) wajib memanggil paintLabel'
     );
+    assert.equal(
+      patchedChunk.includes('const fs = namedFontSize(d.text?.size ?? "normal");'),
+      false,
+      'paintMeasureBox dan paintPosition tidak boleh lagi memakai namedFontSize untuk d.text'
+    );
+
+    // datepricerange default ke vAlign "top" agar tidak menimpa angka pengukuran di tengah kotak
+    const measureDefault = rt.labelLayout(
+      {
+        type: 'datepricerange',
+        paneId: 'price',
+        text: { value: 'Swing', size: 'normal', hAlign: 'center' },
+        handlePoints: () => [[100, 100], [300, 260]],
+      },
+      proj
+    );
+    assert.equal(measureDefault.top, 106);
   });
 
   it('12. dblClick memancarkan trawangan:edit-drawing-text dan melewati editTextInline bila preventDefault', () => {

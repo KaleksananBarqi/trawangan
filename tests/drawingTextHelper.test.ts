@@ -305,6 +305,18 @@ describe('WS4: drawingTextHelper (kontrak tipografi terpadu)', () => {
     assert.equal(withoutExisting.value, 'OB 1H');
     assert.equal(withoutExisting.fontSize, 20);
     assert.equal(withoutExisting.bold, true);
+
+    // Template parsial (hanya value) tidak boleh menimpa gaya eksisting
+    const partialTpl = mergeDrawingTextTemplateStyle(
+      { value: 'SL' },
+      { value: 'Lama', fontSize: 28, color: '#EF4444', bold: true, hAlign: 'right', vAlign: 'bottom' }
+    );
+    assert.equal(partialTpl.value, 'SL');
+    assert.equal(partialTpl.fontSize, 28);
+    assert.equal(partialTpl.color, '#EF4444');
+    assert.equal(partialTpl.bold, true);
+    assert.equal(partialTpl.hAlign, 'right');
+    assert.equal(partialTpl.vAlign, 'bottom');
   });
 
   it('6. mengenali seluruh tipe drawing ber-teks secara akurat', () => {

@@ -205,6 +205,12 @@
       case 'flattopbottom':
       case 'regressionchannel':
         return { title: withLabel(drawing.name || drawing.type), icon: SlidersHorizontal, subtitle: priceStr };
+      case 'gannbox':
+        return { title: withLabel('Gann Box'), icon: SlidersHorizontal, subtitle: priceStr };
+      case 'gannsquare':
+        return { title: withLabel('Gann Square'), icon: SlidersHorizontal, subtitle: priceStr };
+      case 'datepricerange':
+        return { title: withLabel('Rentang Harga & Waktu'), icon: SlidersHorizontal, subtitle: priceStr };
       case 'position':
         return { title: 'Posisi Long/Short', icon: TrendingUp, subtitle: priceStr };
       case 'text':

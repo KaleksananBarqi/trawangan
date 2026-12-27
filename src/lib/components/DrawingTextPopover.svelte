@@ -835,12 +835,12 @@
 
   .dtxt-chip.is-active {
     background-color: var(--brand-primary, #ff69b4);
-    color: var(--on-brand-primary, #0b0f17);
+    color: var(--on-brand-primary, #0F0F0F);
   }
 
   .dtxt-chip.is-active:hover {
     background-color: var(--brand-primary, #ff69b4);
-    color: var(--on-brand-primary, #0b0f17);
+    color: var(--on-brand-primary, #0F0F0F);
     filter: brightness(1.06);
   }
 
@@ -873,12 +873,12 @@
 
   .dtxt-toggle-btn.is-active {
     background-color: var(--brand-primary, #ff69b4);
-    color: var(--on-brand-primary, #0b0f17);
+    color: var(--on-brand-primary, #0F0F0F);
   }
 
   .dtxt-toggle-btn.is-active:hover {
     background-color: var(--brand-primary, #ff69b4);
-    color: var(--on-brand-primary, #0b0f17);
+    color: var(--on-brand-primary, #0F0F0F);
     filter: brightness(1.06);
   }
 
@@ -1048,7 +1048,8 @@
   }
 
   .dtxt-popover button:focus-visible,
-  .dtxt-popover input:focus-visible {
+  .dtxt-popover input:focus-visible,
+  .dtxt-popover textarea:focus-visible {
     outline: 1.5px solid var(--border-focus);
     outline-offset: 1px;
   }

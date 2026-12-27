@@ -508,14 +508,26 @@ export function mergeDrawingTextTemplateStyle(
   existingText?: unknown
 ): NormalizedDrawingText {
   const normalizedExisting = existingText ? normalizeDrawingText(existingText) : null;
-  const normalizedTpl = normalizeDrawingText(templateText);
-  const tplValue = normalizedTpl.value ?? '';
-  const hasTemplateValue = tplValue.trim().length > 0;
+  // Gunakan existingText sebagai base agar field yang tidak disetel pada template parsial tetap utuh
+  const merged = normalizeDrawingText(templateText, existingText);
+  const tplObj =
+    templateText && typeof templateText === 'object'
+      ? (templateText as Record<string, unknown>)
+      : null;
+  const rawTplValue =
+    typeof templateText === 'string'
+      ? templateText
+      : typeof tplObj?.value === 'string'
+        ? tplObj.value
+        : typeof tplObj?.content === 'string'
+          ? tplObj.content
+          : '';
+  const hasTemplateValue = rawTplValue.trim().length > 0;
   const existingValue = normalizedExisting?.value ?? '';
 
   return {
-    ...normalizedTpl,
-    value: hasTemplateValue ? tplValue : existingValue,
+    ...merged,
+    value: hasTemplateValue ? rawTplValue : existingValue,
   };
 }
 
