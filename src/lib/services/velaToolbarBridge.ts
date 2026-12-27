@@ -43,16 +43,19 @@ export interface OpenTextPopoverPayload {
   anchorRect: ToolbarRect;
 }
 
+export interface VelaToolbarBridgeLabels {
+  buttonTitle?: string;
+  buttonAriaLabel?: string;
+}
+
 export interface VelaToolbarBridgeOptions {
   container: HTMLElement;
   getSelectedDrawing: () => SelectedDrawingSummary | null;
   isTextPopoverOpen: () => boolean;
   onToggleTextPopover: (anchorRect: ToolbarRect) => void;
   onOpenTextPopover: (payload: OpenTextPopoverPayload) => void;
-  labels?: {
-    buttonTitle?: string;
-    buttonAriaLabel?: string;
-  };
+  labels?: VelaToolbarBridgeLabels;
+  getLabels?: () => VelaToolbarBridgeLabels;
 }
 
 export interface VelaToolbarBridge {
@@ -198,10 +201,16 @@ function findInsertionReference(bar: HTMLElement): HTMLElement | null {
  */
 export function createVelaToolbarBridge(options: VelaToolbarBridgeOptions): VelaToolbarBridge {
   const { container, getSelectedDrawing, isTextPopoverOpen, onToggleTextPopover, onOpenTextPopover } = options;
-  const buttonTitle = options.labels?.buttonTitle ?? 'Teks & Tipografi (F2)';
-  const buttonAriaLabel = options.labels?.buttonAriaLabel ?? 'Atur Teks & Tipografi';
 
   let destroyed = false;
+
+  function resolveLabels(): { buttonTitle: string; buttonAriaLabel: string } {
+    const dynamic = options.getLabels?.();
+    return {
+      buttonTitle: dynamic?.buttonTitle ?? options.labels?.buttonTitle ?? 'Teks & Tipografi (F2)',
+      buttonAriaLabel: dynamic?.buttonAriaLabel ?? options.labels?.buttonAriaLabel ?? 'Atur Teks & Tipografi',
+    };
+  }
 
   function findDpop(): HTMLElement | null {
     return container.querySelector('.vela-dpop') as HTMLElement | null;
@@ -240,6 +249,7 @@ export function createVelaToolbarBridge(options: VelaToolbarBridgeOptions): Vela
   }
 
   function createTextButton(): HTMLButtonElement {
+    const { buttonTitle, buttonAriaLabel } = resolveLabels();
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'vela-dpop-btn trawangan-dpop-text-btn';
@@ -305,6 +315,7 @@ export function createVelaToolbarBridge(options: VelaToolbarBridgeOptions): Vela
       btn.setAttribute('data-has-text', hasTextStr);
     }
 
+    const { buttonTitle, buttonAriaLabel } = resolveLabels();
     const active = isTextPopoverOpen();
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');

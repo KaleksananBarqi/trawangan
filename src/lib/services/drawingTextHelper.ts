@@ -129,6 +129,23 @@ export const ALIGNMENT_CAPABLE_DRAWING_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Daftar tipe drawing garis miring/linear yang menempatkan label sepanjang segmen.
+ */
+export const LINEAR_DRAWING_TYPES: ReadonlySet<string> = new Set([
+  'trendline',
+  'ray',
+  'extendedline',
+  'infoline',
+  'trendangle',
+  'arrow',
+]);
+
+/**
+ * Daftar tipe drawing garis horizontal.
+ */
+export const HORIZONTAL_LINE_TYPES: ReadonlySet<string> = new Set(['hline', 'hray']);
+
+/**
  * Alias kompatibilitas mundur menuju `PLATE_STYLE_DRAWING_TYPES`.
  * Shape seperti `box` kini memakai `LABEL_PILL_DRAWING_TYPES` agar fill shape tetap terpisah dari pill teks.
  */
@@ -183,6 +200,22 @@ export function supportsAlignmentControls(type: string | null | undefined): bool
 export function supportsTextPill(type: string | null | undefined): boolean {
   if (!type || typeof type !== 'string') return false;
   return LABEL_PILL_DRAWING_TYPES.has(type.trim().toLowerCase());
+}
+
+/**
+ * Memeriksa apakah tipe drawing termasuk garis miring/linear yang memakai posisi Pangkal/Tengah/Ujung.
+ */
+export function isLinearDrawingType(type: string | null | undefined): boolean {
+  if (!type || typeof type !== 'string') return false;
+  return LINEAR_DRAWING_TYPES.has(type.trim().toLowerCase());
+}
+
+/**
+ * Memeriksa apakah tipe drawing termasuk garis horizontal (`hline` atau `hray`).
+ */
+export function isHorizontalLineType(type: string | null | undefined): boolean {
+  if (!type || typeof type !== 'string') return false;
+  return HORIZONTAL_LINE_TYPES.has(type.trim().toLowerCase());
 }
 
 /**

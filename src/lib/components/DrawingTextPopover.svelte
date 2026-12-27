@@ -8,6 +8,8 @@
     MAX_DRAWING_FONT_SIZE,
     clampDrawingFontSize,
     fontSizeToVelaSize,
+    isHorizontalLineType,
+    isLinearDrawingType,
     normalizeDrawingText,
     supportsAlignmentControls,
     supportsTextPill,
@@ -38,28 +40,19 @@
   // 7 chip ukuran cepat 1 baris sesuai spesifikasi Neo-Quant v2
   const QUICK_FONT_SIZES = [10, 12, 14, 16, 18, 24, 32] as const;
 
-  const LINEAR_DRAWING_TYPES = new Set([
-    'trendline',
-    'ray',
-    'extendedline',
-    'infoline',
-    'trendangle',
-    'arrow',
-  ]);
-  const HORIZONTAL_LINE_TYPES = new Set(['hline', 'hray']);
-
   let textareaEl: HTMLTextAreaElement | null = $state(null);
   let lastNonTransparentBg = $state('#1e293b');
   let lastPillOpacity = $state(0.75);
   let fallbackThemeTextColor = $state('#F7F7F7');
   let lastHandledFocusTrigger = $state(-1);
+  let fontSizeDraft = $state('12');
+  let isFontSizeFocused = $state(false);
 
   let currentText = $derived(drawingText ?? normalizeDrawingText(drawing?.text));
-  let drawingTypeLower = $derived(String(drawing?.type ?? '').trim().toLowerCase());
   let canAlign = $derived(supportsAlignmentControls(drawing?.type));
   let canPill = $derived(supportsTextPill(drawing?.type));
-  let isLinearType = $derived(LINEAR_DRAWING_TYPES.has(drawingTypeLower));
-  let isLineVerticalType = $derived(isLinearType || HORIZONTAL_LINE_TYPES.has(drawingTypeLower));
+  let isLinearType = $derived(isLinearDrawingType(drawing?.type));
+  let isLineVerticalType = $derived(isLinearType || isHorizontalLineType(drawing?.type));
 
   let hasPillBg = $derived.by(() => {
     const raw = currentText.backgroundColor?.trim().toLowerCase() ?? '';
@@ -84,17 +77,29 @@
 
   let headerLabel = $derived(toolLabel || String(drawing?.type ?? '').trim());
 
-  let hAlignOptions = $derived<ReadonlyArray<{ value: DrawingTextHAlign; label: string }>>(
+  let hAlignOptions = $derived<ReadonlyArray<{ value: DrawingTextHAlign; label: string; title: string }>>(
     isLinearType
       ? [
-          { value: 'left', label: $tr('Pangkal', 'Pangkal', 'Start') },
-          { value: 'center', label: $tr('Tengah', 'Tengah', 'Middle') },
-          { value: 'right', label: $tr('Ujung', 'Ujung', 'End') },
+          {
+            value: 'left',
+            label: $tr('Pangkal', 'Pangkal', 'Start'),
+            title: $tr('Sisi kiwa garis (visual)', 'Sisi kiri garis (visual)', 'Visual left side of line'),
+          },
+          {
+            value: 'center',
+            label: $tr('Tengah', 'Tengah', 'Middle'),
+            title: $tr('Tengah garis', 'Tengah garis', 'Middle of line'),
+          },
+          {
+            value: 'right',
+            label: $tr('Ujung', 'Ujung', 'End'),
+            title: $tr('Sisi tengen garis (visual)', 'Sisi kanan garis (visual)', 'Visual right side of line'),
+          },
         ]
       : [
-          { value: 'left', label: $tr('Kiri', 'Kiri', 'Left') },
-          { value: 'center', label: $tr('Tengah', 'Tengah', 'Center') },
-          { value: 'right', label: $tr('Kanan', 'Kanan', 'Right') },
+          { value: 'left', label: $tr('Kiri', 'Kiri', 'Left'), title: $tr('Rata kiwa', 'Rata kiri', 'Align left') },
+          { value: 'center', label: $tr('Tengah', 'Tengah', 'Center'), title: $tr('Rata tengah', 'Rata tengah', 'Align center') },
+          { value: 'right', label: $tr('Kanan', 'Kanan', 'Right'), title: $tr('Rata tengen', 'Rata kanan', 'Align right') },
         ]
   );
 
@@ -134,8 +139,11 @@
     onUpdateText(patch);
   }
 
-  function setFontSize(nextSize: number) {
+  function setFontSize(nextSize: number, syncDraft = true) {
     const clamped = clampDrawingFontSize(nextSize);
+    if (syncDraft) {
+      fontSizeDraft = String(clamped);
+    }
     applyPatch({
       fontSize: clamped,
       size: fontSizeToVelaSize(clamped),
@@ -144,8 +152,50 @@
 
   function handleFontSizeInput(e: Event) {
     const raw = (e.currentTarget as HTMLInputElement).value;
-    if (raw === '') return;
-    setFontSize(Number(raw));
+    fontSizeDraft = raw;
+    const trimmed = raw.trim();
+    // Jangan clamp ketikan sementara seperti '1' saat pengguna sedang mengetik '16'.
+    if (!trimmed || !/^-?\d+$/.test(trimmed)) return;
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isFinite(parsed) && parsed >= MIN_DRAWING_FONT_SIZE && parsed <= MAX_DRAWING_FONT_SIZE) {
+      setFontSize(parsed, false);
+    }
+  }
+
+  function commitFontSizeDraft() {
+    isFontSizeFocused = false;
+    const trimmed = fontSizeDraft.trim();
+    const parsed = trimmed.length > 0 ? Number(trimmed) : currentText.fontSize;
+    const clamped = clampDrawingFontSize(Number.isFinite(parsed) ? parsed : currentText.fontSize);
+    fontSizeDraft = String(clamped);
+    if (clamped !== currentText.fontSize) {
+      setFontSize(clamped, true);
+    }
+  }
+
+  function handleFontSizeKeydown(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      commitFontSizeDraft();
+      (e.currentTarget as HTMLInputElement).blur();
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      isFontSizeFocused = false;
+      fontSizeDraft = String(currentText.fontSize);
+      onClose?.(true);
+    }
+  }
+
+  function refreshFallbackThemeTextColor() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const cssColor = getComputedStyle(document.documentElement).getPropertyValue('--text-main').trim();
+    if (cssColor) {
+      fallbackThemeTextColor = toSafeHexColor(cssColor, fallbackThemeTextColor);
+    }
   }
 
   function handleTogglePill(checked: boolean) {
@@ -216,6 +266,21 @@
     }
   });
 
+  // Sinkronkan draft input ukuran font dari nilai drawing saat input tidak sedang fokus.
+  $effect(() => {
+    const synced = String(currentText.fontSize);
+    if (!isFontSizeFocused && fontSizeDraft !== synced) {
+      fontSizeDraft = synced;
+    }
+  });
+
+  // Segarkan warna teks fallback tema saat popover dibuka ulang atau drawing berganti.
+  $effect(() => {
+    void drawing?.id;
+    void focusTrigger;
+    refreshFallbackThemeTextColor();
+  });
+
   // Fokus ulang textarea saat dipicu oleh double-click / F2 selama popover sudah terbuka.
   $effect(() => {
     if (focusTrigger > 0 && focusTrigger !== lastHandledFocusTrigger) {
@@ -225,13 +290,24 @@
   });
 
   onMount(() => {
-    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-      const cssColor = getComputedStyle(document.documentElement).getPropertyValue('--text-main').trim();
-      if (cssColor) {
-        fallbackThemeTextColor = toSafeHexColor(cssColor, fallbackThemeTextColor);
+    refreshFallbackThemeTextColor();
+    const observer =
+      typeof MutationObserver !== 'undefined' && typeof document !== 'undefined'
+        ? new MutationObserver(() => {
+            refreshFallbackThemeTextColor();
+          })
+        : null;
+    if (observer && typeof document !== 'undefined') {
+      const attrs = ['class', 'data-theme', 'style'];
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: attrs });
+      if (document.body) {
+        observer.observe(document.body, { attributes: true, attributeFilter: attrs });
       }
     }
     void tick().then(() => focusTextareaAtEnd());
+    return () => {
+      observer?.disconnect();
+    };
   });
 </script>
 
@@ -315,10 +391,15 @@
           min={MIN_DRAWING_FONT_SIZE}
           max={MAX_DRAWING_FONT_SIZE}
           step="1"
-          value={currentText.fontSize}
+          value={fontSizeDraft}
           aria-label={$tr('Ukuran font piksel', 'Ukuran font piksel', 'Font size pixels')}
+          onfocus={() => {
+            isFontSizeFocused = true;
+            fontSizeDraft = String(currentText.fontSize);
+          }}
           oninput={handleFontSizeInput}
-          onchange={handleFontSizeInput}
+          onblur={commitFontSizeDraft}
+          onkeydown={handleFontSizeKeydown}
         />
         <button
           type="button"
@@ -407,6 +488,7 @@
             <button
               type="button"
               class="dtxt-seg-btn {currentText.hAlign === opt.value ? 'is-active' : ''}"
+              title={opt.title}
               aria-pressed={currentText.hAlign === opt.value}
               onclick={() => applyPatch({ hAlign: opt.value })}
               onkeydown={(e) =>
@@ -535,7 +617,8 @@
     color: var(--text-main);
     border: 1px solid var(--border-medium);
     border-radius: var(--radius-lg);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
+    /* Elevasi Level 2 DESIGN.md untuk popover desktop */
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
     font-family: var(--font-ui);
     user-select: none;
   }
@@ -751,8 +834,14 @@
   }
 
   .dtxt-chip.is-active {
-    background-color: color-mix(in srgb, var(--brand-primary) 18%, var(--bg-elevated));
-    color: var(--brand-primary);
+    background-color: var(--brand-primary, #ff69b4);
+    color: var(--on-brand-primary, #0b0f17);
+  }
+
+  .dtxt-chip.is-active:hover {
+    background-color: var(--brand-primary, #ff69b4);
+    color: var(--on-brand-primary, #0b0f17);
+    filter: brightness(1.06);
   }
 
   .dtxt-style-row {
@@ -783,8 +872,14 @@
   }
 
   .dtxt-toggle-btn.is-active {
-    background-color: color-mix(in srgb, var(--brand-primary) 18%, var(--bg-elevated));
-    color: var(--brand-primary);
+    background-color: var(--brand-primary, #ff69b4);
+    color: var(--on-brand-primary, #0b0f17);
+  }
+
+  .dtxt-toggle-btn.is-active:hover {
+    background-color: var(--brand-primary, #ff69b4);
+    color: var(--on-brand-primary, #0b0f17);
+    filter: brightness(1.06);
   }
 
   .dtxt-color-field {

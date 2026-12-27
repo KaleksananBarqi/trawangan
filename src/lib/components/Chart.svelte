@@ -280,6 +280,8 @@
     void drawingStateTick;
     return normalizeDrawingText(selectedDrawing?.text);
   });
+  let textToolbarBtnTitle = $derived($tr('Teks & Tipografi (F2)', 'Teks & Tipografi (F2)', 'Text & Typography (F2)'));
+  let textToolbarBtnAriaLabel = $derived($tr('Atur Teks & Tipografi', 'Atur Teks & Tipografi', 'Drawing Text & Typography'));
   let isSelectedTrendlineAlertable = $derived.by(() => {
     return extractTrendlineGeometryFromDrawing(selectedDrawing) !== null;
   });
@@ -490,9 +492,9 @@
     if (!isSelectedTextSettingsOpen) return;
     isSelectedTextSettingsOpen = false;
     if (returnFocus) {
-      const target = chartContainer?.querySelector('canvas') ?? chartWrapperEl;
-      if (target && typeof (target as HTMLElement).focus === 'function') {
-        (target as HTMLElement).focus();
+      const target = chartWrapperEl ?? chartContainer;
+      if (target && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true });
       }
     }
   }
@@ -520,11 +522,13 @@
     updateTextPopoverPosition();
   }
 
-  // Sinkronkan tombol T di `.vela-dpop` saat seleksi, isi teks, atau status popover berubah.
+  // Sinkronkan tombol T di `.vela-dpop` saat seleksi, isi teks, bahasa, atau status popover berubah.
   $effect(() => {
     void selectedDrawingId;
     void selectedDrawingText.value;
     void isSelectedTextSettingsOpen;
+    void textToolbarBtnTitle;
+    void textToolbarBtnAriaLabel;
     velaToolbarBridge?.sync();
   });
 
@@ -582,12 +586,15 @@
           if (selectedDrawingId !== id) {
             selectedDrawingId = id;
           }
+          if (chartDrawingController.getSelectedDrawingId() !== id) {
+            chartDrawingController.selectDrawing(id);
+          }
           openTextPopover(anchorRect);
         },
-        labels: {
-          buttonTitle: 'Teks & Tipografi (F2)',
-          buttonAriaLabel: 'Atur Teks & Tipografi',
-        },
+        getLabels: () => ({
+          buttonTitle: textToolbarBtnTitle,
+          buttonAriaLabel: textToolbarBtnAriaLabel,
+        }),
       });
       chartContainer.addEventListener('pointermove', handleCutoffPointerMove);
       chartContainer.addEventListener('mouseleave', handleCutoffPointerLeave);
@@ -1614,6 +1621,7 @@
   onpaste={handleCanvasPaste}
   ondblclick={handleContainerDblClick}
   role="region"
+  tabindex="-1"
   aria-label="Area Grafik Utama"
 >
   <!-- Lapisan Watermark Keamanan Live Canvas (Diletakkan di lapisan belakang candlestick / z-index 0) -->

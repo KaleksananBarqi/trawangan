@@ -20,7 +20,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V1 */';
+export const LEGACY_PATCH_MARKER_V1 = '/* TRAWANGAN_VELA_TEXT_PATCH_V1 */';
+export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V2 */';
 export const EXPECTED_VELA_VERSION = '0.8.3';
 
 const DEFAULT_CHUNK_REL = path.join('node_modules', '@luxalgo', 'vela', 'dist', 'chunk-HMHA733L.js');
@@ -334,7 +335,7 @@ const NEW_PAINT_LABEL = `  paintLabel(ctx, d, proj, theme) {
     const bgFill = resolveTextBackgroundFill(text);
     const borderWidth = typeof text.borderWidth === "number" && Number.isFinite(text.borderWidth) && text.borderWidth > 0 ? text.borderWidth : 0;
     const borderColor = typeof text.borderColor === "string" && text.borderColor.trim() ? text.borderColor.trim() : null;
-    if (bgFill || (borderColor && borderWidth > 0)) {
+    if (bgFill) {
       const maxLineW = Math.max(0, ...lines.map((l) => ctx.measureText(l).width));
       if (maxLineW > 0) {
         const pPadX = 6;
@@ -353,10 +354,8 @@ const NEW_PAINT_LABEL = `  paintLabel(ctx, d, proj, theme) {
         } else {
           ctx.rect(pillX, pillY, pillW, pillH);
         }
-        if (bgFill) {
-          ctx.fillStyle = bgFill;
-          ctx.fill();
-        }
+        ctx.fillStyle = bgFill;
+        ctx.fill();
         if (borderColor && borderWidth > 0) {
           ctx.save();
           ctx.setLineDash([]);
@@ -421,6 +420,72 @@ function countOccurrences(haystack, needle) {
   return count;
 }
 
+const OLD_V1_PILL_BLOCK = `    if (bgFill || (borderColor && borderWidth > 0)) {
+      const maxLineW = Math.max(0, ...lines.map((l) => ctx.measureText(l).width));
+      if (maxLineW > 0) {
+        const pPadX = 6;
+        const pPadY = 3;
+        const pillW = maxLineW + pPadX * 2;
+        const pillH = lines.length * lh + pPadY * 2;
+        const pillX = layout.align === "center"
+          ? layout.x - maxLineW / 2 - pPadX
+          : layout.align === "right"
+            ? layout.x - maxLineW - pPadX
+            : layout.x - pPadX;
+        const pillY = top - pPadY;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+        } else {
+          ctx.rect(pillX, pillY, pillW, pillH);
+        }
+        if (bgFill) {
+          ctx.fillStyle = bgFill;
+          ctx.fill();
+        }
+        if (borderColor && borderWidth > 0) {
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.lineWidth = borderWidth;
+          ctx.strokeStyle = borderColor;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }`;
+
+const NEW_V2_PILL_BLOCK = `    if (bgFill) {
+      const maxLineW = Math.max(0, ...lines.map((l) => ctx.measureText(l).width));
+      if (maxLineW > 0) {
+        const pPadX = 6;
+        const pPadY = 3;
+        const pillW = maxLineW + pPadX * 2;
+        const pillH = lines.length * lh + pPadY * 2;
+        const pillX = layout.align === "center"
+          ? layout.x - maxLineW / 2 - pPadX
+          : layout.align === "right"
+            ? layout.x - maxLineW - pPadX
+            : layout.x - pPadX;
+        const pillY = top - pPadY;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+        } else {
+          ctx.rect(pillX, pillY, pillW, pillH);
+        }
+        ctx.fillStyle = bgFill;
+        ctx.fill();
+        if (borderColor && borderWidth > 0) {
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.lineWidth = borderWidth;
+          ctx.strokeStyle = borderColor;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }`;
+
 /**
  * Memeriksa apakah seluruh transformasi patch sudah ada di dalam kode sumber chunk.
  * @param {string} source
@@ -437,12 +502,16 @@ export function verifyVelaTextPatch(source) {
   }
   if (!source.includes('function labelLayout(d, proj, ctx)')) missing.push('labelLayout');
   if (!source.includes('resolveTextBackgroundFill(text)')) missing.push('paintLabel-pill');
+  if (!source.includes('if (bgFill) {') || source.includes('if (bgFill || (borderColor && borderWidth > 0)) {')) {
+    missing.push('paintLabel-pill-guard-v2');
+  }
   if (!source.includes('trawangan:edit-drawing-text')) missing.push('dblClick-hook');
   return { ok: missing.length === 0, missing };
 }
 
 /**
- * Menerapkan seluruh transformasi patch secara idempoten ke teks sumber `chunk-HMHA733L.js`.
+ * Menerapkan seluruh transformasi patch secara idempoten ke teks sumber `chunk-HMHA733L.js`,
+ * termasuk upgrade aman dari marker V1 ke V2.
  * @param {string} source
  * @returns {{ content: string; alreadyPatched: boolean }}
  */
@@ -453,6 +522,19 @@ export function applyVelaTextPatch(source) {
       throw new Error(`Patch marker ditemukan tetapi patch tidak lengkap: ${check.missing.join(', ')}`);
     }
     return { content: source, alreadyPatched: true };
+  }
+
+  // Upgrade in-place dari patch V1 ke V2 tanpa harus mengembalikan file asli terlebih dahulu
+  if (source.includes(LEGACY_PATCH_MARKER_V1)) {
+    let upgraded = source.replace(LEGACY_PATCH_MARKER_V1, PATCH_MARKER);
+    if (upgraded.includes(OLD_V1_PILL_BLOCK)) {
+      upgraded = upgraded.replace(OLD_V1_PILL_BLOCK, NEW_V2_PILL_BLOCK);
+    }
+    const check = verifyVelaTextPatch(upgraded);
+    if (!check.ok) {
+      throw new Error(`Upgrade patch V1 ke V2 gagal: ${check.missing.join(', ')}`);
+    }
+    return { content: upgraded, alreadyPatched: false };
   }
 
   let out = source;

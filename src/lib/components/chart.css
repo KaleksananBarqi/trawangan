@@ -882,14 +882,26 @@
   color: var(--text-muted) !important;
 }
 
+.chart-wrapper .vela-dpop .vela-dpop-btn svg,
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn svg {
+  stroke: currentColor;
+  color: inherit;
+}
+
 .chart-wrapper .vela-dpop .vela-dpop-btn:hover {
   background-color: var(--bg-hover) !important;
   color: var(--text-main) !important;
 }
 
 .chart-wrapper .vela-dpop .vela-dpop-btn[data-active='1'] {
-  background-color: color-mix(in srgb, var(--brand-primary) 16%, var(--bg-elevated)) !important;
-  color: var(--brand-primary) !important;
+  background-color: var(--brand-primary, #ff69b4) !important;
+  color: var(--on-brand-primary, #0b0f17) !important;
+}
+
+.chart-wrapper .vela-dpop .vela-dpop-btn[data-active='1']:hover {
+  background-color: var(--brand-primary, #ff69b4) !important;
+  color: var(--on-brand-primary, #0b0f17) !important;
+  filter: brightness(1.06);
 }
 
 .chart-wrapper .vela-dpop .vela-dpop-btn:focus-visible,
@@ -944,8 +956,18 @@
 }
 
 .chart-wrapper .vela-dpop .trawangan-dpop-text-btn.is-active {
-  background-color: color-mix(in srgb, var(--brand-primary) 16%, var(--bg-elevated)) !important;
-  color: var(--brand-primary) !important;
+  background-color: var(--brand-primary, #ff69b4) !important;
+  color: var(--on-brand-primary, #0b0f17) !important;
+}
+
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn.is-active:hover {
+  background-color: var(--brand-primary, #ff69b4) !important;
+  color: var(--on-brand-primary, #0b0f17) !important;
+  filter: brightness(1.06);
+}
+
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn.is-active[data-has-text='true']::after {
+  background-color: var(--on-brand-primary, #0b0f17);
 }
 
 .chart-wrapper .vela-dpop .trawangan-dpop-text-btn:focus-visible {

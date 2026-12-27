@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 import {
+  LEGACY_PATCH_MARKER_V1,
   PATCH_MARKER,
   EXPECTED_VELA_VERSION,
   applyVelaTextPatch,
@@ -470,7 +471,108 @@ describe('WS1: patch-vela-drawing-text.mjs', () => {
     assert.equal(rt.painterProto.paintedFrames.length, 1);
   });
 
-  it('10. dblClick memancarkan trawangan:edit-drawing-text dan melewati editTextInline bila preventDefault', () => {
+  it('10. paintLabel tidak menggambar pill maupun border saat backgroundColor transparent', () => {
+    const ctx = createFakeCtx({ charWidth: 8 });
+    const theme = { fontFamily: 'Inter', textColor: '#F7F7F7' };
+    const hline = {
+      id: 'h1',
+      type: 'hline',
+      paneId: 'main',
+      text: {
+        value: 'Level Kunci',
+        fontSize: 14,
+        backgroundColor: 'transparent',
+        borderColor: '#FF69B4',
+        borderWidth: 2,
+      },
+      handlePoints: () => [[100, 120]],
+    };
+
+    rt.painterProto.paintLabel(ctx, hline, {}, theme);
+    assert.equal(ctx.ops.some((o) => o.op === 'fill'), false, 'Pill fill tidak boleh digambar saat OFF');
+    assert.equal(ctx.ops.some((o) => o.op === 'stroke'), false, 'Pill border tidak boleh digambar saat pill OFF');
+    assert.equal(ctx.ops.some((o) => o.op === 'roundRect'), false, 'roundRect pill tidak boleh dipanggil saat pill OFF');
+    assert.equal(ctx.ops.some((o) => o.op === 'fillText'), true, 'Teks label tetap harus dirender');
+  });
+
+  it('11. upgrade in-place dari marker V1 ke V2 berjalan bersih dan idempoten', () => {
+    const v2PillSnippet = `    if (bgFill) {
+      const maxLineW = Math.max(0, ...lines.map((l) => ctx.measureText(l).width));
+      if (maxLineW > 0) {
+        const pPadX = 6;
+        const pPadY = 3;
+        const pillW = maxLineW + pPadX * 2;
+        const pillH = lines.length * lh + pPadY * 2;
+        const pillX = layout.align === "center"
+          ? layout.x - maxLineW / 2 - pPadX
+          : layout.align === "right"
+            ? layout.x - maxLineW - pPadX
+            : layout.x - pPadX;
+        const pillY = top - pPadY;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+        } else {
+          ctx.rect(pillX, pillY, pillW, pillH);
+        }
+        ctx.fillStyle = bgFill;
+        ctx.fill();
+        if (borderColor && borderWidth > 0) {
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.lineWidth = borderWidth;
+          ctx.strokeStyle = borderColor;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }`;
+    const v1PillSnippet = `    if (bgFill || (borderColor && borderWidth > 0)) {
+      const maxLineW = Math.max(0, ...lines.map((l) => ctx.measureText(l).width));
+      if (maxLineW > 0) {
+        const pPadX = 6;
+        const pPadY = 3;
+        const pillW = maxLineW + pPadX * 2;
+        const pillH = lines.length * lh + pPadY * 2;
+        const pillX = layout.align === "center"
+          ? layout.x - maxLineW / 2 - pPadX
+          : layout.align === "right"
+            ? layout.x - maxLineW - pPadX
+            : layout.x - pPadX;
+        const pillY = top - pPadY;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+        } else {
+          ctx.rect(pillX, pillY, pillW, pillH);
+        }
+        if (bgFill) {
+          ctx.fillStyle = bgFill;
+          ctx.fill();
+        }
+        if (borderColor && borderWidth > 0) {
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.lineWidth = borderWidth;
+          ctx.strokeStyle = borderColor;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }`;
+    const syntheticV1 = patched
+      .replace(PATCH_MARKER, LEGACY_PATCH_MARKER_V1)
+      .replace(v2PillSnippet, v1PillSnippet);
+    assert.equal(verifyVelaTextPatch(syntheticV1).ok, false);
+    const upgraded = applyVelaTextPatch(syntheticV1);
+    assert.equal(upgraded.alreadyPatched, false);
+    assert.equal(upgraded.content.includes(PATCH_MARKER), true);
+    assert.equal(upgraded.content.includes(LEGACY_PATCH_MARKER_V1), false);
+    assert.equal(verifyVelaTextPatch(upgraded.content).ok, true);
+    assert.equal(upgraded.content, patched);
+  });
+
+  it('12. dblClick memancarkan trawangan:edit-drawing-text dan melewati editTextInline bila preventDefault', () => {
     const dispatched: Array<{ type: string; detail: unknown; bubbles: boolean; cancelable: boolean }> = [];
     const hitDrawing = { id: 'draw-1', type: 'text', _hit: true };
 

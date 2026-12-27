@@ -314,12 +314,18 @@ describe('createVelaToolbarBridge', () => {
       const toggledRects: ToolbarRect[] = [];
       const openedPayloads: Array<{ id: string; type: string; anchorRect: ToolbarRect }> = [];
 
+      let labelState = {
+        buttonTitle: 'Teks & Tipografi (F2)',
+        buttonAriaLabel: 'Atur Teks & Tipografi',
+      };
+
       const bridge = createVelaToolbarBridge({
         container: container as unknown as HTMLElement,
         getSelectedDrawing: () => selected,
         isTextPopoverOpen: () => popoverOpen,
         onToggleTextPopover: (rect) => toggledRects.push(rect),
         onOpenTextPopover: (payload) => openedPayloads.push(payload),
+        getLabels: () => labelState,
       });
 
       // Harus hanya ada 1 tombol teks tepat sebelum divider bawaan Vela
@@ -328,16 +334,24 @@ describe('createVelaToolbarBridge', () => {
       const textBtn = btns[0];
       assert.equal(textBtn.getAttribute('data-trawangan-text-btn'), '1');
       assert.equal(textBtn.getAttribute('data-has-text'), 'true');
+      assert.equal(textBtn.getAttribute('title'), 'Teks & Tipografi (F2)');
+      assert.equal(textBtn.getAttribute('aria-label'), 'Atur Teks & Tipografi');
       assert.equal(textBtn.classList.contains('is-active'), false);
       assert.equal(bar.children.indexOf(textBtn) < bar.children.indexOf(divider), true);
       assert.ok(textBtn.innerHTML.includes('<svg'));
 
-      // Sinkron status active & hasText berubah
+      // Perubahan label dinamis langsung memperbarui title dan aria-label saat sync()
+      labelState = {
+        buttonTitle: 'Text & Typography (F2)',
+        buttonAriaLabel: 'Drawing Text & Typography',
+      };
       popoverOpen = true;
       selected = { id: 'box-1', type: 'box', hasText: false };
       bridge.sync();
       assert.equal(textBtn.getAttribute('data-has-text'), 'false');
       assert.equal(textBtn.classList.contains('is-active'), true);
+      assert.equal(textBtn.getAttribute('title'), 'Text & Typography (F2)');
+      assert.equal(textBtn.getAttribute('aria-label'), 'Drawing Text & Typography');
 
       // Klik tombol memicu toggle dengan rect toolbar
       textBtn.dispatchEvent({ type: 'click' });
