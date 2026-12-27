@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { ChevronDown } from '@lucide/svelte';
   import { useSettingsHighlightContext } from './settingsHighlightContext';
 
@@ -32,10 +32,14 @@
   const getHighlightedId = useSettingsHighlightContext();
   const isHighlighted = $derived(Boolean(settingId) && getHighlightedId() === settingId);
 
-  // Status lokal buka/tutup dimulai dari nilai awal `defaultOpen`.
-  let isOpen = $state(true);
+  // Status lokal buka/tutup mengikuti nilai awal `defaultOpen` dan hanya berubah bila prop berganti.
+  let isOpen = $state(untrack(() => defaultOpen));
+  let prevDefaultOpen = untrack(() => defaultOpen);
   $effect(() => {
-    isOpen = defaultOpen;
+    if (defaultOpen !== prevDefaultOpen) {
+      prevDefaultOpen = defaultOpen;
+      isOpen = defaultOpen;
+    }
   });
 
   const generatedId = $props.id();

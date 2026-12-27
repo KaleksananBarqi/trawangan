@@ -85,7 +85,7 @@
     },
     {
       id: 'commands',
-      label: 'Commands',
+      label: $tr('Perintah', 'Perintah', 'Commands'),
       count: slashCommands.length,
     },
   ]);

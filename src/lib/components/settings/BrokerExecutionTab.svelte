@@ -115,6 +115,21 @@
   const isRiskUnlocked = $derived(Boolean(settings.executionRiskAccepted));
   const canUnlockRisk = $derived(riskCheckbox && isRiskAcknowledgementValid(confirmWord));
 
+  // Pengaturan broker yang masih terkunci sebelum gerbang risiko disetujui
+  const BROKER_RISK_GATED_IDS = new Set([
+    'broker.master-switch',
+    'broker.binance-credentials',
+    'broker.bitunix-credentials',
+    'broker.mt5-bridge'
+  ]);
+  const isRiskGateHighlighted = $derived.by(() => {
+    const highlighted = getHighlightedId();
+    return (
+      highlighted === 'broker.risk-acknowledgement' ||
+      (!isRiskUnlocked && highlighted !== null && BROKER_RISK_GATED_IDS.has(highlighted))
+    );
+  });
+
   const verifiedCount = $derived(configs.filter((c) => c.is_verified).length);
   const activeBrokerConfig = $derived(
     configs.find((c) => c.broker_id === selectedSetupBroker) || null
@@ -364,7 +379,7 @@
     {#if !isRiskUnlocked}
       <div
         class="gate-card"
-        class:is-highlighted={getHighlightedId() === 'broker.risk-acknowledgement'}
+        class:is-highlighted={isRiskGateHighlighted}
         data-setting-id="broker.risk-acknowledgement"
       >
         <div class="gate-title-row">
@@ -1411,7 +1426,7 @@
     flex-wrap: wrap;
     gap: 8px;
     padding-bottom: 8px;
-    border-bottom: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.05));
+    border-bottom: 1px solid var(--border-hairline);
   }
 
   .preset-row:last-child {

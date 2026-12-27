@@ -1312,13 +1312,13 @@
   }
 
   .mode-pill.light {
-    background-color: color-mix(in srgb, #eab308 16%, transparent);
-    color: color-mix(in srgb, #eab308 82%, var(--text-main));
+    background-color: color-mix(in srgb, var(--status-warn) 16%, transparent);
+    color: color-mix(in srgb, var(--status-warn) 82%, var(--text-main));
   }
 
   .mode-pill.dark {
-    background-color: color-mix(in srgb, #38bdf8 14%, transparent);
-    color: color-mix(in srgb, #38bdf8 82%, var(--text-main));
+    background-color: color-mix(in srgb, var(--brand-cyan) 14%, transparent);
+    color: color-mix(in srgb, var(--brand-cyan) 82%, var(--text-main));
   }
 
   .mode-pill.custom {

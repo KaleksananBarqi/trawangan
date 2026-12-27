@@ -785,7 +785,7 @@
   .manual-assets-drawer {
     margin-top: 10px;
     padding-top: 8px;
-    border-top: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.06));
+    border-top: 1px solid var(--border-hairline);
   }
 
   .manual-assets-toggle {
@@ -1141,7 +1141,7 @@
     font-size: var(--font-size-sm, 10px);
     color: var(--text-dim, #808080);
     padding: 14px 0 4px 0;
-    border-top: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.06));
+    border-top: 1px solid var(--border-hairline);
   }
 
   .about-footer-meta p {

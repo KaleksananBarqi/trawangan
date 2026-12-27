@@ -11,7 +11,7 @@
     Layers,
     Save
   } from '@lucide/svelte';
-  import type { AppSettings } from '../../types/market';
+  import type { AppSettings, Timeframe } from '../../types/market';
   import { timelineMarksController } from '../../services/timelineMarksController';
   import type { MarketSession } from '../../services/marketSessionService';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
@@ -646,7 +646,10 @@
       <select
         class="settings-select mono-nums"
         value={settings.defaultTimeframe || '15m'}
-        onchange={(e) => onUpdateSettings({ defaultTimeframe: e.currentTarget.value as any })}
+        onchange={(e) => {
+          const nextTimeframe: Timeframe = e.currentTarget.value;
+          onUpdateSettings({ defaultTimeframe: nextTimeframe });
+        }}
       >
         <optgroup label={$tr('Menitan', 'Menit', 'Minutes')}>
           <option value="1m">1m (1 {$tr('Menit', 'Menit', 'Min')})</option>

@@ -6,6 +6,7 @@ import {
   SETTINGS_IDS_BY_TAB,
   SETTINGS_SEARCH_INDEX,
   SETTINGS_TABS,
+  SUB_TAB_LABELS,
   getSettingsEntryById,
   getSettingsGroupDef,
   getSettingsTabDef,
@@ -14,6 +15,7 @@ import {
   searchSettings,
   type SettingsTabId
 } from '../src/lib/settings/settingsRegistry';
+import { translateInstant } from '../src/lib/i18n';
 
 const EXPECTED_TAB_ORDER: readonly SettingsTabId[] = [
   'general',
@@ -213,5 +215,25 @@ test('Settings Registry & Search Engine Suite', async (t) => {
     const idLang = searchSettings('bahasa', 'id');
     const enLang = searchSettings('bahasa', 'en');
     assert.ok(idLang.results[0].score > enLang.results[0].score);
+  });
+
+  await t.test('7. Label SETTINGS_TABS selaras karakter-per-karakter dengan i18n navKey (jv/id/en)', () => {
+    for (const tab of SETTINGS_TABS) {
+      for (const lang of ['jv', 'id', 'en'] as const) {
+        assert.equal(
+          tab.label[lang],
+          translateInstant(lang, tab.navKey),
+          `Label ${tab.id} (${lang}) harus sama dengan ${tab.navKey}`
+        );
+      }
+    }
+
+    // Pastikan seluruh label sub-tab kanonis terisi dan bebas em dash
+    for (const [subTabId, trLabel] of Object.entries(SUB_TAB_LABELS)) {
+      for (const lang of ['jv', 'id', 'en'] as const) {
+        assert.ok(trLabel[lang].trim().length > 0, `SUB_TAB_LABELS.${subTabId}.${lang} kosong`);
+        assert.equal(trLabel[lang].includes('—'), false, `Em dash dilarang pada SUB_TAB_LABELS.${subTabId}`);
+      }
+    }
   });
 });

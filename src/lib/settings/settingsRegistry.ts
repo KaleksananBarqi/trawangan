@@ -126,6 +126,19 @@ export const SETTINGS_GROUPS: readonly SettingsGroupDef[] = [
   }
 ] as const;
 
+/** Peta label lokalisasi sub-tab agar badge pencarian dan komponen tab selalu selaras. */
+export const SUB_TAB_LABELS: Record<string, TrText> = {
+  themes: { jv: 'Tema', id: 'Tema', en: 'Themes' },
+  palette: { jv: 'Palet', id: 'Palet', en: 'Palette' },
+  typography: { jv: 'Tipografi', id: 'Tipografi', en: 'Typography' },
+  connection: { jv: 'Koneksi', id: 'Koneksi', en: 'Connection' },
+  defaults: { jv: 'Default', id: 'Default', en: 'Defaults' },
+  guide: { jv: 'Panduan', id: 'Panduan', en: 'Guide' },
+  profiles: { jv: 'Profil LLM', id: 'Profil LLM', en: 'LLM Profiles' },
+  personas: { jv: 'Persona', id: 'Persona', en: 'Personas' },
+  commands: { jv: 'Perintah', id: 'Perintah', en: 'Commands' }
+};
+
 /** Daftar 12 tab kanonis dalam urutan persis sesuai rencana arsitektur. */
 export const SETTINGS_TABS: readonly SettingsTabDef[] = [
   // Grup: Workspace
@@ -133,9 +146,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'general',
     groupId: 'workspace',
     label: {
-      jv: 'Umum',
-      id: 'Umum',
-      en: 'General'
+      jv: 'Umum & Basa',
+      id: 'Umum & Bahasa',
+      en: 'General & Language'
     },
     navKey: 'settings.navGeneral'
   },
@@ -143,9 +156,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'chart',
     groupId: 'workspace',
     label: {
-      jv: 'Chart & Kanvas',
-      id: 'Chart & Kanvas',
-      en: 'Chart & Canvas'
+      jv: 'Kanvas & Grafik',
+      id: 'Kanvas & Grafik',
+      en: 'Canvas & Chart'
     },
     navKey: 'settings.navChart'
   },
@@ -153,9 +166,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'appearance',
     groupId: 'workspace',
     label: {
-      jv: 'Tampilan',
-      id: 'Tampilan',
-      en: 'Appearance'
+      jv: 'Tema & Tipografi',
+      id: 'Tema & Tipografi',
+      en: 'Themes & Typography'
     },
     navKey: 'settings.navAppearance'
   },
@@ -185,9 +198,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'feed',
     groupId: 'connectivity_ai',
     label: {
-      jv: 'Data Feed',
+      jv: 'Data Feed Pasar',
       id: 'Data Feed',
-      en: 'Data Feed'
+      en: 'Market Data Feed'
     },
     navKey: 'settings.navFeed'
   },
@@ -195,9 +208,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'broker',
     groupId: 'connectivity_ai',
     label: {
-      jv: 'Eksekusi Broker',
-      id: 'Eksekusi Broker',
-      en: 'Broker Execution'
+      jv: 'Broker & Eksekusi',
+      id: 'Broker & Eksekusi',
+      en: 'Brokers & Execution'
     },
     navKey: 'settings.navBroker'
   },
@@ -205,9 +218,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'rembug',
     groupId: 'connectivity_ai',
     label: {
-      jv: 'Rembug AI',
-      id: 'Rembug AI',
-      en: 'Rembug AI'
+      jv: 'Rembug (AI Chat)',
+      id: 'Rembug (AI Chat)',
+      en: 'Rembug (AI Chat)'
     },
     navKey: 'settings.navRembug'
   },
@@ -215,9 +228,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'mcp',
     groupId: 'connectivity_ai',
     label: {
-      jv: 'MCP Bridge',
-      id: 'MCP Bridge',
-      en: 'MCP Bridge'
+      jv: 'Local MCP Bridge',
+      id: 'Local MCP Bridge',
+      en: 'Local MCP Bridge'
     },
     navKey: 'settings.navMcp'
   },
@@ -226,9 +239,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'system',
     groupId: 'system',
     label: {
-      jv: 'Sistem & Bridge',
-      id: 'Sistem & Bridge',
-      en: 'System & Bridge'
+      jv: 'Sistem & Telemetri',
+      id: 'Sistem & Telemetri',
+      en: 'System & Telemetry'
     },
     navKey: 'settings.navSystem'
   },
@@ -236,9 +249,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'about',
     groupId: 'system',
     label: {
-      jv: 'Tentang',
-      id: 'Tentang',
-      en: 'About'
+      jv: 'Tentang & Lisensi',
+      id: 'Tentang Aplikasi',
+      en: 'About & License'
     },
     navKey: 'settings.navAbout'
   },
@@ -246,9 +259,9 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
     id: 'help',
     groupId: 'system',
     label: {
-      jv: 'Bantuan',
-      id: 'Bantuan',
-      en: 'Help'
+      jv: 'Bantuan & Shortcut',
+      id: 'Bantuan & Shortcut',
+      en: 'Help & Shortcuts'
     },
     navKey: 'settings.navHelp',
     badgeShortcut: 'F1'

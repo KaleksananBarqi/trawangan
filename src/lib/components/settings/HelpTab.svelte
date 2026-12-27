@@ -420,7 +420,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 7px 12px;
-    border-bottom: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.05));
+    border-bottom: 1px solid var(--border-hairline);
     font-size: var(--font-size-base, 11px);
   }
 
@@ -443,7 +443,7 @@
     font-size: var(--font-size-sm, 10px);
     font-weight: 600;
     color: var(--text-main, #f7f7f7);
-    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 -1px 0 var(--border-subtle);
   }
 
   .kbd-plus {

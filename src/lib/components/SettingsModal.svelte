@@ -28,6 +28,7 @@
   import { loadLazyComponent } from '../utils/lazyComponent';
   import {
     SETTINGS_GROUPS,
+    SUB_TAB_LABELS,
     resolveSettingsTarget,
     searchSettings,
     getSettingsGroupDef,
@@ -129,6 +130,7 @@
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
   let navigationToken = 0;
   let wasOpen = false;
+  let previousActiveEl: HTMLElement | null = null;
 
   // Pasang context highlight agar seluruh SettingRow/SettingsSection nested bereaksi otomatis
   setSettingsHighlightContext(() => highlightedSettingId);
@@ -191,6 +193,9 @@
       pendingSubTab = null;
     }
 
+    clearHighlightTimer();
+    highlightedSettingId = null;
+
     await ensureTabLoaded(tabId);
     if (token !== navigationToken || !isOpen) return;
     await tick();
@@ -198,28 +203,32 @@
 
     if (!settingId) return;
 
+    // Set highlight sebelum polling agar komponen anak (mis. BrokerExecutionTab)
+    // bereaksi ke getHighlightedId() dan me-mount form target yang sesuai
+    highlightedSettingId = settingId;
+    await tick();
+    if (token !== navigationToken || !isOpen) return;
+
     const selector = `[data-setting-id="${escapeSelectorValue(settingId)}"]`;
     let targetEl: HTMLElement | null = null;
 
-    // Tunggu beberapa frame agar sub-tab lazy (mis. AppearanceTab) selesai dirender
-    for (let attempt = 0; attempt < 6; attempt++) {
+    // Tunggu beberapa frame agar sub-tab lazy atau form kondisional selesai dirender
+    for (let attempt = 0; attempt < 10; attempt++) {
       targetEl = modalEl?.querySelector<HTMLElement>(selector) ?? null;
       if (targetEl) break;
       await waitAnimationFrame();
       if (token !== navigationToken || !isOpen) return;
     }
 
-    if (!targetEl) return;
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
 
-    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    clearHighlightTimer();
-    // Kosongkan sebentar supaya animasi CSS pulse terpicu ulang jika ID sama
-    highlightedSettingId = null;
-    await tick();
-    if (token !== navigationToken || !isOpen) return;
-    highlightedSettingId = settingId;
+    // Tetap bersihkan highlight setelah jeda normal agar tidak macet jika target terkunci
     highlightTimer = setTimeout(() => {
-      highlightedSettingId = null;
+      if (highlightedSettingId === settingId) {
+        highlightedSettingId = null;
+      }
       highlightTimer = null;
     }, 1600);
   }
@@ -306,6 +315,43 @@
       return;
     }
 
+    if (e.key === 'Tab' && !isLivePeek && modalEl) {
+      const focusable = Array.from(
+        modalEl.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+
+      if (focusable.length === 0) {
+        e.preventDefault();
+        modalEl.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+
+      if (!modalEl.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+        return;
+      }
+
+      if (e.shiftKey && (active === first || active === modalEl)) {
+        e.preventDefault();
+        last.focus();
+        return;
+      }
+
+      if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+        return;
+      }
+      return;
+    }
+
     if (isSearchMode && searchResults.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -341,16 +387,8 @@
   }
 
   function formatSubTabBadge(subTabId: string): string {
-    if (subTabId === 'themes') return resolveTrText({ jv: 'Tema', id: 'Tema', en: 'Themes' }, $currentLanguage);
-    if (subTabId === 'palette') return resolveTrText({ jv: 'Palet', id: 'Palet', en: 'Palette' }, $currentLanguage);
-    if (subTabId === 'typography') return resolveTrText({ jv: 'Tipografi', id: 'Tipografi', en: 'Typography' }, $currentLanguage);
-    if (subTabId === 'connection') return resolveTrText({ jv: 'Koneksi', id: 'Koneksi', en: 'Connection' }, $currentLanguage);
-    if (subTabId === 'defaults') return resolveTrText({ jv: 'Default', id: 'Default', en: 'Defaults' }, $currentLanguage);
-    if (subTabId === 'guide') return resolveTrText({ jv: 'Panduan', id: 'Panduan', en: 'Guide' }, $currentLanguage);
-    if (subTabId === 'profiles') return resolveTrText({ jv: 'Profil LLM', id: 'Profil LLM', en: 'LLM Profiles' }, $currentLanguage);
-    if (subTabId === 'personas') return resolveTrText({ jv: 'Persona', id: 'Persona', en: 'Personas' }, $currentLanguage);
-    if (subTabId === 'commands') return resolveTrText({ jv: 'Perintah', id: 'Perintah', en: 'Commands' }, $currentLanguage);
-    return subTabId;
+    const label = SUB_TAB_LABELS[subTabId];
+    return label ? resolveTrText(label, $currentLanguage) : subTabId;
   }
 
   // Resolusi tab/sub-tab awal dan deep-link saat modal dibuka
@@ -362,6 +400,10 @@
     if (open && !wasOpen) {
       wasOpen = true;
       untrack(() => {
+        previousActiveEl =
+          typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
         const resolved = resolveSettingsTarget(tabInput);
         searchQuery = '';
         selectedResultIndex = 0;
@@ -381,6 +423,11 @@
             pendingSubTab = null;
           }
         }
+        void tick().then(() => {
+          if (isOpen && modalEl && !modalEl.contains(document.activeElement)) {
+            modalEl.focus({ preventScroll: true });
+          }
+        });
       });
     } else if (!open && wasOpen) {
       wasOpen = false;
@@ -392,6 +439,15 @@
         clearHighlightTimer();
         highlightedSettingId = null;
         navigationToken += 1;
+        const elToRestore = previousActiveEl;
+        previousActiveEl = null;
+        if (elToRestore && elToRestore.isConnected) {
+          void tick().then(() => {
+            if (elToRestore.isConnected) {
+              elToRestore.focus();
+            }
+          });
+        }
       });
     }
   });
@@ -523,6 +579,10 @@
                   bind:this={searchInputEl}
                   bind:value={searchQuery}
                   type="text"
+                  role="combobox"
+                  aria-expanded={isSearchMode}
+                  aria-controls={isSearchMode && searchResults.length > 0 ? 'settings-search-listbox' : undefined}
+                  aria-activedescendant={isSearchMode && searchResults.length > 0 ? `settings-search-option-${selectedResultIndex}` : undefined}
                   class="search-input"
                   placeholder={$tr('Golek setelan...', 'Cari setelan...', 'Search settings...')}
                   aria-label={$tr('Golek setelan', 'Cari setelan', 'Search settings')}
@@ -541,7 +601,10 @@
                     <X size={12} />
                   </button>
                 {:else if !isSearchFocused}
-                  <span class="search-hint-chip mono-nums">/</span>
+                  <span
+                    class="search-hint-chip mono-nums"
+                    title={$tr('Pencet / utawa Ctrl+K gawe golek', 'Tekan / atau Ctrl+K untuk mencari', 'Press / or Ctrl+K to search')}
+                  >/</span>
                 {/if}
               </div>
             </div>
@@ -558,6 +621,7 @@
                     <button
                       type="button"
                       class="nav-tab {!isSearchMode && activeTab === tabId ? 'active' : ''} {isDimmed ? 'is-dimmed' : ''}"
+                      aria-current={!isSearchMode && activeTab === tabId ? 'page' : undefined}
                       onclick={() => handleSelectTab(tabId)}
                     >
                       <span class="nav-tab-icon"><TabIcon size={14} /></span>
@@ -612,12 +676,19 @@
                   </button>
                 </div>
               {:else}
-                <div class="search-results-list" role="listbox" bind:this={resultListEl}>
+                <div
+                  id="settings-search-listbox"
+                  class="search-results-list"
+                  role="listbox"
+                  aria-label={$tr('Hasil pencarian setelan', 'Hasil pencarian setelan', 'Settings search results')}
+                  bind:this={resultListEl}
+                >
                   {#each searchResults as item, idx (item.entry.id)}
                     {@const groupDef = getSettingsGroupDef(item.entry.groupId)}
                     {@const tabDef = getSettingsTabDef(item.entry.tabId)}
                     {@const isSelected = idx === selectedResultIndex}
                     <button
+                      id="settings-search-option-{idx}"
                       type="button"
                       role="option"
                       aria-selected={isSelected}
@@ -630,7 +701,7 @@
                         <div class="result-breadcrumb">
                           <span>{resolveTrText(groupDef.label, $currentLanguage)}</span>
                           <ChevronRight size={11} />
-                          <span>{resolveTrText(tabDef.label, $currentLanguage)}</span>
+                          <span>{$t(tabDef.navKey)}</span>
                           <ChevronRight size={11} />
                           <span class="result-label">{resolveTrText(item.entry.label, $currentLanguage)}</span>
                         </div>
@@ -677,10 +748,6 @@
                 {onUpdateSettings}
                 initialSubTab={activeSubTab}
                 subTabRequest={activeSubTabRequest}
-                onNavigateTab={(tab: string) => {
-                  const target = resolveSettingsTarget(tab);
-                  void navigateToSetting(target.tabId, target.subTabId);
-                }}
               />
             {:else if activeTab === 'broker'}
               <ActiveTabComp
