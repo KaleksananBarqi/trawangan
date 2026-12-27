@@ -234,8 +234,17 @@ describe('Tiket #149: Dual-Theme Decoupling & User Theme Presets ("Save As") Stu
   });
 
   describe('4. AppearanceTab Settings UI Contract for Dual-Theme & User Presets Studio', () => {
-    const tabPath = path.resolve(process.cwd(), 'src/lib/components/settings/AppearanceTab.svelte');
-    const tabContent = fs.readFileSync(tabPath, 'utf8');
+    const tabContent = [
+      'src/lib/components/settings/AppearanceTab.svelte',
+      'src/lib/components/settings/appearance/ThemeGallerySubTab.svelte',
+      'src/lib/components/settings/appearance/PaletteStudioSubTab.svelte'
+    ]
+      .map((rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8'))
+      .join('\n');
+    const themeEngineContent = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/services/themeEngine.ts'),
+      'utf8'
+    );
 
     test('AppearanceTab.svelte menyediakan kontrol saklar sinkronisasi tema chart (syncChartWithAppTheme)', () => {
       assert.match(
@@ -274,8 +283,13 @@ describe('Tiket #149: Dual-Theme Decoupling & User Theme Presets ("Save As") Stu
       );
       assert.match(
         tabContent,
+        /commitSaveAsUserTheme/,
+        'PaletteStudioSubTab harus memanggil commitSaveAsUserTheme saat menyimpan tema baru'
+      );
+      assert.match(
+        themeEngineContent,
         /createUserTheme/,
-        'AppearanceTab harus memanggil createUserTheme saat menyimpan tema baru'
+        'themeEngine harus memanggil createUserTheme saat menangani SAVE_USER_THEME'
       );
     });
 
@@ -292,14 +306,16 @@ describe('Tiket #149: Dual-Theme Decoupling & User Theme Presets ("Save As") Stu
       );
       assert.match(
         tabContent,
-        /renameUserTheme/i,
-        'AppearanceTab harus mendukung aksi renameUserTheme'
+        /RENAME_USER_THEME/,
+        'ThemeGallerySubTab/PaletteStudioSubTab harus mendukung aksi RENAME_USER_THEME'
       );
       assert.match(
         tabContent,
-        /deleteUserTheme/i,
-        'AppearanceTab harus mendukung aksi deleteUserTheme'
+        /DELETE_USER_THEME/,
+        'ThemeGallerySubTab harus mendukung aksi DELETE_USER_THEME'
       );
+      assert.match(themeEngineContent, /renameUserTheme/, 'themeEngine harus memanggil renameUserTheme');
+      assert.match(themeEngineContent, /deleteUserTheme/, 'themeEngine harus memanggil deleteUserTheme');
     });
   });
 
@@ -336,8 +352,13 @@ describe('Tiket #149: Dual-Theme Decoupling & User Theme Presets ("Save As") Stu
     const pagePath = path.resolve(process.cwd(), 'src/routes/+page.svelte');
     const pageContent = fs.readFileSync(pagePath, 'utf8');
 
-    const appearancePath = path.resolve(process.cwd(), 'src/lib/components/settings/AppearanceTab.svelte');
-    const appearanceContent = fs.readFileSync(appearancePath, 'utf8');
+    const appearanceContent = [
+      'src/lib/components/settings/AppearanceTab.svelte',
+      'src/lib/components/settings/appearance/ThemeGallerySubTab.svelte',
+      'src/lib/components/settings/appearance/PaletteStudioSubTab.svelte'
+    ]
+      .map((rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8'))
+      .join('\n');
 
     const snapshotModalPath = path.resolve(process.cwd(), 'src/lib/components/SnapshotPreviewModal.svelte');
     const snapshotModalContent = fs.readFileSync(snapshotModalPath, 'utf8');

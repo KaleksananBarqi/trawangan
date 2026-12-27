@@ -207,8 +207,13 @@ describe('Tiket #148: System Theme Bridge and Header Color Mode Switcher Suite',
   });
 
   describe('5. AppearanceTab Settings UI Contract for Mode Preference and Defaults', () => {
-    const tabPath = path.resolve(process.cwd(), 'src/lib/components/settings/AppearanceTab.svelte');
-    const tabContent = fs.readFileSync(tabPath, 'utf8');
+    const tabContent = [
+      'src/lib/components/settings/AppearanceTab.svelte',
+      'src/lib/components/settings/appearance/ThemeGallerySubTab.svelte',
+      'src/lib/components/settings/appearance/PaletteStudioSubTab.svelte'
+    ]
+      .map((rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8'))
+      .join('\n');
 
     test('AppearanceTab.svelte menyediakan kontrol pemilihan colorModePreference (system, dark, light)', () => {
       assert.match(

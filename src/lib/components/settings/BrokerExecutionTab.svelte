@@ -14,13 +14,12 @@
     Zap,
     Copy,
     ChevronDown,
-    Shield,
   } from '@lucide/svelte';
   import type {
     AppSettings,
-    BrokerDefaultProtectionPreset,
     BrokerId,
   } from '../../types/market';
+  import type { BrokerSubTabId } from '../../settings/settingsRegistry';
   import {
     DEFAULT_BROKER_PROTECTION_PRESET,
     resolveBrokerDefaultProtection,
@@ -40,13 +39,47 @@
   import Mt5SetupTutorialModal from '../Mt5SetupTutorialModal.svelte';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
   import { t, tr, trInstant } from '../../i18n';
+  import {
+    SettingsSection,
+    SettingRow,
+    SettingsSubTabs,
+    useSettingsHighlightContext,
+    type SettingsSubTabItem,
+  } from './primitives';
+  import './primitives/settings-shared.css';
 
   interface Props {
     settings: AppSettings;
     onUpdateSettings: (patch: Partial<AppSettings>) => void;
+    initialSubTab?: BrokerSubTabId;
+    subTabRequest?: number;
   }
 
-  let { settings, onUpdateSettings }: Props = $props();
+  let { settings, onUpdateSettings, initialSubTab, subTabRequest }: Props = $props();
+
+  const getHighlightedId = useSettingsHighlightContext();
+
+  let activeSubTab = $state<BrokerSubTabId>('connection');
+
+  // Sinkronkan sub-tab ketika deep-link pencarian meminta sub-panel tertentu
+  $effect(() => {
+    void subTabRequest;
+    if (initialSubTab) {
+      activeSubTab = initialSubTab;
+    }
+  });
+
+  // Otomatis pilih broker yang cocok jika deep-link menyorot salah satu form kredensial
+  $effect(() => {
+    const highlighted = getHighlightedId();
+    if (highlighted === 'broker.binance-credentials') {
+      selectedSetupBroker = 'binance';
+    } else if (highlighted === 'broker.bitunix-credentials') {
+      selectedSetupBroker = 'bitunix';
+    } else if (highlighted === 'broker.mt5-bridge') {
+      selectedSetupBroker = 'mt5';
+    }
+  });
 
   let confirmWord = $state('');
   let riskCheckbox = $state(false);
@@ -54,7 +87,7 @@
   let configs = $state<BrokerConfigPublic[]>([]);
   let isLoadingConfigs = $state(false);
 
-  // Form states
+  // State formulir kredensial broker
   let binanceMode = $state<'futures' | 'spot'>('futures');
   let binanceApiKey = $state('');
   let binanceSecret = $state('');
@@ -86,6 +119,22 @@
   const activeBrokerConfig = $derived(
     configs.find((c) => c.broker_id === selectedSetupBroker) || null
   );
+
+  const subTabItems = $derived<SettingsSubTabItem[]>([
+    {
+      id: 'connection',
+      label: $tr('Koneksi & Kredensial', 'Koneksi & Kredensial', 'Connections'),
+      count: verifiedCount > 0 ? verifiedCount : undefined,
+    },
+    {
+      id: 'defaults',
+      label: $tr('Kenyamanan & Proteksi', 'Kenyamanan & Proteksi', 'Defaults & Safety'),
+    },
+    {
+      id: 'guide',
+      label: $tr('Panduan Setup', 'Panduan Setup', 'Setup Guide'),
+    },
+  ]);
 
   async function reloadConfigs() {
     isLoadingConfigs = true;
@@ -282,7 +331,8 @@
   }
 </script>
 
-<div class="broker-tab-pane">
+<div class="settings-page broker-tab-pane">
+  <!-- Header Ringkas Status Eksekusi Broker -->
   <div class="hero-header">
     <div class="hero-left">
       <div class="hero-icon">
@@ -294,618 +344,650 @@
       </div>
     </div>
 
-    <span class="status-pill mono-nums {settings.executionBridgeEnabled ? 'on' : 'off'}">
+    <span class="settings-status-pill mono-nums {settings.executionBridgeEnabled ? 'is-active' : 'is-muted'}">
       {settings.executionBridgeEnabled ? 'BRIDGE ACTIVE' : 'DEFAULT OFF'}
     </span>
   </div>
 
-  <!-- STEP 1: RISK GATE -->
-  {#if !isRiskUnlocked}
-    <div class="gate-card warning-gate">
-      <div class="gate-title-row">
-        <ShieldAlert size={16} class="text-warn" />
-        <h4>{$t('broker.step1Title')}</h4>
+  <!-- Sub-tab Bersama ADR-0029 -->
+  <div class="subtab-wrap">
+    <SettingsSubTabs
+      items={subTabItems}
+      activeId={activeSubTab}
+      ariaLabel={$tr('Navigasi sub-tab Eksekusi Broker', 'Navigasi sub-tab Eksekusi Broker', 'Broker Execution sub-tabs')}
+      onSelect={(id) => (activeSubTab = id as BrokerSubTabId)}
+    />
+  </div>
+
+  {#if activeSubTab === 'connection'}
+    <!-- Tahap 1: Gerbang Persetujuan Risiko Mandiri -->
+    {#if !isRiskUnlocked}
+      <div
+        class="gate-card"
+        class:is-highlighted={getHighlightedId() === 'broker.risk-acknowledgement'}
+        data-setting-id="broker.risk-acknowledgement"
+      >
+        <div class="gate-title-row">
+          <ShieldAlert size={16} class="text-warn" />
+          <h4>{$t('broker.step1Title')}</h4>
+        </div>
+        <p class="gate-body">{$t('broker.step1Warn')}</p>
+
+        <ul class="safety-rules">
+          <li>{$tr('API Secret dikunci rapet nang lapisan Rust lokal (SQLite broker_credentials), blas gak dikirim nang server sopo-sopo.', 'Kredensial API Secret dienkripsi di lapisan Rust lokal (SQLite broker_credentials), nol pengiriman ke server pihak ketiga.', 'API Secrets are encrypted inside the local Rust layer (broker_credentials SQLite) with zero third-party cloud relays.')}</li>
+          <li><strong>{$tr('WAJIB PATENI izin Tarik Duit (Withdrawal OFF) pas nggawe API Key nang Binance utawa Bitunix, Cok!', 'Wajib matikan izin Penarikan Dana (Withdrawal OFF) saat membuat API Key di Binance maupun Bitunix.', 'ALWAYS keep Withdrawal permission OFF when creating API Keys on Binance or Bitunix.')}</strong></li>
+          <li><strong>{$tr('Terpisah tegas teko Trade Plan:', 'Terpisah tegas dari Trade Plan:', 'Strictly decoupled from Trade Plans:')}</strong> {$tr('nggambar Trade Plan gak bakal tau nembak order dewe. Kabeh order kudu koen ketik lan pencet manual nang tab Order.', 'menggambar Trade Plan tidak akan pernah memicu order otomatis. Seluruh order wajib Anda ketik dan konfirmasi manual di tab Order.', 'drawing a Trade Plan never triggers automated orders. Every order must be typed and confirmed manually inside the Order tab.')}</li>
+        </ul>
+
+        <label class="ack-checkbox">
+          <input type="checkbox" bind:checked={riskCheckbox} />
+          <span>{$tr('Aku paham kabeh risiko eksekusi manual lan wani tanggung jawab 100% atas akunku dewe!', 'Saya paham seluruh risiko eksekusi manual dan bertanggung jawab penuh atas akun broker saya sendiri.', 'I understand all manual execution risks and accept full responsibility for my own brokerage accounts.')}</span>
+        </label>
+
+        <div class="unlock-row">
+          <input
+            type="text"
+            class="settings-input mono-nums flex-1"
+            placeholder={$t('broker.step1ConfirmPlaceholder')}
+            bind:value={confirmWord}
+          />
+          <button
+            type="button"
+            class="settings-btn settings-btn-primary"
+            disabled={!canUnlockRisk}
+            onclick={handleUnlockStep1}
+          >
+            <Unlock size={13} />
+            <span>{$t('broker.step1UnlockBtn')}</span>
+          </button>
+        </div>
       </div>
-      <p class="gate-body">{$t('broker.step1Warn')}</p>
-
-      <ul class="safety-rules">
-        <li>{$tr('API Secret dikunci rapet nang lapisan Rust lokal (SQLite broker_credentials), blas gak dikirim nang server sopo-sopo.', 'Kredensial API Secret dienkripsi di lapisan Rust lokal (SQLite broker_credentials), nol pengiriman ke server pihak ketiga.', 'API Secrets are encrypted inside the local Rust layer (broker_credentials SQLite) with zero third-party cloud relays.')}</li>
-        <li><strong>{$tr('WAJIB PATENI izin Tarik Duit (Withdrawal OFF) pas nggawe API Key nang Binance utawa Bitunix, Cok!', 'Wajib matikan izin Penarikan Dana (Withdrawal OFF) saat membuat API Key di Binance maupun Bitunix.', 'ALWAYS keep Withdrawal permission OFF when creating API Keys on Binance or Bitunix.')}</strong></li>
-        <li><strong>{$tr('Terpisah tegas teko Trade Plan:', 'Terpisah tegas dari Trade Plan:', 'Strictly decoupled from Trade Plans:')}</strong> {$tr('nggambar Trade Plan gak bakal tau nembak order dewe. Kabeh order kudu koen ketik lan pencet manual nang tab Order.', 'menggambar Trade Plan tidak akan pernah memicu order otomatis. Seluruh order wajib Anda ketik dan konfirmasi manual di tab Order.', 'drawing a Trade Plan never triggers automated orders. Every order must be typed and confirmed manually inside the Order tab.')}</li>
-      </ul>
-
-      <label class="ack-checkbox">
-        <input type="checkbox" bind:checked={riskCheckbox} />
-        <span>{$tr('Aku paham kabeh risiko eksekusi manual lan wani tanggung jawab 100% atas akunku dewe!', 'Saya paham seluruh risiko eksekusi manual dan bertanggung jawab penuh atas akun broker saya sendiri.', 'I understand all manual execution risks and accept full responsibility for my own brokerage accounts.')}</span>
-      </label>
-
-      <div class="unlock-row">
-        <input
-          type="text"
-          class="confirm-input mono-nums"
-          placeholder={$t('broker.step1ConfirmPlaceholder')}
-          bind:value={confirmWord}
-        />
-        <button
-          type="button"
-          class="unlock-btn"
-          disabled={!canUnlockRisk}
-          onclick={handleUnlockStep1}
-        >
-          <Unlock size={13} />
-          <span>{$t('broker.step1UnlockBtn')}</span>
-        </button>
-      </div>
-    </div>
-  {:else}
-    <!-- MASTER SWITCH -->
-    <div class="master-switch-card">
-      <div class="switch-info">
-        <span class="switch-title">{$t('broker.masterSwitchLabel')}</span>
-        <span class="switch-desc">
-          {$t('broker.masterSwitchDesc')}
-          {#if verifiedCount === 0}
-            <strong class="text-warn"> {$tr('(Verifikasi minimal 1 broker nang ngisor dhisik, Rek!)', '(Verifikasi minimal 1 broker di bawah terlebih dahulu)', '(Verify at least 1 broker below first)')}</strong>
-          {/if}
-        </span>
-      </div>
-      <ToggleSwitch
-        checked={Boolean(settings.executionBridgeEnabled)}
-        ariaLabel="Master Execution Bridge"
-        onchange={(next) => {
-          if (next && verifiedCount === 0) {
-            feedback = {
-              ok: false,
-              text: trInstant(
-                '⚠ Simpen lan klik "Simpen & Jajal Sambungan (Verifikasi)" nang salah siji broker dhisik sakdurunge muripno Master Switch!',
-                '⚠ Simpan dan klik "Simpan & Tes Koneksi (Verifikasi)" pada salah satu broker terlebih dahulu sebelum menyalakan Master Switch.',
-                '⚠ Save and click "Save & Test Connection (Verify)" on at least one broker before enabling the Master Switch.'
-              )
-            };
-            return;
-          }
-          onUpdateSettings({ executionBridgeEnabled: next });
-        }}
-      />
-    </div>
-
-    {#if feedback}
-      <div class="feedback-banner {feedback.ok ? 'ok' : 'err'} mono-nums">
-        {feedback.text}
-      </div>
-    {/if}
-
-    <!-- STEP 2: BROKER SELECTOR & CREDENTIAL SETUP -->
-    <div class="broker-tabs-bar">
-      {#each [
-        { id: 'binance' as BrokerId, label: '1. Binance (Spot / Futures)' },
-        { id: 'bitunix' as BrokerId, label: '2. Bitunix (Perpetual)' },
-        { id: 'mt5' as BrokerId, label: '3. Broker CFD / MetaTrader 5' }
-      ] as b (b.id)}
-        {@const cfg = configs.find((c) => c.broker_id === b.id)}
-        <button
-          type="button"
-          class="broker-pill {selectedSetupBroker === b.id ? 'active' : ''}"
-          onclick={() => {
-            selectedSetupBroker = b.id;
-            openGuide = b.id;
-            feedback = null;
+    {:else}
+      <!-- Saklar Utama Panel Order Manual -->
+      <SettingRow
+        settingId="broker.master-switch"
+        label={$t('broker.masterSwitchLabel')}
+        description={`${$t('broker.masterSwitchDesc')}${verifiedCount === 0 ? ` ${$tr('(Verifikasi minimal 1 broker nang ngisor dhisik, Rek!)', '(Verifikasi minimal 1 broker di bawah terlebih dahulu)', '(Verify at least 1 broker below first)')}` : ''}`}
+      >
+        <ToggleSwitch
+          checked={Boolean(settings.executionBridgeEnabled)}
+          ariaLabel="Master Execution Bridge"
+          onchange={(next) => {
+            if (next && verifiedCount === 0) {
+              feedback = {
+                ok: false,
+                text: trInstant(
+                  '⚠ Simpen lan klik "Simpen & Jajal Sambungan (Verifikasi)" nang salah siji broker dhisik sakdurunge muripno Master Switch!',
+                  '⚠ Simpan dan klik "Simpan & Tes Koneksi (Verifikasi)" pada salah satu broker terlebih dahulu sebelum menyalakan Master Switch.',
+                  '⚠ Save and click "Save & Test Connection (Verify)" on at least one broker before enabling the Master Switch.'
+                )
+              };
+              return;
+            }
+            onUpdateSettings({ executionBridgeEnabled: next });
           }}
-        >
-          <span>{b.label}</span>
-          {#if cfg?.is_verified}
-            <span class="verified-dot" title={$tr('Wis Verifikasi', 'Terverifikasi', 'Verified')}>✓</span>
+        />
+      </SettingRow>
+
+      {#if feedback}
+        <div class="settings-banner {feedback.ok ? 'is-info success-tone' : 'is-error'} mono-nums">
+          <span>{feedback.text}</span>
+        </div>
+      {/if}
+
+      <!-- Pilihan Broker & Form Kredensial -->
+      <SettingsSection
+        title={$tr('Kredensial Broker Lokal', 'Kredensial Broker Lokal', 'Local Broker Credentials')}
+        subtitle={$tr(
+          'Pilih broker kanggo nyimpen API key utawa endpoint socket lokal terenkripsi.',
+          'Pilih broker untuk menyimpan API key atau endpoint socket lokal terenkripsi.',
+          'Select a broker to configure encrypted local API keys or socket endpoints.'
+        )}
+      >
+        <div class="broker-tabs-bar">
+          {#each [
+            { id: 'binance' as BrokerId, label: '1. Binance (Spot / Futures)' },
+            { id: 'bitunix' as BrokerId, label: '2. Bitunix (Perpetual)' },
+            { id: 'mt5' as BrokerId, label: '3. Broker CFD / MetaTrader 5' }
+          ] as b (b.id)}
+            {@const cfg = configs.find((c) => c.broker_id === b.id)}
+            <button
+              type="button"
+              class="settings-chip broker-pill {selectedSetupBroker === b.id ? 'active' : ''}"
+              onclick={() => {
+                selectedSetupBroker = b.id;
+                openGuide = b.id;
+                feedback = null;
+              }}
+            >
+              <span>{b.label}</span>
+              {#if cfg?.is_verified}
+                <span class="verified-dot" title={$tr('Wis Verifikasi', 'Terverifikasi', 'Verified')}>✓</span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+
+        <div class="config-card">
+          {#if activeBrokerConfig}
+            <div class="saved-status-bar mono-nums">
+              <span>
+                {$tr('Status Kesimpen:', 'Status Tersimpan:', 'Saved Status:')}
+                <strong class={activeBrokerConfig.is_verified ? 'text-bull' : 'text-warn'}>
+                  {activeBrokerConfig.is_verified ? 'VERIFIED & READY' : 'UNVERIFIED'}
+                </strong>
+                {#if activeBrokerConfig.api_key_masked}
+                  · Key: {activeBrokerConfig.api_key_masked}
+                {/if}
+              </span>
+              <button
+                type="button"
+                class="settings-btn settings-btn-danger btn-delete-cred"
+                onclick={() => handleDeleteBroker(selectedSetupBroker)}
+              >
+                <Trash2 size={12} />
+                <span>{$tr('Busek Kunci API', 'Hapus Kredensial', 'Delete Credentials')}</span>
+              </button>
+            </div>
           {/if}
-        </button>
-      {/each}
-    </div>
 
-    <!-- CONFIGURATION FORM PER BROKER -->
-    <div class="config-card">
-      {#if activeBrokerConfig}
-        <div class="saved-status-bar mono-nums">
-          <span>
-            {$tr('Status Kesimpen:', 'Status Tersimpan:', 'Saved Status:')}
-            <strong class={activeBrokerConfig.is_verified ? 'text-bull' : 'text-warn'}>
-              {activeBrokerConfig.is_verified ? 'VERIFIED & READY' : 'UNVERIFIED'}
-            </strong>
-            {#if activeBrokerConfig.api_key_masked}
-              · Key: {activeBrokerConfig.api_key_masked}
-            {/if}
-          </span>
-          <button
-            type="button"
-            class="btn-delete-cred"
-            onclick={() => handleDeleteBroker(selectedSetupBroker)}
-          >
-            <Trash2 size={12} />
-            <span>{$tr('Busek Kunci API', 'Hapus Kredensial', 'Delete Credentials')}</span>
-          </button>
-        </div>
-      {/if}
+          {#if selectedSetupBroker === 'binance'}
+            <div
+              class="broker-form-wrap"
+              class:is-highlighted={getHighlightedId() === 'broker.binance-credentials'}
+              data-setting-id="broker.binance-credentials"
+            >
+              <div class="form-grid">
+                <div class="field">
+                  <label for="bin-mode">{$tr('Mode Market Binance', 'Mode Pasar Binance', 'Binance Market Mode')}</label>
+                  <select id="bin-mode" class="settings-select" bind:value={binanceMode}>
+                    <option value="futures">USDⓈ-M Perpetual Futures (fapi.binance.com)</option>
+                    <option value="spot">Spot Market (api.binance.com)</option>
+                  </select>
+                </div>
 
-      {#if selectedSetupBroker === 'binance'}
-        <div class="form-grid">
-          <div class="field">
-            <label for="bin-mode">{$tr('Mode Market Binance', 'Mode Pasar Binance', 'Binance Market Mode')}</label>
-            <select id="bin-mode" class="input-ctrl" bind:value={binanceMode}>
-              <option value="futures">USDⓈ-M Perpetual Futures (fapi.binance.com)</option>
-              <option value="spot">Spot Market (api.binance.com)</option>
-            </select>
-          </div>
+                <div class="field">
+                  <label for="bin-key">Binance API Key</label>
+                  <input
+                    id="bin-key"
+                    type="text"
+                    class="settings-input mono-nums"
+                    placeholder={activeBrokerConfig?.api_key_masked || $tr('Paste API Key Binance...', 'Tempel API Key Binance...', 'Paste Binance API Key...')}
+                    bind:value={binanceApiKey}
+                    autocomplete="off"
+                  />
+                </div>
 
-          <div class="field">
-            <label for="bin-key">Binance API Key</label>
-            <input
-              id="bin-key"
-              type="text"
-              class="input-ctrl mono-nums"
-              placeholder={activeBrokerConfig?.api_key_masked || $tr('Paste API Key Binance...', 'Tempel API Key Binance...', 'Paste Binance API Key...')}
-              bind:value={binanceApiKey}
-              autocomplete="off"
-            />
-          </div>
-
-          <div class="field full">
-            <label for="bin-sec">{$tr('Binance API Secret (Dienkripsi Lokal)', 'Binance API Secret (Dienkripsi Lokal)', 'Binance API Secret (Encrypted Locally)')}</label>
-            <div class="secret-row">
-              <input
-                id="bin-sec"
-                type={showBinanceSecret ? 'text' : 'password'}
-                class="input-ctrl mono-nums"
-                placeholder={activeBrokerConfig?.has_secret ? $tr('•••••••••••••••• (Wis kesimpen aman)', '•••••••••••••••• (Tersimpan terenkripsi)', '•••••••••••••••• (Stored encrypted)') : $tr('Paste Secret Key Binance...', 'Tempel Secret Key Binance...', 'Paste Binance Secret Key...')}
-                bind:value={binanceSecret}
-                autocomplete="off"
-              />
-              <button type="button" class="icon-btn" onclick={() => (showBinanceSecret = !showBinanceSecret)}>
-                {#if showBinanceSecret}<EyeOff size={13} />{:else}<Eye size={13} />{/if}
-              </button>
+                <div class="field full">
+                  <label for="bin-sec">{$tr('Binance API Secret (Dienkripsi Lokal)', 'Binance API Secret (Dienkripsi Lokal)', 'Binance API Secret (Encrypted Locally)')}</label>
+                  <div class="secret-row">
+                    <input
+                      id="bin-sec"
+                      type={showBinanceSecret ? 'text' : 'password'}
+                      class="settings-input mono-nums flex-1"
+                      placeholder={activeBrokerConfig?.has_secret ? $tr('•••••••••••••••• (Wis kesimpen aman)', '•••••••••••••••• (Tersimpan terenkripsi)', '•••••••••••••••• (Stored encrypted)') : $tr('Paste Secret Key Binance...', 'Tempel Secret Key Binance...', 'Paste Binance Secret Key...')}
+                      bind:value={binanceSecret}
+                      autocomplete="off"
+                    />
+                    <button type="button" class="settings-btn icon-only-btn" onclick={() => (showBinanceSecret = !showBinanceSecret)}>
+                      {#if showBinanceSecret}<EyeOff size={13} />{:else}<Eye size={13} />{/if}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      {:else if selectedSetupBroker === 'bitunix'}
-        <div class="form-grid">
-          <div class="field">
-            <label for="bx-key">Bitunix API Key</label>
-            <input
-              id="bx-key"
-              type="text"
-              class="input-ctrl mono-nums"
-              placeholder={activeBrokerConfig?.api_key_masked || $tr('Paste API Key Bitunix...', 'Tempel API Key Bitunix...', 'Paste Bitunix API Key...')}
-              bind:value={bitunixApiKey}
-              autocomplete="off"
-            />
-          </div>
+          {:else if selectedSetupBroker === 'bitunix'}
+            <div
+              class="broker-form-wrap"
+              class:is-highlighted={getHighlightedId() === 'broker.bitunix-credentials'}
+              data-setting-id="broker.bitunix-credentials"
+            >
+              <div class="form-grid">
+                <div class="field">
+                  <label for="bx-key">Bitunix API Key</label>
+                  <input
+                    id="bx-key"
+                    type="text"
+                    class="settings-input mono-nums"
+                    placeholder={activeBrokerConfig?.api_key_masked || $tr('Paste API Key Bitunix...', 'Tempel API Key Bitunix...', 'Paste Bitunix API Key...')}
+                    bind:value={bitunixApiKey}
+                    autocomplete="off"
+                  />
+                </div>
 
-          <div class="field">
-            <label for="bx-sec">{$tr('Bitunix Secret Key (Dienkripsi Lokal)', 'Bitunix Secret Key (Dienkripsi Lokal)', 'Bitunix Secret Key (Encrypted Locally)')}</label>
-            <div class="secret-row">
-              <input
-                id="bx-sec"
-                type={showBitunixSecret ? 'text' : 'password'}
-                class="input-ctrl mono-nums"
-                placeholder={activeBrokerConfig?.has_secret ? $tr('•••••••••••••••• (Wis kesimpen aman)', '•••••••••••••••• (Tersimpan terenkripsi)', '•••••••••••••••• (Stored encrypted)') : $tr('Paste Secret Key Bitunix...', 'Tempel Secret Key Bitunix...', 'Paste Bitunix Secret Key...')}
-                bind:value={bitunixSecret}
-                autocomplete="off"
-              />
-              <button type="button" class="icon-btn" onclick={() => (showBitunixSecret = !showBitunixSecret)}>
-                {#if showBitunixSecret}<EyeOff size={13} />{:else}<Eye size={13} />{/if}
-              </button>
+                <div class="field">
+                  <label for="bx-sec">{$tr('Bitunix Secret Key (Dienkripsi Lokal)', 'Bitunix Secret Key (Dienkripsi Lokal)', 'Bitunix Secret Key (Encrypted Locally)')}</label>
+                  <div class="secret-row">
+                    <input
+                      id="bx-sec"
+                      type={showBitunixSecret ? 'text' : 'password'}
+                      class="settings-input mono-nums flex-1"
+                      placeholder={activeBrokerConfig?.has_secret ? $tr('•••••••••••••••• (Wis kesimpen aman)', '•••••••••••••••• (Tersimpan terenkripsi)', '•••••••••••••••• (Stored encrypted)') : $tr('Paste Secret Key Bitunix...', 'Tempel Secret Key Bitunix...', 'Paste Bitunix Secret Key...')}
+                      bind:value={bitunixSecret}
+                      autocomplete="off"
+                    />
+                    <button type="button" class="settings-btn icon-only-btn" onclick={() => (showBitunixSecret = !showBitunixSecret)}>
+                      {#if showBitunixSecret}<EyeOff size={13} />{:else}<Eye size={13} />{/if}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
+          {:else}
+            <div
+              class="broker-form-wrap"
+              class:is-highlighted={getHighlightedId() === 'broker.mt5-bridge'}
+              data-setting-id="broker.mt5-bridge"
+            >
+              <div class="form-grid">
+                <div class="field">
+                  <label for="mt5-url">{$tr('Alamat Local MT5 Socket Bridge', 'Endpoint Local MT5 Socket Bridge', 'Local MT5 Socket Bridge Endpoint')}</label>
+                  <input
+                    id="mt5-url"
+                    type="text"
+                    class="settings-input mono-nums"
+                    placeholder="http://127.0.0.1:15555"
+                    bind:value={mt5Endpoint}
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="mt5-tok">{$tr('Local Security Token (Padakno karo Input EA MT5)', 'Local Security Token (Samakan di Input EA MT5)', 'Local Security Token (Match with MT5 EA Input)')}</label>
+                  <input
+                    id="mt5-tok"
+                    type="text"
+                    class="settings-input mono-nums"
+                    placeholder="trawangan-mt5-local"
+                    bind:value={mt5Token}
+                  />
+                </div>
+              </div>
+
+              <div class="mt5-ea-actions">
+                <button
+                  type="button"
+                  class="settings-btn btn-ea-download"
+                  onclick={() => void handleDownloadMt5Ea()}
+                >
+                  <Download size={13} />
+                  <span>{$tr('Undhuh File EA', 'Unduh File EA', 'Download EA File')} <code>TrawanganMT5Bridge.mq5</code> (v2.12)</span>
+                </button>
+
+                <button type="button" class="settings-btn" onclick={handleCopyMt5Source}>
+                  {#if copiedEa}
+                    <Check size={13} />
+                    <span>{$tr('Kode MQL5 Wis Kesalin!', 'Kode MQL5 Tersalin!', 'MQL5 Source Copied!')}</span>
+                  {:else}
+                    <Copy size={13} />
+                    <span>{$tr('Salin Kode MQL5', 'Salin Kode Sumber MQL5', 'Copy MQL5 Source Code')}</span>
+                  {/if}
+                </button>
+
+                <button type="button" class="settings-btn" onclick={() => void handleToggleMt5Code()}>
+                  <span>{showMt5Code ? $tr('Singidno Kode', 'Sembunyikan Kode', 'Hide EA Code') : $tr('Delok Kode EA', 'Lihat Kode EA', 'View EA Code')}</span>
+                </button>
+
+                <button type="button" class="settings-btn" onclick={() => (showMt5Tutorial = true)}>
+                  <BookOpen size={13} />
+                  <span>{$tr('Bukak Tutorial Komplit MT5', 'Buka Tutorial Lengkap MT5', 'Open Full MT5 Tutorial')}</span>
+                </button>
+              </div>
+
+              {#if showMt5Code}
+                <pre class="settings-code-block ea-code-preview mono-nums">{mt5EaPreviewCode}</pre>
+              {/if}
+              <p class="mt5-v211-note">
+                {$tr(
+                  'EA v2.12 nggawa dukungan Pre-Setup BEP & Trailing kanggo Pending Order (ARMED), Trailing mode R-Multiple, Per-Symbol Market Status, lan Multi-Level Partial TP/SL.',
+                  'EA v2.12 mendukung Pre-Setup BEP & Trailing untuk Pending Order (ARMED), Trailing mode R-Multiple, Per-Symbol Market Status, serta Multi-Level Partial TP/SL.',
+                  'EA v2.12 adds Pre-Setup BEP & Trailing for Pending Orders (ARMED), R-Multiple Trailing mode, Per-Symbol Market Status, and Multi-Level Partial TP/SL.'
+                )}
+              </p>
+            </div>
+          {/if}
+
+          <div class="action-buttons-row">
+            <button
+              type="button"
+              class="settings-btn"
+              disabled={isSavingOrTesting}
+              onclick={() => handleSaveCredentialsOnly(selectedSetupBroker)}
+            >
+              <Lock size={13} />
+              <span>{$tr('Simpen Terenkripsi', 'Simpan Terenkripsi', 'Save Encrypted')}</span>
+            </button>
+
+            <button
+              type="button"
+              class="settings-btn btn-verify"
+              disabled={isSavingOrTesting}
+              onclick={() => handleSaveAndVerify(selectedSetupBroker)}
+            >
+              <RefreshCw size={13} class={isSavingOrTesting ? 'spin' : ''} />
+              <span>{isSavingOrTesting ? $tr('Ngetes Sambungan...', 'Menguji Koneksi...', 'Testing Connection...') : $tr('Simpen & Jajal Sambungan (Verifikasi)', 'Simpan & Tes Koneksi (Verifikasi)', 'Save & Test Connection (Verify)')}</span>
+            </button>
           </div>
         </div>
-      {:else}
-        <div class="form-grid">
-          <div class="field">
-            <label for="mt5-url">{$tr('Alamat Local MT5 Socket Bridge', 'Endpoint Local MT5 Socket Bridge', 'Local MT5 Socket Bridge Endpoint')}</label>
-            <input
-              id="mt5-url"
-              type="text"
-              class="input-ctrl mono-nums"
-              placeholder="http://127.0.0.1:15555"
-              bind:value={mt5Endpoint}
-            />
-          </div>
+      </SettingsSection>
+    {/if}
+  {:else if activeSubTab === 'defaults'}
+    <!-- Preferensi Kenyamanan & Keamanan Trading (Opt-In) -->
+    <SettingsSection
+      settingId="broker.execution-safety"
+      title={$tr('Preferensi Kenyamanan & Keamanan Trading (Opsional)', 'Preferensi Kenyamanan & Keamanan Trading (Opsional)', 'Trading UX & Confirmation Preferences (Optional)')}
+      subtitle={$tr(
+        'Kontrol garis posisi, drag SL/TP instan, one-click order, lan audio feedback.',
+        'Kontrol tampilan garis posisi, drag SL/TP instan, one-click order, dan audio feedback.',
+        'Configure position lines, instant SL/TP drag, one-click execution, and audio feedback.'
+      )}
+    >
+      <SettingRow
+        label={$tr('Tampilno Garis Posisi, Order, SL & TP nang Chart', 'Tampilkan Garis Posisi, Order, SL & TP di Chart', 'Show Position, Order, SL & TP Lines on Chart')}
+        description={$tr('Garis interaktif nang grafik lengkap karo estimasi $ & R:R.', 'Menampilkan garis visual di grafik beserta estimasi $ & R:R.', 'Displays interactive trading lines with $ & R:R estimates on chart.')}
+      >
+        <ToggleSwitch
+          checked={settings.brokerShowChartLines !== false}
+          onchange={(val) => onUpdateSettings({ brokerShowChartLines: val })}
+        />
+      </SettingRow>
 
-          <div class="field">
-            <label for="mt5-tok">{$tr('Local Security Token (Padakno karo Input EA MT5)', 'Local Security Token (Samakan di Input EA MT5)', 'Local Security Token (Match with MT5 EA Input)')}</label>
-            <input
-              id="mt5-tok"
-              type="text"
-              class="input-ctrl mono-nums"
-              placeholder="trawangan-mt5-local"
-              bind:value={mt5Token}
-            />
-          </div>
-        </div>
+      <SettingRow
+        label={$tr('Drag SL/TP & Pending Order Instan (Tanpa Konfirmasi)', 'Drag SL/TP & Pending Order Instan (Tanpa Konfirmasi)', 'Instant Chart Drag (Skip Confirm Bar)')}
+        description={$tr('Default MATI: pas ngeser garis nang chart metu bar konfirmasi disik.', 'Default MATI: melepas garis SL/TP/Order di chart memunculkan bar konfirmasi dahulu.', 'Default OFF: dragging lines shows a floating confirmation bar first.')}
+      >
+        <ToggleSwitch
+          checked={Boolean(settings.brokerInstantDrag)}
+          onchange={(val) => onUpdateSettings({ brokerInstantDrag: val })}
+        />
+      </SettingRow>
 
-        <div class="mt5-ea-actions">
-          <button
-            type="button"
-            class="btn-ea-download"
-            onclick={() => void handleDownloadMt5Ea()}
-          >
-            <Download size={13} />
-            <span>{$tr('Undhuh File EA', 'Unduh File EA', 'Download EA File')} <code>TrawanganMT5Bridge.mq5</code> (v2.12)</span>
-          </button>
+      <SettingRow
+        label={$tr('One-Click Order & Close (Tanpa Popup Konfirmasi)', 'One-Click Order & Close (Tanpa Popup Konfirmasi)', 'One-Click Order & Close (Skip Confirmation)')}
+        description={$tr('Default MATI: tombol Buy, Sell, Close, lan BEP tetep njaluk konfirmasi.', 'Default MATI: tombol Buy, Sell, Close, dan BEP tetap meminta konfirmasi.', 'Default OFF: Buy, Sell, Close, and BEP actions ask for confirmation.')}
+      >
+        <ToggleSwitch
+          checked={Boolean(settings.brokerOneClickOrder)}
+          onchange={(val) => onUpdateSettings({ brokerOneClickOrder: val })}
+        />
+      </SettingRow>
 
-          <button type="button" class="btn-secondary" onclick={handleCopyMt5Source}>
-            {#if copiedEa}
-              <Check size={13} />
-              <span>{$tr('Kode MQL5 Wis Kesalin!', 'Kode MQL5 Tersalin!', 'MQL5 Source Copied!')}</span>
-            {:else}
-              <Copy size={13} />
-              <span>{$tr('Salin Kode MQL5', 'Salin Kode Sumber MQL5', 'Copy MQL5 Source Code')}</span>
-            {/if}
-          </button>
+      <SettingRow
+        label={$tr('Floating Quick Buy/Sell Pill nang Chart', 'Floating Quick Buy/Sell Pill di Chart', 'Floating Quick Buy/Sell Pill on Chart')}
+        description={$tr('Default MATI: tombol mini SELL/BUY ngambang nang pojok kiwo dhuwur grafik.', 'Default MATI: widget mini SELL/BUY mengambang di pojok kiri atas grafik.', 'Default OFF: compact floating SELL/BUY widget at top-left of chart.')}
+      >
+        <ToggleSwitch
+          checked={Boolean(settings.brokerFloatingQuickTrade)}
+          onchange={(val) => onUpdateSettings({ brokerFloatingQuickTrade: val })}
+        />
+      </SettingRow>
 
-          <button type="button" class="btn-secondary" onclick={() => void handleToggleMt5Code()}>
-            <span>{showMt5Code ? $tr('Singidno Kode', 'Sembunyikan Kode', 'Hide EA Code') : $tr('Delok Kode EA', 'Lihat Kode EA', 'View EA Code')}</span>
-          </button>
+      <SettingRow
+        label={$tr('Sworo Feedback Eksekusi & Proteksi EA', 'Suara Feedback Eksekusi & Proteksi EA', 'Execution & EA Protection Audio Feedback')}
+        description={$tr('Bunyi alus pas order keisi, posisi ketutup, utawa Auto-BEP aktif.', 'Bunyi halus saat order terisi, posisi tertutup, atau Auto-BEP terpicu.', 'Subtle sound cues on fills, closes, and Auto-BEP triggers.')}
+      >
+        <ToggleSwitch
+          checked={settings.brokerAudioFeedback !== false}
+          onchange={(val) => onUpdateSettings({ brokerAudioFeedback: val })}
+        />
+      </SettingRow>
+    </SettingsSection>
 
-          <button type="button" class="btn-secondary" onclick={() => (showMt5Tutorial = true)}>
-            <BookOpen size={13} />
-            <span>{$tr('Bukak Tutorial Komplit MT5', 'Buka Tutorial Lengkap MT5', 'Open Full MT5 Tutorial')}</span>
-          </button>
-        </div>
-
-        {#if showMt5Code}
-          <pre class="ea-code-preview mono-nums">{mt5EaPreviewCode}</pre>
-        {/if}
-        <p class="mt5-v211-note">
-          {$tr(
-            'EA v2.12 nggawa dukungan Pre-Setup BEP & Trailing kanggo Pending Order (ARMED), Trailing mode R-Multiple, Per-Symbol Market Status, lan Multi-Level Partial TP/SL.',
-            'EA v2.12 mendukung Pre-Setup BEP & Trailing untuk Pending Order (ARMED), Trailing mode R-Multiple, Per-Symbol Market Status, serta Multi-Level Partial TP/SL.',
-            'EA v2.12 adds Pre-Setup BEP & Trailing for Pending Orders (ARMED), R-Multiple Trailing mode, Per-Symbol Market Status, and Multi-Level Partial TP/SL.'
-          )}
-        </p>
-      {/if}
-
-      <div class="action-buttons-row">
-        <button
-          type="button"
-          class="btn-secondary"
-          disabled={isSavingOrTesting}
-          onclick={() => handleSaveCredentialsOnly(selectedSetupBroker)}
-        >
-          <Lock size={13} />
-          <span>{$tr('Simpen Terenkripsi', 'Simpan Terenkripsi', 'Save Encrypted')}</span>
-        </button>
-
-        <button
-          type="button"
-          class="btn-verify"
-          disabled={isSavingOrTesting}
-          onclick={() => handleSaveAndVerify(selectedSetupBroker)}
-        >
-          <RefreshCw size={13} class={isSavingOrTesting ? 'spin' : ''} />
-          <span>{isSavingOrTesting ? $tr('Ngetes Sambungan...', 'Menguji Koneksi...', 'Testing Connection...') : $tr('Simpen & Jajal Sambungan (Verifikasi)', 'Simpan & Tes Koneksi (Verifikasi)', 'Save & Test Connection (Verify)')}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- PREFERENSI KENYAMANAN & KEAMANAN TRADING (OPT-IN) -->
-    <div class="config-card">
-      <div class="tutorial-header">
-        <Zap size={14} class="text-cyan" />
-        <h4 style="margin:0; font-size:12px;">
-          {$tr('Preferensi Kenyamanan & Keamanan Trading (Opsional)', 'Preferensi Kenyamanan & Keamanan Trading (Opsional)', 'Trading UX & Confirmation Preferences (Optional)')}
-        </h4>
-      </div>
-
-      <div class="ux-pref-list">
-        <div class="ux-pref-row">
-          <div>
-            <strong>{$tr('Tampilno Garis Posisi, Order, SL & TP nang Chart', 'Tampilkan Garis Posisi, Order, SL & TP di Chart', 'Show Position, Order, SL & TP Lines on Chart')}</strong>
-            <span>{$tr('Garis interaktif nang grafik lengkap karo estimasi $ & R:R.', 'Menampilkan garis visual di grafik beserta estimasi $ & R:R.', 'Displays interactive trading lines with $ & R:R estimates on chart.')}</span>
-          </div>
-          <ToggleSwitch
-            checked={settings.brokerShowChartLines !== false}
-            onchange={(val) => onUpdateSettings({ brokerShowChartLines: val })}
-          />
-        </div>
-
-        <div class="ux-pref-row">
-          <div>
-            <strong>{$tr('Drag SL/TP & Pending Order Instan (Tanpa Konfirmasi)', 'Drag SL/TP & Pending Order Instan (Tanpa Konfirmasi)', 'Instant Chart Drag (Skip Confirm Bar)')}</strong>
-            <span>{$tr('Default MATI: pas ngeser garis nang chart metu bar konfirmasi disik.', 'Default MATI: melepas garis SL/TP/Order di chart memunculkan bar konfirmasi dahulu.', 'Default OFF: dragging lines shows a floating confirmation bar first.')}</span>
-          </div>
-          <ToggleSwitch
-            checked={Boolean(settings.brokerInstantDrag)}
-            onchange={(val) => onUpdateSettings({ brokerInstantDrag: val })}
-          />
-        </div>
-
-        <div class="ux-pref-row">
-          <div>
-            <strong>{$tr('One-Click Order & Close (Tanpa Popup Konfirmasi)', 'One-Click Order & Close (Tanpa Popup Konfirmasi)', 'One-Click Order & Close (Skip Confirmation)')}</strong>
-            <span>{$tr('Default MATI: tombol Buy, Sell, Close, lan BEP tetep njaluk konfirmasi.', 'Default MATI: tombol Buy, Sell, Close, dan BEP tetap meminta konfirmasi.', 'Default OFF: Buy, Sell, Close, and BEP actions ask for confirmation.')}</span>
-          </div>
-          <ToggleSwitch
-            checked={Boolean(settings.brokerOneClickOrder)}
-            onchange={(val) => onUpdateSettings({ brokerOneClickOrder: val })}
-          />
-        </div>
-
-        <div class="ux-pref-row">
-          <div>
-            <strong>{$tr('Floating Quick Buy/Sell Pill nang Chart', 'Floating Quick Buy/Sell Pill di Chart', 'Floating Quick Buy/Sell Pill on Chart')}</strong>
-            <span>{$tr('Default MATI: tombol mini SELL/BUY ngambang nang pojok kiwo dhuwur grafik.', 'Default MATI: widget mini SELL/BUY mengambang di pojok kiri atas grafik.', 'Default OFF: compact floating SELL/BUY widget at top-left of chart.')}</span>
-          </div>
-          <ToggleSwitch
-            checked={Boolean(settings.brokerFloatingQuickTrade)}
-            onchange={(val) => onUpdateSettings({ brokerFloatingQuickTrade: val })}
-          />
-        </div>
-
-        <div class="ux-pref-row">
-          <div>
-            <strong>{$tr('Sworo Feedback Eksekusi & Proteksi EA', 'Suara Feedback Eksekusi & Proteksi EA', 'Execution & EA Protection Audio Feedback')}</strong>
-            <span>{$tr('Bunyi alus pas order keisi, posisi ketutup, utawa Auto-BEP aktif.', 'Bunyi halus saat order terisi, posisi tertutup, atau Auto-BEP terpicu.', 'Subtle sound cues on fills, closes, and Auto-BEP triggers.')}</span>
-          </div>
-          <ToggleSwitch
-            checked={settings.brokerAudioFeedback !== false}
-            onchange={(val) => onUpdateSettings({ brokerAudioFeedback: val })}
-          />
-        </div>
-      </div>
-    </div>
-
-    <!-- DEFAULT PRE-SETUP PROTEKSI MT5 (BEP & TRAILING SEBELUM KEJEMPUT) -->
+    <!-- Default Pre-Setup Proteksi MT5 (BEP & Trailing) -->
     {@const defProt = resolveBrokerDefaultProtection(settings.brokerDefaultProtection ?? DEFAULT_BROKER_PROTECTION_PRESET)}
-    <div class="config-card">
-      <div class="tutorial-header">
-        <Shield size={14} class="text-cyan" />
-        <h4 style="margin:0; font-size:12px;">
-          {$tr('Default Pre-Setup Proteksi MT5 (BEP & Trailing)', 'Default Pre-Setup Proteksi MT5 (BEP & Trailing)', 'Default MT5 Pre-Setup Protection (BEP & Trailing)')}
-        </h4>
-      </div>
+    <SettingsSection
+      settingId="broker.mt5-preset-protection"
+      title={$tr('Default Pre-Setup Proteksi MT5 (BEP & Trailing)', 'Default Pre-Setup Proteksi MT5 (BEP & Trailing)', 'Default MT5 Pre-Setup Protection (BEP & Trailing)')}
+      subtitle={$tr(
+        'Otomatis terapno aturan BEP, Trailing Stop, lan Partial TP1 nang tiket order anyar.',
+        'Terapkan otomatis aturan BEP, Trailing Stop, dan Partial TP1 pada tiket order baru.',
+        'Automatically arm BEP, Trailing Stop, and Partial TP1 defaults for new MT5 order tickets.'
+      )}
+    >
+      <SettingRow
+        label={$tr('Auto-terapkan Pre-Setup nang Tiket Order Anyar', 'Auto-terapkan Pre-Setup di Tiket Order Baru', 'Auto-apply Pre-Setup on New Order Ticket')}
+        description={$tr('Default MATI: ngisi otomatis aturan BEP & Trailing kanggo Pending Limit/Stop & Market MT5.', 'Default MATI: mengisi otomatis aturan BEP & Trailing untuk Pending Limit/Stop & Market MT5.', 'Default OFF: pre-arms BEP & Trailing rules for new MT5 Limit/Stop/Market tickets.')}
+      >
+        <ToggleSwitch
+          checked={Boolean(settings.brokerAutoApplyProtection)}
+          onchange={(val) => onUpdateSettings({ brokerAutoApplyProtection: val })}
+        />
+      </SettingRow>
 
-      <div class="ux-pref-list">
-        <div class="ux-pref-row">
-          <div>
-            <strong>{$tr('Auto-terapkan Pre-Setup nang Tiket Order Anyar', 'Auto-terapkan Pre-Setup di Tiket Order Baru', 'Auto-apply Pre-Setup on New Order Ticket')}</strong>
-            <span>{$tr('Default MATI: ngisi otomatis aturan BEP & Trailing kanggo Pending Limit/Stop & Market MT5.', 'Default MATI: mengisi otomatis aturan BEP & Trailing untuk Pending Limit/Stop & Market MT5.', 'Default OFF: pre-arms BEP & Trailing rules for new MT5 Limit/Stop/Market tickets.')}</span>
+      <div class="preset-grid-card mono-nums">
+        <div class="preset-row">
+          <div class="preset-chk">
+            <ToggleSwitch
+              checked={defProt.bepEnabled}
+              ariaLabel="Aktifkan Auto-BEP bawaan"
+              onchange={(val) =>
+                onUpdateSettings({
+                  brokerDefaultProtection: { ...defProt, bepEnabled: val },
+                })}
+            />
+            <strong>Auto-BEP</strong>
           </div>
-          <ToggleSwitch
-            checked={Boolean(settings.brokerAutoApplyProtection)}
-            onchange={(val) => onUpdateSettings({ brokerAutoApplyProtection: val })}
-          />
+          <div class="preset-inputs">
+            <span>Pemicu</span>
+            <input
+              type="number"
+              step="0.1"
+              min="0.1"
+              class="settings-input preset-num"
+              value={defProt.bepTriggerR}
+              onchange={(e) => {
+                const v = parseFloat((e.target as HTMLInputElement).value);
+                if (Number.isFinite(v) && v >= 0.1) {
+                  onUpdateSettings({ brokerDefaultProtection: { ...defProt, bepTriggerR: v } });
+                }
+              }}
+            />
+            <span>R · Offset</span>
+            <input
+              type="number"
+              step="1"
+              min="0"
+              class="settings-input preset-num"
+              value={defProt.bepOffsetPts}
+              onchange={(e) => {
+                const v = parseFloat((e.target as HTMLInputElement).value);
+                if (Number.isFinite(v) && v >= 0) {
+                  onUpdateSettings({ brokerDefaultProtection: { ...defProt, bepOffsetPts: v } });
+                }
+              }}
+            />
+            <span>pt</span>
+          </div>
         </div>
 
-        <div class="preset-grid-card mono-nums">
-          <div class="preset-row">
-            <div class="preset-chk">
-              <ToggleSwitch
-                checked={defProt.bepEnabled}
-                ariaLabel="Aktifkan Auto-BEP bawaan"
-                onchange={(val) =>
-                  onUpdateSettings({
-                    brokerDefaultProtection: { ...defProt, bepEnabled: val },
-                  })}
-              />
-              <strong>Auto-BEP</strong>
-            </div>
-            <div class="preset-inputs">
-              <span>Pemicu</span>
+        <div class="preset-row">
+          <div class="preset-chk">
+            <ToggleSwitch
+              checked={defProt.trailEnabled}
+              ariaLabel="Aktifkan Trailing Stop bawaan"
+              onchange={(val) =>
+                onUpdateSettings({
+                  brokerDefaultProtection: { ...defProt, trailEnabled: val },
+                })}
+            />
+            <strong>Trailing Stop</strong>
+          </div>
+          <div class="preset-inputs">
+            <span>Aktif</span>
+            <input
+              type="number"
+              step={defProt.trailActMode === 'r' ? '0.1' : '10'}
+              min="0"
+              class="settings-input preset-num"
+              value={defProt.trailActMode === 'r' ? defProt.trailActR : defProt.trailActPts}
+              onchange={(e) => {
+                const v = parseFloat((e.target as HTMLInputElement).value);
+                if (!Number.isFinite(v) || v < 0) return;
+                onUpdateSettings({
+                  brokerDefaultProtection:
+                    defProt.trailActMode === 'r'
+                      ? { ...defProt, trailActR: v }
+                      : { ...defProt, trailActPts: v },
+                });
+              }}
+            />
+            <select
+              class="settings-select preset-sel"
+              value={defProt.trailActMode}
+              onchange={(e) =>
+                onUpdateSettings({
+                  brokerDefaultProtection: {
+                    ...defProt,
+                    trailActMode: (e.target as HTMLSelectElement).value as 'r' | 'pts',
+                  },
+                })}
+            >
+              <option value="r">R</option>
+              <option value="pts">pt</option>
+            </select>
+
+            <span>Jarak</span>
+            <input
+              type="number"
+              step={defProt.trailDistMode === 'r' ? '0.1' : '10'}
+              min={defProt.trailDistMode === 'r' ? '0.1' : '1'}
+              class="settings-input preset-num"
+              value={defProt.trailDistMode === 'r' ? defProt.trailDistR : defProt.trailDistPts}
+              onchange={(e) => {
+                const v = parseFloat((e.target as HTMLInputElement).value);
+                if (!Number.isFinite(v) || v <= 0) return;
+                onUpdateSettings({
+                  brokerDefaultProtection:
+                    defProt.trailDistMode === 'r'
+                      ? { ...defProt, trailDistR: v }
+                      : { ...defProt, trailDistPts: v },
+                });
+              }}
+            />
+            <select
+              class="settings-select preset-sel"
+              value={defProt.trailDistMode}
+              onchange={(e) =>
+                onUpdateSettings({
+                  brokerDefaultProtection: {
+                    ...defProt,
+                    trailDistMode: (e.target as HTMLSelectElement).value as 'r' | 'pts',
+                  },
+                })}
+            >
+              <option value="r">R</option>
+              <option value="pts">pt</option>
+            </select>
+
+            <span>Step</span>
+            <input
+              type="number"
+              step="5"
+              min="1"
+              class="settings-input preset-num"
+              value={defProt.trailStepPts}
+              onchange={(e) => {
+                const v = parseFloat((e.target as HTMLInputElement).value);
+                if (Number.isFinite(v) && v >= 1) {
+                  onUpdateSettings({ brokerDefaultProtection: { ...defProt, trailStepPts: v } });
+                }
+              }}
+            />
+            <span>pt</span>
+          </div>
+        </div>
+
+        <div class="preset-row">
+          <div class="preset-chk">
+            <ToggleSwitch
+              checked={defProt.partialEnabled}
+              ariaLabel="Aktifkan Partial TP1 bawaan"
+              onchange={(val) =>
+                onUpdateSettings({
+                  brokerDefaultProtection: { ...defProt, partialEnabled: val },
+                })}
+            />
+            <strong>Partial TP1</strong>
+          </div>
+          <div class="preset-inputs">
+            <span>Tutup</span>
+            <input
+              type="number"
+              step="5"
+              min="5"
+              max="95"
+              class="settings-input preset-num"
+              value={defProt.partialPct}
+              onchange={(e) => {
+                const v = parseFloat((e.target as HTMLInputElement).value);
+                if (Number.isFinite(v) && v >= 5 && v <= 95) {
+                  onUpdateSettings({ brokerDefaultProtection: { ...defProt, partialPct: v } });
+                }
+              }}
+            />
+            <span>% @</span>
+            {#if (defProt.partialMode ?? 'r') === 'r'}
               <input
                 type="number"
                 step="0.1"
                 min="0.1"
-                class="preset-num"
-                value={defProt.bepTriggerR}
+                class="settings-input preset-num"
+                value={defProt.partialR ?? 1}
                 onchange={(e) => {
                   const v = parseFloat((e.target as HTMLInputElement).value);
                   if (Number.isFinite(v) && v >= 0.1) {
-                    onUpdateSettings({ brokerDefaultProtection: { ...defProt, bepTriggerR: v } });
-                  }
-                }}
-              />
-              <span>R · Offset</span>
-              <input
-                type="number"
-                step="1"
-                min="0"
-                class="preset-num"
-                value={defProt.bepOffsetPts}
-                onchange={(e) => {
-                  const v = parseFloat((e.target as HTMLInputElement).value);
-                  if (Number.isFinite(v) && v >= 0) {
-                    onUpdateSettings({ brokerDefaultProtection: { ...defProt, bepOffsetPts: v } });
-                  }
-                }}
-              />
-              <span>pt</span>
-            </div>
-          </div>
-
-          <div class="preset-row">
-            <div class="preset-chk">
-              <ToggleSwitch
-                checked={defProt.trailEnabled}
-                ariaLabel="Aktifkan Trailing Stop bawaan"
-                onchange={(val) =>
-                  onUpdateSettings({
-                    brokerDefaultProtection: { ...defProt, trailEnabled: val },
-                  })}
-              />
-              <strong>Trailing Stop</strong>
-            </div>
-            <div class="preset-inputs">
-              <span>Aktif</span>
-              <input
-                type="number"
-                step={defProt.trailActMode === 'r' ? '0.1' : '10'}
-                min="0"
-                class="preset-num"
-                value={defProt.trailActMode === 'r' ? defProt.trailActR : defProt.trailActPts}
-                onchange={(e) => {
-                  const v = parseFloat((e.target as HTMLInputElement).value);
-                  if (!Number.isFinite(v) || v < 0) return;
-                  onUpdateSettings({
-                    brokerDefaultProtection:
-                      defProt.trailActMode === 'r'
-                        ? { ...defProt, trailActR: v }
-                        : { ...defProt, trailActPts: v },
-                  });
-                }}
-              />
-              <select
-                class="preset-sel"
-                value={defProt.trailActMode}
-                onchange={(e) =>
-                  onUpdateSettings({
-                    brokerDefaultProtection: {
-                      ...defProt,
-                      trailActMode: (e.target as HTMLSelectElement).value as 'r' | 'pts',
-                    },
-                  })}
-              >
-                <option value="r">R</option>
-                <option value="pts">pt</option>
-              </select>
-
-              <span>Jarak</span>
-              <input
-                type="number"
-                step={defProt.trailDistMode === 'r' ? '0.1' : '10'}
-                min={defProt.trailDistMode === 'r' ? '0.1' : '1'}
-                class="preset-num"
-                value={defProt.trailDistMode === 'r' ? defProt.trailDistR : defProt.trailDistPts}
-                onchange={(e) => {
-                  const v = parseFloat((e.target as HTMLInputElement).value);
-                  if (!Number.isFinite(v) || v <= 0) return;
-                  onUpdateSettings({
-                    brokerDefaultProtection:
-                      defProt.trailDistMode === 'r'
-                        ? { ...defProt, trailDistR: v }
-                        : { ...defProt, trailDistPts: v },
-                  });
-                }}
-              />
-              <select
-                class="preset-sel"
-                value={defProt.trailDistMode}
-                onchange={(e) =>
-                  onUpdateSettings({
-                    brokerDefaultProtection: {
-                      ...defProt,
-                      trailDistMode: (e.target as HTMLSelectElement).value as 'r' | 'pts',
-                    },
-                  })}
-              >
-                <option value="r">R</option>
-                <option value="pts">pt</option>
-              </select>
-
-              <span>Step</span>
-              <input
-                type="number"
-                step="5"
-                min="1"
-                class="preset-num"
-                value={defProt.trailStepPts}
-                onchange={(e) => {
-                  const v = parseFloat((e.target as HTMLInputElement).value);
-                  if (Number.isFinite(v) && v >= 1) {
-                    onUpdateSettings({ brokerDefaultProtection: { ...defProt, trailStepPts: v } });
-                  }
-                }}
-              />
-              <span>pt</span>
-            </div>
-          </div>
-
-          <div class="preset-row">
-            <div class="preset-chk">
-              <ToggleSwitch
-                checked={defProt.partialEnabled}
-                ariaLabel="Aktifkan Partial TP1 bawaan"
-                onchange={(val) =>
-                  onUpdateSettings({
-                    brokerDefaultProtection: { ...defProt, partialEnabled: val },
-                  })}
-              />
-              <strong>Partial TP1</strong>
-            </div>
-            <div class="preset-inputs">
-              <span>Tutup</span>
-              <input
-                type="number"
-                step="5"
-                min="5"
-                max="95"
-                class="preset-num"
-                value={defProt.partialPct}
-                onchange={(e) => {
-                  const v = parseFloat((e.target as HTMLInputElement).value);
-                  if (Number.isFinite(v) && v >= 5 && v <= 95) {
-                    onUpdateSettings({ brokerDefaultProtection: { ...defProt, partialPct: v } });
-                  }
-                }}
-              />
-              <span>% @</span>
-              {#if (defProt.partialMode ?? 'r') === 'r'}
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0.1"
-                  class="preset-num"
-                  value={defProt.partialR ?? 1}
-                  onchange={(e) => {
-                    const v = parseFloat((e.target as HTMLInputElement).value);
-                    if (Number.isFinite(v) && v >= 0.1) {
-                      onUpdateSettings({
-                        brokerDefaultProtection: { ...defProt, partialMode: 'r', partialR: v },
-                      });
-                    }
-                  }}
-                />
-              {:else}
-                <span class="preset-price-hint" style="font-size: 10px; opacity: 0.72;">Isi di tiket</span>
-              {/if}
-              <select
-                class="preset-sel"
-                aria-label="Mode pemicu Partial TP1"
-                value={defProt.partialMode ?? 'r'}
-                onchange={(e) =>
-                  onUpdateSettings({
-                    brokerDefaultProtection: {
-                      ...defProt,
-                      partialMode: (e.target as HTMLSelectElement).value as 'r' | 'price',
-                    },
-                  })}
-              >
-                <option value="r">R</option>
-                <option value="price">Harga</option>
-              </select>
-              <label class="preset-chk" style="margin-left: 6px; font-weight: 400;">
-                <input
-                  type="checkbox"
-                  checked={defProt.bepAfterPartial}
-                  onchange={(e) =>
                     onUpdateSettings({
-                      brokerDefaultProtection: {
-                        ...defProt,
-                        bepAfterPartial: (e.target as HTMLInputElement).checked,
-                      },
-                    })}
-                />
-                <span>BEP stlh TP1</span>
-              </label>
-            </div>
+                      brokerDefaultProtection: { ...defProt, partialMode: 'r', partialR: v },
+                    });
+                  }
+                }}
+              />
+            {:else}
+              <span class="preset-price-hint">Isi di tiket</span>
+            {/if}
+            <select
+              class="settings-select preset-sel"
+              aria-label="Mode pemicu Partial TP1"
+              value={defProt.partialMode ?? 'r'}
+              onchange={(e) =>
+                onUpdateSettings({
+                  brokerDefaultProtection: {
+                    ...defProt,
+                    partialMode: (e.target as HTMLSelectElement).value as 'r' | 'price',
+                  },
+                })}
+            >
+              <option value="r">R</option>
+              <option value="price">Harga</option>
+            </select>
+            <label class="preset-chk bep-after-label">
+              <input
+                type="checkbox"
+                checked={defProt.bepAfterPartial}
+                onchange={(e) =>
+                  onUpdateSettings({
+                    brokerDefaultProtection: {
+                      ...defProt,
+                      bepAfterPartial: (e.target as HTMLInputElement).checked,
+                    },
+                  })}
+              />
+              <span>BEP stlh TP1</span>
+            </label>
           </div>
         </div>
       </div>
-    </div>
-
-    <!-- COMPLETE STEP-BY-STEP USER TUTORIAL -->
-    <div class="tutorial-section">
-      <div class="tutorial-header">
-        <BookOpen size={14} class="text-cyan" />
-        <h4>{$tr('Tutorial Komplit Setup Broker teko Nol (Step-by-Step)', 'Panduan Lengkap Setup Broker untuk Pengguna (Step-by-Step)', 'Complete Step-by-Step Broker Setup Guide')}</h4>
-      </div>
-
+    </SettingsSection>
+  {:else}
+    <!-- Sub-tab Panduan Lengkap Setup Broker (Step-by-Step) -->
+    <SettingsSection
+      settingId="broker.setup-guide"
+      title={$tr('Tutorial Komplit Setup Broker teko Nol (Step-by-Step)', 'Panduan Lengkap Setup Broker untuk Pengguna (Step-by-Step)', 'Complete Step-by-Step Broker Setup Guide')}
+      subtitle={$tr(
+        'Langkah setup lengkap kanggo Binance API, Bitunix OpenAPI, lan MetaTrader 5 EA.',
+        'Langkah setup lengkap untuk Binance API, Bitunix OpenAPI, dan MetaTrader 5 EA.',
+        'Walkthrough instructions for configuring Binance API, Bitunix OpenAPI, and MetaTrader 5 EA.'
+      )}
+    >
       <!-- Tutorial 1: Binance -->
       <div class="guide-accordion">
         <button
@@ -967,7 +1049,7 @@
         {#if openGuide === 'mt5'}
           <ol class="guide-steps">
             <li>{$tr('Berhubung server MetaTrader 5 gak nduwe REST API publik gratis, trawangan nggawe jalur Local MT5 Socket Bridge (100% Gratis & Lokal nang PC-mu dewe).', 'Karena server MetaTrader 5 tidak menyediakan REST API publik gratis, trawangan memakai arsitektur Local MT5 Socket Bridge (100% Gratis & Lokal di PC Anda).', 'Since MetaTrader 5 servers do not expose a free public REST API, trawangan uses a 100% free Local MT5 Socket Bridge on your PC.')}</li>
-            <li>{$tr('Klik tombol Undhuh File EA TrawanganMT5Bridge.mq5 nang dhuwur.', 'Klik tombol Unduh File EA TrawanganMT5Bridge.mq5 di atas.', 'Click Download EA File TrawanganMT5Bridge.mq5 above.')}</li>
+            <li>{$tr('Klik tombol Undhuh File EA TrawanganMT5Bridge.mq5 nang tab Koneksi.', 'Klik tombol Unduh File EA TrawanganMT5Bridge.mq5 di tab Koneksi.', 'Click Download EA File TrawanganMT5Bridge.mq5 on the Connections sub-tab.')}</li>
             <li>{$tr('Bukak aplikasi desktop MetaTrader 5-mu (pastikno wis login akun Live/Demo broker CFD koyok Exness, HFM, Pepperstone, lsp.).', 'Buka aplikasi desktop MetaTrader 5 Anda (sudah login ke akun Live/Demo broker CFD pilihan Anda seperti Exness, HFM, Pepperstone, dll.).', 'Open your MetaTrader 5 desktop terminal logged into your Live or Demo CFD account.')}</li>
             <li>{$tr('Klik menu File -> Open Data Folder nang MT5, melbu folder MQL5/Experts/, terus cemplungno file TrawanganMT5Bridge.mq5 nang kono.', 'Klik menu File -> Open Data Folder di MT5, masuk ke folder MQL5/Experts/, lalu letakkan file TrawanganMT5Bridge.mq5 di sana.', 'In MT5 click File -> Open Data Folder, open MQL5/Experts/, and drop TrawanganMT5Bridge.mq5 inside.')}</li>
             <li>{$tr('Pencet F4 gawe mbukak MetaEditor, klik pindho file TrawanganMT5Bridge.mq5, terus pencet F7 (Compile) sampek tulisan 0 errors.', 'Tekan F4 untuk membuka MetaEditor, klik dua kali file TrawanganMT5Bridge.mq5, lalu tekan F7 (Compile) hingga tertulis 0 errors.', 'Press F4 to open MetaEditor, open TrawanganMT5Bridge.mq5, and press F7 (Compile) until 0 errors.')}</li>
@@ -978,7 +1060,7 @@
                   <span>{$tr('Centang Allow WebRequest for listed URL terus tambahno:', 'Centang Allow WebRequest for listed URL dan tambahkan URL:', 'Enable Allow WebRequest for listed URL and add:')}</span>
                   <span class="inline-copy-group">
                     <code class="guide-code mono-nums">{mt5WebRequestUrl}</code>
-                    <button type="button" class="btn-copy-inline" onclick={handleCopyMt5WebRequestUrl}>
+                    <button type="button" class="settings-btn btn-copy-inline" onclick={handleCopyMt5WebRequestUrl}>
                       {#if copiedMt5Url}
                         <Check size={11} />
                         <span>{$tr('Kesalin', 'Tersalin', 'Copied')}</span>
@@ -996,7 +1078,7 @@
           </ol>
         {/if}
       </div>
-    </div>
+    </SettingsSection>
   {/if}
 </div>
 
@@ -1009,8 +1091,6 @@
 
 <style>
   .broker-tab-pane {
-    display: flex;
-    flex-direction: column;
     gap: 14px;
   }
 
@@ -1018,27 +1098,29 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 12px;
     padding: 12px 14px;
-    background: var(--bg-panel);
-    border-radius: 8px;
+    background-color: var(--bg-panel, #171717);
+    border-radius: var(--radius-md, 6px);
   }
 
   .hero-left {
     display: flex;
     align-items: center;
     gap: 12px;
+    min-width: 0;
   }
 
   .hero-icon {
     width: 36px;
     height: 36px;
-    border-radius: 8px;
+    border-radius: var(--radius-md, 6px);
     display: flex;
     align-items: center;
     justify-content: center;
-    background: color-mix(in srgb, var(--brand-primary) 14%, transparent);
-    color: var(--brand-primary);
+    background-color: color-mix(in srgb, var(--brand-primary, #ff69b4) 14%, var(--bg-container, #141414));
+    color: var(--brand-primary, #ff69b4);
     flex-shrink: 0;
   }
 
@@ -1046,38 +1128,25 @@
     margin: 0;
     font-size: 13.5px;
     font-weight: 800;
-    color: var(--text-main);
+    color: var(--text-main, #f7f7f7);
   }
 
   .hero-sub {
     margin: 2px 0 0;
-    font-size: 11px;
-    color: var(--text-muted);
+    font-size: var(--font-size-base, 11px);
+    color: var(--text-muted, #a3a3a3);
   }
 
-  .status-pill {
-    font-size: 10px;
-    font-weight: 800;
-    padding: 3px 8px;
-    border-radius: 999px;
-    white-space: nowrap;
-  }
-
-  .status-pill.off {
-    background: var(--bg-elevated);
-    color: var(--text-dim);
-  }
-
-  .status-pill.on {
-    background: color-mix(in srgb, var(--bull-color) 16%, transparent);
-    color: var(--bull-color);
+  .subtab-wrap {
+    display: flex;
+    align-items: center;
   }
 
   .gate-card {
     padding: 16px;
-    border-radius: 8px;
-    background: var(--bg-panel);
-    border: 1px solid color-mix(in srgb, var(--status-warn) 42%, transparent);
+    border-radius: var(--radius-md, 6px);
+    background-color: var(--bg-panel, #171717);
+    box-shadow: inset 2.5px 0 0 var(--status-warn, #f59e0b);
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -1092,22 +1161,22 @@
   .gate-title-row h4 {
     margin: 0;
     font-size: 13px;
-    color: var(--status-warn);
+    color: var(--status-warn, #f59e0b);
   }
 
   .gate-body {
     margin: 0;
     font-size: 11.5px;
     line-height: 1.55;
-    color: var(--text-main);
+    color: var(--text-main, #f7f7f7);
   }
 
   .safety-rules {
     margin: 0;
     padding-left: 18px;
-    font-size: 11px;
+    font-size: var(--font-size-base, 11px);
     line-height: 1.55;
-    color: var(--text-muted);
+    color: var(--text-muted, #a3a3a3);
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -1118,153 +1187,78 @@
     align-items: flex-start;
     gap: 8px;
     font-size: 11.5px;
-    color: var(--text-main);
+    color: var(--text-main, #f7f7f7);
     cursor: pointer;
   }
 
   .unlock-row {
     display: flex;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
-  .confirm-input {
+  .flex-1 {
     flex: 1;
-    padding: 7px 10px;
-    border-radius: 6px;
-    border: 1px solid transparent;
-    background: var(--bg-surface);
-    color: var(--text-main);
-    font-size: 11.5px;
+    min-width: 0;
   }
 
-  .unlock-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 7px 14px;
-    border-radius: 6px;
-    border: none;
-    background: var(--brand-primary);
-    color: #0b0e14;
-    font-size: 11.5px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-
-  .unlock-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-
-  .master-switch-card {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 14px;
-    border-radius: 8px;
-    background: var(--bg-panel);
-  }
-
-  .switch-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .switch-title {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--text-main);
-  }
-
-  .switch-desc {
-    font-size: 11px;
-    color: var(--text-muted);
-  }
-
-  .feedback-banner {
-    padding: 9px 12px;
-    border-radius: 6px;
-    font-size: 11px;
-  }
-
-  .feedback-banner.ok {
-    background: color-mix(in srgb, var(--bull-color) 13%, transparent);
-    color: var(--bull-color);
-  }
-
-  .feedback-banner.err {
-    background: color-mix(in srgb, var(--bear-color) 14%, transparent);
-    color: var(--bear-color);
+  .success-tone {
+    background-color: color-mix(in srgb, var(--bull-color, #22c55e) 12%, var(--bg-panel, #171717));
+    box-shadow: inset 2.5px 0 0 var(--bull-color, #22c55e);
   }
 
   .broker-tabs-bar {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
+    margin-bottom: 4px;
   }
 
   .broker-pill {
-    display: flex;
-    align-items: center;
     justify-content: center;
-    gap: 6px;
     padding: 8px 10px;
-    border-radius: 6px;
-    background: var(--bg-panel);
-    border: 1px solid transparent;
-    color: var(--text-muted);
     font-size: 11.5px;
     font-weight: 700;
-    cursor: pointer;
-  }
-
-  .broker-pill.active {
-    background: color-mix(in srgb, var(--brand-cyan) 14%, transparent);
-    border-color: var(--brand-cyan);
-    color: var(--brand-cyan);
   }
 
   .verified-dot {
-    font-size: 10px;
+    font-size: var(--font-size-sm, 10px);
     padding: 0 5px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--bull-color) 20%, transparent);
-    color: var(--bull-color);
+    background-color: color-mix(in srgb, var(--bull-color, #22c55e) 20%, var(--bg-container, #141414));
+    color: var(--bull-color, #22c55e);
   }
 
   .config-card {
     padding: 14px;
-    border-radius: 8px;
-    background: var(--bg-panel);
+    border-radius: var(--radius-md, 6px);
+    background-color: var(--bg-panel, #171717);
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .broker-form-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 
   .saved-status-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 7px 10px;
-    border-radius: 6px;
-    background: var(--bg-surface);
-    font-size: 11px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-container, #141414);
+    font-size: var(--font-size-base, 11px);
   }
 
   .btn-delete-cred {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
     padding: 4px 8px;
-    border-radius: 4px;
-    border: none;
-    background: color-mix(in srgb, var(--bear-color) 14%, transparent);
-    color: var(--bear-color);
     font-size: 10.5px;
-    font-weight: 600;
-    cursor: pointer;
   }
 
   .form-grid {
@@ -1284,19 +1278,9 @@
   }
 
   .field label {
-    font-size: 11px;
+    font-size: var(--font-size-base, 11px);
     font-weight: 600;
-    color: var(--text-muted);
-  }
-
-  .input-ctrl {
-    padding: 7px 10px;
-    border-radius: 6px;
-    border: 1px solid transparent;
-    background: var(--bg-surface);
-    color: var(--text-main);
-    font-size: 11.5px;
-    width: 100%;
+    color: var(--text-muted, #a3a3a3);
   }
 
   .secret-row {
@@ -1304,13 +1288,8 @@
     gap: 6px;
   }
 
-  .icon-btn {
-    padding: 0 9px;
-    border-radius: 6px;
-    border: none;
-    background: var(--bg-elevated);
-    color: var(--text-muted);
-    cursor: pointer;
+  .icon-only-btn {
+    padding: 6px 9px;
   }
 
   .mt5-ea-actions {
@@ -1320,86 +1299,39 @@
   }
 
   .btn-ea-download {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 7px 12px;
-    border-radius: 6px;
-    border: 1px solid color-mix(in srgb, var(--brand-cyan) 40%, transparent);
-    background: color-mix(in srgb, var(--brand-cyan) 14%, transparent);
-    color: var(--brand-cyan);
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, var(--bg-container, #141414));
+    color: var(--brand-cyan, #38bdf8);
+  }
+
+  .btn-ea-download:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 24%, var(--bg-container, #141414));
   }
 
   .ea-code-preview {
     max-height: 190px;
     overflow: auto;
-    padding: 10px;
-    border-radius: 6px;
-    background: #0a0c10;
-    font-size: 10px;
-    color: var(--text-muted);
-    margin: 0;
   }
 
   .action-buttons-row {
     display: flex;
     justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 8px;
-  }
-
-  .btn-secondary {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 7px 12px;
-    border-radius: 6px;
-    border: none;
-    background: var(--bg-elevated);
-    color: var(--text-main);
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
   }
 
   .btn-verify {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 7px 14px;
-    border-radius: 6px;
-    border: none;
-    background: var(--bull-color);
+    background-color: var(--bull-color, #22c55e);
     color: #0a0d12;
-    font-size: 11.5px;
-    font-weight: 700;
-    cursor: pointer;
   }
 
-  .tutorial-section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 4px;
-  }
-
-  .tutorial-header {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-  }
-
-  .tutorial-header h4 {
-    margin: 0;
-    font-size: 12px;
-    color: var(--text-main);
+  .btn-verify:hover:not(:disabled) {
+    background-color: var(--bull-color, #22c55e);
+    filter: brightness(1.08);
   }
 
   .guide-accordion {
-    border-radius: 7px;
-    background: var(--bg-panel);
+    border-radius: var(--radius-md, 6px);
+    background-color: var(--bg-panel, #171717);
     overflow: hidden;
   }
 
@@ -1408,24 +1340,30 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 12px;
+    padding: 11px 14px;
     background: transparent;
     border: none;
-    color: var(--text-main);
+    color: var(--text-main, #f7f7f7);
     font-size: 11.5px;
+    font-weight: 600;
     cursor: pointer;
     text-align: left;
+    transition: background-color 0.14s ease;
+  }
+
+  .guide-trigger:hover {
+    background-color: var(--bg-elevated, #1e1e1e);
   }
 
   .guide-steps {
     margin: 0;
-    padding: 4px 16px 12px 28px;
-    font-size: 11px;
+    padding: 4px 16px 14px 28px;
+    font-size: var(--font-size-base, 11px);
     line-height: 1.55;
-    color: var(--text-muted);
+    color: var(--text-muted, #a3a3a3);
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
   }
 
   .inline-copy-group {
@@ -1437,117 +1375,107 @@
   }
 
   .guide-code {
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: var(--bg-surface);
-    color: var(--brand-cyan);
+    padding: 2px 6px;
+    border-radius: var(--radius-xs, 4px);
+    background-color: var(--bg-container, #141414);
+    color: var(--brand-cyan, #38bdf8);
     font-size: 10.5px;
   }
 
   .btn-copy-inline {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
     padding: 2px 7px;
-    border-radius: 4px;
-    border: none;
-    background: var(--bg-elevated);
-    color: var(--text-main);
-    font-size: 10px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .btn-copy-inline:hover {
-    background: var(--bg-hover);
-  }
-
-  .text-warn { color: var(--status-warn, #f59e0b); }
-  .text-bull { color: var(--bull-color, #00ff88); }
-  .text-cyan { color: var(--brand-cyan, #38bdf8); }
-
-  .ux-pref-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .ux-pref-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 10px;
-    border-radius: 6px;
-    background: var(--bg-surface);
-  }
-
-  .ux-pref-row > div {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .ux-pref-row strong {
-    font-size: 11px;
-    color: var(--text-main);
-  }
-
-  .ux-pref-row span {
-    font-size: 10px;
-    color: var(--text-muted);
-    line-height: 1.35;
-  }
-  .mt5-v211-note {
-    margin: 4px 0 0;
     font-size: var(--font-size-sm, 10px);
-    color: var(--text-muted);
   }
+
+  .mt5-v211-note {
+    margin: 2px 0 0;
+    font-size: var(--font-size-sm, 10px);
+    color: var(--text-dim, #808080);
+  }
+
   .preset-grid-card {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 9px 10px;
-    border-radius: 6px;
-    background: var(--bg-surface);
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md, 6px);
+    background-color: var(--bg-panel, #171717);
     font-size: 10.5px;
-    color: var(--text-muted);
+    color: var(--text-muted, #a3a3a3);
   }
+
   .preset-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.05));
   }
+
+  .preset-row:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+
   .preset-chk {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    color: var(--text-main);
+    color: var(--text-main, #f7f7f7);
     cursor: pointer;
   }
+
   .preset-inputs {
     display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 5px;
   }
+
   .preset-num {
-    width: 54px;
-    padding: 3px 5px;
-    border-radius: 4px;
-    border: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.1));
-    background: var(--bg-panel);
-    color: var(--text-main);
+    width: 58px;
+    padding: 4px 6px;
     font-size: 10.5px;
   }
+
   .preset-sel {
-    padding: 3px 4px;
-    border-radius: 4px;
-    border: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.1));
-    background: var(--bg-panel);
-    color: var(--text-main);
+    padding: 4px 22px 4px 6px;
     font-size: 10.5px;
+  }
+
+  .preset-price-hint {
+    font-size: var(--font-size-sm, 10px);
+    color: var(--text-dim, #808080);
+  }
+
+  .bep-after-label {
+    margin-left: 6px;
+    font-weight: 400;
+  }
+
+  .text-warn { color: var(--status-warn, #f59e0b); }
+  .text-bull { color: var(--bull-color, #22c55e); }
+
+  :global(.rotated) {
+    transform: rotate(180deg);
+    transition: transform 0.15s ease;
+  }
+
+  :global(.spin) {
+    animation: spin 1s linear infinite;
+  }
+
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  @media (max-width: 680px) {
+    .broker-tabs-bar,
+    .form-grid {
+      grid-template-columns: 1fr;
+    }
   }
 </style>

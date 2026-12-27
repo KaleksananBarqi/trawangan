@@ -30,6 +30,7 @@
   import { isFormulaSymbol, stripFormulaPrefix } from '../services/formula/formulaExpressionEngine';
   import { sharedFormulaChartCoordinator } from '../services/formula/formulaChartCoordinator';
   import { tooltip } from '../services/tooltipService';
+  import type { LegacySettingsTabId } from '../settings/settingsRegistry';
 
   interface Props {
     activeSymbol: string;
@@ -62,9 +63,7 @@
     onToggleDrawingToolbar?: () => void;
     onToggleReplay?: () => void;
     onOpenIndicatorModal: () => void;
-    onOpenSettingsModal?: (
-      tab?: 'general' | 'appearance' | 'chart' | 'feed' | 'broker' | 'system' | 'about' | 'help'
-    ) => void;
+    onOpenSettingsModal?: (tab?: LegacySettingsTabId) => void;
     language?: AppLanguage;
     onLanguageChange?: (lang: AppLanguage) => void;
     onOpenStartupTutorial?: () => void;

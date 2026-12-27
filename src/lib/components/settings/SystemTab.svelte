@@ -7,6 +7,8 @@
     type TelemetryData,
   } from "../../services/telemetryService";
   import { tr, trInstant } from "../../i18n";
+  import { SettingsSection, SettingRow } from "./primitives";
+  import "./primitives/settings-shared.css";
   import userscriptSource from "../../../../scripts/trawangan-tradingview-bridge.user.js?raw";
 
   interface BridgeStatus {
@@ -107,262 +109,269 @@
   });
 </script>
 
-<div class="section-group">
-  <h4 class="section-title">
-    {$tr(
+<div class="settings-page">
+  <!-- Seksi Telemetri Hardware & Engine Native -->
+  <SettingsSection
+    settingId="system.webgl-telemetry"
+    title={$tr(
       "Status Gaspol WebGL 2.0 & Mesin Native",
       "Status Akselerasi WebGL 2.0 & Native Core",
       "WebGL 2.0 Acceleration & Native Core Status",
     )}
-  </h4>
-  <p class="section-desc">
-    {$tr(
+    subtitle={$tr(
       "Info jeroan performa hardware disinggahno nang kene ben kanvas chart-mu tetep resik maksimal.",
       "Informasi telemetri perangkat keras dipindahkan ke sini agar area kerja grafik tetap bersih dan maksimal.",
       "Hardware telemetry lives here so your primary charting canvas stays clean and unobstructed.",
     )}
-  </p>
-
-  <div class="telemetry-grid mono-nums">
-    <div class="telemetry-card">
-      <span class="card-label"
-        >{$tr(
-          "Kecepatan Render (Target Rendering)",
-          "Target Rendering",
-          "Target Rendering",
-        )}</span
-      >
-      <span
-        class="card-value {telemetry.fps >= 55
-          ? 'text-bull'
-          : telemetry.fps >= 30
-            ? 'text-amber'
-            : 'text-bear'}">{telemetry.fps} FPS</span
-      >
-      <span class="card-sub">Actual Canvas Frame Rate</span>
-    </div>
-
-    <div class="telemetry-card">
-      <span class="card-label"
-        >{$tr(
-          "Panganane RAM (RAM Buffer)",
-          "Estimasi RAM Buffer",
-          "Estimated RAM Buffer",
-        )}</span
-      >
-      <span class="card-value">{telemetry.memoryMb !== null ? `${telemetry.memoryMb.toFixed(1)} MB` : '--'}</span>
-      <span class="card-sub"
-        >{telemetry.nativeProcessMb
-          ? "Windows Working Set"
-          : "JS Heap Memory"}</span
-      >
-    </div>
-
-    <div class="telemetry-card">
-      <span class="card-label">Network Latency (Ping)</span>
-      <span
-        class="card-value {telemetry.isOnline && telemetry.latencyMs !== null
-          ? 'text-cyan'
-          : 'text-bear'}"
-      >
-        {telemetry.isOnline && telemetry.latencyMs !== null
-          ? `${telemetry.latencyMs} ms`
-          : "Offline / Timeout"}
-      </span>
-      <span class="card-sub">RTT to {telemetry.providerName}</span>
-    </div>
-
-    <div class="telemetry-card">
-      <span class="card-label">Packet Drop Health</span>
-      <span class="card-value {telemetry.packetDrops > 0 ? 'text-amber' : ''}"
-        >{telemetry.packetDrops}
-        {$tr("Drop / Meleset", "Gagal / Drop", "Dropped")}</span
-      >
-      <span class="card-sub"
-        >{telemetry.packetDrops === 0
-          ? "Zero connection loss"
-          : "Detected drops"}</span
-      >
-    </div>
-  </div>
-
-  <div class="status-summary obsidian-card">
-    <div class="status-item">
-      <Database size={14} class="text-bull" />
-      <span>SQLite rusqlite: <strong>Local Offline Active</strong></span>
-    </div>
-    <div class="status-item">
-      <Wifi size={14} class="text-cyan" />
-      <span>Engine: <strong>Tauri v2 Native Rust Backend</strong></span>
-    </div>
-  </div>
-</div>
-
-<div class="section-group">
-  <div class="bridge-header">
-    <div>
-      <h4 class="section-title">
-        TradingView Browser Bridge ({bridgeStatus.addr})
-      </h4>
-      <p class="section-desc">
-        {$tr(
-          "Nyambut link chart TradingView teko Firefox/Chrome langsung melbu aplikasi liwat loopback HTTP tanpa pop-up izin ribet.",
-          "Menangkap tautan chart TradingView dari Firefox/Chrome secara instan via loopback HTTP tanpa dialog izin browser.",
-          "Intercepts TradingView chart links from Firefox/Chrome directly into the desktop app via local HTTP loopback.",
-        )}
-      </p>
-    </div>
-    <span
-      class="bridge-badge mono-nums {bridgeStatus.active
-        ? 'badge-active'
-        : bridgeChecked
-          ? 'badge-inactive'
-          : 'badge-checking'}"
-    >
-      {bridgeStatus.active ? "ACTIVE" : bridgeChecked ? "OFFLINE" : "CHECKING"}
-    </span>
-  </div>
-
-  <div class="bridge-card">
-    <div class="bridge-meta">
-      <Link2 size={14} class="text-cyan" />
-      <span class="bridge-hint">
-        {$tr(
-          "Pasang Userscript iki nang Tampermonkey utawa Violentmonkey. Tambahno",
-          "Pasang Userscript di Tampermonkey atau Violentmonkey. Tambahkan",
-          "Install the Userscript in Tampermonkey or Violentmonkey. Append",
-        )} <code>?notrawangan=1</code>
-        {$tr(
-          "nang URL nek pingin tetep mbukak nang browser.",
-          "pada URL untuk tetap membuka di browser.",
-          "to any URL to keep opening it in your browser.",
-        )}
-      </span>
-    </div>
-
-    {#if bridgeStatus.error && !bridgeStatus.active && bridgeChecked}
-      <div class="bridge-error mono-nums">{bridgeStatus.error}</div>
-    {/if}
-
-    <div class="bridge-actions">
-      <button type="button" class="bridge-btn primary" onclick={copyUserscript}>
-        {#if copySuccess}
-          <Check size={13} />
-          <span
-            >{$tr(
-              "Userscript Wis Kesalin!",
-              "Userscript Tersalin",
-              "Userscript Copied",
-            )}</span
-          >
-        {:else}
-          <Copy size={13} />
-          <span
-            >{$tr(
-              "Salin Userscript (Tampermonkey / Violentmonkey)",
-              "Salin Userscript (Tampermonkey / Violentmonkey)",
-              "Copy Userscript (Tampermonkey / Violentmonkey)",
-            )}</span
-          >
-        {/if}
-      </button>
-
-      <button type="button" class="bridge-btn" onclick={downloadUserscript}>
-        <Download size={13} />
-        <span
+  >
+    <div class="telemetry-grid mono-nums">
+      <div class="telemetry-card">
+        <span class="card-label"
           >{$tr(
-            "Simpen File .user.js",
-            "Simpan File .user.js",
-            "Download .user.js File",
+            "Kecepatan Render (Target Rendering)",
+            "Target Rendering",
+            "Target Rendering",
           )}</span
         >
-      </button>
+        <span
+          class="card-value {telemetry.fps >= 55
+            ? 'text-bull'
+            : telemetry.fps >= 30
+              ? 'text-amber'
+              : 'text-bear'}">{telemetry.fps} FPS</span
+        >
+        <span class="card-sub">Actual Canvas Frame Rate</span>
+      </div>
+
+      <div class="telemetry-card">
+        <span class="card-label"
+          >{$tr(
+            "Panganane RAM (RAM Buffer)",
+            "Estimasi RAM Buffer",
+            "Estimated RAM Buffer",
+          )}</span
+        >
+        <span class="card-value"
+          >{telemetry.memoryMb !== null
+            ? `${telemetry.memoryMb.toFixed(1)} MB`
+            : "--"}</span
+        >
+        <span class="card-sub"
+          >{telemetry.nativeProcessMb
+            ? "Windows Working Set"
+            : "JS Heap Memory"}</span
+        >
+      </div>
+
+      <div class="telemetry-card">
+        <span class="card-label">Network Latency (Ping)</span>
+        <span
+          class="card-value {telemetry.isOnline && telemetry.latencyMs !== null
+            ? 'text-cyan'
+            : 'text-bear'}"
+        >
+          {telemetry.isOnline && telemetry.latencyMs !== null
+            ? `${telemetry.latencyMs} ms`
+            : "Offline / Timeout"}
+        </span>
+        <span class="card-sub">RTT to {telemetry.providerName}</span>
+      </div>
+
+      <div class="telemetry-card">
+        <span class="card-label">Packet Drop Health</span>
+        <span class="card-value {telemetry.packetDrops > 0 ? 'text-amber' : ''}"
+          >{telemetry.packetDrops}
+          {$tr("Drop / Meleset", "Gagal / Drop", "Dropped")}</span
+        >
+        <span class="card-sub"
+          >{telemetry.packetDrops === 0
+            ? "Zero connection loss"
+            : "Detected drops"}</span
+        >
+      </div>
     </div>
-  </div>
+
+    <div class="status-summary">
+      <div class="status-item">
+        <Database size={14} class="text-bull" />
+        <span>SQLite rusqlite: <strong>Local Offline Active</strong></span>
+      </div>
+      <div class="status-item">
+        <Wifi size={14} class="text-cyan" />
+        <span>Engine: <strong>Tauri v2 Native Rust Backend</strong></span>
+      </div>
+    </div>
+  </SettingsSection>
+
+  <!-- Seksi TradingView Browser Bridge -->
+  <SettingsSection
+    settingId="system.browser-bridge"
+    title={`TradingView Browser Bridge (${bridgeStatus.addr})`}
+    subtitle={$tr(
+      "Nyambut link chart TradingView teko Firefox/Chrome langsung melbu aplikasi liwat loopback HTTP tanpa pop-up izin ribet.",
+      "Menangkap tautan chart TradingView dari Firefox/Chrome secara instan via loopback HTTP tanpa dialog izin browser.",
+      "Intercepts TradingView chart links from Firefox/Chrome directly into the desktop app via local HTTP loopback.",
+    )}
+  >
+    {#snippet headerActions()}
+      <span
+        class="settings-status-pill mono-nums {bridgeStatus.active
+          ? 'is-active'
+          : bridgeChecked
+            ? 'is-error'
+            : 'is-info'}"
+      >
+        {bridgeStatus.active ? "ACTIVE" : bridgeChecked ? "OFFLINE" : "CHECKING"}
+      </span>
+    {/snippet}
+
+    <SettingRow
+      settingId="system.userscript"
+      stacked={true}
+      label={$tr(
+        "Userscript Browser (Tampermonkey / Violentmonkey)",
+        "Userscript Browser (Tampermonkey / Violentmonkey)",
+        "Browser Userscript (Tampermonkey / Violentmonkey)",
+      )}
+      description={$tr(
+        "Pasang Userscript iki nang Tampermonkey utawa Violentmonkey. Tambahno ?notrawangan=1 nang URL nek pingin tetep mbukak nang browser.",
+        "Pasang Userscript di Tampermonkey atau Violentmonkey. Tambahkan ?notrawangan=1 pada URL untuk tetap membuka di browser.",
+        "Install the Userscript in Tampermonkey or Violentmonkey. Append ?notrawangan=1 to any URL to keep opening it in your browser.",
+      )}
+    >
+      <div class="bridge-meta">
+        <Link2 size={14} class="text-cyan" />
+        <span class="bridge-hint">
+          {$tr(
+            "Parameter pengecualian URL:",
+            "Parameter pengecualian URL:",
+            "URL bypass parameter:",
+          )}
+          <code>?notrawangan=1</code>
+        </span>
+      </div>
+
+      {#snippet footer()}
+        {#if bridgeStatus.error && !bridgeStatus.active && bridgeChecked}
+          <div class="settings-banner is-error mono-nums">
+            <span>{bridgeStatus.error}</span>
+          </div>
+        {/if}
+
+        <div class="bridge-actions">
+          <button
+            type="button"
+            class="settings-btn settings-btn-primary"
+            onclick={copyUserscript}
+          >
+            {#if copySuccess}
+              <Check size={13} />
+              <span
+                >{$tr(
+                  "Userscript Wis Kesalin!",
+                  "Userscript Tersalin",
+                  "Userscript Copied",
+                )}</span
+              >
+            {:else}
+              <Copy size={13} />
+              <span
+                >{$tr(
+                  "Salin Userscript (Tampermonkey / Violentmonkey)",
+                  "Salin Userscript (Tampermonkey / Violentmonkey)",
+                  "Copy Userscript (Tampermonkey / Violentmonkey)",
+                )}</span
+              >
+            {/if}
+          </button>
+
+          <button
+            type="button"
+            class="settings-btn"
+            onclick={downloadUserscript}
+          >
+            <Download size={13} />
+            <span
+              >{$tr(
+                "Simpen File .user.js",
+                "Simpan File .user.js",
+                "Download .user.js File",
+              )}</span
+            >
+          </button>
+        </div>
+      {/snippet}
+    </SettingRow>
+  </SettingsSection>
 </div>
 
 <style>
-  .section-group {
-    margin-bottom: 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .section-title {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text-base, #ffffff);
-    margin: 0;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .section-desc {
-    font-size: 11px;
-    color: var(--text-dim, #6e7681);
-    margin: 4px 0 0 0;
-    line-height: 1.4;
-  }
-
   .telemetry-grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 
   .telemetry-card {
-    background-color: var(--bg-surface, #161b22);
-    border: 1px solid var(--border-subtle, #30363d);
-    border-radius: 6px;
-    padding: 12px;
+    background-color: var(--bg-panel, #171717);
+    border: none;
+    border-radius: var(--radius-md, 6px);
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
     gap: 4px;
+    transition: background-color 0.14s ease;
+  }
+
+  .telemetry-card:hover {
+    background-color: var(--bg-elevated, #1e1e1e);
   }
 
   .card-label {
-    font-size: 11px;
-    color: var(--text-dim, #6e7681);
+    font-size: var(--font-size-base, 11px);
+    color: var(--text-muted, #a3a3a3);
   }
 
   .card-value {
     font-size: 18px;
     font-weight: 700;
-    color: var(--text-base, #ffffff);
+    color: var(--text-main, #f7f7f7);
+    line-height: 1.2;
   }
 
   .card-sub {
-    font-size: 10px;
-    color: var(--text-dim, #6e7681);
+    font-size: var(--font-size-sm, 10px);
+    color: var(--text-dim, #808080);
   }
 
   .text-bull {
-    color: #3fb950;
+    color: var(--bull-color, #3fb950);
   }
 
   .text-bear {
-    color: #f85149;
+    color: var(--bear-color, #f85149);
   }
 
   .text-amber {
-    color: #f59e0b;
+    color: var(--status-warn, #f59e0b);
   }
 
   .text-cyan {
-    color: #38bdf8;
+    color: var(--brand-cyan, #38bdf8);
   }
 
   .status-summary {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 16px;
     padding: 10px 14px;
-    background-color: var(--bg-surface, #161b22);
-    border: 1px solid var(--border-subtle, #30363d);
-    border-radius: 6px;
-    font-size: 11px;
-    color: var(--text-base, #ffffff);
+    margin-top: 4px;
+    background-color: var(--bg-panel, #171717);
+    border: none;
+    border-radius: var(--radius-md, 6px);
+    font-size: var(--font-size-base, 11px);
+    color: var(--text-main, #f7f7f7);
   }
 
   .status-item {
@@ -371,105 +380,33 @@
     gap: 6px;
   }
 
-  .bridge-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .bridge-badge {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 3px 8px;
-    border-radius: 4px;
-    letter-spacing: 0.05em;
-    flex-shrink: 0;
-  }
-
-  .badge-active {
-    background-color: rgba(63, 185, 80, 0.14);
-    color: #3fb950;
-    border: 1px solid rgba(63, 185, 80, 0.35);
-  }
-
-  .badge-inactive {
-    background-color: rgba(248, 81, 73, 0.14);
-    color: #f85149;
-    border: 1px solid rgba(248, 81, 73, 0.35);
-  }
-
-  .badge-checking {
-    background-color: rgba(56, 189, 248, 0.12);
-    color: #38bdf8;
-    border: 1px solid rgba(56, 189, 248, 0.3);
-  }
-
-  .bridge-card {
-    background-color: var(--bg-surface, #161b22);
-    border: 1px solid var(--border-subtle, #30363d);
-    border-radius: 6px;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
   .bridge-meta {
     display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    font-size: 11px;
-    color: var(--text-dim, #8b949e);
-    line-height: 1.45;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--font-size-base, 11px);
+    color: var(--text-muted, #a3a3a3);
   }
 
   .bridge-hint code {
-    color: var(--text-base, #ffffff);
-    background-color: rgba(110, 118, 129, 0.2);
-    padding: 1px 4px;
-    border-radius: 3px;
-  }
-
-  .bridge-error {
-    font-size: 10px;
-    color: #f85149;
+    color: var(--brand-cyan, #38bdf8);
+    background-color: var(--bg-container, #141414);
+    padding: 2px 6px;
+    border-radius: var(--radius-xs, 4px);
+    font-family: var(--font-code, monospace);
+    font-size: var(--font-size-sm, 10px);
   }
 
   .bridge-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    margin-top: 2px;
   }
 
-  .bridge-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 6px 10px;
-    border-radius: 5px;
-    border: 1px solid var(--border-subtle, #30363d);
-    background-color: rgba(110, 118, 129, 0.12);
-    color: var(--text-base, #ffffff);
-    cursor: pointer;
-    transition:
-      background-color 0.15s ease,
-      border-color 0.15s ease;
-  }
-
-  .bridge-btn:hover {
-    background-color: rgba(110, 118, 129, 0.22);
-  }
-
-  .bridge-btn.primary {
-    border-color: rgba(56, 189, 248, 0.4);
-    background-color: rgba(56, 189, 248, 0.14);
-    color: #38bdf8;
-  }
-
-  .bridge-btn.primary:hover {
-    background-color: rgba(56, 189, 248, 0.24);
+  @media (max-width: 640px) {
+    .telemetry-grid {
+      grid-template-columns: 1fr;
+    }
   }
 </style>

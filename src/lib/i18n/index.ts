@@ -80,11 +80,12 @@ const dictionaries: Record<AppLanguage, Record<string, string>> = {
 
     // Settings Modal
     'settings.title': 'Setelan Terminal & Telemetri Sistem',
-    'settings.navGeneral': 'Umum, Basa & Audio',
-    'settings.navAppearance': 'Tema & Werna',
+    'settings.navGeneral': 'Umum & Basa',
+    'settings.navAppearance': 'Tema & Tipografi',
     'settings.navTypography': 'Tipografi & Teks',
     'settings.navChart': 'Kanvas & Grafik',
-    'settings.navProfile': 'Profil & Watermark',
+    'settings.navNotifications': 'Notifikasi & Relay',
+    'settings.navProfile': 'Profil & Snapshot',
     'settings.navFeed': 'Data Feed Pasar',
     'settings.navBroker': 'Broker & Eksekusi',
     'settings.navMcp': 'Local MCP Bridge',
@@ -213,11 +214,12 @@ const dictionaries: Record<AppLanguage, Record<string, string>> = {
 
     // Settings Modal
     'settings.title': 'Pengaturan & Telemetri Sistem',
-    'settings.navGeneral': 'Umum, Bahasa & Audio',
-    'settings.navAppearance': 'Tema & Warna',
+    'settings.navGeneral': 'Umum & Bahasa',
+    'settings.navAppearance': 'Tema & Tipografi',
     'settings.navTypography': 'Tipografi & Teks',
     'settings.navChart': 'Kanvas & Grafik',
-    'settings.navProfile': 'Profil & Watermark',
+    'settings.navNotifications': 'Notifikasi & Relay',
+    'settings.navProfile': 'Profil & Snapshot',
     'settings.navFeed': 'Data Feed',
     'settings.navBroker': 'Broker & Eksekusi',
     'settings.navMcp': 'Local MCP Bridge',
@@ -346,11 +348,12 @@ const dictionaries: Record<AppLanguage, Record<string, string>> = {
 
     // Settings Modal
     'settings.title': 'System Settings & Telemetry',
-    'settings.navGeneral': 'General, Language & Audio',
-    'settings.navAppearance': 'Themes & Colors',
+    'settings.navGeneral': 'General & Language',
+    'settings.navAppearance': 'Themes & Typography',
     'settings.navTypography': 'Typography & Text',
     'settings.navChart': 'Canvas & Chart',
-    'settings.navProfile': 'Profile & Watermark',
+    'settings.navNotifications': 'Notifications & Relay',
+    'settings.navProfile': 'Profile & Snapshot',
     'settings.navFeed': 'Market Data Feed',
     'settings.navBroker': 'Brokers & Execution',
     'settings.navMcp': 'Local MCP Bridge',

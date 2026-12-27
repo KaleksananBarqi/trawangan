@@ -23,6 +23,8 @@
     type McpActivityEntry,
   } from '../../services/mcpBridgeService';
   import { isTauriEnvironment } from '../../utils/tauriEnv';
+  import { SettingsSection, SettingRow } from './primitives';
+  import './primitives/settings-shared.css';
 
   let status = $state<McpStatusInfo | null>(null);
   let activityLog = $state<McpActivityEntry[]>([]);
@@ -216,7 +218,8 @@
   );
 </script>
 
-<div class="mcp-tab-pane">
+<div class="settings-page mcp-tab-pane">
+  <!-- Header Status Local MCP Bridge -->
   <div class="hero-header">
     <div class="hero-left">
       <div class="hero-icon">
@@ -230,17 +233,18 @@
 
     <div class="hero-badges">
       {#if status?.running}
-        <span class="sub-pill mono-nums">
+        <span class="settings-status-pill is-info mono-nums">
           {$t('mcp.subscribersLabel')}: {status.activeSubscribers}/{status.maxSubscribers}
         </span>
       {/if}
-      <span class="status-pill mono-nums {status?.running ? 'on' : 'off'}">
+      <span class="settings-status-pill mono-nums {status?.running ? 'is-active' : 'is-muted'}">
         {status?.running ? `RUNNING :${status.activePort}` : 'DEFAULT OFF'}
       </span>
     </div>
   </div>
 
-  <div class="guard-callout">
+  <!-- Banner Keamanan Loopback -->
+  <div class="settings-banner guard-callout">
     <ShieldCheck size={16} class="guard-icon" />
     <div class="guard-text">
       <strong>{$t('mcp.readOnlyGuard')}</strong>
@@ -255,190 +259,228 @@
   </div>
 
   {#if !isTauri}
-    <div class="feedback-banner err">
-      {$tr(
-        'Local MCP Bridge mung mlaku nang aplikasi desktop native Tauri.',
-        'Local MCP Bridge hanya tersedia pada aplikasi desktop native Tauri.',
-        'Local MCP Bridge is only available in the native Tauri desktop app.'
-      )}
+    <div class="settings-banner is-error">
+      <span>
+        {$tr(
+          'Local MCP Bridge mung mlaku nang aplikasi desktop native Tauri.',
+          'Local MCP Bridge hanya tersedia pada aplikasi desktop native Tauri.',
+          'Local MCP Bridge is only available in the native Tauri desktop app.'
+        )}
+      </span>
     </div>
   {:else}
-    <div class="master-switch-card">
-      <div class="switch-info">
-        <span class="switch-title">{$t('mcp.enableLabel')}</span>
-        <span class="switch-desc">{$t('mcp.enableDesc')}</span>
-      </div>
-      <ToggleSwitch
-        checked={Boolean(status?.enabled)}
-        disabled={isBusy}
-        ariaLabel="Toggle Local MCP Bridge"
-        onchange={(next) => void handleToggle(next)}
-      />
-    </div>
+    <!-- Kontrol Server & Keamanan Akses -->
+    <SettingsSection
+      title={$tr('Kontrol Server & Keamanan', 'Kontrol Server & Keamanan', 'Server & Security Controls')}
+    >
+      <SettingRow
+        settingId="mcp.server-enable"
+        label={$t('mcp.enableLabel')}
+        description={$t('mcp.enableDesc')}
+      >
+        <ToggleSwitch
+          checked={Boolean(status?.enabled)}
+          disabled={isBusy}
+          ariaLabel="Toggle Local MCP Bridge"
+          onchange={(next) => void handleToggle(next)}
+        />
+      </SettingRow>
 
-    <div class="master-switch-card mutation-gate-card {status?.allowMutations ? 'active' : ''}">
-      <div class="switch-info">
-        <span class="switch-title">{$t('mcp.allowMutationsLabel')}</span>
-        <span class="switch-desc">{$t('mcp.allowMutationsDesc')}</span>
-        {#if status?.allowMutations}
-          <span class="mutation-warn-note">{$t('mcp.mutationsWarning')}</span>
+      <SettingRow
+        settingId="mcp.allow-mutations"
+        label={$t('mcp.allowMutationsLabel')}
+        description={$t('mcp.allowMutationsDesc')}
+      >
+        <ToggleSwitch
+          checked={Boolean(status?.allowMutations)}
+          disabled={isBusy || !status?.enabled}
+          ariaLabel="Toggle MCP Mutation Gate"
+          onchange={(next) => void handleToggleMutations(next)}
+        />
+        {#snippet footer()}
+          {#if status?.allowMutations}
+            <div class="mutation-warn-note">{$t('mcp.mutationsWarning')}</div>
+          {/if}
+        {/snippet}
+      </SettingRow>
+
+      <SettingRow
+        settingId="mcp.loopback-port"
+        stacked={true}
+        label={$t('mcp.portLabel')}
+        description={$tr(
+          'Nomor port loopback lokal (1024-65535) kanggo sambungan Streamable HTTP.',
+          'Nomor port loopback lokal (1024-65535) untuk koneksi Streamable HTTP.',
+          'Local loopback port (1024-65535) for Streamable HTTP client connections.'
+        )}
+      >
+        <div class="inline-group full-width">
+          <input
+            id="mcp-port-input"
+            type="number"
+            min="1024"
+            max="65535"
+            class="settings-input mono-nums port-input"
+            bind:value={portInput}
+            disabled={isBusy}
+          />
+          <button
+            type="button"
+            class="settings-btn"
+            disabled={isBusy}
+            onclick={() => void handleApplyPort()}
+          >
+            {$t('mcp.applyPort')}
+          </button>
+        </div>
+        {#snippet footer()}
+          {#if status?.endpointUrl}
+            <div class="endpoint-meta mono-nums">
+              <span>Endpoint: <strong>{status.endpointUrl}</strong></span>
+              <span>Runtime: <code>{status.runtimeFilePath}</code></span>
+            </div>
+          {/if}
+        {/snippet}
+      </SettingRow>
+
+      <SettingRow
+        settingId="mcp.bearer-token"
+        stacked={true}
+        label={$t('mcp.tokenLabel')}
+        description={$tr(
+          'Token autentikasi 256-bit lokal. Ganti ulang yen perlu nyabut akses klien lawas.',
+          'Token autentikasi 256-bit lokal. Buat ulang untuk mencabut akses klien lama.',
+          'Local 256-bit authentication token. Regenerate to revoke previous client configs.'
+        )}
+      >
+        <div class="inline-group full-width">
+          <input
+            type="text"
+            readonly
+            class="settings-input mono-nums token-input"
+            value={showToken ? status?.token || '' : maskedToken}
+          />
+          <button
+            type="button"
+            class="settings-btn icon-only-btn"
+            title={showToken ? 'Sembunyikan' : 'Tampilkan'}
+            onclick={() => (showToken = !showToken)}
+          >
+            {#if showToken}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
+          </button>
+          <button
+            type="button"
+            class="settings-btn icon-only-btn"
+            title="Salin Token"
+            onclick={() => status?.token && void copyText('token', status.token)}
+          >
+            {#if copiedKind === 'token'}<Check size={14} />{:else}<Copy size={14} />{/if}
+          </button>
+          <button
+            type="button"
+            class="settings-btn"
+            disabled={isBusy}
+            onclick={() => void handleRegenerateToken()}
+          >
+            <RefreshCw size={12} />
+            <span>{$t('mcp.regenerateToken')}</span>
+          </button>
+        </div>
+      </SettingRow>
+    </SettingsSection>
+
+    <!-- Snippet Konfigurasi Klien AI, Self-Test & Log Aktivitas -->
+    <SettingsSection
+      settingId="mcp.client-snippets"
+      title={$tr('Snippet Konfigurasi Klien AI', 'Snippet Konfigurasi Klien AI', 'AI Client Configuration Snippets')}
+      subtitle={$tr(
+        'Salin config Claude Desktop utawa HTTP, jalanake self-test, lan pantau log panggilan.',
+        'Salin config Claude Desktop atau HTTP, jalankan self-test, dan pantau log panggilan.',
+        'Copy Claude Desktop or HTTP snippets, run self-tests, and monitor recent call logs.'
+      )}
+    >
+      <div class="snippet-card">
+        <div class="snippet-header">
+          <div class="snippet-title">
+            <Terminal size={14} />
+            <span>Claude Desktop (stdio) &amp; HTTP</span>
+          </div>
+          <div class="snippet-actions">
+            <button
+              type="button"
+              class="settings-btn"
+              disabled={isBusy || !status?.running}
+              onclick={() => void handleSelfTest()}
+            >
+              <Activity size={13} />
+              <span>{$t('mcp.selfTest')}</span>
+            </button>
+            <button
+              type="button"
+              class="settings-btn btn-accent"
+              onclick={() => void copyText('claude', claudeConfigSnippet)}
+            >
+              {#if copiedKind === 'claude'}<Check size={13} />{:else}<Copy size={13} />{/if}
+              <span>{$t('mcp.copyClaudeConfig')}</span>
+            </button>
+            <button
+              type="button"
+              class="settings-btn"
+              onclick={() => void copyText('http', httpConfigSnippet)}
+            >
+              {#if copiedKind === 'http'}<Check size={13} />{:else}<Copy size={13} />{/if}
+              <span>{$t('mcp.copyHttpConfig')}</span>
+            </button>
+          </div>
+        </div>
+        <pre class="settings-code-block mono-nums">{claudeConfigSnippet}</pre>
+      </div>
+
+      <div class="snippet-card">
+        <div class="snippet-header">
+          <button
+            type="button"
+            class="activity-toggle"
+            onclick={() => {
+              showActivity = !showActivity;
+              if (showActivity) void refreshStatus();
+            }}
+          >
+            <Activity size={14} />
+            <span>{$t('mcp.recentActivity')} ({activityLog.length})</span>
+          </button>
+          <button
+            type="button"
+            class="settings-btn settings-btn-ghost icon-only-btn"
+            title="Refresh"
+            onclick={() => void refreshStatus()}
+          >
+            <RefreshCw size={12} />
+          </button>
+        </div>
+        {#if showActivity}
+          {#if activityLog.length === 0}
+            <div class="activity-empty">
+              {$tr('Durung ono aktivitas MCP nang sesi iki.', 'Belum ada panggilan MCP pada sesi ini.', 'No MCP calls recorded in this session yet.')}
+            </div>
+          {:else}
+            <div class="activity-list mono-nums">
+              {#each activityLog as item}
+                <div class="activity-row">
+                  <span class="act-status {item.ok ? 'ok' : 'err'}">{item.ok ? 'OK' : 'ERR'}</span>
+                  <span class="act-method">{item.method}{item.name ? ` · ${item.name}` : ''}</span>
+                  <span class="act-dur">{item.durationMs}ms</span>
+                </div>
+              {/each}
+            </div>
+          {/if}
         {/if}
       </div>
-      <ToggleSwitch
-        checked={Boolean(status?.allowMutations)}
-        disabled={isBusy || !status?.enabled}
-        ariaLabel="Toggle MCP Mutation Gate"
-        onchange={(next) => void handleToggleMutations(next)}
-      />
-    </div>
-
-    <div class="config-card">
-      <div class="field-row">
-        <div class="field">
-          <label for="mcp-port-input">{$t('mcp.portLabel')}</label>
-          <div class="inline-group">
-            <input
-              id="mcp-port-input"
-              type="number"
-              min="1024"
-              max="65535"
-              class="input-ctrl mono-nums"
-              bind:value={portInput}
-              disabled={isBusy}
-            />
-            <button
-              type="button"
-              class="btn-secondary"
-              disabled={isBusy}
-              onclick={() => void handleApplyPort()}
-            >
-              {$t('mcp.applyPort')}
-            </button>
-          </div>
-        </div>
-
-        <div class="field">
-          <span class="field-label">{$t('mcp.tokenLabel')}</span>
-          <div class="inline-group">
-            <input
-              type="text"
-              readonly
-              class="input-ctrl mono-nums"
-              value={showToken ? status?.token || '' : maskedToken}
-            />
-            <button
-              type="button"
-              class="icon-btn"
-              title={showToken ? 'Sembunyikan' : 'Tampilkan'}
-              onclick={() => (showToken = !showToken)}
-            >
-              {#if showToken}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
-            </button>
-            <button
-              type="button"
-              class="icon-btn"
-              title="Salin Token"
-              onclick={() => status?.token && void copyText('token', status.token)}
-            >
-              {#if copiedKind === 'token'}<Check size={14} />{:else}<Copy size={14} />{/if}
-            </button>
-            <button
-              type="button"
-              class="btn-secondary"
-              disabled={isBusy}
-              onclick={() => void handleRegenerateToken()}
-            >
-              <RefreshCw size={12} />
-              <span>{$t('mcp.regenerateToken')}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {#if status?.endpointUrl}
-        <div class="endpoint-meta mono-nums">
-          <span>Endpoint: <strong>{status.endpointUrl}</strong></span>
-          <span>Runtime: <code>{status.runtimeFilePath}</code></span>
-        </div>
-      {/if}
-    </div>
-
-    <div class="snippet-card">
-      <div class="snippet-header">
-        <div class="snippet-title">
-          <Terminal size={14} />
-          <span>{$tr('Snippet Konfigurasi Klien AI', 'Snippet Konfigurasi Klien AI', 'AI Client Configuration Snippets')}</span>
-        </div>
-        <div class="snippet-actions">
-          <button
-            type="button"
-            class="btn-secondary"
-            disabled={isBusy || !status?.running}
-            onclick={() => void handleSelfTest()}
-          >
-            <Activity size={13} />
-            <span>{$t('mcp.selfTest')}</span>
-          </button>
-          <button
-            type="button"
-            class="btn-accent"
-            onclick={() => void copyText('claude', claudeConfigSnippet)}
-          >
-            {#if copiedKind === 'claude'}<Check size={13} />{:else}<Copy size={13} />{/if}
-            <span>{$t('mcp.copyClaudeConfig')}</span>
-          </button>
-          <button
-            type="button"
-            class="btn-secondary"
-            onclick={() => void copyText('http', httpConfigSnippet)}
-          >
-            {#if copiedKind === 'http'}<Check size={13} />{:else}<Copy size={13} />{/if}
-            <span>{$t('mcp.copyHttpConfig')}</span>
-          </button>
-        </div>
-      </div>
-      <pre class="code-preview mono-nums">{claudeConfigSnippet}</pre>
-    </div>
-
-    <div class="snippet-card">
-      <div class="snippet-header">
-        <button
-          type="button"
-          class="activity-toggle"
-          onclick={() => {
-            showActivity = !showActivity;
-            if (showActivity) void refreshStatus();
-          }}
-        >
-          <Activity size={14} />
-          <span>{$t('mcp.recentActivity')} ({activityLog.length})</span>
-        </button>
-        <button type="button" class="icon-btn" title="Refresh" onclick={() => void refreshStatus()}>
-          <RefreshCw size={12} />
-        </button>
-      </div>
-      {#if showActivity}
-        {#if activityLog.length === 0}
-          <div class="activity-empty">
-            {$tr('Durung ono aktivitas MCP nang sesi iki.', 'Belum ada panggilan MCP pada sesi ini.', 'No MCP calls recorded in this session yet.')}
-          </div>
-        {:else}
-          <div class="activity-list mono-nums">
-            {#each activityLog as item}
-              <div class="activity-row">
-                <span class="act-status {item.ok ? 'ok' : 'err'}">{item.ok ? 'OK' : 'ERR'}</span>
-                <span class="act-method">{item.method}{item.name ? ` · ${item.name}` : ''}</span>
-                <span class="act-dur">{item.durationMs}ms</span>
-              </div>
-            {/each}
-          </div>
-        {/if}
-      {/if}
-    </div>
+    </SettingsSection>
 
     {#if feedback || status?.lastError}
-      <div class="feedback-banner {feedback?.ok === false || status?.lastError ? 'err' : 'ok'}">
-        {feedback?.text || status?.lastError}
+      <div class="settings-banner {feedback?.ok === false || status?.lastError ? 'is-error' : 'is-info success-tone'}">
+        <span>{feedback?.text || status?.lastError}</span>
       </div>
     {/if}
   {/if}
@@ -446,37 +488,37 @@
 
 <style>
   .mcp-tab-pane {
-    display: flex;
-    flex-direction: column;
     gap: 14px;
-    padding: 4px 2px 16px;
+    padding-bottom: 12px;
   }
 
   .hero-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 12px;
     padding: 12px 14px;
-    border-radius: 8px;
-    background: var(--bg-panel);
+    border-radius: var(--radius-md, 6px);
+    background-color: var(--bg-panel, #171717);
   }
 
   .hero-left {
     display: flex;
     align-items: center;
     gap: 10px;
+    min-width: 0;
   }
 
   .hero-icon {
     width: 34px;
     height: 34px;
-    border-radius: 8px;
+    border-radius: var(--radius-md, 6px);
     display: flex;
     align-items: center;
     justify-content: center;
-    background: color-mix(in srgb, var(--brand-cyan) 16%, transparent);
-    color: var(--brand-cyan);
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 16%, var(--bg-container, #141414));
+    color: var(--brand-cyan, #38bdf8);
     flex-shrink: 0;
   }
 
@@ -484,47 +526,29 @@
     margin: 0;
     font-size: 13px;
     font-weight: 700;
-    color: var(--text-main);
+    color: var(--text-main, #f7f7f7);
   }
 
   .hero-sub {
     margin: 2px 0 0;
-    font-size: 11px;
-    color: var(--text-muted);
+    font-size: var(--font-size-base, 11px);
+    color: var(--text-muted, #a3a3a3);
   }
 
-  .status-pill {
-    padding: 4px 9px;
-    border-radius: 999px;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
+  .hero-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     flex-shrink: 0;
   }
 
-  .status-pill.on {
-    background: color-mix(in srgb, var(--bull-color) 18%, transparent);
-    color: var(--bull-color);
-  }
-
-  .status-pill.off {
-    background: var(--bg-surface);
-    color: var(--text-muted);
-  }
-
   .guard-callout {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--bull-color) 8%, var(--bg-panel));
-    font-size: 11px;
-    color: var(--text-main);
+    background-color: color-mix(in srgb, var(--bull-color, #22c55e) 8%, var(--bg-panel, #171717));
+    box-shadow: inset 2.5px 0 0 var(--bull-color, #22c55e);
   }
 
   .mcp-tab-pane :global(.guard-icon) {
-    color: var(--bull-color);
+    color: var(--bull-color, #22c55e);
     flex-shrink: 0;
     margin-top: 2px;
   }
@@ -536,128 +560,46 @@
   }
 
   .guard-text span {
-    color: var(--text-muted);
-  }
-
-  .master-switch-card {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 14px;
-    border-radius: 8px;
-    background: var(--bg-panel);
-  }
-
-  .switch-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .switch-title {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--text-main);
-  }
-
-  .switch-desc {
-    font-size: 11px;
-    color: var(--text-muted);
-  }
-
-  .mutation-gate-card {
-    border: 1px solid transparent;
-  }
-
-  .mutation-gate-card.active {
-    border-color: color-mix(in srgb, var(--brand-pink) 45%, transparent);
-    background: color-mix(in srgb, var(--brand-pink) 7%, var(--bg-panel));
+    color: var(--text-muted, #a3a3a3);
   }
 
   .mutation-warn-note {
-    margin-top: 4px;
     font-size: 10.5px;
     font-weight: 600;
-    color: var(--brand-pink);
-  }
-
-  .config-card,
-  .snippet-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 8px;
-    background: var(--bg-panel);
-  }
-
-  .field-row {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-
-  .field label,
-  .field-label {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-muted);
+    color: var(--brand-primary, #ff69b4);
   }
 
   .inline-group {
     display: flex;
     align-items: center;
     gap: 6px;
+    flex-wrap: wrap;
   }
 
-  .input-ctrl {
+  .full-width {
+    width: 100%;
+  }
+
+  .port-input {
+    width: 130px;
+  }
+
+  .token-input {
     flex: 1;
-    min-width: 0;
-    padding: 7px 10px;
-    border-radius: 6px;
-    border: 1px solid transparent;
-    background: var(--bg-surface);
-    color: var(--text-main);
-    font-size: 11.5px;
+    min-width: 160px;
   }
 
-  .icon-btn,
-  .btn-secondary,
-  .btn-accent {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 7px 10px;
-    border-radius: 6px;
-    border: none;
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-
-  .icon-btn,
-  .btn-secondary {
-    background: var(--bg-elevated);
-    color: var(--text-main);
+  .icon-only-btn {
+    padding: 6px 8px;
   }
 
   .btn-accent {
-    background: color-mix(in srgb, var(--brand-cyan) 16%, transparent);
-    color: var(--brand-cyan);
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 16%, var(--bg-container, #141414));
+    color: var(--brand-cyan, #38bdf8);
   }
 
-  .icon-btn:disabled,
-  .btn-secondary:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+  .btn-accent:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 25%, var(--bg-container, #141414));
   }
 
   .endpoint-meta {
@@ -665,11 +607,20 @@
     flex-direction: column;
     gap: 3px;
     padding: 8px 10px;
-    border-radius: 6px;
-    background: var(--bg-surface);
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-container, #141414);
     font-size: 10.5px;
-    color: var(--text-muted);
+    color: var(--text-muted, #a3a3a3);
     word-break: break-all;
+  }
+
+  .snippet-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md, 6px);
+    background-color: var(--bg-panel, #171717);
   }
 
   .snippet-header {
@@ -686,7 +637,7 @@
     gap: 6px;
     font-size: 11.5px;
     font-weight: 700;
-    color: var(--text-main);
+    color: var(--text-main, #f7f7f7);
   }
 
   .snippet-actions {
@@ -695,46 +646,9 @@
     gap: 6px;
   }
 
-  .code-preview {
-    margin: 0;
-    padding: 10px;
-    border-radius: 6px;
-    background: var(--bg-surface);
-    color: var(--text-muted);
-    font-size: 11px;
-    overflow-x: auto;
-  }
-
-  .feedback-banner {
-    padding: 9px 12px;
-    border-radius: 6px;
-    font-size: 11px;
-  }
-
-  .feedback-banner.ok {
-    background: color-mix(in srgb, var(--bull-color) 14%, transparent);
-    color: var(--bull-color);
-  }
-
-  .feedback-banner.err {
-    background: color-mix(in srgb, var(--bear-color) 14%, transparent);
-    color: var(--bear-color);
-  }
-
-  .hero-badges {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .sub-pill {
-    padding: 4px 8px;
-    border-radius: 999px;
-    font-size: 10px;
-    font-weight: 600;
-    background: var(--bg-surface);
-    color: var(--brand-cyan);
+  .success-tone {
+    background-color: color-mix(in srgb, var(--bull-color, #22c55e) 12%, var(--bg-panel, #171717));
+    box-shadow: inset 2.5px 0 0 var(--bull-color, #22c55e);
   }
 
   .activity-toggle {
@@ -744,15 +658,15 @@
     background: transparent;
     border: none;
     padding: 0;
-    color: var(--text-main);
+    color: var(--text-main, #f7f7f7);
     font-size: 11.5px;
     font-weight: 700;
     cursor: pointer;
   }
 
   .activity-empty {
-    font-size: 11px;
-    color: var(--text-muted);
+    font-size: var(--font-size-base, 11px);
+    color: var(--text-muted, #a3a3a3);
   }
 
   .activity-list {
@@ -768,9 +682,9 @@
     grid-template-columns: 36px 1fr auto;
     align-items: center;
     gap: 8px;
-    padding: 5px 8px;
-    border-radius: 5px;
-    background: var(--bg-surface);
+    padding: 6px 9px;
+    border-radius: var(--radius-sm, 5px);
+    background-color: var(--bg-container, #141414);
     font-size: 10.5px;
   }
 
@@ -779,21 +693,21 @@
   }
 
   .act-status.ok {
-    color: var(--bull-color);
+    color: var(--bull-color, #22c55e);
   }
 
   .act-status.err {
-    color: var(--bear-color);
+    color: var(--bear-color, #f85149);
   }
 
   .act-method {
-    color: var(--text-main);
+    color: var(--text-main, #f7f7f7);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .act-dur {
-    color: var(--text-muted);
+    color: var(--text-muted, #a3a3a3);
   }
 </style>

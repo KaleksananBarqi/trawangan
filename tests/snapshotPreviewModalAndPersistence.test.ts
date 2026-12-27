@@ -693,65 +693,73 @@ test('Ticket 3 (#95): Interactive Snapshot Preview Modal, Multi-Chart Scope, & A
   });
 
   await t.test('17. Ticket 3 (#100): Settings UI Native Folder Picker, Clean Chart Export Vocabulary & Preview Integration', () => {
-    // 1. GeneralTab.svelte Static Verification
+    // 1. Kontrol snapshot kini dipusatkan tunggal di ProfileTab.svelte (dan dicabut dari GeneralTab.svelte)
     const generalTabPath = path.resolve('src/lib/components/settings/GeneralTab.svelte');
     const generalTabSource = fs.readFileSync(generalTabPath, 'utf8');
+    assert.doesNotMatch(
+      generalTabSource,
+      /pickSnapshotDirectory|openSnapshotFolder|snapshotDirectory|Branded Snapshot Frame|Clean Chart Export/,
+      'GeneralTab.svelte tidak boleh lagi menduplikasi kontrol snapshot (telah dipindah ke ProfileTab.svelte)'
+    );
+
+    const profileTabPath = path.resolve('src/lib/components/settings/ProfileTab.svelte');
+    const profileTabSource = fs.readFileSync(profileTabPath, 'utf8');
 
     // Import pickSnapshotDirectory
     assert.match(
-      generalTabSource,
+      profileTabSource,
       /import\s*\{[^}]*pickSnapshotDirectory[^}]*\}\s*from\s*['"]\.\.\/\.\.\/services\/chartSnapshotService['"]/,
-      'GeneralTab.svelte harus mengimpor pickSnapshotDirectory dari chartSnapshotService'
+      'ProfileTab.svelte harus mengimpor pickSnapshotDirectory dari chartSnapshotService'
     );
 
     // Tombol "Pilih Folder..." di dalam .directory-setting-group
     assert.match(
-      generalTabSource,
-      /class="btn-pick-folder"[^>]*>[\s\S]*?Pilih Folder\.\.\.[\s\S]*?<\/button>/,
-      'GeneralTab.svelte harus menyertakan tombol "Pilih Folder..." dengan class btn-pick-folder'
+      profileTabSource,
+      /class="[^"]*\bbtn-pick-folder\b[^"]*"[^>]*>[\s\S]*?Pilih Folder\.\.\.[\s\S]*?<\/button>/,
+      'ProfileTab.svelte harus menyertakan tombol "Pilih Folder..." dengan class btn-pick-folder'
     );
 
     // Handler pick snapshot directory yang memanggil onUpdateSettings saat path dipilih
     assert.match(
-      generalTabSource,
+      profileTabSource,
       /async function handlePickSnapshotDirectory[\s\S]*?pickSnapshotDirectory\(\)[\s\S]*?onUpdateSettings\(\{\s*snapshotDirectory:\s*\w+\s*\}\)/,
       'handlePickSnapshotDirectory harus memanggil pickSnapshotDirectory() dan mengupdate settings jika path dipilih'
     );
 
     // Buka folder langsung memanggil openSnapshotFolder tanpa wrapper berlebihan
     assert.match(
-      generalTabSource,
+      profileTabSource,
       /onclick=\{\(\)\s*=>\s*openSnapshotFolder\(settings\.snapshotDirectory\)\}/,
       'Tombol Buka Folder harus memanggil openSnapshotFolder langsung tanpa middleman wrapper'
     );
     assert.doesNotMatch(
-      generalTabSource,
+      profileTabSource,
       /function handleOpenSnapshotFolder/,
-      'GeneralTab.svelte tidak boleh mempertahankan fungsi middleman handleOpenSnapshotFolder yang berlebihan'
+      'ProfileTab.svelte tidak boleh mempertahankan fungsi middleman handleOpenSnapshotFolder yang berlebihan'
     );
 
     // Penegakan Kosakata Domain: Clean Chart Export (bukan Clean Export)
     assert.match(
-      generalTabSource,
+      profileTabSource,
       /Clean Chart Export/,
-      'GeneralTab.svelte harus menggunakan istilah domain kanonik Clean Chart Export'
+      'ProfileTab.svelte harus menggunakan istilah domain kanonik Clean Chart Export'
     );
     assert.doesNotMatch(
-      generalTabSource,
+      profileTabSource,
       />\s*Clean Export\s*</,
-      'GeneralTab.svelte tidak boleh menggunakan istilah non-kanonik Clean Export'
+      'ProfileTab.svelte tidak boleh menggunakan istilah non-kanonik Clean Export'
     );
 
     // Penegakan Kosakata Domain: Branded Snapshot Frame (sesuai GLOSSARY.md)
     assert.match(
-      generalTabSource,
+      profileTabSource,
       /Branded Snapshot Frame/,
-      'GeneralTab.svelte harus menggunakan istilah domain kanonik Branded Snapshot Frame'
+      'ProfileTab.svelte harus menggunakan istilah domain kanonik Branded Snapshot Frame'
     );
     assert.doesNotMatch(
-      generalTabSource,
+      profileTabSource,
       />\s*Branded Frame\s*</,
-      'GeneralTab.svelte tidak boleh menggunakan istilah non-kanonik Branded Frame'
+      'ProfileTab.svelte tidak boleh menggunakan istilah non-kanonik Branded Frame'
     );
 
     // 2. SnapshotPreviewModal.svelte Static Verification
