@@ -602,6 +602,29 @@ function parseCliArgs(argv) {
 }
 
 /**
+ * Menghapus cache pre-bundle Vite jika ada agar chunk Vela hasil patch ikut terbaca di dev server.
+ * @param {boolean} force
+ */
+function invalidateViteCacheIfNeeded(force) {
+  const viteCacheDir = path.resolve('node_modules/.vite');
+  if (!fs.existsSync(viteCacheDir)) return;
+  if (!force) {
+    const depsDir = path.join(viteCacheDir, 'deps');
+    if (!fs.existsSync(depsDir)) return;
+    const velaChunks = fs
+      .readdirSync(depsDir)
+      .filter((name) => name.startsWith('chunk-HMHA733L') && name.endsWith('.js'));
+    const hasStaleChunk = velaChunks.some((name) => {
+      const content = fs.readFileSync(path.join(depsDir, name), 'utf8');
+      return !content.includes(PATCH_MARKER);
+    });
+    if (!hasStaleChunk) return;
+  }
+  fs.rmSync(viteCacheDir, { recursive: true, force: true });
+  console.log('[vela-patch] Cache Vite (node_modules/.vite) dibersihkan.');
+}
+
+/**
  * Menjalankan CLI patch/verifikasi terhadap paket `@luxalgo/vela`.
  */
 export function runCli(argv = process.argv.slice(2), env = process.env) {
@@ -653,13 +676,16 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
   }
 
   try {
+    const isDefaultTarget = !target && !env.VELA_CHUNK_PATH;
     const { content, alreadyPatched } = applyVelaTextPatch(source);
     if (alreadyPatched) {
+      if (isDefaultTarget) invalidateViteCacheIfNeeded(false);
       console.log(`[vela-patch] Sudah terpasang pada ${chunkPath} (idempoten).`);
       return 0;
     }
     fs.writeFileSync(chunkPath, content, 'utf8');
     console.log(`[vela-patch] Berhasil menerapkan patch teks ke ${chunkPath}.`);
+    if (isDefaultTarget) invalidateViteCacheIfNeeded(true);
     return 0;
   } catch (err) {
     console.error(`[vela-patch] Gagal menerapkan patch: ${err instanceof Error ? err.message : String(err)}`);
