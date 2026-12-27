@@ -467,7 +467,7 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
     assert.equal('halign' in savedBox.text, false);
     assert.equal('valign' in savedBox.text, false);
 
-    // Partial update: ubah fontSize & backgroundColor eksplisit -> value tetap utuh & fillColor berubah
+    // Partial update: ubah fontSize & backgroundColor eksplisit -> value tetap utuh, pill tersimpan di text tanpa merusak fillColor box
     const ok = controller.updateDrawingText(box.id, {
       fontSize: 24,
       bold: true,
@@ -480,9 +480,10 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
     assert.equal(savedBox.text.fontSize, 24);
     assert.equal(savedBox.text.size, 'huge');
     assert.equal(savedBox.text.bold, true);
-    assert.equal(savedBox.style.fillColor, 'rgba(30, 41, 59, 0.5)');
-    assert.equal(savedBox.style.fillOpacity, 0.5);
-    assert.equal(savedBox.style.lineColor, '#38BDF8');
+    assert.equal(savedBox.text.backgroundColor, '#1E293B');
+    assert.equal(savedBox.text.backgroundOpacity, 0.5);
+    assert.equal(savedBox.text.borderColor, '#38BDF8');
+    assert.equal(savedBox.style.fillColor, 'transparent', 'Text pill tidak boleh menimpa fillColor shape box');
 
     // context_zone tetap mempertahankan alignment pinggirnya
     const ctxBox = controller.createDrawing({

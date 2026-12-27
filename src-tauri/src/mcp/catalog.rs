@@ -285,28 +285,40 @@ struct ManageChartIndicatorsArgs {
 #[serde(rename_all = "camelCase")]
 struct DrawingTextSpec {
     /// Isi teks anotasi.
+    #[serde(skip_serializing_if = "Option::is_none")]
     value: Option<String>,
     /// Ukuran font dalam piksel (8-48). Disinkronkan dua arah dengan enum `size` Vela.
+    #[serde(skip_serializing_if = "Option::is_none")]
     font_size: Option<f64>,
     /// Enum ukuran Vela valid: `tiny` | `small` | `normal` | `large` | `huge` | `auto`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<String>,
     /// Warna teks (CSS hex/rgba).
+    #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<String>,
     /// Teks tebal (bold).
+    #[serde(skip_serializing_if = "Option::is_none")]
     bold: Option<bool>,
     /// Teks miring (italic).
+    #[serde(skip_serializing_if = "Option::is_none")]
     italic: Option<bool>,
     /// Perataan horizontal: `left` | `center` | `right` (mendukung legacy `middle` -> `center`).
+    #[serde(skip_serializing_if = "Option::is_none")]
     h_align: Option<String>,
     /// Perataan vertikal: `top` | `center` | `bottom` (mendukung legacy `middle` -> `center`).
+    #[serde(skip_serializing_if = "Option::is_none")]
     v_align: Option<String>,
-    /// Warna latar opsional untuk tipe bentuk/anotasi (mis. `#0F172A` atau `transparent`).
+    /// Warna latar pill teks opsional atau warna fill plate-style (mis. `#0F172A` atau `transparent`).
+    #[serde(skip_serializing_if = "Option::is_none")]
     background_color: Option<String>,
     /// Opasitas latar opsional (`0.0` - `1.0`).
+    #[serde(skip_serializing_if = "Option::is_none")]
     background_opacity: Option<f64>,
     /// Warna border opsional.
+    #[serde(skip_serializing_if = "Option::is_none")]
     border_color: Option<String>,
     /// Ketebalan border opsional dalam piksel.
+    #[serde(skip_serializing_if = "Option::is_none")]
     border_width: Option<f64>,
 }
 
