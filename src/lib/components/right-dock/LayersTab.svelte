@@ -163,34 +163,40 @@
       priceStr = `@ ${anchors[0].price.toLocaleString('en-US', { maximumFractionDigits: 4 })}`;
     }
 
+    const rawLabel = (drawing.text?.value || drawing.text?.content || '').trim();
+    const labelSnippet = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
+    const withLabel = (base: string) => (labelSnippet ? `${base} · "${labelSnippet}"` : base);
+
     switch (type) {
       case 'trendline':
-        return { title: 'Garis Tren (Trendline)', icon: TrendingUp, subtitle: priceStr };
+        return { title: withLabel('Garis Tren (Trendline)'), icon: TrendingUp, subtitle: priceStr };
       case 'hline':
-        return { title: 'Garis Horisontal (H-Line)', icon: MoveHorizontal, subtitle: priceStr };
+        return { title: withLabel('Garis Horisontal (H-Line)'), icon: MoveHorizontal, subtitle: priceStr };
       case 'hray':
-        return { title: 'Sinar Horisontal (H-Ray)', icon: ArrowUpRight, subtitle: priceStr };
+        return { title: withLabel('Sinar Horisontal (H-Ray)'), icon: ArrowUpRight, subtitle: priceStr };
       case 'vline':
-        return { title: 'Garis Vertikal', icon: Minus, subtitle: 'Time axis' };
+        return { title: withLabel('Garis Vertikal'), icon: Minus, subtitle: 'Time axis' };
       case 'fibonacci':
         return { title: 'Fibonacci Retracement', icon: SlidersHorizontal, subtitle: priceStr };
+      case 'box':
       case 'rectangle':
-        return { title: 'Kotak (Rectangle)', icon: Square, subtitle: priceStr };
+        return { title: withLabel('Kotak (Rectangle)'), icon: Square, subtitle: priceStr };
       case 'position':
         return { title: 'Posisi Long/Short', icon: TrendingUp, subtitle: priceStr };
       case 'text':
       case 'note':
       case 'callout':
+      case 'comment':
         return {
-          title: drawing.text?.content ? `Teks: "${drawing.text.content.slice(0, 16)}"` : 'Anotasi Teks',
+          title: labelSnippet ? `Teks: "${labelSnippet}"` : 'Anotasi Teks',
           icon: Type,
           subtitle: priceStr
         };
       case 'pricelabel':
       case 'pricenote':
-        return { title: 'Label Harga', icon: MoveHorizontal, subtitle: priceStr };
+        return { title: withLabel('Label Harga'), icon: MoveHorizontal, subtitle: priceStr };
       default:
-        return { title: drawing.name || drawing.type || 'Objek Gambar', icon: Layers, subtitle: priceStr };
+        return { title: withLabel(drawing.name || drawing.type || 'Objek Gambar'), icon: Layers, subtitle: priceStr };
     }
   }
 </script>

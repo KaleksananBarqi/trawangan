@@ -6,6 +6,9 @@ import {
   MIN_DRAWING_FONT_SIZE,
   MAX_DRAWING_FONT_SIZE,
   VELA_RENDERED_SIZE_PRESETS,
+  PLATE_STYLE_DRAWING_TYPES,
+  LABEL_PILL_DRAWING_TYPES,
+  ALIGNMENT_CAPABLE_DRAWING_TYPES,
   applyOpacityToColor,
   clampDrawingFontSize,
   fontSizeToVelaSize,
@@ -14,6 +17,8 @@ import {
   mergeDrawingTextTemplateStyle,
   isTextCapableDrawingType,
   supportsStyleBackground,
+  supportsAlignmentControls,
+  supportsTextPill,
   resolveDrawingStylePatchFromText,
 } from '../src/lib/services/drawingTextHelper';
 
@@ -123,9 +128,41 @@ describe('WS4: drawingTextHelper (kontrak tipografi terpadu)', () => {
     const clearedBg = normalizeDrawingText({ backgroundColor: '' }, toggledItalic);
     assert.equal(clearedBg.backgroundColor, undefined);
     assert.equal(clearedBg.value, 'Catatan Penting Trader');
+
+    // Payload dari Rust serde Option::None mengirim field bernilai null pada partial update;
+    // nilai null harus dianggap tidak dikirim agar properti eksisting tidak terhapus atau berubah jadi 0.
+    const fromRustPartialNulls = normalizeDrawingText(
+      {
+        value: null,
+        fontSize: 20,
+        size: null,
+        color: null,
+        bold: null,
+        italic: null,
+        hAlign: null,
+        vAlign: null,
+        backgroundColor: null,
+        backgroundOpacity: null,
+        borderColor: null,
+        borderWidth: null,
+      },
+      existing
+    );
+    assert.equal(fromRustPartialNulls.value, 'Catatan Penting Trader');
+    assert.equal(fromRustPartialNulls.fontSize, 20);
+    assert.equal(fromRustPartialNulls.size, 'large');
+    assert.equal(fromRustPartialNulls.color, '#FDE047');
+    assert.equal(fromRustPartialNulls.bold, true);
+    assert.equal(fromRustPartialNulls.italic, false);
+    assert.equal(fromRustPartialNulls.hAlign, 'center');
+    assert.equal(fromRustPartialNulls.vAlign, 'center');
+    assert.equal(fromRustPartialNulls.backgroundColor, '#1E293B');
+    assert.equal(fromRustPartialNulls.backgroundOpacity, 0.75);
+    assert.equal(fromRustPartialNulls.borderColor, '#38BDF8');
+    assert.equal(fromRustPartialNulls.borderWidth, 2);
   });
 
-  it('4. menjaga nilai opacity 0..1 dan borderWidth >= 0 serta memetakan style box opt-in', () => {
+  it('4. menjaga nilai opacity 0..1 dan borderWidth >= 0 serta memisahkan plate-style dari text pill pada shape', () => {
     const t = normalizeDrawingText({
       value: 'Zona',
       backgroundColor: '#0EA5E9',
@@ -136,42 +173,85 @@ describe('WS4: drawingTextHelper (kontrak tipografi terpadu)', () => {
     assert.equal(t.backgroundOpacity, 1);
     assert.equal(t.borderWidth, 0);
 
-    const boxStyle = resolveDrawingStylePatchFromText('box', t, { lineColor: '#FFFFFF', fillColor: 'transparent' });
-    assert.equal(boxStyle?.fillColor, '#0EA5E9');
-    assert.equal(boxStyle?.fillOpacity, 1);
-    assert.equal(boxStyle?.lineColor, '#38BDF8');
+    // Shape seperti box/rotatedrect/circle/ellipse/triangle tidak boleh ditimpa style-nya oleh text pill
+    for (const shapeType of ['box', 'rotatedrect', 'circle', 'ellipse', 'triangle']) {
+      const shapePatch = resolveDrawingStylePatchFromText(shapeType, t, {
+        lineColor: '#FFFFFF',
+        fillColor: 'transparent',
+      });
+      assert.equal(shapePatch, null, `resolveDrawingStylePatchFromText harus null untuk ${shapeType}`);
+    }
 
-    // Callout juga wajib menerima rgba fillColor + lineWidth agar opasitas & border ter-render di Vela
-    const calloutStyle = resolveDrawingStylePatchFromText(
-      'callout',
-      normalizeDrawingText({
-        value: 'Catatan',
-        backgroundColor: '#0f172a',
-        backgroundOpacity: 0.6,
-        borderColor: '#ff69b4',
-        borderWidth: 1.5,
-      })
+    // Tipe plate-style (callout, comment, note, pricenote, pricelabel, signpost) tetap memetakan fillColor/lineColor/lineWidth
+    for (const plateType of ['callout', 'comment', 'note', 'pricenote', 'pricelabel', 'signpost']) {
+      const plateStyle = resolveDrawingStylePatchFromText(
+        plateType,
+        normalizeDrawingText({
+          value: 'Catatan',
+          backgroundColor: '#0f172a',
+          backgroundOpacity: 0.6,
+          borderColor: '#ff69b4',
+          borderWidth: 1.5,
+        })
+      );
+      assert.equal(plateStyle?.fillColor, 'rgba(15, 23, 42, 0.6)', `fillColor ${plateType}`);
+      assert.equal(plateStyle?.fillOpacity, 0.6, `fillOpacity ${plateType}`);
+      assert.equal(plateStyle?.lineColor, '#ff69b4', `lineColor ${plateType}`);
+      assert.equal(plateStyle?.lineWidth, 1.5, `lineWidth ${plateType}`);
+    }
+
+    const transparentNote = resolveDrawingStylePatchFromText(
+      'note',
+      normalizeDrawingText({ value: 'Hapus BG', backgroundColor: 'transparent' }),
+      { fillColor: '#0EA5E9' }
     );
-    assert.equal(calloutStyle?.fillColor, 'rgba(15, 23, 42, 0.6)');
-    assert.equal(calloutStyle?.fillOpacity, 0.6);
-    assert.equal(calloutStyle?.lineColor, '#ff69b4');
-    assert.equal(calloutStyle?.lineWidth, 1.5);
+    assert.equal(transparentNote?.fillColor, 'transparent');
 
     assert.equal(applyOpacityToColor('#ff69b4', 0.5), 'rgba(255, 105, 180, 0.5)');
     assert.equal(applyOpacityToColor('#fff', 0.25), 'rgba(255, 255, 255, 0.25)');
     assert.equal(supportsStyleBackground('callout'), true);
-    assert.equal(supportsStyleBackground('box'), true);
+    assert.equal(supportsStyleBackground('note'), true);
+    assert.equal(supportsStyleBackground('box'), false);
     assert.equal(supportsStyleBackground('trendline'), false);
     assert.equal(supportsStyleBackground('text'), false);
     assert.equal(VELA_RENDERED_SIZE_PRESETS.length, 5);
+  });
 
-    const defaultBoxText = normalizeDrawingText({ value: 'Kotak Transparan' });
-    const noOverride = resolveDrawingStylePatchFromText('box', defaultBoxText, { fillColor: 'transparent' });
-    assert.equal(noOverride, null);
+  it('4b. memverifikasi set dan helper PLATE_STYLE, LABEL_PILL, serta ALIGNMENT_CAPABLE', () => {
+    assert.deepEqual(
+      [...PLATE_STYLE_DRAWING_TYPES].sort(),
+      ['callout', 'comment', 'note', 'pricelabel', 'pricenote', 'signpost']
+    );
+    assert.deepEqual(
+      [...LABEL_PILL_DRAWING_TYPES].sort(),
+      [
+        'arrow', 'box', 'circle', 'ellipse', 'extendedline', 'hline', 'hray', 'infoline',
+        'parallelchannel', 'ray', 'rotatedrect', 'text', 'trendangle', 'trendline', 'triangle', 'vline',
+      ]
+    );
+    assert.deepEqual(
+      [...ALIGNMENT_CAPABLE_DRAWING_TYPES].sort(),
+      [
+        'arrow', 'box', 'circle', 'ellipse', 'extendedline', 'hline', 'hray', 'infoline',
+        'parallelchannel', 'ray', 'rotatedrect', 'trendangle', 'trendline', 'triangle', 'vline',
+      ]
+    );
 
-    const transparentBgText = normalizeDrawingText({ value: 'Hapus BG', backgroundColor: 'transparent' });
-    const clearOverride = resolveDrawingStylePatchFromText('box', transparentBgText, { fillColor: '#0EA5E9' });
-    assert.equal(clearOverride?.fillColor, 'transparent');
+    assert.equal(supportsAlignmentControls('box'), true);
+    assert.equal(supportsAlignmentControls(' BOX '), true);
+    assert.equal(supportsAlignmentControls('hline'), true);
+    assert.equal(supportsAlignmentControls('trendline'), true);
+    assert.equal(supportsAlignmentControls('text'), false);
+    assert.equal(supportsAlignmentControls('callout'), false);
+    assert.equal(supportsAlignmentControls(null), false);
+
+    assert.equal(supportsTextPill('box'), true);
+    assert.equal(supportsTextPill('text'), true);
+    assert.equal(supportsTextPill(' HLINE '), true);
+    assert.equal(supportsTextPill('callout'), false);
+    assert.equal(supportsTextPill('note'), false);
+    assert.equal(supportsTextPill(''), false);
+    assert.equal(supportsTextPill(undefined), false);
   });
 
   it('5. mergeDrawingTextTemplateStyle menjaga value eksisting non-kosong dan mengisi saat kosong', () => {
