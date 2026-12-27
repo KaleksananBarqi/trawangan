@@ -11,6 +11,8 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "test": "tsx --test tests/*.test.ts tests/**/*.test.ts",
+    "postinstall": "node scripts/patch-vela-drawing-text.mjs",
+    "check:vela-patch": "node scripts/patch-vela-drawing-text.mjs --verify --strict",
     "tauri": "tauri"
   },
   "license": "Apache-2.0",
