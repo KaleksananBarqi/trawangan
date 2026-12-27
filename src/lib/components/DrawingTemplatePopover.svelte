@@ -80,10 +80,15 @@
     activeTemplateId = drawingTemplateService.getActiveTemplateForTool(tt)?.id ?? null;
   });
 
-  // Default checkbox "Sertakan teks label": ON bila objek memiliki teks saat disimpan
+  // Default checkbox "Sertakan teks label": sinkron hanya saat objek drawing yang dipilih berganti
+  let lastSyncedDrawingId: string | null = null;
   $effect(() => {
-    if (drawing) {
+    const id = drawing?.id ?? null;
+    if (drawing && id !== lastSyncedDrawingId) {
+      lastSyncedDrawingId = id;
       includeText = hasDrawingText(drawing);
+    } else if (!drawing) {
+      lastSyncedDrawingId = null;
     }
   });
 
@@ -293,17 +298,18 @@
               ></span>
               <span class="dtpl-row-name">{tpl.name}</span>
               {#if tpl.includeText && tpl.text}
+                {@const tplLabel = (tpl.text?.value || tpl.text?.content || '').trim()}
                 <span
                   class="dtpl-text-pill"
                   title={$tr(
-                    'Nyertakno gaya tipografi teks (ora nimpa isi teks eksisting)',
-                    'Menyertakan gaya tipografi teks (tidak menimpa isi teks eksisting)',
-                    'Includes text typography (preserves existing text content)'
+                    `Gawa teks & tipografi label${tplLabel ? `: "${tplLabel}"` : ''}`,
+                    `Menyertakan teks & tipografi label${tplLabel ? `: "${tplLabel}"` : ''}`,
+                    `Includes label text & typography${tplLabel ? `: "${tplLabel}"` : ''}`
                   )}
                 >
                   <Type size={9} />
                   <span>
-                    {tpl.text.fontSize ? `${tpl.text.fontSize}px` : (tpl.text?.value || tpl.text?.content || '').slice(0, 10)}{tpl.text.bold ? ' B' : ''}{tpl.text.italic ? ' I' : ''}
+                    {tplLabel ? `"${tplLabel.length > 8 ? `${tplLabel.slice(0, 8)}…` : tplLabel}"` : ''}{tplLabel && tpl.text.fontSize ? ' · ' : ''}{tpl.text.fontSize ? `${tpl.text.fontSize}px` : ''}{tpl.text.bold ? ' B' : ''}{tpl.text.italic ? ' I' : ''}
                   </span>
                 </span>
               {/if}

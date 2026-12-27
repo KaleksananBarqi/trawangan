@@ -473,9 +473,10 @@ function normalizeSingleTextObject(
 }
 
 /**
- * Menerapkan gaya tipografi dari template ke teks drawing eksisting.
- * Isi `value` eksisting yang non-kosong selalu dipertahankan; `templateText.value`
- * hanya dipakai sebagai fallback ketika drawing belum memiliki teks.
+ * Menerapkan teks dan gaya tipografi dari template (`includeText: true`) ke drawing eksisting.
+ * - Jika template memiliki `value` non-kosong, `value` template diterapkan agar label template
+ *   seperti "SL", "SH", atau "OB 15m" langsung terpasang sesuai pilihan "Sertakan teks label".
+ * - Jika template tidak memiliki `value` (kosong), `value` eksisting tetap dipertahankan.
  */
 export function mergeDrawingTextTemplateStyle(
   templateText: unknown,
@@ -483,12 +484,13 @@ export function mergeDrawingTextTemplateStyle(
 ): NormalizedDrawingText {
   const normalizedExisting = existingText ? normalizeDrawingText(existingText) : null;
   const normalizedTpl = normalizeDrawingText(templateText);
+  const tplValue = normalizedTpl.value ?? '';
+  const hasTemplateValue = tplValue.trim().length > 0;
   const existingValue = normalizedExisting?.value ?? '';
-  const hasExistingValue = existingValue.trim().length > 0;
 
   return {
     ...normalizedTpl,
-    value: hasExistingValue ? existingValue : normalizedTpl.value,
+    value: hasTemplateValue ? tplValue : existingValue,
   };
 }
 

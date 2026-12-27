@@ -254,7 +254,7 @@ describe('WS4: drawingTextHelper (kontrak tipografi terpadu)', () => {
     assert.equal(supportsTextPill(undefined), false);
   });
 
-  it('5. mergeDrawingTextTemplateStyle menjaga value eksisting non-kosong dan mengisi saat kosong', () => {
+  it('5. mergeDrawingTextTemplateStyle menerapkan value template non-kosong dan menjaga value eksisting bila template kosong', () => {
     const tplText = {
       value: 'OB 1H',
       fontSize: 20,
@@ -276,7 +276,7 @@ describe('WS4: drawingTextHelper (kontrak tipografi terpadu)', () => {
       hAlign: 'left',
       vAlign: 'top',
     });
-    assert.equal(withExisting.value, 'Catatan Manual User');
+    assert.equal(withExisting.value, 'OB 1H');
     assert.equal(withExisting.fontSize, 20);
     assert.equal(withExisting.size, 'large');
     assert.equal(withExisting.bold, true);
@@ -288,6 +288,14 @@ describe('WS4: drawingTextHelper (kontrak tipografi terpadu)', () => {
     assert.equal(withExisting.backgroundOpacity, 0.4);
     assert.equal(withExisting.borderColor, '#93C5FD');
     assert.equal(withExisting.borderWidth, 1);
+
+    // Bila template tidak membawa value (hanya tipografi), teks eksisting tetap aman
+    const styleOnlyTpl = mergeDrawingTextTemplateStyle(
+      { ...tplText, value: '   ' },
+      { value: 'Catatan Manual User', size: 'small' }
+    );
+    assert.equal(styleOnlyTpl.value, 'Catatan Manual User');
+    assert.equal(styleOnlyTpl.fontSize, 20);
 
     const withoutExisting = mergeDrawingTextTemplateStyle(tplText, { value: '   ', size: 'normal' });
     assert.equal(withoutExisting.value, 'OB 1H');
