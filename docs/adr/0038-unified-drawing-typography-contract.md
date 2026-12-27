@@ -1,7 +1,7 @@
 # 0038. Kontrak Tipografi Teks Drawing Terpadu dan Batas Renderer `@luxalgo/vela`
 
 ## Status
-Diterima (*Accepted*), 26 Desember 2026.
+Diterima (*Accepted*), 26 Desember 2026. Batasan renderer `@luxalgo/vela@0.8.3` dan pengaturan UI ganda (*dual-UI*) pada dokumen ini diperluas dan digantikan oleh [ADR-0039](./0039-unified-drawing-text-editor-and-vela-renderer-patch.md).
 
 ## Konteks
 Pengguna, `DrawingTemplateService`, `Local MCP Bridge` ([ADR-0034](./0034-local-mcp-bridge-and-read-only-context-isolation.md)), dan `Rembug` ([ADR-0035](./0035-rembug-in-app-ai-chat-and-custom-llm-hub.md)) membutuhkan kontrol tipografi teks drawing yang seragam (ukuran font, bold, italic, warna, alignment, serta background/border opsional) lintas seluruh alat gambar ber-teks (`text`, `note`, `callout`, `hline`, `trendline`, `box`, `parallelchannel`, `fibretracement`, dll.).
