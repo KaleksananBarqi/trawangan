@@ -200,9 +200,9 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
       includeText: true,
     };
 
-    // Pada drawing dengan teks manual, value eksisting TIDAK tertimpa namun gaya tipografi tetap diterapkan
+    // Saat includeText: true dan template memiliki value non-kosong, label dan tipografi template sama-sama diterapkan
     const patchWithExisting = buildPatchFromTemplate(withLabelTemplate, manualDrawing);
-    assert.equal(patchWithExisting.text?.value, 'Catatan Manual Penting');
+    assert.equal(patchWithExisting.text?.value, 'Support 4H');
     assert.equal(patchWithExisting.text?.fontSize, 20);
     assert.equal(patchWithExisting.text?.size, 'large');
     assert.equal(patchWithExisting.text?.color, '#00FF88');
@@ -214,6 +214,14 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
     assert.equal(patchWithExisting.text?.backgroundOpacity, 0.65);
     assert.equal(patchWithExisting.text?.borderColor, '#00FF88');
     assert.equal(patchWithExisting.text?.borderWidth, 1);
+
+    // Bila template includeText: true tetapi value-nya kosong, value eksisting tetap dipertahankan
+    const patchTypographyOnly = buildPatchFromTemplate(
+      { ...withLabelTemplate, text: { ...withLabelTemplate.text, value: '' } },
+      manualDrawing
+    );
+    assert.equal(patchTypographyOnly.text?.value, 'Catatan Manual Penting');
+    assert.equal(patchTypographyOnly.text?.fontSize, 20);
 
     // Pada drawing kosong, value template dipakai sebagai default
     const emptyDrawing = {
@@ -467,7 +475,7 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
     assert.equal('halign' in savedBox.text, false);
     assert.equal('valign' in savedBox.text, false);
 
-    // Partial update: ubah fontSize & backgroundColor eksplisit -> value tetap utuh & fillColor berubah
+    // Partial update: ubah fontSize & backgroundColor eksplisit -> value tetap utuh, pill tersimpan di text tanpa merusak fillColor box
     const ok = controller.updateDrawingText(box.id, {
       fontSize: 24,
       bold: true,
@@ -480,9 +488,10 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
     assert.equal(savedBox.text.fontSize, 24);
     assert.equal(savedBox.text.size, 'huge');
     assert.equal(savedBox.text.bold, true);
-    assert.equal(savedBox.style.fillColor, 'rgba(30, 41, 59, 0.5)');
-    assert.equal(savedBox.style.fillOpacity, 0.5);
-    assert.equal(savedBox.style.lineColor, '#38BDF8');
+    assert.equal(savedBox.text.backgroundColor, '#1E293B');
+    assert.equal(savedBox.text.backgroundOpacity, 0.5);
+    assert.equal(savedBox.text.borderColor, '#38BDF8');
+    assert.equal(savedBox.style.fillColor, 'transparent', 'Text pill tidak boleh menimpa fillColor shape box');
 
     // context_zone tetap mempertahankan alignment pinggirnya
     const ctxBox = controller.createDrawing({

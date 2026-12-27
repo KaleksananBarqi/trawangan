@@ -2682,28 +2682,42 @@ export class ChartDrawingController {
           drawingInit.anchors = [{ time: Date.now(), price: spec.price }];
         }
 
+        // Simpan referensi teks mentah sebelum normalisasi untuk mendeteksi alignment eksplisit pada `box`
+        const rawTextBeforeNormalize =
+          drawingInit.text && typeof drawingInit.text === 'object'
+            ? (drawingInit.text as Record<string, unknown>)
+            : null;
+
         // Normalisasi objek teks untuk seluruh tipe drawing agar `size` selalu enum valid Vela
         if (drawingInit.text !== undefined && drawingInit.text !== null) {
           drawingInit.text = normalizeDrawingText(drawingInit.text);
         }
 
-        // Kotak selain posisi long & short (tipe 'box') default 100% transparan hanya dengan border dan teks di tengah
-        // kecuali user mengatur `backgroundColor` secara eksplisit pada `text`.
-        // Khusus context_zone mempertahankan alignment pinggir, ukuran kecil, dan garis putus-putus.
+        // Kotak selain posisi long & short (tipe 'box') default 100% transparan hanya dengan border dan teks di tengah.
+        // Pill `text.backgroundColor` tidak menimpa `style.fillColor` shape `box`, namun `hasExplicitBg` tetap
+        // mempertahankan `style.fillColor` eksplisit bila sudah dikirim (selain itu tetap `'transparent'`).
+        // Khusus `context_zone` mempertahankan alignment pinggir, ukuran kecil, dan garis putus-putus.
         if (drawingInit.type === 'box') {
           const isContextZone = drawingInit.metadata?.role === 'context_zone';
           const hasExplicitBg = hasExplicitTextBackground(drawingInit.text);
+          const nextFillColor = hasExplicitBg
+            ? (drawingInit.style?.fillColor ?? 'transparent')
+            : 'transparent';
           drawingInit.style = {
             lineWidth: 1,
             lineColor: drawingInit.style?.lineColor || 'rgba(56, 189, 248, 0.6)',
             ...(drawingInit.style || {}),
-            ...(hasExplicitBg ? {} : { fillColor: 'transparent' }),
+            fillColor: nextFillColor,
           };
-          if (drawingInit.text && hasExplicitBg) {
-            const syncedStyle = resolveDrawingStylePatchFromText('box', drawingInit.text, drawingInit.style);
-            if (syncedStyle) drawingInit.style = syncedStyle;
-          }
-          if (drawingInit.text && !isContextZone) {
+          const hasExplicitAlign = Boolean(
+            rawTextBeforeNormalize &&
+              (rawTextBeforeNormalize.hAlign !== undefined ||
+                rawTextBeforeNormalize.halign !== undefined ||
+                rawTextBeforeNormalize.vAlign !== undefined ||
+                rawTextBeforeNormalize.valign !== undefined ||
+                rawTextBeforeNormalize.align !== undefined)
+          );
+          if (drawingInit.text && !isContextZone && !hasExplicitAlign) {
             drawingInit.text = normalizeDrawingText(
               { hAlign: 'center', vAlign: 'center' },
               drawingInit.text

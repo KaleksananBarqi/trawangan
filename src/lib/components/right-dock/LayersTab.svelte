@@ -163,34 +163,70 @@
       priceStr = `@ ${anchors[0].price.toLocaleString('en-US', { maximumFractionDigits: 4 })}`;
     }
 
+    const rawLabel = (drawing.text?.value || drawing.text?.content || '').trim();
+    const labelSnippet = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
+    const withLabel = (base: string) => (labelSnippet ? `${base} · "${labelSnippet}"` : base);
+
     switch (type) {
       case 'trendline':
-        return { title: 'Garis Tren (Trendline)', icon: TrendingUp, subtitle: priceStr };
+        return { title: withLabel('Garis Tren (Trendline)'), icon: TrendingUp, subtitle: priceStr };
+      case 'ray':
+        return { title: withLabel('Sinar Tren (Ray)'), icon: ArrowUpRight, subtitle: priceStr };
+      case 'extendedline':
+        return { title: withLabel('Garis Diperpanjang'), icon: TrendingUp, subtitle: priceStr };
+      case 'arrow':
+        return { title: withLabel('Panah (Arrow)'), icon: ArrowUpRight, subtitle: priceStr };
       case 'hline':
-        return { title: 'Garis Horisontal (H-Line)', icon: MoveHorizontal, subtitle: priceStr };
+        return { title: withLabel('Garis Horisontal (H-Line)'), icon: MoveHorizontal, subtitle: priceStr };
       case 'hray':
-        return { title: 'Sinar Horisontal (H-Ray)', icon: ArrowUpRight, subtitle: priceStr };
+        return { title: withLabel('Sinar Horisontal (H-Ray)'), icon: ArrowUpRight, subtitle: priceStr };
+      case 'crossline':
+        return { title: withLabel('Garis Silang (Crossline)'), icon: MoveHorizontal, subtitle: priceStr };
       case 'vline':
-        return { title: 'Garis Vertikal', icon: Minus, subtitle: 'Time axis' };
+        return { title: withLabel('Garis Vertikal'), icon: Minus, subtitle: 'Time axis' };
       case 'fibonacci':
-        return { title: 'Fibonacci Retracement', icon: SlidersHorizontal, subtitle: priceStr };
+      case 'fibretracement':
+        return { title: withLabel('Fibonacci Retracement'), icon: SlidersHorizontal, subtitle: priceStr };
+      case 'fibextension':
+      case 'fibextensiontrend':
+      case 'fibchannel':
+      case 'fibfan':
+        return { title: withLabel(drawing.name || drawing.type), icon: SlidersHorizontal, subtitle: priceStr };
+      case 'box':
       case 'rectangle':
-        return { title: 'Kotak (Rectangle)', icon: Square, subtitle: priceStr };
+        return { title: withLabel('Kotak (Rectangle)'), icon: Square, subtitle: priceStr };
+      case 'rotatedrect':
+      case 'circle':
+      case 'ellipse':
+      case 'triangle':
+        return { title: withLabel(drawing.name || drawing.type), icon: Square, subtitle: priceStr };
+      case 'parallelchannel':
+      case 'disjointchannel':
+      case 'flattopbottom':
+      case 'regressionchannel':
+        return { title: withLabel(drawing.name || drawing.type), icon: SlidersHorizontal, subtitle: priceStr };
+      case 'gannbox':
+        return { title: withLabel('Gann Box'), icon: SlidersHorizontal, subtitle: priceStr };
+      case 'gannsquare':
+        return { title: withLabel('Gann Square'), icon: SlidersHorizontal, subtitle: priceStr };
+      case 'datepricerange':
+        return { title: withLabel('Rentang Harga & Waktu'), icon: SlidersHorizontal, subtitle: priceStr };
       case 'position':
         return { title: 'Posisi Long/Short', icon: TrendingUp, subtitle: priceStr };
       case 'text':
       case 'note':
       case 'callout':
+      case 'comment':
         return {
-          title: drawing.text?.content ? `Teks: "${drawing.text.content.slice(0, 16)}"` : 'Anotasi Teks',
+          title: labelSnippet ? `Teks: "${labelSnippet}"` : 'Anotasi Teks',
           icon: Type,
           subtitle: priceStr
         };
       case 'pricelabel':
       case 'pricenote':
-        return { title: 'Label Harga', icon: MoveHorizontal, subtitle: priceStr };
+        return { title: withLabel('Label Harga'), icon: MoveHorizontal, subtitle: priceStr };
       default:
-        return { title: drawing.name || drawing.type || 'Objek Gambar', icon: Layers, subtitle: priceStr };
+        return { title: withLabel(drawing.name || drawing.type || 'Objek Gambar'), icon: Layers, subtitle: priceStr };
     }
   }
 </script>

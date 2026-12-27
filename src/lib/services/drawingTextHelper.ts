@@ -45,6 +45,7 @@ export const TEXT_CAPABLE_DRAWING_TYPES: ReadonlySet<string> = new Set([
   'hline',
   'vline',
   'hray',
+  'crossline',
   'extendedline',
   'infoline',
   'trendangle',
@@ -73,21 +74,107 @@ export const TEXT_CAPABLE_DRAWING_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Daftar tipe drawing yang benar-benar menggambar background & border via `drawing.style` di Vela native.
+ * Daftar tipe drawing bergaya plat/gelembung yang merender latar & border langsung dari `drawing.style` di Vela native.
  */
-export const STYLE_BACKGROUND_CAPABLE_TYPES: ReadonlySet<string> = new Set([
+export const PLATE_STYLE_DRAWING_TYPES: ReadonlySet<string> = new Set([
+  'callout',
+  'comment',
+  'note',
+  'pricenote',
+  'pricelabel',
+  'signpost',
+]);
+
+/**
+ * Daftar tipe drawing yang merender pill latar label teks dari `drawing.text.backgroundColor`
+ * tanpa menimpa `drawing.style.fillColor` milik shape.
+ */
+export const LABEL_PILL_DRAWING_TYPES: ReadonlySet<string> = new Set([
+  'box',
+  'hline',
+  'hray',
+  'vline',
+  'crossline',
+  'trendline',
+  'ray',
+  'extendedline',
+  'infoline',
+  'trendangle',
+  'arrow',
+  'text',
+  'rotatedrect',
+  'circle',
+  'ellipse',
+  'triangle',
+  'parallelchannel',
+  'disjointchannel',
+  'flattopbottom',
+  'regressionchannel',
+  'fibretracement',
+  'fibextension',
+  'fibextensiontrend',
+  'fibchannel',
+  'fibfan',
+  'gannbox',
+  'gannsquare',
+  'datepricerange',
+]);
+
+/**
+ * Daftar tipe drawing yang mendukung kontrol perataan teks `hAlign` dan `vAlign`.
+ */
+export const ALIGNMENT_CAPABLE_DRAWING_TYPES: ReadonlySet<string> = new Set([
   'box',
   'rotatedrect',
   'circle',
   'ellipse',
   'triangle',
-  'callout',
-  'note',
-  'pricenote',
-  'comment',
-  'pricelabel',
-  'signpost',
+  'parallelchannel',
+  'disjointchannel',
+  'flattopbottom',
+  'regressionchannel',
+  'fibretracement',
+  'fibextension',
+  'fibextensiontrend',
+  'fibchannel',
+  'fibfan',
+  'gannbox',
+  'gannsquare',
+  'datepricerange',
+  'hline',
+  'hray',
+  'vline',
+  'crossline',
+  'trendline',
+  'ray',
+  'extendedline',
+  'infoline',
+  'trendangle',
+  'arrow',
 ]);
+
+/**
+ * Daftar tipe drawing garis miring/linear yang menempatkan label sepanjang segmen.
+ */
+export const LINEAR_DRAWING_TYPES: ReadonlySet<string> = new Set([
+  'trendline',
+  'ray',
+  'extendedline',
+  'infoline',
+  'trendangle',
+  'arrow',
+]);
+
+/**
+ * Daftar tipe drawing garis horizontal.
+ */
+export const HORIZONTAL_LINE_TYPES: ReadonlySet<string> = new Set(['hline', 'hray', 'crossline']);
+
+/**
+ * Alias kompatibilitas mundur menuju `PLATE_STYLE_DRAWING_TYPES`.
+ * Shape seperti `box` kini memakai `LABEL_PILL_DRAWING_TYPES` agar fill shape tetap terpisah dari pill teks.
+ */
+export const STYLE_BACKGROUND_CAPABLE_TYPES: ReadonlySet<string> = PLATE_STYLE_DRAWING_TYPES;
 
 /**
  * 5 ukuran tipografi asli yang benar-benar dirender berbeda oleh `@luxalgo/vela@0.8.3` (`namedFontSize`).
@@ -117,11 +204,43 @@ export function isTextCapableDrawingType(type: string | null | undefined): boole
 }
 
 /**
- * Memeriksa apakah tipe drawing benar-benar merender background & border dari `drawing.style` di kanvas Vela.
+ * Memeriksa apakah tipe drawing memetakan background & border teks ke `drawing.style` (khusus tipe plat/gelembung).
  */
 export function supportsStyleBackground(type: string | null | undefined): boolean {
   if (!type || typeof type !== 'string') return false;
-  return STYLE_BACKGROUND_CAPABLE_TYPES.has(type.trim().toLowerCase());
+  return PLATE_STYLE_DRAWING_TYPES.has(type.trim().toLowerCase());
+}
+
+/**
+ * Memeriksa apakah tipe drawing mendukung kontrol perataan horizontal/vertikal (`hAlign`/`vAlign`).
+ */
+export function supportsAlignmentControls(type: string | null | undefined): boolean {
+  if (!type || typeof type !== 'string') return false;
+  return ALIGNMENT_CAPABLE_DRAWING_TYPES.has(type.trim().toLowerCase());
+}
+
+/**
+ * Memeriksa apakah tipe drawing mendukung pill latar label teks opsional (`text.backgroundColor`).
+ */
+export function supportsTextPill(type: string | null | undefined): boolean {
+  if (!type || typeof type !== 'string') return false;
+  return LABEL_PILL_DRAWING_TYPES.has(type.trim().toLowerCase());
+}
+
+/**
+ * Memeriksa apakah tipe drawing termasuk garis miring/linear yang memakai posisi Pangkal/Tengah/Ujung.
+ */
+export function isLinearDrawingType(type: string | null | undefined): boolean {
+  if (!type || typeof type !== 'string') return false;
+  return LINEAR_DRAWING_TYPES.has(type.trim().toLowerCase());
+}
+
+/**
+ * Memeriksa apakah tipe drawing termasuk garis horizontal (`hline` atau `hray`).
+ */
+export function isHorizontalLineType(type: string | null | undefined): boolean {
+  if (!type || typeof type !== 'string') return false;
+  return HORIZONTAL_LINE_TYPES.has(type.trim().toLowerCase());
 }
 
 /**
@@ -234,12 +353,14 @@ function normalizeOptionalString(value: unknown): string | undefined {
 }
 
 function normalizeOpacity(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === '') return undefined;
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num)) return undefined;
   return Math.max(0, Math.min(1, num));
 }
 
 function normalizeBorderWidth(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === '') return undefined;
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num)) return undefined;
   return Math.max(0, Math.round(num * 10) / 10);
@@ -330,11 +451,11 @@ function normalizeSingleTextObject(
 
   // Alignment: prioritaskan `hAlign`/`vAlign`, fallback ke legacy `halign`/`valign`/`align`
   const rawH = input.hAlign ?? input.halign ?? input.align;
-  if (rawH !== undefined) {
+  if (rawH !== undefined && rawH !== null) {
     result.hAlign = normalizeHAlign(rawH, base.hAlign);
   }
   const rawV = input.vAlign ?? input.valign;
-  if (rawV !== undefined) {
+  if (rawV !== undefined && rawV !== null) {
     result.vAlign = normalizeVAlign(rawV, base.vAlign);
   }
 
@@ -346,28 +467,28 @@ function normalizeSingleTextObject(
     result.italic = input.italic;
   }
 
-  // Warna teks & dekorasi kotak opsional
-  if ('color' in input) {
+  // Warna teks & dekorasi kotak opsional (abaikan `null` agar partial update serde Option::None tidak menghapus nilai lama)
+  if ('color' in input && input.color !== undefined && input.color !== null) {
     const color = normalizeOptionalString(input.color);
     if (color) result.color = color;
     else delete result.color;
   }
-  if ('backgroundColor' in input) {
+  if ('backgroundColor' in input && input.backgroundColor !== undefined && input.backgroundColor !== null) {
     const bg = normalizeOptionalString(input.backgroundColor);
     if (bg) result.backgroundColor = bg;
     else delete result.backgroundColor;
   }
-  if ('backgroundOpacity' in input) {
+  if ('backgroundOpacity' in input && input.backgroundOpacity !== undefined && input.backgroundOpacity !== null) {
     const op = normalizeOpacity(input.backgroundOpacity);
     if (op !== undefined) result.backgroundOpacity = op;
     else delete result.backgroundOpacity;
   }
-  if ('borderColor' in input) {
+  if ('borderColor' in input && input.borderColor !== undefined && input.borderColor !== null) {
     const bc = normalizeOptionalString(input.borderColor);
     if (bc) result.borderColor = bc;
     else delete result.borderColor;
   }
-  if ('borderWidth' in input) {
+  if ('borderWidth' in input && input.borderWidth !== undefined && input.borderWidth !== null) {
     const bw = normalizeBorderWidth(input.borderWidth);
     if (bw !== undefined) result.borderWidth = bw;
     else delete result.borderWidth;
@@ -377,22 +498,36 @@ function normalizeSingleTextObject(
 }
 
 /**
- * Menerapkan gaya tipografi dari template ke teks drawing eksisting.
- * Isi `value` eksisting yang non-kosong selalu dipertahankan; `templateText.value`
- * hanya dipakai sebagai fallback ketika drawing belum memiliki teks.
+ * Menerapkan teks dan gaya tipografi dari template (`includeText: true`) ke drawing eksisting.
+ * - Jika template memiliki `value` non-kosong, `value` template diterapkan agar label template
+ *   seperti "SL", "SH", atau "OB 15m" langsung terpasang sesuai pilihan "Sertakan teks label".
+ * - Jika template tidak memiliki `value` (kosong), `value` eksisting tetap dipertahankan.
  */
 export function mergeDrawingTextTemplateStyle(
   templateText: unknown,
   existingText?: unknown
 ): NormalizedDrawingText {
   const normalizedExisting = existingText ? normalizeDrawingText(existingText) : null;
-  const normalizedTpl = normalizeDrawingText(templateText);
+  // Gunakan existingText sebagai base agar field yang tidak disetel pada template parsial tetap utuh
+  const merged = normalizeDrawingText(templateText, existingText);
+  const tplObj =
+    templateText && typeof templateText === 'object'
+      ? (templateText as Record<string, unknown>)
+      : null;
+  const rawTplValue =
+    typeof templateText === 'string'
+      ? templateText
+      : typeof tplObj?.value === 'string'
+        ? tplObj.value
+        : typeof tplObj?.content === 'string'
+          ? tplObj.content
+          : '';
+  const hasTemplateValue = rawTplValue.trim().length > 0;
   const existingValue = normalizedExisting?.value ?? '';
-  const hasExistingValue = existingValue.trim().length > 0;
 
   return {
-    ...normalizedTpl,
-    value: hasExistingValue ? existingValue : normalizedTpl.value,
+    ...merged,
+    value: hasTemplateValue ? rawTplValue : existingValue,
   };
 }
 
@@ -408,9 +543,10 @@ export function hasExplicitTextBackground(text: unknown): boolean {
 }
 
 /**
- * Memetakan properti opt-in `backgroundColor` / `backgroundOpacity` / `borderColor` / `borderWidth`
- * dari `NormalizedDrawingText` ke patch `drawing.style` agar langsung ter-render oleh Vela native
- * pada tipe bentuk/anotasi yang mendukung `style` (tanpa mengubah default transparan `box` biasa).
+ * Memetakan properti `backgroundColor` / `backgroundOpacity` / `borderColor` / `borderWidth`
+ * dari `NormalizedDrawingText` ke patch `drawing.style` KHUSUS untuk `PLATE_STYLE_DRAWING_TYPES`.
+ * Shape seperti `box`, `rotatedrect`, `circle`, `ellipse`, dan `triangle` sengaja tidak dipetakan
+ * agar `text.backgroundColor` (pill label) tidak menimpa `style.fillColor` atau `style.lineColor` milik shape.
  */
 export function resolveDrawingStylePatchFromText(
   drawingType: string | null | undefined,
@@ -418,7 +554,7 @@ export function resolveDrawingStylePatchFromText(
   existingStyle?: Record<string, unknown> | null
 ): Record<string, unknown> | null {
   const cleanType = typeof drawingType === 'string' ? drawingType.trim().toLowerCase() : '';
-  if (!STYLE_BACKGROUND_CAPABLE_TYPES.has(cleanType)) return null;
+  if (!PLATE_STYLE_DRAWING_TYPES.has(cleanType)) return null;
 
   const patch: Record<string, unknown> = {};
   let changed = false;

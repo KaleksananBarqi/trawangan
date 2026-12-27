@@ -112,9 +112,12 @@ describe('WS4: mcpHostAdapter typography normalization & partial merge', () => {
       assert.equal(created.text.hAlign, 'center');
       assert.equal(created.text.vAlign, 'center');
       assert.equal(created.text.bold, true);
-      assert.equal(created.style.fillColor, 'rgba(15, 23, 42, 0.45)');
-      assert.equal(created.style.fillOpacity, 0.45);
-      assert.equal(created.style.lineColor, '#38BDF8');
+      assert.equal(created.text.backgroundColor, '#0F172A');
+      assert.equal(created.text.backgroundOpacity, 0.45);
+      assert.equal(created.text.borderColor, '#38BDF8');
+      assert.equal(created.text.borderWidth, 1);
+      // Text pill pada box tidak menimpa fillColor/lineColor shape box
+      assert.equal(created.style.fillColor, 'transparent');
 
       // Partial update dari AI: hanya perbesar font ke 32 & italic tanpa menghapus value/bold/bg
       const updRes = (await handlers.updateChartDrawing({

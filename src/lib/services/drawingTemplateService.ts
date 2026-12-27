@@ -80,8 +80,8 @@ function extractTemplatePayload(drawing: DrawingLike, includeText: boolean): {
 /**
  * Membangun patch parsial untuk `chart.drawings.update(id, patch)` dari template.
  * - Jika `template.includeText === false`, properti `text` tidak disertakan agar teks manual tetap utuh.
- * - Jika `template.includeText === true`, gaya tipografi template diterapkan tanpa menimpa
- *   `text.value` eksisting yang non-kosong (`template.text.value` hanya dipakai saat drawing kosong).
+ * - Jika `template.includeText === true`, teks dan gaya tipografi template diterapkan
+ *   (bila `template.text.value` kosong, isi teks eksisting tetap dipertahankan).
  */
 export function buildPatchFromTemplate(
   template: DrawingTemplate,

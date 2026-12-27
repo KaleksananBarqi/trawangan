@@ -19,7 +19,7 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from 'svelte';
   import './chart.css';
-  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate, Type } from '@lucide/svelte';
+  import { Scissors, Bell, X, WifiOff, Edit3, LayoutTemplate } from '@lucide/svelte';
   import { ChartSessionController } from '../services/chartSessionController';
   import {
     chartDrawingController,
@@ -32,6 +32,12 @@
     isTextCapableDrawingType,
     normalizeDrawingText,
   } from '../services/drawingTextHelper';
+  import {
+    createVelaToolbarBridge,
+    computeFloatingPopoverPosition,
+    type ToolbarRect,
+    type VelaToolbarBridge,
+  } from '../services/velaToolbarBridge';
   import { getToolMeta } from '../services/drawingToolsService';
   import { onPersistenceReady } from '../services/persistence';
   import DrawingTemplatePopover from './DrawingTemplatePopover.svelte';
@@ -145,6 +151,7 @@
     sessionController = $bindable<ChartSessionController | null>(null),
   }: Props = $props();
 
+  let chartWrapperEl: HTMLDivElement | null = $state(null);
   let chartContainer: HTMLDivElement | null = $state(null);
   let isMounted = $state(false);
 
@@ -248,6 +255,16 @@
   let drawingStateTick = $state(0);
   let isSelectedTemplatesOpen = $state(false);
   let isSelectedTextSettingsOpen = $state(false);
+  let velaToolbarBridge: VelaToolbarBridge | null = null;
+  let textPopoverAnchorEl: HTMLDivElement | null = $state(null);
+  let textPopoverAnchorRect = $state<ToolbarRect | null>(null);
+  let textPopoverPos = $state<{ left: number; top: number; placement: 'bottom' | 'top' }>({
+    left: 8,
+    top: 8,
+    placement: 'bottom',
+  });
+  let textPopoverFocusTrigger = $state(0);
+  let textPopoverResizeObserver: ResizeObserver | null = null;
   let selectedDrawing = $derived.by(() => {
     void drawingStateTick;
     if (!selectedDrawingId) return null;
@@ -263,6 +280,8 @@
     void drawingStateTick;
     return normalizeDrawingText(selectedDrawing?.text);
   });
+  let textToolbarBtnTitle = $derived($tr('Teks & Tipografi (F2)', 'Teks & Tipografi (F2)', 'Text & Typography (F2)'));
+  let textToolbarBtnAriaLabel = $derived($tr('Atur Teks & Tipografi', 'Atur Teks & Tipografi', 'Drawing Text & Typography'));
   let isSelectedTrendlineAlertable = $derived.by(() => {
     return extractTrendlineGeometryFromDrawing(selectedDrawing) !== null;
   });
@@ -446,6 +465,93 @@
     });
   });
 
+  function updateTextPopoverPosition(explicitAnchorRect?: ToolbarRect | null) {
+    const hostEl = chartWrapperEl ?? chartContainer;
+    if (!hostEl) return;
+    const containerRect = hostEl.getBoundingClientRect();
+    const anchor = explicitAnchorRect ?? velaToolbarBridge?.getToolbarRect() ?? textPopoverAnchorRect;
+    const popoverSize = {
+      width: textPopoverAnchorEl?.offsetWidth || 288,
+      height: textPopoverAnchorEl?.offsetHeight || 340,
+    };
+    textPopoverPos = computeFloatingPopoverPosition(anchor, containerRect, popoverSize, 6);
+  }
+
+  function openTextPopover(explicitAnchorRect?: ToolbarRect | null) {
+    isSelectedTemplatesOpen = false;
+    textPopoverAnchorRect = explicitAnchorRect ?? velaToolbarBridge?.getToolbarRect() ?? textPopoverAnchorRect;
+    isSelectedTextSettingsOpen = true;
+    textPopoverFocusTrigger += 1;
+    updateTextPopoverPosition(textPopoverAnchorRect);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => updateTextPopoverPosition());
+    }
+  }
+
+  function closeTextPopover(returnFocus = false) {
+    if (!isSelectedTextSettingsOpen) return;
+    isSelectedTextSettingsOpen = false;
+    if (returnFocus) {
+      const target = chartWrapperEl ?? chartContainer;
+      if (target && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function toggleTextPopover(explicitAnchorRect?: ToolbarRect | null) {
+    if (!selectedDrawing || !isSelectedTextCapable) return;
+    if (isSelectedTextSettingsOpen) {
+      closeTextPopover(false);
+    } else {
+      openTextPopover(explicitAnchorRect);
+    }
+  }
+
+  function handleDocumentPointerDownForTextPopover(e: PointerEvent) {
+    if (!isSelectedTextSettingsOpen) return;
+    const target = e.target as Element | null;
+    if (!target) return;
+    if (textPopoverAnchorEl?.contains(target)) return;
+    if (target.closest('.vela-dpop')) return;
+    closeTextPopover(false);
+  }
+
+  function handleWindowResizeForTextPopover() {
+    if (!isSelectedTextSettingsOpen) return;
+    updateTextPopoverPosition();
+  }
+
+  // Sinkronkan tombol T di `.vela-dpop` saat seleksi, isi teks, bahasa, atau status popover berubah.
+  $effect(() => {
+    void selectedDrawingId;
+    void selectedDrawingText.value;
+    void isSelectedTextSettingsOpen;
+    void textToolbarBtnTitle;
+    void textToolbarBtnAriaLabel;
+    velaToolbarBridge?.sync();
+  });
+
+  // Hitung ulang posisi popover saat ukuran container atau konten popover berubah.
+  $effect(() => {
+    if (!isSelectedTextSettingsOpen) return;
+    const wrapper = chartWrapperEl;
+    const anchor = textPopoverAnchorEl;
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      updateTextPopoverPosition();
+    });
+    if (wrapper) ro.observe(wrapper);
+    if (anchor) ro.observe(anchor);
+    textPopoverResizeObserver?.disconnect();
+    textPopoverResizeObserver = ro;
+    updateTextPopoverPosition();
+    return () => {
+      ro.disconnect();
+      if (textPopoverResizeObserver === ro) textPopoverResizeObserver = null;
+    };
+  });
+
   onMount(() => {
     isMounted = true;
     if (chartContainer) {
@@ -461,6 +567,35 @@
         getWorkspaceId: () => workspaceId || 'default_workspace',
       });
       attachReplayEvents();
+      velaToolbarBridge = createVelaToolbarBridge({
+        container: chartContainer,
+        getSelectedDrawing: () => {
+          if (!selectedDrawing?.id || !selectedDrawing?.type) return null;
+          return {
+            id: selectedDrawing.id,
+            type: selectedDrawing.type,
+            hasText: selectedDrawingText.value.trim().length > 0,
+          };
+        },
+        isTextPopoverOpen: () => isSelectedTextSettingsOpen,
+        onToggleTextPopover: (anchorRect) => {
+          toggleTextPopover(anchorRect);
+        },
+        onOpenTextPopover: ({ id, type, anchorRect }) => {
+          if (!isTextCapableDrawingType(type)) return;
+          if (selectedDrawingId !== id) {
+            selectedDrawingId = id;
+          }
+          if (chartDrawingController.getSelectedDrawingId() !== id) {
+            chartDrawingController.selectDrawing(id);
+          }
+          openTextPopover(anchorRect);
+        },
+        getLabels: () => ({
+          buttonTitle: textToolbarBtnTitle,
+          buttonAriaLabel: textToolbarBtnAriaLabel,
+        }),
+      });
       chartContainer.addEventListener('pointermove', handleCutoffPointerMove);
       chartContainer.addEventListener('mouseleave', handleCutoffPointerLeave);
       chartContainer.addEventListener('pointerdown', handleCutoffPointerDownCapture, true);
@@ -497,10 +632,12 @@
     unsubDrawingState = chartDrawingController.subscribe((st) => {
       currentActiveDrawingTool = st.activeTool;
       if (selectedDrawingId !== st.selectedDrawingId) {
+        const prevId = selectedDrawingId;
         selectedDrawingId = st.selectedDrawingId;
-        if (!st.selectedDrawingId) {
+        if (!st.selectedDrawingId || (prevId && st.selectedDrawingId !== prevId)) {
           isSelectedTemplatesOpen = false;
           isSelectedTextSettingsOpen = false;
+          textPopoverAnchorRect = null;
         }
       }
       activeDrawingsSnapshot = (st.activeDrawings || []) as ChartDrawingItem[];
@@ -572,6 +709,9 @@
       void drawingTemplateService.hydrate();
     });
     window.addEventListener('paste', handleCanvasPaste);
+    window.addEventListener('resize', handleWindowResizeForTextPopover);
+    window.addEventListener('scroll', handleWindowResizeForTextPopover, true);
+    document.addEventListener('pointerdown', handleDocumentPointerDownForTextPopover, true);
   });
 
   onDestroy(() => {
@@ -582,6 +722,10 @@
       clearTimeout(dblClickPaneCaptureTimer);
       dblClickPaneCaptureTimer = null;
     }
+    velaToolbarBridge?.destroy();
+    velaToolbarBridge = null;
+    textPopoverResizeObserver?.disconnect();
+    textPopoverResizeObserver = null;
     unsubController?.(); unsubAlerts?.(); unsubDrawingDraft?.(); unsubDrawingState?.(); unsubOverlay?.(); unsubTimelineMarks?.(); unsubFeedConnection?.(); unsubBrokerStatus?.();
     unsubWorkspaceConsumers?.();
     unsubReplayEventsFn?.();
@@ -594,6 +738,9 @@
       chartContainer.removeEventListener('contextmenu', handleChartContainerContextMenuCapture, true);
     }
     window.removeEventListener('paste', handleCanvasPaste);
+    window.removeEventListener('resize', handleWindowResizeForTextPopover);
+    window.removeEventListener('scroll', handleWindowResizeForTextPopover, true);
+    document.removeEventListener('pointerdown', handleDocumentPointerDownForTextPopover, true);
     replaySession.bindDriver(null); sessionController = null; controller.destroy();
   });
 
@@ -1372,6 +1519,22 @@
       return;
     }
 
+    // F2 membuka/menutup editor teks mengambang untuk drawing terpilih (Alt+T tetap milik DrawingToolbar).
+    if (
+      e.key === 'F2' &&
+      !e.altKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !isEditableElement(e.target) &&
+      selectedDrawing &&
+      isSelectedTextCapable
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleTextPopover();
+      return;
+    }
+
     if (e.key === 'Shift') {
       const snap = chartDrawingController.getSnapshot().snapMode;
       const inverted = snap === 'off' ? 'strong' : 'off';
@@ -1446,6 +1609,7 @@
 />
 
 <div 
+  bind:this={chartWrapperEl}
   class="chart-wrapper {isSelectingCutoff ? 'selecting-cutoff' : ''} {isHandpullActive ? 'handpull-mode' : ''} {isGestureActive ? 'gesture-mode' : ''}"
   data-custom-bg={customChartBackground?.mode === 'solid' || customChartBackground?.mode === 'gradient' ? 'true' : 'false'}
   style={chartBackgroundStyle}
@@ -1457,6 +1621,7 @@
   onpaste={handleCanvasPaste}
   ondblclick={handleContainerDblClick}
   role="region"
+  tabindex="-1"
   aria-label="Area Grafik Utama"
 >
   <!-- Lapisan Watermark Keamanan Live Canvas (Diletakkan di lapisan belakang candlestick / z-index 0) -->
@@ -1667,39 +1832,6 @@
       <span class="sdb-tool-pill">{selectedDrawingLabel}</span>
       <div class="sdb-divider"></div>
 
-      {#if isSelectedTextCapable}
-        <div class="sdb-template-anchor">
-          <button
-            type="button"
-            class="sdb-btn {isSelectedTextSettingsOpen ? 'active' : ''}"
-            title={$tr('Atur Teks & Tipografi', 'Atur Teks & Tipografi', 'Text & Typography')}
-            onclick={(e) => {
-              e.stopPropagation();
-              isSelectedTextSettingsOpen = !isSelectedTextSettingsOpen;
-              if (isSelectedTextSettingsOpen) isSelectedTemplatesOpen = false;
-            }}
-          >
-            <Type size={12} />
-            <span>{$tr('Teks', 'Teks', 'Text')}</span>
-          </button>
-
-          {#if isSelectedTextSettingsOpen}
-            <div class="sdb-popover-wrap">
-              <DrawingTextPopover
-                drawing={selectedDrawing}
-                drawingText={selectedDrawingText}
-                onUpdateText={(patch) => {
-                  if (selectedDrawing?.id) {
-                    chartDrawingController.updateDrawingText(selectedDrawing.id, patch);
-                  }
-                }}
-                onClose={() => (isSelectedTextSettingsOpen = false)}
-              />
-            </div>
-          {/if}
-        </div>
-      {/if}
-
       <div class="sdb-template-anchor">
         <button
           type="button"
@@ -1755,6 +1887,29 @@
           {/if}
         </button>
       {/if}
+    </div>
+  {/if}
+
+  <!-- Satu pintu editor teks mengambang menempel pada `.vela-dpop` -->
+  {#if isSelectedTextSettingsOpen && selectedDrawing && isSelectedTextCapable && !isGestureActive && !isSelectingCutoff}
+    <div
+      bind:this={textPopoverAnchorEl}
+      class="drawing-text-floating-anchor"
+      style="left: {textPopoverPos.left}px; top: {textPopoverPos.top}px;"
+      data-placement={textPopoverPos.placement}
+    >
+      <DrawingTextPopover
+        drawing={selectedDrawing}
+        toolLabel={selectedDrawingLabel}
+        drawingText={selectedDrawingText}
+        focusTrigger={textPopoverFocusTrigger}
+        onUpdateText={(patch) => {
+          if (selectedDrawing?.id) {
+            chartDrawingController.updateDrawingText(selectedDrawing.id, patch);
+          }
+        }}
+        onClose={(returnFocus) => closeTextPopover(returnFocus)}
+      />
     </div>
   {/if}
 

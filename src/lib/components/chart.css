@@ -767,7 +767,7 @@
   padding: 0 4px;
   border-radius: 999px;
   background-color: var(--brand-cyan, #38bdf8);
-  color: #0b0f17;
+  color: #0F0F0F;
   font-size: 9.5px;
   font-weight: 800;
   line-height: 1;
@@ -833,6 +833,166 @@
 .chart-wrapper .vela-container [data-vela-pane] > div:not(:hover):not(:focus-within) button.vela-ind-close {
   display: none !important;
 }
+
+/* ============================================================================
+ * Penyatuan UI 1-Pintu Floating Toolbar `.vela-dpop` (Neo-Quant Tonal Shell, ADR-0029)
+ * Seluruh selektor `[data-tip="..."]` diverifikasi langsung dari `@luxalgo/vela@0.8.3`
+ * (`dist/chunk-HMHA733L.js` baris 15100-15450).
+ * ============================================================================ */
+
+/* Sembunyikan kontrol teks bawaan Vela agar hanya ada 1 pintu editor `trawangan` */
+.chart-wrapper .vela-dpop [data-tip="Text"],
+.chart-wrapper .vela-dpop [data-tip="Text color"],
+.chart-wrapper .vela-dpop [data-tip="Text size"],
+.chart-wrapper .vela-dpop [data-tip="Bold"],
+.chart-wrapper .vela-dpop [data-tip="Italic"] {
+  display: none !important;
+}
+
+/* Selaraskan skin `.vela-dpop` dengan token Level 2 DESIGN.md (dark & light Warta Abang) */
+.chart-wrapper .vela-dpop {
+  background-color: var(--bg-panel) !important;
+  border: 1px solid var(--border-medium) !important;
+  border-radius: var(--radius-lg) !important;
+  color: var(--text-main) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6) !important;
+  backdrop-filter: none !important;
+  font-family: var(--font-ui) !important;
+}
+
+.chart-wrapper .vela-dpop > div:first-child {
+  display: flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  padding: 4px !important;
+}
+
+.chart-wrapper .vela-dpop .vela-dpop-btn,
+.chart-wrapper .vela-dpop .vela-dpop-grip {
+  min-width: 26px !important;
+  height: 26px !important;
+  border: none !important;
+  border-radius: var(--radius-sm) !important;
+  color: var(--text-muted) !important;
+  transition: background-color 120ms ease, color 120ms ease !important;
+}
+
+.chart-wrapper .vela-dpop .vela-dpop-grip {
+  width: 26px !important;
+  color: var(--text-muted) !important;
+}
+
+.chart-wrapper .vela-dpop .vela-dpop-btn svg,
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn svg {
+  stroke: currentColor;
+  color: inherit;
+}
+
+.chart-wrapper .vela-dpop .vela-dpop-btn:hover {
+  background-color: var(--bg-hover) !important;
+  color: var(--text-main) !important;
+}
+
+.chart-wrapper .vela-dpop .vela-dpop-btn[data-active='1'] {
+  background-color: var(--brand-primary, #ff69b4) !important;
+  color: var(--on-brand-primary, #0F0F0F) !important;
+}
+
+.chart-wrapper .vela-dpop .vela-dpop-btn[data-active='1']:hover {
+  background-color: var(--brand-primary, #ff69b4) !important;
+  color: var(--on-brand-primary, #0F0F0F) !important;
+  filter: brightness(1.06);
+}
+
+.chart-wrapper .vela-dpop .vela-dpop-btn:focus-visible,
+.chart-wrapper .vela-dpop .vela-dpop-grip:focus-visible {
+  outline: 1.5px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+/* Divider tipis internal sebelum tombol `T` trawangan */
+.chart-wrapper .vela-dpop .trawangan-dpop-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background-color: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+/* Tombol `T` terpadu milik trawangan di dalam `.vela-dpop` */
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn {
+  position: relative;
+  width: 26px !important;
+  height: 26px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn:hover {
+  background-color: var(--bg-hover) !important;
+  color: var(--text-main) !important;
+}
+
+/* Indikator titik mikro 4px saat drawing sudah memiliki isi teks (tanpa animasi/glow, MOTION 1) */
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn[data-has-text='true']::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background-color: var(--brand-primary);
+  pointer-events: none;
+}
+
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn.is-active {
+  background-color: var(--brand-primary, #ff69b4) !important;
+  color: var(--on-brand-primary, #0F0F0F) !important;
+}
+
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn.is-active:hover {
+  background-color: var(--brand-primary, #ff69b4) !important;
+  color: var(--on-brand-primary, #0F0F0F) !important;
+  filter: brightness(1.06);
+}
+
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn.is-active[data-has-text='true']::after {
+  background-color: var(--on-brand-primary, #0F0F0F);
+}
+
+.chart-wrapper .vela-dpop .trawangan-dpop-text-btn:focus-visible {
+  outline: 1.5px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+/* Jangkar floating untuk satu-satunya instance DrawingTextPopover v2 */
+.drawing-text-floating-anchor {
+  position: absolute;
+  z-index: 55;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-wrapper .vela-dpop,
+  .chart-wrapper .vela-dpop .vela-dpop-btn,
+  .chart-wrapper .vela-dpop .vela-dpop-grip,
+  .chart-wrapper .vela-dpop .trawangan-dpop-text-btn,
+  .drawing-text-floating-anchor {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
 
 
 
