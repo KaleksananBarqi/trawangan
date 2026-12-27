@@ -170,8 +170,13 @@ describe('Diagnosing Bugs Suite: Workspace Startup Crash, Chart Theme Decoupling
   describe('Bug 3 & 1: Tema Kanvas Chart & Layar Putih di Mode Terang', () => {
     const controllerPath = path.resolve(process.cwd(), 'src/lib/services/chartSessionController.ts');
     const controllerContent = fs.readFileSync(controllerPath, 'utf8');
-    const appearancePath = path.resolve(process.cwd(), 'src/lib/components/settings/AppearanceTab.svelte');
-    const appearanceContent = fs.readFileSync(appearancePath, 'utf8');
+    const appearanceContent = [
+      'src/lib/components/settings/AppearanceTab.svelte',
+      'src/lib/components/settings/appearance/ThemeGallerySubTab.svelte',
+      'src/lib/components/settings/appearance/PaletteStudioSubTab.svelte'
+    ]
+      .map((rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf-8'))
+      .join('\n');
     const pagePath = path.resolve(process.cwd(), 'src/routes/+page.svelte');
     const pageContent = fs.readFileSync(pagePath, 'utf8');
 

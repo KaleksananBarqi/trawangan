@@ -17,12 +17,16 @@
     filterShortcuts,
   } from "../../services/commandDispatcher";
   import { tr } from "../../i18n";
+  import { SettingsSection, useSettingsHighlightContext } from "./primitives";
+  import "./primitives/settings-shared.css";
 
   interface Props {
     onOpenGestureGuide?: () => void;
   }
 
   let { onOpenGestureGuide }: Props = $props();
+
+  const getHighlightedId = useSettingsHighlightContext();
 
   let helpSearchQuery = $state("");
   let showMt5Tutorial = $state(false);
@@ -95,36 +99,27 @@
   }
 </script>
 
-<div class="help-pane">
-  <!-- Header Seksi Bantuan -->
-  <div class="section-group">
-    <div class="help-header-flex">
-      <div>
-        <h3 class="section-heading">
-          {$tr(
-            "Markas Bantuan & Contekan Shortcut",
-            "Pusat Bantuan & Panduan Shortcut",
-            "Help Center & Keyboard Shortcuts",
-          )}
-        </h3>
-        <p class="section-desc">
-          {$tr(
-            "Apalno tombol shortcut iki ben tanganmu sat-set pas nggambar SNR, mbukak koin, lan nganalisa market.",
-            "Gunakan tombol pintas keyboard berikut untuk mempercepat navigasi grafik, eksekusi alat gambar, dan analisis pasar.",
-            "Master these keyboard shortcuts to speed up chart navigation, drawing execution, and market analysis.",
-          )}
-        </p>
-      </div>
-      <div class="help-f1-badge mono-nums">
-        <span
-          >{$tr(
-            "Shortcut Bantuan:",
-            "Shortcut Bantuan:",
-            "Help Shortcut:",
-          )}</span
-        > <kbd class="kbd-key">F1</kbd> / <kbd class="kbd-key">?</kbd>
-      </div>
-    </div>
+<div class="settings-page">
+  <!-- Seksi Daftar Shortcut Keyboard -->
+  <SettingsSection
+    settingId="help.keyboard-shortcuts"
+    title={$tr(
+      "Markas Bantuan & Contekan Shortcut",
+      "Pusat Bantuan & Panduan Shortcut",
+      "Help Center & Keyboard Shortcuts",
+    )}
+    subtitle={$tr(
+      "Apalno tombol shortcut iki ben tanganmu sat-set pas nggambar SNR, mbukak koin, lan nganalisa market.",
+      "Gunakan tombol pintas keyboard berikut untuk mempercepat navigasi grafik, eksekusi alat gambar, dan analisis pasar.",
+      "Master these keyboard shortcuts to speed up chart navigation, drawing execution, and market analysis.",
+    )}
+  >
+    {#snippet headerActions()}
+      <span class="settings-status-pill is-muted mono-nums help-f1-badge">
+        <span>{$tr("Shortcut:", "Shortcut:", "Shortcut:")}</span>
+        <kbd class="kbd-key">F1</kbd> / <kbd class="kbd-key">?</kbd>
+      </span>
+    {/snippet}
 
     <!-- Input Pencarian Cepat Shortcut -->
     <div class="shortcut-search-box">
@@ -140,15 +135,18 @@
         class="shortcut-search-input"
       />
       {#if helpSearchQuery}
-        <button class="clear-search-btn" onclick={() => (helpSearchQuery = "")}>
+        <button
+          type="button"
+          class="clear-search-btn"
+          aria-label="Hapus pencarian shortcut"
+          onclick={() => (helpSearchQuery = "")}
+        >
           <X size={12} />
         </button>
       {/if}
     </div>
-  </div>
 
-  <!-- Daftar Shortcut Per Kategori -->
-  <div class="section-group">
+    <!-- Daftar Shortcut Per Kategori -->
     <div class="shortcut-categories-container">
       {#if Object.keys(groupedShortcuts).length === 0}
         <div class="empty-shortcut-state">
@@ -192,17 +190,17 @@
         </div>
       {/each}
     </div>
-  </div>
+  </SettingsSection>
 
   <!-- Panduan Fitur Inti (Quick Guide) -->
-  <div class="section-group">
-    <h4 class="section-title">
-      {$tr(
-        "Contekan Kilat Fitur Andalan",
-        "Panduan Ringkas Fitur Utama",
-        "Core Feature Quick Guides",
-      )}
-    </h4>
+  <SettingsSection
+    settingId="help.feature-guides"
+    title={$tr(
+      "Contekan Kilat Fitur Andalan",
+      "Panduan Ringkas Fitur Utama",
+      "Core Feature Quick Guides",
+    )}
+  >
     <div class="feature-guides-grid">
       <div class="feature-guide-card">
         <div class="guide-card-header">
@@ -258,7 +256,11 @@
         </p>
       </div>
 
-      <div class="feature-guide-card">
+      <div
+        class="feature-guide-card"
+        class:is-highlighted={getHighlightedId() === "help.draw-by-holding"}
+        data-setting-id="help.draw-by-holding"
+      >
         <div class="guide-card-header">
           <Pencil size={14} class="text-cyan" />
           <span class="guide-card-title">Draw by Holding (Gesture Engine)</span>
@@ -273,7 +275,7 @@
         {#if onOpenGestureGuide}
           <button
             type="button"
-            class="guide-action-btn"
+            class="settings-btn guide-action-btn"
             onclick={() => onOpenGestureGuide?.()}
           >
             <Sparkles size={11} />
@@ -302,7 +304,7 @@
         </p>
         <button
           type="button"
-          class="guide-action-btn"
+          class="settings-btn guide-action-btn"
           onclick={() => (showMt5Tutorial = true)}
         >
           <BookOpen size={11} />
@@ -310,7 +312,7 @@
         </button>
       </div>
     </div>
-  </div>
+  </SettingsSection>
 </div>
 
 <Mt5SetupTutorialModal
@@ -319,92 +321,70 @@
 />
 
 <style>
-  .help-pane {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-  }
-
-  .section-group {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .help-header-flex {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px;
-  }
-
-  .section-heading {
-    font-size: 15px;
-    font-weight: 700;
-    margin: 0;
-    color: var(--text-base, #ffffff);
-  }
-
-  .section-desc {
-    font-size: 11px;
-    color: var(--text-dim, #6e7681);
-    margin: 4px 0 0 0;
-    line-height: 1.4;
-  }
-
   .help-f1-badge {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    color: var(--text-dim, #8b949e);
+    gap: 5px;
     padding: 4px 8px;
-    background: var(--bg-surface, #161b22);
-    border: 1px solid var(--border-subtle, #30363d);
-    border-radius: 4px;
-    white-space: nowrap;
+    border-radius: var(--radius-sm, 5px);
   }
 
   .shortcut-search-box {
     display: flex;
     align-items: center;
     gap: 8px;
-    background: var(--bg-surface, #161b22);
-    border: 1px solid var(--border-subtle, #30363d);
-    border-radius: 6px;
-    padding: 6px 12px;
+    background-color: var(--bg-container, #141414);
+    border: none;
+    border-radius: var(--radius-md, 6px);
+    padding: 7px 12px;
+    margin-bottom: 6px;
+    transition: background-color 0.14s ease, box-shadow 0.14s ease;
   }
 
   .shortcut-search-box:focus-within {
-    border-color: var(--border-focus, #58a6ff);
+    background-color: var(--bg-elevated, #1e1e1e);
+    box-shadow: 0 0 0 2px var(--border-focus, #ff69b4);
   }
 
   .shortcut-search-input {
     background: transparent;
     border: none;
-    color: var(--text-base, #ffffff);
-    font-size: 12px;
+    color: var(--text-main, #f7f7f7);
+    font-size: var(--font-size-md, 12px);
     outline: none;
     flex: 1;
+    min-width: 0;
+  }
+
+  .shortcut-search-input::placeholder {
+    color: var(--text-dim, #808080);
   }
 
   .clear-search-btn {
     background: transparent;
     border: none;
-    color: var(--text-dim, #6e7681);
+    color: var(--text-dim, #808080);
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px;
+    border-radius: var(--radius-xs, 4px);
+  }
+
+  .clear-search-btn:hover {
+    color: var(--text-main, #f7f7f7);
+    background-color: var(--bg-hover, #262626);
   }
 
   .shortcut-categories-container {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
   }
 
   .shortcut-category-card {
-    background: var(--bg-surface, #161b22);
-    border: 1px solid var(--border-subtle, #30363d);
-    border-radius: 6px;
+    background-color: var(--bg-panel, #171717);
+    border: none;
+    border-radius: var(--radius-md, 6px);
     overflow: hidden;
   }
 
@@ -413,21 +393,20 @@
     justify-content: space-between;
     align-items: center;
     padding: 8px 12px;
-    background: rgba(255, 255, 255, 0.02);
-    border-bottom: 1px solid var(--border-subtle, #30363d);
+    background-color: var(--bg-elevated, #1e1e1e);
   }
 
   .category-title {
-    font-size: 11px;
+    font-size: var(--font-size-base, 11px);
     font-weight: 700;
-    color: var(--text-base, #ffffff);
+    color: var(--text-main, #f7f7f7);
     text-transform: uppercase;
     letter-spacing: 0.05em;
   }
 
   .category-count {
-    font-size: 10px;
-    color: var(--text-dim, #6e7681);
+    font-size: var(--font-size-sm, 10px);
+    color: var(--text-dim, #808080);
   }
 
   .shortcut-items-table {
@@ -439,9 +418,10 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 12px;
-    border-bottom: 1px solid rgba(48, 54, 61, 0.4);
-    font-size: 11px;
+    gap: 12px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--border-hairline);
+    font-size: var(--font-size-base, 11px);
   }
 
   .shortcut-row:last-child {
@@ -452,26 +432,28 @@
     display: flex;
     align-items: center;
     gap: 3px;
+    flex-shrink: 0;
   }
 
   .kbd-key {
-    background: var(--bg-subtle, #0d1117);
-    border: 1px solid var(--border-subtle, #30363d);
-    border-radius: 3px;
+    background-color: var(--bg-container, #141414);
+    border: none;
+    border-radius: var(--radius-xs, 4px);
     padding: 2px 6px;
-    font-size: 10px;
+    font-size: var(--font-size-sm, 10px);
     font-weight: 600;
-    color: var(--text-base, #ffffff);
-    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.3);
+    color: var(--text-main, #f7f7f7);
+    box-shadow: inset 0 -1px 0 var(--border-subtle);
   }
 
   .kbd-plus {
-    color: var(--text-dim, #6e7681);
+    color: var(--text-dim, #808080);
     font-size: 9px;
   }
 
   .shortcut-desc {
-    color: var(--text-dim, #8b949e);
+    color: var(--text-muted, #a3a3a3);
+    text-align: right;
   }
 
   .empty-shortcut-state {
@@ -479,34 +461,32 @@
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    padding: 32px;
-    color: var(--text-dim, #6e7681);
-    font-size: 12px;
-  }
-
-  .section-title {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text-base, #ffffff);
-    margin: 0;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    padding: 28px;
+    border-radius: var(--radius-md, 6px);
+    background-color: var(--bg-panel, #171717);
+    color: var(--text-dim, #808080);
+    font-size: var(--font-size-md, 12px);
   }
 
   .feature-guides-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 10px;
+    gap: 8px;
   }
 
   .feature-guide-card {
-    background: var(--bg-surface, #161b22);
-    border: 1px solid var(--border-subtle, #30363d);
-    border-radius: 6px;
-    padding: 12px;
+    background-color: var(--bg-panel, #171717);
+    border: none;
+    border-radius: var(--radius-md, 6px);
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
     gap: 6px;
+    transition: background-color 0.14s ease;
+  }
+
+  .feature-guide-card:hover {
+    background-color: var(--bg-elevated, #1e1e1e);
   }
 
   .guide-card-header {
@@ -516,47 +496,34 @@
   }
 
   .guide-card-title {
-    font-size: 11px;
+    font-size: var(--font-size-base, 11px);
     font-weight: 700;
-    color: var(--text-base, #ffffff);
+    color: var(--text-main, #f7f7f7);
   }
 
   .guide-card-body {
     font-size: 10.5px;
-    color: var(--text-dim, #8b949e);
-    line-height: 1.4;
+    color: var(--text-muted, #a3a3a3);
+    line-height: 1.45;
     margin: 0;
   }
 
   .guide-action-btn {
     margin-top: 4px;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    background: rgba(56, 189, 248, 0.1);
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    border-radius: 4px;
-    color: var(--brand-cyan, #38bdf8);
-    font-size: 10px;
-    font-weight: 600;
-    padding: 4px 8px;
-    cursor: pointer;
     align-self: flex-start;
-    transition: all 0.12s ease;
+    padding: 5px 9px;
+    font-size: var(--font-size-sm, 10px);
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 14%, var(--bg-container, #141414));
+    color: var(--brand-cyan, #38bdf8);
   }
 
-  .guide-action-btn:hover {
-    background: var(--brand-cyan, #38bdf8);
-    color: #0b0d12;
+  .guide-action-btn:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--brand-cyan, #38bdf8) 24%, var(--bg-container, #141414));
   }
 
-  .text-cyan {
-    color: #38bdf8;
-  }
-  .text-bull {
-    color: #3fb950;
-  }
-  .text-amber {
-    color: #f59e0b;
-  }
+  .feature-guides-grid :global(.text-cyan) { color: var(--brand-cyan, #38bdf8); }
+  .feature-guides-grid :global(.text-bull) { color: var(--bull-color, #3fb950); }
+  .feature-guides-grid :global(.text-amber) { color: var(--status-warn, #f59e0b); }
+  :global(.search-icon-dim) { color: var(--text-dim, #808080); flex-shrink: 0; }
+  :global(.text-dim) { color: var(--text-dim, #808080); }
 </style>

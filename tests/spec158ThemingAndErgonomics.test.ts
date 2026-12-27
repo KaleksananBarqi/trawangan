@@ -126,15 +126,29 @@ describe('Spec #158: Theming, Context Menu, Watermark & Auto-Save Guard Suite', 
   });
 
   describe('Ticket #161: Decoupled Live Theme Preview and Binary Mode Alignment', () => {
-    const appearancePath = path.resolve(process.cwd(), 'src/lib/components/settings/AppearanceTab.svelte');
-    const appearanceContent = fs.readFileSync(appearancePath, 'utf8');
+    const appearanceContent = [
+      'src/lib/components/settings/AppearanceTab.svelte',
+      'src/lib/components/settings/appearance/ThemeGallerySubTab.svelte',
+      'src/lib/components/settings/appearance/PaletteStudioSubTab.svelte'
+    ]
+      .map((rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8'))
+      .join('\n');
+    const themeEngineContent = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/services/themeEngine.ts'),
+      'utf8'
+    );
 
     test('1. AppearanceTab.svelte menyelaraskan colorModePreference saat memilih tema aplikasi lawan mode di kartu', () => {
-      // Saat targetThemeSelection === 'app' dan syncChartWithAppTheme === false:
+      // Penyelarasan mode biner dipusatkan di themeEngine.transitionThemeState (SELECT_PRESET)
       assert.match(
         appearanceContent,
-        /colorModePreference:\s*preset\.mode/,
-        'handleSelectPreset harus menyelaraskan colorModePreference ke preset.mode'
+        /transitionThemeState\(/,
+        'ThemeGallerySubTab harus mendelegasikan pemilihan preset ke transitionThemeState'
+      );
+      assert.match(
+        themeEngineContent,
+        /colorModePreference:\s*mode/,
+        'transitionThemeState SELECT_PRESET harus menyelaraskan colorModePreference ke mode preset'
       );
     });
 
@@ -142,7 +156,7 @@ describe('Spec #158: Theming, Context Menu, Watermark & Auto-Save Guard Suite', 
       assert.match(
         appearanceContent,
         /handleSelectAppThemeDropdown|handleSelectAppPresetDropdown/,
-        'AppearanceTab harus mendefinisikan handler dropdown tema aplikasi yang menyelaraskan mode biner'
+        'ThemeGallerySubTab harus mendefinisikan handler dropdown tema aplikasi yang menyelaraskan mode biner'
       );
     });
 
@@ -150,14 +164,19 @@ describe('Spec #158: Theming, Context Menu, Watermark & Auto-Save Guard Suite', 
       assert.match(
         appearanceContent,
         /handleSelectChartDropdown|handleSelectChartThemeDropdown/,
-        'AppearanceTab harus mendefinisikan handler dropdown tema chart'
+        'ThemeGallerySubTab harus mendefinisikan handler dropdown tema chart'
       );
     });
   });
 
   describe('Ticket #162: In-Place Theme Palette Editing and Safe Preset Forking', () => {
-    const appearancePath = path.resolve(process.cwd(), 'src/lib/components/settings/AppearanceTab.svelte');
-    const appearanceContent = fs.readFileSync(appearancePath, 'utf8');
+    const appearanceContent = [
+      'src/lib/components/settings/AppearanceTab.svelte',
+      'src/lib/components/settings/appearance/ThemeGallerySubTab.svelte',
+      'src/lib/components/settings/appearance/PaletteStudioSubTab.svelte'
+    ]
+      .map((rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8'))
+      .join('\n');
 
     test('1. AppearanceTab.svelte menyertakan tombol aksi Edit Warna pada kartu tema', () => {
       assert.match(
@@ -171,12 +190,12 @@ describe('Spec #158: Theming, Context Menu, Watermark & Auto-Save Guard Suite', 
       assert.match(
         appearanceContent,
         /handleSaveInPlaceThemeColors/,
-        'AppearanceTab harus mendefinisikan handler handleSaveInPlaceThemeColors'
+        'PaletteStudioSubTab harus mendefinisikan handler handleSaveInPlaceThemeColors'
       );
       assert.match(
         appearanceContent,
-        /Simpan Perubahan ke Tema Ini/,
-        'Wajib menampilkan tombol "Simpan Perubahan ke Tema Ini" saat dalam mode edit'
+        /Simpan ke Tema Ini|Simpan Perubahan ke Tema Ini/,
+        'Wajib menampilkan tombol simpan perubahan ke tema pengguna saat dalam mode edit'
       );
     });
 
@@ -213,18 +232,38 @@ describe('Spec #158: Theming, Context Menu, Watermark & Auto-Save Guard Suite', 
   });
 
   describe('Ticket #163 & Regression: Toggle Watermark Simbol di Kanvas tidak menutupi layar', () => {
-    const appearancePath = path.resolve(process.cwd(), 'src/lib/components/settings/AppearanceTab.svelte');
-    const appearanceContent = fs.readFileSync(appearancePath, 'utf8');
+    const galleryContent = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/components/settings/appearance/ThemeGallerySubTab.svelte'),
+      'utf8'
+    );
+    const chartContent = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/components/settings/ChartTab.svelte'),
+      'utf8'
+    );
+    const toggleContent = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/components/common/ToggleSwitch.svelte'),
+      'utf8'
+    );
 
-    test('1. Seluruh elemen .slider wajib berada di dalam container .toggle-switch yang memiliki position: relative', () => {
+    test('1. Toggle switch terpusat memakai primitif ToggleSwitch dengan position: relative tanpa <label class="switch">', () => {
       assert.ok(
-        !appearanceContent.includes('<label class="switch">'),
-        'Jangan gunakan <label class="switch"> tanpa position: relative karena membuat .slider (position: absolute; inset: 0) menutupi seluruh modal/layar menjadi gelap'
+        !galleryContent.includes('<label class="switch">') && !chartContent.includes('<label class="switch">'),
+        'Jangan gunakan <label class="switch"> tanpa position: relative karena membuat elemen absolute menutupi layar'
       );
-      const toggleMatches = appearanceContent.match(/<label class="toggle-switch">/g) || [];
-      assert.ok(
-        toggleMatches.length >= 2,
-        'Kedua toggle switch (Sinkronkan Tema Chart & Watermark Simbol di Kanvas) harus menggunakan class="toggle-switch"'
+      assert.match(
+        toggleContent,
+        /\.nq-switch\s*\{[^}]*position:\s*relative;/,
+        'Primitif ToggleSwitch (.nq-switch) wajib memiliki position: relative'
+      );
+      assert.match(
+        galleryContent,
+        /<ToggleSwitch[\s\S]*?ariaLabel="Sinkronkan Tema Chart dengan Aplikasi"/,
+        'Toggle Sinkronkan Tema Chart di ThemeGallerySubTab harus memakai <ToggleSwitch>'
+      );
+      assert.match(
+        chartContent,
+        /<ToggleSwitch[\s\S]*?ariaLabel="Watermark Simbol Besar"/,
+        'Toggle Watermark Simbol Besar di ChartTab harus memakai <ToggleSwitch>'
       );
     });
   });

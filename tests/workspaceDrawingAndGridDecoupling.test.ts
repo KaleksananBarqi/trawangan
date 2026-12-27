@@ -213,22 +213,22 @@ test('Workspace Scoped Drawing, Theme Isolation & Grid Mode Seam Suite', async (
     assert.equal(appliedConfig?.grid?.vertLines?.visible, true);
   });
 
-  await t.test('6. Integritas Dimensi SettingsModal (920px x 82vh) & Tab Typography', () => {
+  await t.test('6. Integritas Dimensi SettingsModal (min(1040px, 94vw) x min(760px, 84vh)) & Sub-Tab Typography', () => {
     const modalPath = path.resolve(process.cwd(), 'src/lib/components/SettingsModal.svelte');
     const modalCode = fs.readFileSync(modalPath, 'utf-8');
 
-    // Periksa dimensi 920px dan 82vh
-    assert.ok(modalCode.includes('width: 920px'), 'SettingsModal harus berukuran lebar 920px');
-    assert.ok(modalCode.includes('max-height: 82vh'), 'SettingsModal harus berukuran tinggi 82vh');
-    assert.ok(modalCode.includes('width: 210px'), 'Sidebar navigasi harus berukuran lebar 210px');
+    // Periksa dimensi responsif baru SettingsModal
+    assert.ok(modalCode.includes('width: min(1040px, 94vw)'), 'SettingsModal harus berukuran lebar min(1040px, 94vw)');
+    assert.ok(modalCode.includes('height: min(760px, 84vh)'), 'SettingsModal harus berukuran tinggi min(760px, 84vh)');
 
-    // Periksa tab TypographyTab
-    assert.ok(modalCode.includes('TypographyTab'), 'SettingsModal harus memuat TypographyTab');
-    assert.ok(modalCode.includes('Tipografi & Teks'), 'SettingsModal harus memiliki tab Tipografi & Teks');
+    // Periksa keberadaan sub-tab TypographySubTab di dalam appearance/
+    const appearancePath = path.resolve(process.cwd(), 'src/lib/components/settings/AppearanceTab.svelte');
+    const appearanceCode = fs.readFileSync(appearancePath, 'utf-8');
+    assert.ok(appearanceCode.includes('TypographySubTab.svelte'), 'AppearanceTab harus memuat TypographySubTab.svelte');
+    assert.ok(appearanceCode.includes('Tipografi & Skala'), 'AppearanceTab harus menampilkan sub-tab Tipografi & Skala');
 
-    // Periksa keberadaan file TypographyTab.svelte
-    const typoPath = path.resolve(process.cwd(), 'src/lib/components/settings/TypographyTab.svelte');
-    assert.ok(fs.existsSync(typoPath), 'TypographyTab.svelte harus ada di src/lib/components/settings/');
+    const typoPath = path.resolve(process.cwd(), 'src/lib/components/settings/appearance/TypographySubTab.svelte');
+    assert.ok(fs.existsSync(typoPath), 'TypographySubTab.svelte harus ada di src/lib/components/settings/appearance/');
   });
 
   await t.test('7. Tiket #189: clearAll() pada workspace bernama & provider non-default menghapus dokumen scoped sehingga restoreDrawings() tetap kosong', async () => {

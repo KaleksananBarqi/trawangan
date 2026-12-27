@@ -98,6 +98,7 @@
   } from '../lib/services/persistence/uiPreferencesHelper';
   import { chartTabsService, type ChartTabItem } from '../lib/services/chartTabsService';
   import { macroEventsService } from '../lib/services/macroEventsService';
+  import type { LegacySettingsTabId } from '../lib/settings/settingsRegistry';
   import { derivativesTelemetryService } from '../lib/services/market/derivativesTelemetryService';
   import { validateAndDryRunPineScript } from '../lib/services/pineValidationService';
   import { mcpBridge, type McpSourceTag } from '../lib/services/mcpBridgeService';
@@ -321,7 +322,7 @@
   let isStartupTutorialOpen = $state(false);
   let planActivationRequest = $state<TradePlanActivationRequest | null>(null);
   let nextPlanActivationNonce = 0;
-  let settingsInitialTab = $state<'general' | 'appearance' | 'chart' | 'feed' | 'broker' | 'mcp' | 'rembug' | 'system' | 'about' | 'help'>('general');
+  let settingsInitialTab = $state<LegacySettingsTabId>('general');
   let isConsoleDrawerOpen = $state(false);
 
   // Docked Structural Shell Reactive States (Unified WorkspaceShell Deep Module)
@@ -2264,8 +2265,8 @@
     onToggleDrawingToolbar={() => workspaceShellService.toggleLeftRail()}
     onToggleReplay={handleToggleReplay}
     onOpenIndicatorModal={() => (isIndicatorModalOpen = true)}
-    onOpenSettingsModal={(tab = 'general') => {
-      settingsInitialTab = tab as any;
+    onOpenSettingsModal={(tab: LegacySettingsTabId = 'general') => {
+      settingsInitialTab = tab;
       isSettingsModalOpen = true;
     }}
     onOpenSymbolSearch={(prefillQuery) => {

@@ -35,27 +35,46 @@ describe('Penghapusan End-to-End Browser Bridge & Smart Clipboard Watcher (#169)
     assert.match(statusBarSrc, /Buy Me Coffee/);
   });
 
-  test('2. SettingsModal memperbarui label tab system serta GeneralTab, SystemTab, dan HelpTab bersih dari Browser Bridge', () => {
+  test('2. SettingsModal memakai registry kanonis, label tab system valid, serta General/Notifications/Profile/System/Help bersih dari Browser Bridge', () => {
     const settingsModalSrc = readRepoFile('src/lib/components/SettingsModal.svelte');
-    assert.match(settingsModalSrc, /Sistem & Telemetri/);
+    const registrySrc = readRepoFile('src/lib/settings/settingsRegistry.ts');
+    const i18nSrc = readRepoFile('src/lib/i18n/index.ts');
+
+    assert.match(settingsModalSrc, /SETTINGS_GROUPS/);
+    assert.match(settingsModalSrc, /getSettingsTabDef/);
+    assert.match(settingsModalSrc, /\$t\(tabDef\.navKey\)/);
+    assert.match(registrySrc, /navKey:\s*'settings\.navSystem'/);
+    assert.match(i18nSrc, /'settings\.navSystem':\s*'Sistem & Telemetri'/);
     assert.doesNotMatch(settingsModalSrc, /Sistem & Skrip Browser/);
+    assert.doesNotMatch(registrySrc, /Sistem & Skrip Browser/);
+    assert.doesNotMatch(i18nSrc, /Sistem & Skrip Browser/);
     assert.match(settingsModalSrc, /system:\s*\(\)\s*=>\s*import\('\.\/settings\/SystemTab\.svelte'\)/);
     assert.match(settingsModalSrc, /<ActiveTabComp\s*\/>/);
 
     const generalTabSrc = readRepoFile('src/lib/components/settings/GeneralTab.svelte');
-    assert.doesNotMatch(generalTabSrc, /Smart Clipboard Link Sentry/);
-    assert.doesNotMatch(generalTabSrc, /clipboardWatcherEnabled/);
-    assert.doesNotMatch(generalTabSrc, /clipboardAutoOpen/);
-    assert.doesNotMatch(generalTabSrc, /bridge-tip-row/);
-    assert.doesNotMatch(generalTabSrc, /Tampermonkey/);
-    assert.doesNotMatch(generalTabSrc, /Sistem & Skrip Browser/);
-    assert.doesNotMatch(generalTabSrc, /\bClipboardCheck\b|\bClipboard\b|\bExternalLink\b/);
-    // Pastikan fitur non-bridge di GeneralTab tetap utuh
+    const notificationsTabSrc = readRepoFile('src/lib/components/settings/NotificationsTab.svelte');
+    const profileTabSrc = readRepoFile('src/lib/components/settings/ProfileTab.svelte');
+
+    for (const [label, src] of [
+      ['GeneralTab', generalTabSrc],
+      ['NotificationsTab', notificationsTabSrc],
+      ['ProfileTab', profileTabSrc]
+    ] as const) {
+      assert.doesNotMatch(src, /Smart Clipboard Link Sentry/, `${label} harus bersih dari Smart Clipboard Link Sentry`);
+      assert.doesNotMatch(src, /clipboardWatcherEnabled/, `${label} harus bersih dari clipboardWatcherEnabled`);
+      assert.doesNotMatch(src, /clipboardAutoOpen/, `${label} harus bersih dari clipboardAutoOpen`);
+      assert.doesNotMatch(src, /bridge-tip-row/, `${label} harus bersih dari bridge-tip-row`);
+      assert.doesNotMatch(src, /Tampermonkey/, `${label} harus bersih dari Tampermonkey`);
+      assert.doesNotMatch(src, /Sistem & Skrip Browser/, `${label} harus bersih dari Sistem & Skrip Browser`);
+      assert.doesNotMatch(src, /\bClipboardCheck\b|\bClipboard\b|\bExternalLink\b/, `${label} tidak boleh mengimpor ikon bridge usang`);
+    }
+
+    // Pastikan fitur non-bridge tetap utuh di lokasi kanonis barunya
     assert.match(generalTabSrc, /Zona Waktu Chart/);
     assert.match(generalTabSrc, /Market Sessions di StatusBar/);
-    assert.match(generalTabSrc, /Notifikasi Desktop Sistem/);
-    assert.match(generalTabSrc, /openSnapshotFolder/);
     assert.match(generalTabSrc, /autoSaveWorkspace/);
+    assert.match(notificationsTabSrc, /Notifikasi Desktop Sistem/);
+    assert.match(profileTabSrc, /openSnapshotFolder/);
 
     const systemTabSrc = readRepoFile('src/lib/components/settings/SystemTab.svelte');
     assert.doesNotMatch(systemTabSrc, /BrowserBridgeGuide/);

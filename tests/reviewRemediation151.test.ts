@@ -91,42 +91,54 @@ test('Issue #151 Code Review Follow-Up Remediation Suite', async (t) => {
     assert.equal(controller.getSnapshot().activeDrawings.length, 0, 'Kanvas kosong tidak boleh memiliki visual');
   });
 
-  await t.test('2. ChartTab.svelte tidak lagi memuat kontrol duplikat defaultTimeframe dan autoSaveWorkspace', () => {
+  await t.test('2. Tidak ada duplikasi kontrol defaultTimeframe dan autoSaveWorkspace antara GeneralTab dan ChartTab', () => {
+    const generalTabPath = path.resolve(process.cwd(), 'src/lib/components/settings/GeneralTab.svelte');
+    const generalContent = fs.readFileSync(generalTabPath, 'utf-8');
     const chartTabPath = path.resolve(process.cwd(), 'src/lib/components/settings/ChartTab.svelte');
     const content = fs.readFileSync(chartTabPath, 'utf-8');
 
-    // Harus tidak lagi berisi defaultTimeframe
+    // defaultTimeframe dipusatkan secara tunggal di ChartTab.svelte
     assert.ok(
-      !content.includes('defaultTimeframe'),
-      'ChartTab.svelte tidak boleh mengandung konfigurasi defaultTimeframe (sudah di GeneralTab)'
+      content.includes('defaultTimeframe'),
+      'ChartTab.svelte harus menjadi rumah tunggal konfigurasi defaultTimeframe'
+    );
+    assert.ok(
+      !generalContent.includes('defaultTimeframe'),
+      'GeneralTab.svelte tidak boleh menduplikasi konfigurasi defaultTimeframe'
     );
 
-    // Harus tidak lagi berisi toggle autoSaveWorkspace
+    // autoSaveWorkspace & autoLoadLastWorkspace tetap eksklusif di GeneralTab.svelte
+    assert.ok(
+      generalContent.includes('autoSaveWorkspace'),
+      'GeneralTab.svelte harus tetap memiliki kontrol autoSaveWorkspace'
+    );
+    assert.ok(
+      generalContent.includes('autoLoadLastWorkspace'),
+      'GeneralTab.svelte harus tetap memiliki kontrol autoLoadLastWorkspace'
+    );
     assert.ok(
       !content.includes('autoSaveWorkspace'),
-      'ChartTab.svelte tidak boleh mengandung konfigurasi autoSaveWorkspace (sudah di GeneralTab)'
+      'ChartTab.svelte tidak boleh mengandung konfigurasi autoSaveWorkspace (eksklusif di GeneralTab)'
     );
-
-    // Harus tidak lagi berisi toggle autoLoadLastWorkspace
     assert.ok(
       !content.includes('autoLoadLastWorkspace'),
-      'ChartTab.svelte tidak boleh mengandung konfigurasi autoLoadLastWorkspace (sudah di GeneralTab)'
+      'ChartTab.svelte tidak boleh mengandung konfigurasi autoLoadLastWorkspace (eksklusif di GeneralTab)'
     );
 
-    // Tetapi tetap harus memiliki grid mode selector
+    // Tetapi tetap harus memiliki kontrol gridMode
     assert.ok(
-      content.includes('grid-mode-selector'),
+      content.includes('chart.grid-mode'),
       'ChartTab.svelte harus tetap mempertahankan kontrol gridMode'
     );
   });
 
-  await t.test('3. TypographyTab.svelte memiliki derived reactive rune untuk fallback ukuran font', () => {
-    const typoTabPath = path.resolve(process.cwd(), 'src/lib/components/settings/TypographyTab.svelte');
+  await t.test('3. TypographySubTab.svelte memiliki derived reactive rune untuk fallback ukuran font', () => {
+    const typoTabPath = path.resolve(process.cwd(), 'src/lib/components/settings/appearance/TypographySubTab.svelte');
     const content = fs.readFileSync(typoTabPath, 'utf-8');
 
     assert.ok(
       content.includes('effectiveFontSize = $derived') || content.includes('currentFontSize = $derived'),
-      'TypographyTab.svelte harus memiliki reactive derived rune untuk font size fallback'
+      'TypographySubTab.svelte harus memiliki reactive derived rune untuk font size fallback'
     );
   });
 

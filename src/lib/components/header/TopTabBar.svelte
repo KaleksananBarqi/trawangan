@@ -24,6 +24,7 @@
     type UpdateState,
   } from '../../services/updateService';
   import { tooltip } from '../../services/tooltipService';
+  import type { LegacySettingsTabId } from '../../settings/settingsRegistry';
 
   interface Props {
     tabs: ChartTabItem[];
@@ -37,9 +38,7 @@
     colorModePreference?: ColorModePreference;
     colorModeTooltip?: string;
     onCycleColorMode?: () => void;
-    onOpenSettingsModal?: (
-      tab?: 'general' | 'appearance' | 'chart' | 'feed' | 'broker' | 'system' | 'about' | 'help'
-    ) => void;
+    onOpenSettingsModal?: (tab?: LegacySettingsTabId) => void;
     language?: AppLanguage;
     onLanguageChange?: (lang: AppLanguage) => void;
     onOpenStartupTutorial?: () => void;
