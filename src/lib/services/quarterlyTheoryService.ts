@@ -8,6 +8,7 @@ import {
   formatDurationCompact,
   getTimezoneOffsetMinutes,
   getTimezoneShortCode,
+  type TimelineSegment24h,
 } from './worldClockService';
 
 const NY_TIMEZONE = 'America/New_York';
@@ -93,7 +94,7 @@ export interface QtDailySegment24h {
   label: QtDailySessionName;
   shortCode: string;
   accentColor: string;
-  segments: Array<{ startPct: number; endPct: number }>;
+  segments: TimelineSegment24h[];
   isActive: boolean;
 }
 
@@ -135,18 +136,48 @@ interface ZonedParts {
   second: number;
 }
 
-const DAILY_SESSION_NAMES: Record<1 | 2 | 3 | 4, QtDailySessionName> = {
-  1: 'Asia',
-  2: 'London',
-  3: 'NY AM',
-  4: 'NY PM',
-};
+interface DailySessionMeta {
+  quarter: 1 | 2 | 3 | 4;
+  label: QtDailySessionName;
+  shortCode: string;
+  pillCode: string;
+  startMinuteNy: number;
+  endMinuteNy: number;
+}
 
-const DAILY_PILL_CODES: Record<1 | 2 | 3 | 4, string> = {
-  1: 'ASIA',
-  2: 'LDN',
-  3: 'NY AM',
-  4: 'NY PM',
+const DAILY_SESSIONS: Record<1 | 2 | 3 | 4, DailySessionMeta> = {
+  1: {
+    quarter: 1,
+    label: 'Asia',
+    shortCode: 'Q1',
+    pillCode: 'ASIA',
+    startMinuteNy: 18 * 60,
+    endMinuteNy: 24 * 60,
+  },
+  2: {
+    quarter: 2,
+    label: 'London',
+    shortCode: 'Q2',
+    pillCode: 'LDN',
+    startMinuteNy: 0,
+    endMinuteNy: 6 * 60,
+  },
+  3: {
+    quarter: 3,
+    label: 'NY AM',
+    shortCode: 'Q3',
+    pillCode: 'NY AM',
+    startMinuteNy: 6 * 60,
+    endMinuteNy: 12 * 60,
+  },
+  4: {
+    quarter: 4,
+    label: 'NY PM',
+    shortCode: 'Q4',
+    pillCode: 'NY PM',
+    startMinuteNy: 12 * 60,
+    endMinuteNy: 18 * 60,
+  },
 };
 
 interface MilestoneCandidate {
@@ -420,19 +451,6 @@ const ACTIVE_WINDOW_DEFS: QtWindowDefinition[] = [
   },
 ];
 
-const DAILY_SEGMENT_DEFS: Array<{
-  quarter: 1 | 2 | 3 | 4;
-  label: QtDailySessionName;
-  shortCode: string;
-  startMinuteNy: number;
-  endMinuteNy: number;
-}> = [
-  { quarter: 1, label: 'Asia', shortCode: 'Q1', startMinuteNy: 18 * 60, endMinuteNy: 24 * 60 },
-  { quarter: 2, label: 'London', shortCode: 'Q2', startMinuteNy: 0, endMinuteNy: 6 * 60 },
-  { quarter: 3, label: 'NY AM', shortCode: 'Q3', startMinuteNy: 6 * 60, endMinuteNy: 12 * 60 },
-  { quarter: 4, label: 'NY PM', shortCode: 'Q4', startMinuteNy: 12 * 60, endMinuteNy: 18 * 60 },
-];
-
 const TRUE_OPEN_MARKER_DEFS: Array<{ id: string; label: string; minuteNy: number }> = [
   { id: 'true_day_open', label: 'True Day Open', minuteNy: 0 },
   { id: 'true_london_open', label: 'True London Open', minuteNy: 1 * 60 + 30 },
@@ -450,7 +468,7 @@ function splitRangeToPctSegments(
   startMinNy: number,
   endMinNy: number,
   deltaRefMinutes: number
-): Array<{ startPct: number; endPct: number }> {
+): TimelineSegment24h[] {
   const startRef = wrapMinutes(startMinNy + deltaRefMinutes);
   const endRef = wrapMinutes(endMinNy + deltaRefMinutes);
 
@@ -458,7 +476,7 @@ function splitRangeToPctSegments(
     return [{ startPct: (startRef / MINUTES_PER_DAY) * 100, endPct: (endRef / MINUTES_PER_DAY) * 100 }];
   }
 
-  const segments: Array<{ startPct: number; endPct: number }> = [];
+  const segments: TimelineSegment24h[] = [];
   if (endRef > 0) {
     segments.push({ startPct: 0, endPct: (endRef / MINUTES_PER_DAY) * 100 });
   }
@@ -472,14 +490,17 @@ function buildDailySegments24h(
   deltaRefMinutes: number,
   activeQuarter: QtQuarterNumber
 ): QtDailySegment24h[] {
-  return DAILY_SEGMENT_DEFS.map((def) => ({
-    quarter: def.quarter,
-    label: def.label,
-    shortCode: def.shortCode,
-    accentColor: QT_QUARTER_COLORS[def.quarter],
-    segments: splitRangeToPctSegments(def.startMinuteNy, def.endMinuteNy, deltaRefMinutes),
-    isActive: activeQuarter === def.quarter,
-  }));
+  return ([1, 2, 3, 4] as const).map((quarter) => {
+    const def = DAILY_SESSIONS[quarter];
+    return {
+      quarter: def.quarter,
+      label: def.label,
+      shortCode: def.shortCode,
+      accentColor: QT_QUARTER_COLORS[def.quarter],
+      segments: splitRangeToPctSegments(def.startMinuteNy, def.endMinuteNy, deltaRefMinutes),
+      isActive: activeQuarter === def.quarter,
+    };
+  });
 }
 
 function buildTimelineMarkers24h(deltaRefMinutes: number): QtTimelineMarker24h[] {
@@ -656,6 +677,26 @@ function computeWeeklyBucketBounds(
   };
 }
 
+function buildWeekendLayerState(
+  id: 'weekly' | 'daily' | '90m' | 'micro',
+  label: string,
+  remainingSeconds: number,
+  remainingText: string,
+  subLabel?: string
+): QtLayerState {
+  return {
+    id,
+    label,
+    quarter: 0,
+    badgeText: 'Wknd',
+    ...(subLabel ? { subLabel } : {}),
+    accentColor: QT_QUARTER_COLORS[0],
+    progressRatio: 0,
+    remainingSeconds,
+    remainingText,
+  };
+}
+
 /**
  * Mengembalikan ringkasan lengkap QT Cycle Clock 7 lapis untuk waktu `now` dan zona referensi pengguna.
  */
@@ -751,48 +792,10 @@ export function getQuarterlyTheorySummary(
 
   if (isWeekend) {
     const wkndRemText = formatRemainingSeconds(secondsUntilNextSun1800);
-    weeklyLayer = {
-      id: 'weekly',
-      label: 'Weekly',
-      quarter: 0,
-      badgeText: 'Wknd',
-      subLabel: 'Weekend',
-      accentColor: QT_QUARTER_COLORS[0],
-      progressRatio: 0,
-      remainingSeconds: secondsUntilNextSun1800,
-      remainingText: wkndRemText,
-    };
-    dailyLayer = {
-      id: 'daily',
-      label: 'Daily',
-      quarter: 0,
-      badgeText: 'Wknd',
-      subLabel: 'Weekend',
-      accentColor: QT_QUARTER_COLORS[0],
-      progressRatio: 0,
-      remainingSeconds: secondsUntilNextSun1800,
-      remainingText: wkndRemText,
-    };
-    layer90m = {
-      id: '90m',
-      label: '90m',
-      quarter: 0,
-      badgeText: 'Wknd',
-      accentColor: QT_QUARTER_COLORS[0],
-      progressRatio: 0,
-      remainingSeconds: secondsUntilNextSun1800,
-      remainingText: wkndRemText,
-    };
-    microLayer = {
-      id: 'micro',
-      label: 'Micro',
-      quarter: 0,
-      badgeText: 'Wknd',
-      accentColor: QT_QUARTER_COLORS[0],
-      progressRatio: 0,
-      remainingSeconds: secondsUntilNextSun1800,
-      remainingText: wkndRemText,
-    };
+    weeklyLayer = buildWeekendLayerState('weekly', 'Weekly', secondsUntilNextSun1800, wkndRemText, 'Weekend');
+    dailyLayer = buildWeekendLayerState('daily', 'Daily', secondsUntilNextSun1800, wkndRemText, 'Weekend');
+    layer90m = buildWeekendLayerState('90m', '90m', secondsUntilNextSun1800, wkndRemText);
+    microLayer = buildWeekendLayerState('micro', 'Micro', secondsUntilNextSun1800, wkndRemText);
   } else {
     const qWeek: QtQuarterNumber = monIdx <= 3 ? ((monIdx + 1) as 1 | 2 | 3 | 4) : 0;
     const weeklyRemSec = SECONDS_PER_DAY - qtSecOfDay;
@@ -814,7 +817,7 @@ export function getQuarterlyTheorySummary(
       label: 'Daily',
       quarter: qDay,
       badgeText: `Q${qDay}`,
-      subLabel: DAILY_SESSION_NAMES[qDay],
+      subLabel: DAILY_SESSIONS[qDay].label,
       accentColor: QT_QUARTER_COLORS[qDay],
       progressRatio: clamp01(secInSession / SECONDS_PER_SESSION),
       remainingSeconds: dailyRemSec,
@@ -884,13 +887,13 @@ export function getQuarterlyTheorySummary(
     const activeMacro = activeWindows.find((w) => w.kind === 'macro');
     const activeSb = activeWindows.find((w) => w.kind === 'silver_bullet');
     if (activeMacro) {
-      pillText = `MACRO · Q${qDay} ${DAILY_PILL_CODES[qDay]} · ${activeMacro.countdownText}`;
+      pillText = `MACRO · Q${qDay} ${DAILY_SESSIONS[qDay].pillCode} · ${activeMacro.countdownText}`;
       pillAccentColor = QT_QUARTER_COLORS[2];
     } else if (activeSb) {
       pillText = `${activeSb.shortLabel} · ${activeSb.countdownText}`;
       pillAccentColor = QT_QUARTER_COLORS[qDay];
     } else {
-      pillText = `Q${qDay} ${DAILY_PILL_CODES[qDay]} · 90m Q${q90m} · ${layer90m.remainingText}`;
+      pillText = `Q${qDay} ${DAILY_SESSIONS[qDay].pillCode} · 90m Q${q90m} · ${layer90m.remainingText}`;
       pillAccentColor = QT_QUARTER_COLORS[qDay];
     }
   }
@@ -911,7 +914,7 @@ export function getQuarterlyTheorySummary(
   const refOffsetMin = getTimezoneOffsetMinutes(now, safeRefTz);
   const deltaRefMinutes = refOffsetMin - nyOffsetMin;
   const dailySegments24h = buildDailySegments24h(deltaRefMinutes, isWeekend ? 0 : qDay);
-  const timelineMarkers24h = buildTimelineMarkers24h(deltaRefMinutes);
+  const timelineMarkers24h = isWeekend ? [] : buildTimelineMarkers24h(deltaRefMinutes);
 
   return {
     isWeekend,
