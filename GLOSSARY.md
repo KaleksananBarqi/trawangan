@@ -404,6 +404,15 @@ _Avoid_: Bitunix Spot CFD, Merged Bitunix CFD, Bitunix TradFi Perp
 Pilihan sisi kuotasi harga (`bid` atau `ask`) pada instrumen **Bitunix CFD Provider** yang menentukan seri candlestick aktif pada grafik serta menjadi sumber perhitungan selisih harga langsung (*spread*) di antarmuka header.
 _Avoid_: Mid price CFD, Last price CFD, Spread-adjusted candle
 
+**Exchange Session Hours**:
+Jadwal jam operasional buka-tutup bursa saham fisik (seperti TSE, LSE, NYSE, IDX, dan ASX) berdasarkan hari kerja lokal masing-masing bursa, di mana akhir pekan selalu berstatus tutup.
+_Avoid_: QT Session, Algorithmic Quarter, 24/7 Cycle
+
+**QT Cycle Clock**:
+Penunjuk waktu siklus fraktal Quarterly Theory 7 lapis (`Yearly`, `Quarterly`, `Monthly`, `Weekly`, `Daily`, `90m`, dan `Micro 22.5m`) beserta milestone algoritmik berbasis zona waktu New York (`America/New_York`, DST-aware) yang bersifat murni waktu (*time-only*) dan terintegrasi di bilah status secara terpisah secara konsep dari **Exchange Session Hours**.
+_Avoid_: Stock Market Hours, Price-Coupled QT Widget, SMC Prompt Timer, AMDX Auto-Labeler
+
+
 
 
 
