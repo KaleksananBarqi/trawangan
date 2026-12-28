@@ -15,6 +15,7 @@ import { DEFAULT_APP_SETTINGS, resolveAppSettings } from '../src/lib/constants/d
 test('World Clock Service & Settings Persistence Suite', async (t) => {
   await t.test('1. DEFAULT_APP_SETTINGS menyertakan konfigurasi bawaan world clocks', () => {
     assert.equal(DEFAULT_APP_SETTINGS.showWorldClocks, true);
+    assert.equal(DEFAULT_APP_SETTINGS.showQuarterlyTheory, true);
     assert.deepEqual(DEFAULT_APP_SETTINGS.worldClockCities, [
       'Asia/Tokyo',
       'Europe/London',
@@ -26,18 +27,33 @@ test('World Clock Service & Settings Persistence Suite', async (t) => {
     // Tanpa input (fallback total)
     const emptyResolved = resolveAppSettings(null);
     assert.equal(emptyResolved.showWorldClocks, true);
+    assert.equal(emptyResolved.showQuarterlyTheory, true);
     assert.deepEqual(emptyResolved.worldClockCities, [
       'Asia/Tokyo',
       'Europe/London',
       'America/New_York',
     ]);
 
+    // Dengan properti showQuarterlyTheory bernilai undefined (fallback default true)
+    const undefinedQtResolved = resolveAppSettings({
+      showQuarterlyTheory: undefined,
+    });
+    assert.equal(undefinedQtResolved.showQuarterlyTheory, true);
+
+    // Dengan input eksplisit true
+    const trueQtResolved = resolveAppSettings({
+      showQuarterlyTheory: true,
+    });
+    assert.equal(trueQtResolved.showQuarterlyTheory, true);
+
     // Dengan input kustom
     const customResolved = resolveAppSettings({
       showWorldClocks: false,
+      showQuarterlyTheory: false,
       worldClockCities: ['Asia/Tokyo'],
     });
     assert.equal(customResolved.showWorldClocks, false);
+    assert.equal(customResolved.showQuarterlyTheory, false);
     assert.deepEqual(customResolved.worldClockCities, ['Asia/Tokyo']);
   });
 

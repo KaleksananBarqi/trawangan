@@ -507,6 +507,7 @@ export interface AppSettings {
   autoSaveWorkspace?: boolean;
   autoLoadLastWorkspace?: boolean;
   showWorldClocks?: boolean;
+  showQuarterlyTheory?: boolean;
   worldClockCities?: string[];
   marketSession?: 'regular' | 'extended';
   // Snapshot Preferences (#95, #125 Multi-Scale & Save Directory Setting, #132 Side-by-Side Thesis Layout)
