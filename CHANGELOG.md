@@ -5,6 +5,22 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.80.0] - 2026-12-28
+
+### 🚀 Ditambahkan (Added)
+- **Jam Siklus Quarterly Theory (QT Cycle Clock) di Bilah Status:**
+  - Kini Anda bisa memantau 7 lapis siklus waktu *Quarterly Theory* (**Yearly**, **Quarterly**, **Monthly**, **Weekly**, **Daily**, **90m**, dan **Micro 22.5m**) langsung dari pill **Market Sessions** di bilah status bawah, aktif secara bawaan dan otomatis menyesuaikan zona waktu New York (*EST/EDT* sadar DST).
+  - Menyajikan **8 True Opens** (*True Year Open*, *True Month Open*, *True Week Open*, *True Day Open*, *True Asia Open*, *True London Open*, *True NY Open*, dan *True Afternoon Open*) serta penanda otomatis jendela waktu penting: **Best NY 90m** (`09:00–10:30 NY`), **Macro 1–3** (`09:45–10:15`, `10:45–11:15`, `11:45–12:15 NY`), dan **ICT Silver Bullet** (London `03:00–04:00 NY`, NY AM `10:00–11:00 NY`, NY PM `14:00–15:00 NY`).
+  - **Saat diarahkan kursor (hover):** Menampilkan strip **QT 24 jam** dengan palet warna ramah buta warna (*Okabe-Ito* `Q1–Q4`) lengkap dengan penanda *True Opens*, pita sorotan *Macro*/*Silver Bullet*, serta **satu garis waktu vertikal utuh** yang menembus strip QT dan baris sesi bursa (New York, London, Tokyo) secara serempak.
+  - **Saat diklik:** Membuka panel detail dengan tab **QT Cycles** dan **Exchanges**, jam live `Local · NY · UTC`, kartu **Now & Next** dengan hitung mundur transisi terdekat, susunan 7 lapis fraktal lengkap dengan bar progres, serta daftar 5 agenda terdekat (*Upcoming*) dalam jam lokal pilihan Anda sekaligus jam New York.
+  - Penanganan kalender perdagangan NY otomatis: hari Jumat tampil sebagai **Fri (Non-Q)** pada baris *Weekly* sementara siklus *Daily/90m/Micro* tetap berjalan; akhir pekan (Jumat `18:00 NY` hingga Minggu sebelum `18:00 NY`) berstatus **Weekend** dengan hitung mundur ke pembukaan **Weekly Q1 / Asia Q1**.
+- **Saklar Cepat & Pengaturan QT Cycle Clock:**
+  - Kini Anda bisa menyalakan atau mematikan tampilan *QT Cycle Clock* kapan saja lewat tombol cepat **QT Cycles: ON/OFF** di bagian bawah panel **Market Sessions**, atau melalui **Pengaturan → Umum → Zona Waktu & Sesi Pasar** (juga langsung ditemukan lewat pencarian Pengaturan dengan kata kunci seperti `quarterly`, `qt`, `true open`, `macro`, atau `silver bullet`). Saat dimatikan, bilah status kembali penuh ke tampilan jam bursa standar (*Exchange Session Hours*).
+
+### 🔄 Diubah (Changed)
+- **Peningkatan Aksesibilitas & Kerapian Panel Market Sessions:**
+  - Navigasi keyboard pada tab **QT Cycles | Exchanges** (`ArrowLeft`, `ArrowRight`, `Home`, `End`) kini langsung memindahkan fokus ke tab tujuan, label dan tooltip mengikuti pilihan bahasa aplikasi (Jawa Ngoko Arekan, Indonesia, Inggris), ukuran teks mengikuti skala tipografi pilihan pengguna, serta kontras warna indikator tetap tajam di tema gelap maupun tema terang.
+
 ## [0.79.0] - 2026-12-27
 
 ### 🚀 Ditambahkan (Added)
