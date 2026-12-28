@@ -9,9 +9,11 @@
   import {
     getQuarterlyTheorySummary,
     type QuarterlyTheorySummary,
+    type QtActiveWindow,
     type QtLayerState,
     type QtMilestoneKind,
   } from '../../services/quarterlyTheoryService';
+  import { tr } from '../../i18n';
   import { uiClockService } from '../../services/uiClockService';
 
   interface Props {
@@ -42,6 +44,8 @@
   let isHiddenLocal = $state(false);
   let hideHintVisible = $state(false);
   let activeTab = $state<'qt' | 'exchanges'>('qt');
+  let qtTabBtn = $state<HTMLButtonElement | null>(null);
+  let exchangesTabBtn = $state<HTMLButtonElement | null>(null);
 
   const effectiveNow = $derived(now ?? internalNow);
   const isFooterHidden = $derived(hidden ?? isHiddenLocal);
@@ -57,6 +61,9 @@
 
   const effectiveTab = $derived<'qt' | 'exchanges'>(
     showQuarterlyTheory ? activeTab : 'exchanges'
+  );
+  const activeNowCursorPct = $derived(
+    showQuarterlyTheory && qtSummary ? qtSummary.nowCursorPct : summary.nowCursorPct
   );
 
   const localClock = $derived(formatLocalClockTime(effectiveNow));
@@ -106,6 +113,18 @@
     return layer.id === 'micro' ? 'Micro 22.5m' : layer.label;
   }
 
+  /** Memetakan jenis window aktif QT ke kelas warna badge semantik. */
+  function getActiveWindowBadgeClass(kind: QtActiveWindow['kind']): string {
+    switch (kind) {
+      case 'macro':
+        return 'win-macro';
+      case 'silver_bullet':
+        return 'win-sb';
+      case 'best_ny_90m':
+        return 'win-best';
+    }
+  }
+
   /** Memetakan jenis milestone ke badge kategori pendek dan kelas warna semantik. */
   function getMilestoneBadgeMeta(kind: QtMilestoneKind): { text: string; cls: string } {
     switch (kind) {
@@ -152,15 +171,19 @@
 
   function handleTabKeydown(e: KeyboardEvent) {
     if (!showQuarterlyTheory) return;
+    let nextTab: 'qt' | 'exchanges' | null = null;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      activeTab = effectiveTab === 'qt' ? 'exchanges' : 'qt';
+      nextTab = effectiveTab === 'qt' ? 'exchanges' : 'qt';
     } else if (e.key === 'Home') {
-      e.preventDefault();
-      activeTab = 'qt';
+      nextTab = 'qt';
     } else if (e.key === 'End') {
+      nextTab = 'exchanges';
+    }
+    if (nextTab) {
       e.preventDefault();
-      activeTab = 'exchanges';
+      activeTab = nextTab;
+      const targetBtn = nextTab === 'qt' ? qtTabBtn : exchangesTabBtn;
+      targetBtn?.focus();
     }
   }
 
@@ -199,7 +222,11 @@
   >
     {#if hideHintVisible}
       <div class="hide-hint-toast">
-        Disembunyikan. Aktifkan lagi di Settings → General → Market Sessions.
+        {$tr(
+          'Disimpen. Uripno maneh ing Settings → General → Market Sessions.',
+          'Disembunyikan. Aktifkan lagi di Settings → General → Market Sessions.',
+          'Hidden. Re-enable in Settings → General → Market Sessions.'
+        )}
       </div>
     {/if}
 
@@ -208,8 +235,16 @@
       class="market-sessions-pill mono-nums {isLockedOpen ? 'active' : ''}"
       aria-expanded={isLockedOpen}
       title={showQuarterlyTheory
-        ? 'QT Cycle Clock & Market Sessions: Hover untuk timeline 24 jam, klik untuk detail'
-        : 'Market Sessions: Hover untuk timeline 24 jam, klik untuk detail jadwal sesi'}
+        ? $tr(
+            'QT Cycle Clock & Market Sessions: Hover gawe timeline 24 jam, klik gawe detail',
+            'QT Cycle Clock & Market Sessions: Hover untuk timeline 24 jam, klik untuk detail',
+            'QT Cycle Clock & Market Sessions: Hover for 24h timeline, click for details'
+          )
+        : $tr(
+            'Market Sessions: Hover gawe timeline 24 jam, klik gawe detail jadwal sesi',
+            'Market Sessions: Hover untuk timeline 24 jam, klik untuk detail jadwal sesi',
+            'Market Sessions: Hover for 24h timeline, click for session schedule details'
+          )}
       onclick={handlePillClick}
     >
       <span class="mini-track" aria-hidden="true">
@@ -293,11 +328,6 @@
                     ></span>
                   {/if}
                 {/each}
-
-                <span
-                  class="now-cursor-line"
-                  style="left: {qtSummary.nowCursorPct}%;"
-                ></span>
               </div>
 
               <span class="row-hours qt-strip-label mono-nums">{getQtStripLabel(qtSummary)}</span>
@@ -321,15 +351,22 @@
                     style="left: {seg.startPct}%; width: {Math.max(1, seg.endPct - seg.startPct)}%; background-color: {session.accentColor}; opacity: {session.isOpen ? 0.92 : 0.45};"
                   ></span>
                 {/each}
-                <span
-                  class="now-cursor-line"
-                  style="left: {summary.nowCursorPct}%;"
-                ></span>
               </div>
 
               <span class="row-hours mono-nums">{session.referenceHoursText}</span>
             </div>
           {/each}
+
+          <div class="cursor-overlay-grid" aria-hidden="true">
+            <span></span>
+            <div class="cursor-overlay-track">
+              <span
+                class="now-cursor-line"
+                style="left: {activeNowCursorPct}%;"
+              ></span>
+            </div>
+            <span></span>
+          </div>
         </div>
       </div>
     {/if}
@@ -338,7 +375,7 @@
       <button
         type="button"
         class="popover-backdrop"
-        aria-label="Tutup popover Market Sessions"
+        aria-label={$tr('Tutup popover Market Sessions', 'Tutup popover Market Sessions', 'Close Market Sessions popover')}
         onclick={() => (isLockedOpen = false)}
       ></button>
 
@@ -351,12 +388,13 @@
               <div
                 class="segmented-control"
                 role="tablist"
-                aria-label="Tampilan Market Sessions"
+                aria-label={$tr('Tampilan Market Sessions', 'Tampilan Market Sessions', 'Market Sessions view')}
               >
                 <button
                   type="button"
                   role="tab"
                   id="ms-tab-qt"
+                  bind:this={qtTabBtn}
                   class="seg-tab {effectiveTab === 'qt' ? 'active' : ''}"
                   aria-selected={effectiveTab === 'qt'}
                   aria-controls="ms-panel-qt"
@@ -370,6 +408,7 @@
                   type="button"
                   role="tab"
                   id="ms-tab-exchanges"
+                  bind:this={exchangesTabBtn}
                   class="seg-tab {effectiveTab === 'exchanges' ? 'active' : ''}"
                   aria-selected={effectiveTab === 'exchanges'}
                   aria-controls="ms-panel-exchanges"
@@ -415,7 +454,7 @@
                   <div class="qt-active-badges">
                     {#each qtSummary.activeWindows as win (win.id)}
                       <span
-                        class="qt-win-badge {win.kind === 'macro' ? 'win-macro' : win.kind === 'silver_bullet' ? 'win-sb' : 'win-best'}"
+                        class="qt-win-badge {getActiveWindowBadgeClass(win.kind)}"
                         title={win.label}
                       >
                         {win.shortLabel}
@@ -425,13 +464,14 @@
                 {/if}
               </div>
 
-              {#if qtSummary.upcomingMilestones[0]}
-                {@const nextItem = qtSummary.upcomingMilestones[0]}
-                <div class="qt-hero-next">
-                  <span class="qt-next-label">
-                    Next: <strong>{nextItem.title}</strong>
-                  </span>
-                  <span class="qt-next-countdown mono-nums">{nextItem.countdownText}</span>
+              {#if qtSummary.nextTransitionSummary}
+                <div
+                  class="qt-hero-next"
+                  aria-label={qtSummary.upcomingMilestones[0]
+                    ? `${qtSummary.nextTransitionSummary} (${qtSummary.upcomingMilestones[0].nyTimeText})`
+                    : qtSummary.nextTransitionSummary}
+                >
+                  <span class="qt-next-label mono-nums">{qtSummary.nextTransitionSummary}</span>
                 </div>
               {/if}
             </div>
@@ -491,7 +531,7 @@
           <div
             id="ms-panel-exchanges"
             class="popover-list"
-            role="tabpanel"
+            role={showQuarterlyTheory ? 'tabpanel' : undefined}
             aria-labelledby={showQuarterlyTheory ? 'ms-tab-exchanges' : undefined}
           >
             {#each summary.sessions as session (session.id)}
@@ -578,7 +618,7 @@
     background: transparent;
     border: none;
     color: var(--text-muted, #a3a3a3);
-    font-size: 10px;
+    font-size: var(--font-size-sm, 10px);
     font-family: var(--font-code);
     cursor: pointer;
     transition: background-color 0.14s ease, color 0.14s ease;
@@ -654,7 +694,7 @@
     align-items: center;
     gap: 8px;
     font-family: var(--font-code);
-    font-size: 9px;
+    font-size: var(--font-size-xs, 9px);
     color: var(--text-dim, #808080);
   }
 
@@ -676,14 +716,30 @@
 
   .axis-hours-spacer {
     text-align: right;
-    font-size: 8.5px;
+    font-size: var(--font-size-2xs, 8.5px);
     letter-spacing: 0.04em;
   }
 
   .timeline-rows {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 7px;
+  }
+
+  .cursor-overlay-grid {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: 76px 1fr 78px;
+    gap: 8px;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .cursor-overlay-track {
+    position: relative;
+    height: 100%;
   }
 
   .timeline-row {
@@ -716,7 +772,7 @@
 
   .city-name {
     font-family: var(--font-ui);
-    font-size: 10.5px;
+    font-size: var(--font-size-sm, 10px);
     font-weight: 500;
     color: var(--text-main, #f7f7f7);
     white-space: nowrap;
@@ -793,7 +849,7 @@
 
   .row-hours {
     font-family: var(--font-code);
-    font-size: 9.5px;
+    font-size: var(--font-size-xs, 9px);
     color: var(--text-muted, #a3a3a3);
     text-align: right;
     white-space: nowrap;
@@ -846,7 +902,7 @@
 
   .popover-title {
     font-family: var(--font-ui);
-    font-size: 10px;
+    font-size: var(--font-size-sm, 10px);
     font-weight: 700;
     letter-spacing: 0.06em;
     color: var(--text-main, #f7f7f7);
@@ -868,7 +924,7 @@
     background: transparent;
     color: var(--text-muted, #a3a3a3);
     font-family: var(--font-ui);
-    font-size: 10px;
+    font-size: var(--font-size-sm, 10px);
     font-weight: 600;
     cursor: pointer;
     transition: background-color 0.14s ease, color 0.14s ease;
@@ -891,7 +947,7 @@
     flex-wrap: wrap;
     gap: 5px;
     font-family: var(--font-code);
-    font-size: 9.5px;
+    font-size: var(--font-size-xs, 9px);
     color: var(--text-muted, #a3a3a3);
   }
 
@@ -940,7 +996,7 @@
 
   .qt-hero-text {
     font-family: var(--font-ui);
-    font-size: 11px;
+    font-size: var(--font-size-base, 11px);
     font-weight: 600;
     color: var(--text-main, #f7f7f7);
   }
@@ -956,7 +1012,7 @@
     padding: 1.5px 5px;
     border-radius: var(--radius-xs, 4px);
     font-family: var(--font-code);
-    font-size: 8.5px;
+    font-size: var(--font-size-2xs, 8.5px);
     font-weight: 700;
     letter-spacing: 0.03em;
   }
@@ -981,28 +1037,15 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: 10px;
+    font-size: var(--font-size-sm, 10px);
     color: var(--text-muted, #a3a3a3);
   }
 
   .qt-next-label {
-    font-family: var(--font-ui);
+    font-family: var(--font-code);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .qt-next-label strong {
-    color: var(--text-main, #f7f7f7);
-    font-weight: 600;
-  }
-
-  .qt-next-countdown {
-    font-family: var(--font-code);
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--text-main, #f7f7f7);
-    flex-shrink: 0;
   }
 
   .qt-layers-card {
@@ -1030,7 +1073,7 @@
 
   .qt-layer-label {
     font-family: var(--font-ui);
-    font-size: 10.5px;
+    font-size: var(--font-size-sm, 10px);
     font-weight: 500;
     color: var(--text-muted, #a3a3a3);
     white-space: nowrap;
@@ -1052,7 +1095,7 @@
     background-color: color-mix(in srgb, var(--qt-accent) 18%, transparent);
     color: color-mix(in srgb, var(--qt-accent) 42%, var(--text-main));
     font-family: var(--font-code);
-    font-size: 9.5px;
+    font-size: var(--font-size-xs, 9px);
     font-weight: 700;
     line-height: 1.3;
     flex-shrink: 0;
@@ -1067,7 +1110,7 @@
 
   .qt-layer-sub {
     font-family: var(--font-ui);
-    font-size: 9.5px;
+    font-size: var(--font-size-xs, 9px);
     color: var(--text-dim, #808080);
     white-space: nowrap;
     overflow: hidden;
@@ -1089,7 +1132,7 @@
 
   .qt-layer-rem {
     font-family: var(--font-code);
-    font-size: 9.5px;
+    font-size: var(--font-size-xs, 9px);
     color: var(--text-muted, #a3a3a3);
     text-align: right;
     white-space: nowrap;
@@ -1106,7 +1149,7 @@
 
   .qt-section-head {
     font-family: var(--font-ui);
-    font-size: 9px;
+    font-size: var(--font-size-xs, 9px);
     font-weight: 700;
     letter-spacing: 0.06em;
     color: var(--text-dim, #808080);
@@ -1144,7 +1187,7 @@
     padding: 1px 4px;
     border-radius: var(--radius-xs, 4px);
     font-family: var(--font-code);
-    font-size: 8.5px;
+    font-size: var(--font-size-2xs, 8.5px);
     font-weight: 700;
     letter-spacing: 0.03em;
     text-align: center;
@@ -1180,7 +1223,7 @@
     flex: 1;
     min-width: 0;
     font-family: var(--font-ui);
-    font-size: 10.5px;
+    font-size: var(--font-size-sm, 10px);
     font-weight: 500;
     color: var(--text-main, #f7f7f7);
     white-space: nowrap;
@@ -1190,7 +1233,7 @@
 
   .qt-milestone-countdown {
     font-family: var(--font-code);
-    font-size: 9.5px;
+    font-size: var(--font-size-xs, 9px);
     font-weight: 600;
     color: var(--text-main, #f7f7f7);
     flex-shrink: 0;
@@ -1202,7 +1245,7 @@
     gap: 5px;
     padding-left: 42px;
     font-family: var(--font-code);
-    font-size: 9px;
+    font-size: var(--font-size-xs, 9px);
     color: var(--text-dim, #808080);
   }
 
@@ -1231,7 +1274,7 @@
     gap: 8px;
     padding-left: 14px;
     font-family: var(--font-code);
-    font-size: 9.5px;
+    font-size: var(--font-size-xs, 9px);
     color: var(--text-dim, #808080);
   }
 
@@ -1268,14 +1311,14 @@
 
   .session-city {
     font-family: var(--font-ui);
-    font-size: 11px;
+    font-size: var(--font-size-base, 11px);
     font-weight: 600;
     color: var(--text-main, #f7f7f7);
   }
 
   .session-market {
     font-family: var(--font-ui);
-    font-size: 9.5px;
+    font-size: var(--font-size-xs, 9px);
     color: var(--text-dim, #808080);
   }
 
@@ -1288,7 +1331,7 @@
 
   .status-badge {
     font-family: var(--font-code);
-    font-size: 9px;
+    font-size: var(--font-size-xs, 9px);
     font-weight: 700;
     letter-spacing: 0.04em;
     padding: 1px 5px;
@@ -1307,7 +1350,7 @@
 
   .countdown-text {
     font-family: var(--font-code);
-    font-size: 10px;
+    font-size: var(--font-size-sm, 10px);
     color: var(--text-muted, #a3a3a3);
     min-width: 82px;
     text-align: right;
@@ -1347,7 +1390,7 @@
     background: transparent;
     color: var(--text-muted, #a3a3a3);
     font-family: var(--font-ui);
-    font-size: 10px;
+    font-size: var(--font-size-sm, 10px);
     font-weight: 500;
     cursor: pointer;
     transition: background-color 0.12s ease, color 0.12s ease;
@@ -1360,7 +1403,7 @@
 
   .qt-toggle-btn {
     font-family: var(--font-code);
-    font-size: 9.5px;
+    font-size: var(--font-size-xs, 9px);
     font-weight: 600;
   }
 
@@ -1386,7 +1429,7 @@
     width: 260px;
     padding: 7px 10px;
     font-family: var(--font-ui);
-    font-size: 10px;
+    font-size: var(--font-size-sm, 10px);
     color: var(--text-main, #f7f7f7);
     background-color: var(--bg-panel);
     border: none;

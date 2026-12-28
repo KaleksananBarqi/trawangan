@@ -289,9 +289,10 @@ test('Quarterly Theory Service — Pure Time Engine', async (t) => {
     assert.ok(Math.abs(q1Utc.segments[1].startPct - (23 / 24) * 100) < 0.01);
     assert.equal(q1Utc.segments[1].endPct, 100);
 
-    // Weekend: seluruh segmen isActive = false
+    // Weekend: seluruh segmen isActive = false dan timelineMarkers24h kosong
     const wknd = getQuarterlyTheorySummary(new Date('2026-12-12T15:00:00Z'), 'UTC');
     assert.ok(wknd.dailySegments24h.every((s) => s.isActive === false));
+    assert.equal(wknd.timelineMarkers24h.length, 0);
   });
 
   await t.test('9. timelineMarkers24h memetakan True Opens, Macros, dan Silver Bullets dalam 0..100%', () => {

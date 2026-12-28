@@ -107,6 +107,18 @@ describe('MarketSessionsPill — QT Cycle Clock UI/UX & Neo-Quant Tonal Shell', 
       assert.match(template, /qtSummary\.timelineMarkers24h/, 'Strip QT harus merender True Opens / Macro / SB markers');
       assert.match(template, /marker\.kind\s*===\s*'true_open'/, 'Harus membedakan tick True Open');
       assert.match(template, /getQtStripLabel\(qtSummary\)/, 'Sisi kanan strip QT harus menampilkan label ringkas');
+      assert.match(
+        template,
+        /class="cursor-overlay-grid"/,
+        'Hover card harus memakai satu overlay grid kontinu untuk kursor vertikal'
+      );
+      const cursorMatches = template.match(/class="now-cursor-line"/g) ?? [];
+      assert.equal(
+        cursorMatches.length,
+        1,
+        'Hover card hanya boleh memiliki 1 elemen .now-cursor-line kontinu lintas semua baris'
+      );
+      assert.match(template, /left:\s*\{activeNowCursorPct\}%/, 'Kursor kontinu harus memakai activeNowCursorPct');
     });
   });
 
@@ -136,9 +148,24 @@ describe('MarketSessionsPill — QT Cycle Clock UI/UX & Neo-Quant Tonal Shell', 
       const template = extractTemplateBlock(readComponentSource());
 
       assert.match(template, /role="tabpanel"/, 'Konten tab aktif harus memiliki role="tabpanel"');
+      assert.match(
+        template,
+        /id="ms-panel-exchanges"[\s\S]*?role=\{showQuarterlyTheory \? 'tabpanel' : undefined\}/,
+        '#ms-panel-exchanges hanya boleh memiliki role="tabpanel" saat tablist tampil'
+      );
+      assert.match(
+        template,
+        /id="ms-panel-exchanges"[\s\S]*?aria-labelledby=\{showQuarterlyTheory \? 'ms-tab-exchanges' : undefined\}/,
+        '#ms-panel-exchanges hanya boleh memiliki aria-labelledby saat tablist tampil'
+      );
       assert.match(template, /class="qt-hero-card"/, 'Tab QT Cycles harus memiliki Hero card');
       assert.match(template, /qtSummary\.activeWindows/, 'Hero card harus menampilkan badge activeWindows');
-      assert.match(template, /qtSummary\.upcomingMilestones\[0\]/, 'Hero card harus menampilkan Next milestone');
+      assert.match(
+        template,
+        /\{qtSummary\.nextTransitionSummary\}/,
+        'Hero card harus merender qtSummary.nextTransitionSummary langsung'
+      );
+      assert.match(template, /qtSummary\.upcomingMilestones\[0\]/, 'Hero card harus menjaga referensi upcomingMilestones[0] untuk aria context');
 
       assert.match(template, /class="qt-layers-card"/, 'Tab QT Cycles harus memiliki blok 7-Layer Fractal Stack');
       assert.match(template, /\{#each qtSummary\.layers as layer \(layer\.id\)\}/);
@@ -188,8 +215,28 @@ describe('MarketSessionsPill — QT Cycle Clock UI/UX & Neo-Quant Tonal Shell', 
       // Badge Okabe-Ito memakai color-mix untuk keterbacaan dark & light mode
       assert.match(style, /color-mix\(/, 'Badge Okabe-Ito harus memakai color-mix agar terbaca di tema gelap & terang');
 
-      // Fokus keyboard terlihat
+      // Fokus keyboard terlihat & manajemen fokus tab Arrow/Home/End
       assert.match(style, /:focus-visible\s*\{[\s\S]*?outline:\s*1\.5px solid var\(--border-focus\)/);
+      const script = extractScriptBlock(source);
+      assert.match(script, /let\s+qtTabBtn\s*=\s*\$state<HTMLButtonElement\s*\|\s*null>\(null\)/);
+      assert.match(script, /let\s+exchangesTabBtn\s*=\s*\$state<HTMLButtonElement\s*\|\s*null>\(null\)/);
+      assert.match(script, /targetBtn\?\.focus\(\)/, 'handleTabKeydown harus memindahkan fokus ke tab tujuan');
+      assert.match(script, /import\s*\{\s*tr\s*\}\s*from\s*'\.\.\/\.\.\/i18n'/, 'Harus mengimpor tr dari ../../i18n');
+      assert.match(template, /\$tr\(/, 'Copy aksesibilitas dan tooltip harus dilokalkan lewat $tr(');
+      assert.match(template, /bind:this=\{qtTabBtn\}/);
+      assert.match(template, /bind:this=\{exchangesTabBtn\}/);
+      assert.match(template, /getActiveWindowBadgeClass\(win\.kind\)/, 'Harus memakai helper getActiveWindowBadgeClass');
+
+      // Token skala tipografi (--font-size-*) tanpa nilai hardcoded px
+      assert.match(style, /var\(--font-size-2xs/);
+      assert.match(style, /var\(--font-size-xs/);
+      assert.match(style, /var\(--font-size-sm/);
+      assert.match(style, /var\(--font-size-base/);
+      assert.doesNotMatch(
+        style,
+        /font-size:\s*(?:8\.5|9|9\.5|10|10\.5|11)px/,
+        'Tidak boleh ada font-size hardcoded 8.5px/9px/9.5px/10px/10.5px/11px'
+      );
 
       // Lebar hover card 356px & popover 360px sesuai spec
       assert.match(style, /\.timeline-hover-card\s*\{[\s\S]*?width:\s*356px/);
