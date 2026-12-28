@@ -276,7 +276,7 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
  */
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   // =========================================================================
-  // 1. GENERAL (6 entri)
+  // 1. GENERAL (7 entri)
   // =========================================================================
   {
     id: 'general.language',
@@ -341,6 +341,22 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
       en: 'Show StatusBar market session pills and toggle active cities (New York, London, Tokyo, Jakarta).'
     },
     keywords: ['world clock', 'jam dunia', 'market sessions', 'sesi bursa', 'statusbar', 'new york', 'london', 'tokyo', 'jakarta', 'idx', 'sydney', 'cities']
+  },
+  {
+    id: 'general.quarterly-theory',
+    tabId: 'general',
+    groupId: 'workspace',
+    label: {
+      jv: 'Quarterly Theory (QT) Cycle Clock',
+      id: 'Quarterly Theory (QT) Cycle Clock',
+      en: 'Quarterly Theory (QT) Cycle Clock'
+    },
+    desc: {
+      jv: 'Gabungno 7 lapis siklus QT, True Opens, Macro Windows, lan Silver Bullet nang pill Market Sessions. Yen dipateni, balik nang jam sesi bursa standar.',
+      id: 'Gabungkan 7 lapis siklus QT, True Opens, Macro Windows, dan Silver Bullet di pill Market Sessions. Saat nonaktif, kembali ke Exchange Session Hours.',
+      en: 'Integrate 7-layer QT cycles, True Opens, Macro Windows, and Silver Bullet into the Market Sessions pill. Falls back to Exchange Session Hours when off.'
+    },
+    keywords: ['quarterly', 'quarterly theory', 'qt', 'true open', 'true opens', 'macro', 'silver bullet', 'siklus', 'sesi', '90m', 'micro', 'cycle clock', 'market sessions']
   },
   {
     id: 'general.auto-save-workspace',

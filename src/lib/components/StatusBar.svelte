@@ -42,6 +42,7 @@
     settings?: AppSettings;
     onSelectTimezone?: (tz: string) => void;
     onHideMarketSessionsFooter?: () => void;
+    onToggleQuarterlyTheory?: (next: boolean) => void;
     session?: MarketSession;
     sessionAvailable?: boolean;
     onToggleSession?: () => void;
@@ -57,6 +58,7 @@
     settings,
     onSelectTimezone,
     onHideMarketSessionsFooter,
+    onToggleQuarterlyTheory,
     session = 'regular',
     sessionAvailable = false,
     onToggleSession,
@@ -214,6 +216,8 @@
           now={nowDate}
           referenceTz={settings?.timezone || 'UTC'}
           activeTimezones={settings?.worldClockCities}
+          showQuarterlyTheory={settings?.showQuarterlyTheory !== false}
+          {onToggleQuarterlyTheory}
           onHideFromFooter={onHideMarketSessionsFooter}
         />
       {/if}
