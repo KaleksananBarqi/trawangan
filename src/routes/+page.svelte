@@ -2645,6 +2645,7 @@
       addSystemLog(`Visibilitas seluruh indikator (Alt+J): ${hidden ? 'DISEMBUNYIKAN' : 'DITAMPILKAN'}`, 'info');
     }}
     onHideMarketSessionsFooter={() => handleUpdateSettings({ showWorldClocks: false })}
+    onToggleQuarterlyTheory={(next) => handleUpdateSettings({ showQuarterlyTheory: next })}
     onOpenEventsTab={() => workspaceShellService.openRightDockTab('events')}
     onSelectTimezone={(tz) => handleUpdateSettings({ timezone: tz })}
     onToggleSession={() => {

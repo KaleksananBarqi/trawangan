@@ -171,6 +171,34 @@
         {/if}
       {/snippet}
     </SettingRow>
+
+    <SettingRow
+      settingId="general.quarterly-theory"
+      disabled={settings.showWorldClocks === false}
+      label={$tr(
+        'Quarterly Theory (QT) Cycle Clock',
+        'Quarterly Theory (QT) Cycle Clock',
+        'Quarterly Theory (QT) Cycle Clock'
+      )}
+      description={$tr(
+        settings.showWorldClocks === false
+          ? 'Uripno Market Sessions nang StatusBar dhisik gawe nganggo 7 lapis siklus QT, True Opens, Macro Windows, & Silver Bullet.'
+          : 'Tampilno 7 lapis siklus QT (Yearly tekan Micro 22.5m), True Opens, Macro Windows, & Silver Bullet nang pill Market Sessions. Yen dipateni, balik nang jam sesi bursa standar.',
+        settings.showWorldClocks === false
+          ? 'Aktifkan Market Sessions di StatusBar terlebih dahulu untuk menampilkan siklus QT 7 lapis, True Opens, Macro Windows, & Silver Bullet.'
+          : 'Gabungkan 7 lapis siklus QT (Yearly hingga Micro 22.5m), True Opens, Macro Windows, & Silver Bullet di pill Market Sessions. Saat nonaktif, kembali ke Exchange Session Hours.',
+        settings.showWorldClocks === false
+          ? 'Enable Market Sessions in StatusBar first to display 7-layer QT cycles, True Opens, Macro Windows, & Silver Bullet.'
+          : 'Show 7-layer QT cycles (Yearly to Micro 22.5m), True Opens, Macro Windows, & Silver Bullet inside the Market Sessions pill. Falls back to Exchange Session Hours when off.'
+      )}
+    >
+      <ToggleSwitch
+        checked={settings.showQuarterlyTheory !== false}
+        disabled={settings.showWorldClocks === false}
+        ariaLabel="Quarterly Theory (QT) Cycle Clock"
+        onchange={(next) => onUpdateSettings({ showQuarterlyTheory: next })}
+      />
+    </SettingRow>
   </SettingsSection>
 
   <SettingsSection

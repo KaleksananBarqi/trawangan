@@ -134,6 +134,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoSaveWorkspace: true,
   autoLoadLastWorkspace: true,
   showWorldClocks: true,
+  showQuarterlyTheory: true,
   worldClockCities: [...DEFAULT_WORLD_CLOCK_CITIES],
   marketSession: 'regular',
   // Snapshot Preferences (#95, #125 Multi-Scale & Save Directory Setting)
@@ -321,6 +322,7 @@ export function resolveAppSettings(saved?: Partial<AppSettings> | null): AppSett
     autoSaveWorkspace: saved.autoSaveWorkspace ?? DEFAULT_APP_SETTINGS.autoSaveWorkspace ?? true,
     autoLoadLastWorkspace: saved.autoLoadLastWorkspace ?? DEFAULT_APP_SETTINGS.autoLoadLastWorkspace ?? true,
     showWorldClocks: saved.showWorldClocks ?? DEFAULT_APP_SETTINGS.showWorldClocks ?? true,
+    showQuarterlyTheory: saved.showQuarterlyTheory ?? DEFAULT_APP_SETTINGS.showQuarterlyTheory ?? true,
     marketSession:
       saved.marketSession === 'regular' || saved.marketSession === 'extended'
         ? saved.marketSession

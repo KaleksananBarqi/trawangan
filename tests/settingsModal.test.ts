@@ -22,6 +22,8 @@ test('Settings Modal & Tab Submodules Seam Suite', async (t) => {
     assert.equal(typeof defaultSettings.hasCompletedOnboarding, 'boolean');
     assert.equal(typeof defaultSettings.timezone, 'string');
     assert.equal(typeof defaultSettings.showWorldClocks, 'boolean');
+    assert.equal(typeof defaultSettings.showQuarterlyTheory, 'boolean');
+    assert.equal(defaultSettings.showQuarterlyTheory, true);
     assert.ok(Array.isArray(defaultSettings.worldClockCities));
     assert.equal(typeof defaultSettings.autoSaveWorkspace, 'boolean');
     assert.equal(typeof defaultSettings.autoLoadLastWorkspace, 'boolean');
