@@ -105,8 +105,8 @@ Mekanisme transmisi preferensi zona waktu pengguna (default `Asia/Jakarta` UTC+7
 _Avoid_: Static UTC chart, Disconnected timezone
 
 **Adaptive UI Typography Scale**:
-Sistem penskalaan visual antarmuka terminal modular berbasis faktor `--font-scale` yang menjamin seluruh panel, label instrumen, dan skala sumbu harga membesar/mengecil secara seragam sesuai konfigurasi kerapatan layar.
-_Avoid_: Fixed pixel text, Rigid layout
+Sistem penskalaan visual antarmuka terminal modular yang menjamin seluruh panel antarmuka, label instrumen, skala sumbu harga/waktu, serta seluruh label metrik dan anotasi otomatis di kanvas grafik (seperti rasio R:R posisi Long/Short, pengukuran rentang, rasio Fibonacci, pola harmonik, info line, dan pengukur cepat) membesar atau mengecil secara seragam dan proporsional sesuai konfigurasi ukuran huruf dan kerapatan layar pengguna, sambil tetap menghormati ukuran kustom per objek jika ditetapkan secara eksplisit.
+_Avoid_: Fixed pixel text, Rigid layout, Hardcoded canvas metric size
 
 **Hand-Pull Pan Mode**:
 Mode navigasi grafik interaktif yang mengubah kursor menjadi tangan cengkeram (`grab`/`grabbing`) dan mengisolasi gestur geser kanvas sepenuhnya dari manipulasi atau seleksi titik jangkar objek gambar.
