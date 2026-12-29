@@ -733,6 +733,9 @@ export class PineRuntimeCoordinator {
       this.cachePool.evictNamespace('pine-series');
     } else if (!hasBusyEngine && nextDelayMs !== null) {
       this.scheduleIdleReclaimIfEmpty(undefined, nextDelayMs);
+    } else {
+      // Engine masih sibuk saat timer 60s terpicu; jadwalkan ulang agar worker & cache tetap direclaim setelah selesai
+      this.scheduleIdleReclaimIfEmpty(undefined, IDLE_RECLAIM_DELAY_MS);
     }
   }
 

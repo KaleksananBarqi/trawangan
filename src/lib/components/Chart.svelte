@@ -204,13 +204,14 @@
 
   $effect(() => {
     if (!executionBridgeEnabled || providerId === 'bitunix-cfd') return;
+    let cancelled = false;
     if (!ChartTradingOverlayComponent) {
       void loadLazyComponent(
         'chart-trading-overlay',
         () => import('./chart/ChartTradingOverlay.svelte')
       )
         .then((comp) => {
-          ChartTradingOverlayComponent = comp;
+          if (!cancelled) ChartTradingOverlayComponent = comp;
         })
         .catch((err) => {
           console.warn('[Chart] Gagal memuat ChartTradingOverlay secara lazy:', err);
@@ -222,12 +223,15 @@
         () => import('./chart/FloatingQuickTradeBar.svelte')
       )
         .then((comp) => {
-          FloatingQuickTradeBarComponent = comp;
+          if (!cancelled) FloatingQuickTradeBarComponent = comp;
         })
         .catch((err) => {
           console.warn('[Chart] Gagal memuat FloatingQuickTradeBar secara lazy:', err);
         });
     }
+    return () => {
+      cancelled = true;
+    };
   });
   let gestureInkCanvas: HTMLCanvasElement | null = $state(null);
   let isDrawingGestureStroke = $state(false);

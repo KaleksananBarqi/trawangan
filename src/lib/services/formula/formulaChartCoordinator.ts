@@ -145,6 +145,12 @@ export class FormulaChartCoordinator {
 
     const cacheKey = `${leg.providerId}:${leg.symbol}:${timeframe}:${Math.max(limit, 100)}`;
     const nowMs = this.now();
+    // Ambil kandidat fallback sebelum getOrFetch menghapus entri TTL yang sudah kadaluwarsa
+    const staleFallback = this.cachePool.get<OhlcBar[]>('formula-leg', cacheKey, {
+      now: nowMs,
+      ttlMs: Number.POSITIVE_INFINITY,
+    });
+    let fetchSucceeded = false;
 
     return this.cachePool.getOrFetch<OhlcBar[]>(
       'formula-leg',
@@ -152,6 +158,7 @@ export class FormulaChartCoordinator {
       async () => {
         try {
           const raw = await this.fetcher!(leg.providerId, leg.symbol, timeframe, limit);
+          fetchSucceeded = true;
           return (raw || [])
             .filter((b) => b && Number.isFinite(b.time) && Number.isFinite(b.close))
             .map((b) => ({
@@ -164,10 +171,23 @@ export class FormulaChartCoordinator {
             }))
             .sort((a, b) => a.time - b.time);
         } catch (_) {
+          if (staleFallback && staleFallback.length > 0) {
+            // Simpan ulang sebagai stale (sudah melewati TTL) agar request berikutnya tetap mencoba jaringan
+            // tanpa memperpanjang kesegaran cache maupun melanggar batas kapasitas SeriesCachePool.
+            this.cachePool.set('formula-leg', cacheKey, staleFallback, {
+              now: nowMs - LEG_CACHE_TTL_MS,
+            });
+            return staleFallback;
+          }
           return [];
         }
       },
-      { force: forceRefresh, now: nowMs, ttlMs: LEG_CACHE_TTL_MS }
+      {
+        force: forceRefresh,
+        now: nowMs,
+        ttlMs: LEG_CACHE_TTL_MS,
+        shouldCache: (value) => fetchSucceeded && value.length > 0,
+      }
     );
   }
 

@@ -433,6 +433,51 @@ describe('P6.1 - PineRuntimeCoordinator 60s idle reclaim', () => {
     coordinator.dispose();
   });
 
+  test('menjadwalkan ulang reclaim jika engine masih sibuk saat timer 60s pertama terpicu', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 5_500_000 });
+    const cachePool = createSeriesCachePool();
+    cachePool.set('pine-series', 'binance:DOGEUSDT:15m', [
+      { time: 1000, open: 1, high: 2, low: 1, close: 2, volume: 10 },
+    ]);
+
+    const factory = createFakeWorkerFactory();
+    const coordinator = new PineRuntimeCoordinator({
+      fetchSeriesOptions: { cachePool },
+    });
+
+    const cell = createMockCell('cell_p6_reschedule_busy', 'DOGEUSDT');
+    coordinator.attachCell(cell);
+    const engine = coordinator.createWorkerEngine({ createWorker: factory.createWorker });
+    const liveSession = engine.execute(
+      {
+        prepared: { id: 'p_busy_resched' },
+        market: { symbol: 'DOGEUSDT', timeframe: '15' },
+        bars: [{ time: 1000, open: 1, high: 2, low: 1, close: 2, volume: 10 }],
+        mode: 'live',
+      },
+      { onModel: () => {}, onDone: () => {}, onError: () => {} }
+    );
+
+    cell.chart.emit('indicator:added', { id: 'ind_rb' });
+    cell.chart.emit('indicator:removed', { id: 'ind_rb' });
+
+    // Timer 60s pertama terpicu selagi engine masih sibuk -> tidak boleh terminate, namun harus dijadwalkan ulang
+    t.mock.timers.tick(IDLE_RECLAIM_DELAY_MS);
+    assert.equal(factory.getTerminateCount(), 0);
+    assert.equal(cachePool.getStats('pine-series').evictions, 0);
+
+    // Engine selesai tanpa ada event indicator:removed baru
+    liveSession.stop();
+
+    // Tunggu siklus timer berikutnya -> worker & cache pine-series wajib direclaim
+    t.mock.timers.tick(IDLE_RECLAIM_DELAY_MS * 2);
+    assert.equal(factory.getTerminateCount(), 1, 'Worker harus tetap direclaim setelah engine selesai');
+    assert.equal(engine.isDisposed(), true);
+    assert.equal(cachePool.getStats('pine-series').entries, 0, 'Cache pine-series wajib dieviksi');
+
+    coordinator.dispose();
+  });
+
   test('dispose() membatalkan timer reclaim dan menghentikan seluruh worker terlacak', (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 6_000_000 });
     const cachePool = createSeriesCachePool();

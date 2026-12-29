@@ -371,7 +371,12 @@ describe('Issue #237: Direct MT5 Local Bridge (Phase 1 + Phase 2 + Tutorial)', (
     assert.ok(orderTabSrc.includes('brokerActions') && brokerActionsSrc.includes('closeManualBrokerPosition'));
     assert.ok(brokerActionsSrc.includes('modifyManualBrokerPosition'));
     assert.ok(orderTabSrc.includes('25%') && orderTabSrc.includes('50%') && orderTabSrc.includes('100%'));
-    assert.ok(orderTabSrc.includes('acquirePolling') && sessionStoreSrc.includes('setInterval') && sessionStoreSrc.includes('clearInterval'));
+    assert.ok(
+      orderTabSrc.includes('acquirePolling') &&
+        sessionStoreSrc.includes('acquirePolling') &&
+        sessionStoreSrc.includes('setTimeout') &&
+        sessionStoreSrc.includes('clearTimeout')
+    );
     assert.ok(orderTabSrc.includes('calculateManualOrderSize') && orderTabSrc.includes('risk_pct') && orderTabSrc.includes('risk_usd'));
     assert.ok(orderTabSrc.includes('Mt5SetupTutorialModal'));
     assert.ok(!orderTabSrc.includes('tradingPlans') && !orderTabSrc.includes('TradePlanTab'));

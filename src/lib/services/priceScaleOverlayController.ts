@@ -778,7 +778,7 @@ export class PriceScaleOverlayController {
     if (resetScratch) {
       clearRecord(scratch);
     }
-    let changed = resetScratch;
+    let changed = false;
     for (let i = 0; i < badges.length; i++) {
       const b = badges[i];
       const y = this.projectPriceToY(b.price, ctx);
@@ -803,7 +803,7 @@ export class PriceScaleOverlayController {
       clearRecord(scratch);
     }
     const alerts = this.matchingAlerts;
-    let changed = resetScratch;
+    let changed = false;
     for (let i = 0; i < alerts.length; i++) {
       const a = alerts[i];
       const y = this.projectPriceToY(a.targetPrice, ctx);

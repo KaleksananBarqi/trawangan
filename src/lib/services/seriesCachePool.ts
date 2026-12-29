@@ -246,9 +246,9 @@ export function createSeriesCachePool(clock: () => number = () => Date.now()): S
   function evictIfNeeded(ns: SeriesCacheNamespace, bucket: NamespaceBucket): void {
     if (!isOverCapacity(bucket)) return;
 
-    // Satu lintasan penuh dari LRU (depan Map) ke MRU; lewati key yang di-pin atau sedang in-flight
-    const keysSnapshot = Array.from(bucket.entries.keys());
-    for (const key of keysSnapshot) {
+    // Satu lintasan penuh dari LRU (depan Map) ke MRU tanpa alokasi array tambahan;
+    // iterasi keys() pada Map JavaScript aman menghapus entri yang sedang dikunjungi.
+    for (const key of bucket.entries.keys()) {
       if (!isOverCapacity(bucket)) break;
       if ((bucket.pins.get(key) ?? 0) > 0) continue;
       if (bucket.inFlight.has(key)) continue;

@@ -129,4 +129,46 @@ describe('Formula Phase 2: Coordinator, Provider, Adapter & Routing Seams', () =
     assert.equal(stripFormulaPrefix(`formula:${expr}`), stripFormulaPrefix(expr));
     assert.equal(detectFormulaIntent('BTC/').isFormula, true);
   });
+
+  test('4. Fallback stale cache tetap dipakai saat fetch jaringan gagal pasca TTL kadaluwarsa', async () => {
+    const t0 = Date.UTC(2026, 11, 22, 0, 0, 0);
+    let nowMs = t0;
+    let shouldFail = false;
+    let fetchCount = 0;
+
+    const cachePool = createSeriesCachePool(() => nowMs);
+    const coord = new FormulaChartCoordinator({
+      now: () => nowMs,
+      cachePool,
+      fetcher: async (_p, sym) => {
+        fetchCount++;
+        if (shouldFail) {
+          throw new Error('Network error');
+        }
+        return [
+          { time: t0, open: 100, high: 102, low: 99, close: sym === 'BTCUSDT' ? 100 : 10 },
+          { time: t0 + 3_600_000, open: 100, high: 105, low: 100, close: sym === 'BTCUSDT' ? 120 : 10 },
+        ];
+      },
+    });
+
+    const first = await coord.getFormulaBars('formula:BINANCE:BTCUSDT/BINANCE:ETHUSDT', '1h', 50);
+    assert.equal(first.bars.length, 2);
+    assert.equal(first.bars[1].close, 12);
+    const initialFetches = fetchCount;
+
+    // Lewati TTL 12 detik & simulasikan kegagalan jaringan beruntun
+    nowMs += 20_000;
+    shouldFail = true;
+    const stale1 = await coord.getFormulaBars('formula:BINANCE:BTCUSDT/BINANCE:ETHUSDT', '1h', 50);
+    assert.ok(fetchCount > initialFetches, 'TTL kadaluwarsa harus mencoba fetch jaringan ulang');
+    assert.equal(stale1.bars.length, 2, 'Fallback stale cache wajib dikembalikan saat fetch gagal');
+    assert.equal(stale1.bars[1].close, 12);
+
+    // Panggilan kedua tetap mencoba jaringan (tidak dianggap fresh) dan tetap mendapat stale fallback
+    const fetchesBeforeSecond = fetchCount;
+    const stale2 = await coord.getFormulaBars('formula:BINANCE:BTCUSDT/BINANCE:ETHUSDT', '1h', 50);
+    assert.ok(fetchCount > fetchesBeforeSecond, 'Stale fallback tidak boleh memperpanjang TTL menjadi fresh');
+    assert.equal(stale2.bars.length, 2, 'Fallback stale cache tetap tersedia pada kegagalan beruntun');
+  });
 });

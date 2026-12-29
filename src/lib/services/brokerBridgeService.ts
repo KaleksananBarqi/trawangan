@@ -342,7 +342,12 @@ let cachedInvokePromise: Promise<(cmd: string, args?: Record<string, unknown>) =
 
 async function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!cachedInvokePromise) {
-    cachedInvokePromise = import('@tauri-apps/api/core').then((mod) => mod.invoke);
+    cachedInvokePromise = import('@tauri-apps/api/core')
+      .then((mod) => mod.invoke)
+      .catch((err) => {
+        cachedInvokePromise = null;
+        throw err;
+      });
   }
   const invoke = await cachedInvokePromise;
   return invoke(cmd, args) as Promise<T>;
