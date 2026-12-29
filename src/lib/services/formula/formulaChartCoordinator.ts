@@ -19,6 +19,10 @@ import {
   type SynthesizedFormulaBar,
 } from './formulaMath';
 import { isMonthlyTimeframe } from '../../utils/timeframeAdapter';
+import {
+  sharedSeriesCachePool,
+  type SeriesCachePool,
+} from '../seriesCachePool';
 
 export type FormulaLegCandleFetcher = (
   providerId: string,
@@ -101,21 +105,19 @@ export function getFormulaTimeframeMs(timeframe: string): number {
   }
 }
 
-interface CachedLegSeries {
-  bars: OhlcBar[];
-  fetchedAt: number;
-}
-
 export class FormulaChartCoordinator {
   private fetcher: FormulaLegCandleFetcher | null = null;
-  private legCache = new Map<string, CachedLegSeries>();
-  private inFlight = new Map<string, Promise<OhlcBar[]>>();
-  private metaCache = new Map<string, FormulaSnapshotMeta>();
+  private cachePool: SeriesCachePool;
   private now: () => number;
 
-  constructor(options?: { fetcher?: FormulaLegCandleFetcher; now?: () => number }) {
+  constructor(options?: {
+    fetcher?: FormulaLegCandleFetcher;
+    now?: () => number;
+    cachePool?: SeriesCachePool;
+  }) {
     this.fetcher = options?.fetcher ?? null;
     this.now = options?.now ?? (() => Date.now());
+    this.cachePool = options?.cachePool ?? sharedSeriesCachePool;
   }
 
   public setCandleFetcher(fetcher: FormulaLegCandleFetcher): void {
@@ -123,15 +125,14 @@ export class FormulaChartCoordinator {
   }
 
   public clearCache(): void {
-    this.legCache.clear();
-    this.inFlight.clear();
-    this.metaCache.clear();
+    this.cachePool.evictNamespace('formula-leg');
+    this.cachePool.evictNamespace('formula-meta');
   }
 
   public getFormulaSnapshotMeta(canonicalOrExpr: string): FormulaSnapshotMeta | null {
     const parsed = parseFormula(canonicalOrExpr);
     if (!parsed.ok) return null;
-    return this.metaCache.get(parsed.canonicalSymbol) ?? null;
+    return this.cachePool.get<FormulaSnapshotMeta>('formula-meta', parsed.canonicalSymbol) ?? null;
   }
 
   private async fetchLegBars(
@@ -144,42 +145,30 @@ export class FormulaChartCoordinator {
 
     const cacheKey = `${leg.providerId}:${leg.symbol}:${timeframe}:${Math.max(limit, 100)}`;
     const nowMs = this.now();
-    const cached = this.legCache.get(cacheKey);
-    if (!forceRefresh && cached && nowMs - cached.fetchedAt < LEG_CACHE_TTL_MS) {
-      return cached.bars;
-    }
 
-    const existing = this.inFlight.get(cacheKey);
-    if (existing) return existing;
-
-    const promise = (async () => {
-      try {
-        const raw = await this.fetcher!(leg.providerId, leg.symbol, timeframe, limit);
-        const normalized = (raw || [])
-          .filter((b) => b && Number.isFinite(b.time) && Number.isFinite(b.close))
-          .map((b) => ({
-            time: b.time < 10_000_000_000 ? b.time * 1000 : b.time,
-            open: Number.isFinite(b.open) ? b.open : b.close,
-            high: Number.isFinite(b.high) ? b.high : Math.max(b.open, b.close),
-            low: Number.isFinite(b.low) ? b.low : Math.min(b.open, b.close),
-            close: b.close,
-            volume: Number.isFinite(b.volume) ? b.volume : 0,
-          }))
-          .sort((a, b) => a.time - b.time);
-
-        if (normalized.length > 0) {
-          this.legCache.set(cacheKey, { bars: normalized, fetchedAt: this.now() });
+    return this.cachePool.getOrFetch<OhlcBar[]>(
+      'formula-leg',
+      cacheKey,
+      async () => {
+        try {
+          const raw = await this.fetcher!(leg.providerId, leg.symbol, timeframe, limit);
+          return (raw || [])
+            .filter((b) => b && Number.isFinite(b.time) && Number.isFinite(b.close))
+            .map((b) => ({
+              time: b.time < 10_000_000_000 ? b.time * 1000 : b.time,
+              open: Number.isFinite(b.open) ? b.open : b.close,
+              high: Number.isFinite(b.high) ? b.high : Math.max(b.open, b.close),
+              low: Number.isFinite(b.low) ? b.low : Math.min(b.open, b.close),
+              close: b.close,
+              volume: Number.isFinite(b.volume) ? b.volume : 0,
+            }))
+            .sort((a, b) => a.time - b.time);
+        } catch (_) {
+          return [];
         }
-        return normalized;
-      } catch (_) {
-        return cached?.bars ?? [];
-      } finally {
-        this.inFlight.delete(cacheKey);
-      }
-    })();
-
-    this.inFlight.set(cacheKey, promise);
-    return promise;
+      },
+      { force: forceRefresh, now: nowMs, ttlMs: LEG_CACHE_TTL_MS }
+    );
   }
 
   private updateMeta(
@@ -232,7 +221,7 @@ export class FormulaChartCoordinator {
       legs: legsMeta,
       updatedAt: this.now(),
     };
-    this.metaCache.set(parsed.canonicalSymbol, meta);
+    this.cachePool.set('formula-meta', parsed.canonicalSymbol, meta, { now: this.now() });
     return meta;
   }
 

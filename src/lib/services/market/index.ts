@@ -28,6 +28,7 @@ import { FormulaAdapter } from './adapters/formulaAdapter';
 import { sharedFormulaChartCoordinator } from '../formula/formulaChartCoordinator';
 import { normalizeTicker } from './constants';
 import { alertService } from '../alertService';
+import { sharedSeriesCachePool, type SeriesCachePool } from '../seriesCachePool';
 import { SymbolSearchEngine } from './symbolSearchService';
 import { isSectionToken } from '../watchlistUtils';
 import { resolveInstrumentIdentity } from '../instrumentIdentity';
@@ -128,8 +129,8 @@ export class MarketFeedService implements IMarketFeedService {
   private activeSymbolSubscribers = new Map<string, Set<TickerListener>>();
   private watchlistSubscribers = new Set<{ symbols: string[]; listener: WatchlistTickersListener }>();
 
-  // Cache ticker terkini dalam memori
-  private tickerCache = new Map<string, TickerInfo>();
+  // Cache ticker terkini dalam memori (bounded LRU di SeriesCachePool)
+  private cachePool: SeriesCachePool = sharedSeriesCachePool;
 
   // Feed Connection Guard state
   private consecutiveErrors = 0;
@@ -444,8 +445,8 @@ export class MarketFeedService implements IMarketFeedService {
     const norm = normalizeTicker(cleanSymbol || rawSymbol);
     const scopedKey = `${providerId}:${norm}`;
     return (
-      this.tickerCache.get(scopedKey) ||
-      (!rawSymbol.includes(':') ? this.tickerCache.get(norm) : undefined)
+      this.cachePool.get<TickerInfo>('ticker', scopedKey) ||
+      (!rawSymbol.includes(':') ? this.cachePool.get<TickerInfo>('ticker', norm) : undefined)
     );
   }
 
@@ -712,9 +713,9 @@ export class MarketFeedService implements IMarketFeedService {
     // 4. Update cache terisolasi per provider & notifikasi subscriber
     for (const entry of scopedCacheEntries) {
       if (entry.ticker && entry.ticker.price > 0) {
-        this.tickerCache.set(entry.key, entry.ticker);
+        this.cachePool.set('ticker', entry.key, entry.ticker);
         if (entry.writeLegacy) {
-          this.tickerCache.set(entry.legacyKey, entry.ticker);
+          this.cachePool.set('ticker', entry.legacyKey, entry.ticker);
         }
       }
     }
@@ -753,9 +754,9 @@ export class MarketFeedService implements IMarketFeedService {
       if (ticker && ticker.price > 0) {
         this.recordSuccess();
         const norm = normalizeTicker(querySym);
-        this.tickerCache.set(`${providerId}:${norm}`, ticker);
+        this.cachePool.set('ticker', `${providerId}:${norm}`, ticker);
         if (providerId === this.activeProviderId || !symbol.includes(':')) {
-          this.tickerCache.set(norm, ticker);
+          this.cachePool.set('ticker', norm, ticker);
         }
         alertService.evaluateAlerts(symbol, ticker.price, Date.now(), providerId);
         const listeners = this.activeSymbolSubscribers.get(symbol);
@@ -874,9 +875,9 @@ export class MarketFeedService implements IMarketFeedService {
 
     const ticker = await this.getAdapter(providerId).fetchTicker(querySym);
     if (ticker && ticker.price > 0) {
-      this.tickerCache.set(scopedKey, ticker);
+      this.cachePool.set('ticker', scopedKey, ticker);
       if (!hasPrefix || providerId === this.activeProviderId) {
-        this.tickerCache.set(norm, ticker);
+        this.cachePool.set('ticker', norm, ticker);
       }
     }
     return ticker;

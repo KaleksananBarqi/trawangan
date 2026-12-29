@@ -12,6 +12,7 @@ import { normalizeWorkspace } from '../src/lib/services/persistence/workspaceSch
 import { getProviderShortBadge } from '../src/lib/services/market/symbolSearchGrouping';
 import { formatWatchlistEntry } from '../src/lib/services/watchlistUtils';
 import { detectFormulaIntent, stripFormulaPrefix } from '../src/lib/services/formula/formulaExpressionEngine';
+import { createSeriesCachePool } from '../src/lib/services/seriesCachePool';
 
 describe('Formula Phase 2: Coordinator, Provider, Adapter & Routing Seams', () => {
   test('1. Coordinator mengambil leg lintas bursa secara paralel & menghitung rasio BTC/XAU + status carry-forward', async () => {
@@ -21,6 +22,7 @@ describe('Formula Phase 2: Coordinator, Provider, Adapter & Routing Seams', () =
 
     const coord = new FormulaChartCoordinator({
       now: () => t0 + 10 * h,
+      cachePool: createSeriesCachePool(),
       fetcher: async (providerId, symbol) => {
         called.push(`${providerId}:${symbol}`);
         if (providerId === 'binance' && symbol === 'BTCUSDT') {
@@ -70,6 +72,7 @@ describe('Formula Phase 2: Coordinator, Provider, Adapter & Routing Seams', () =
     const t0 = Date.UTC(2026, 11, 20, 0, 0, 0);
     const coord = new FormulaChartCoordinator({
       now: () => t0 + 3_600_000,
+      cachePool: createSeriesCachePool(),
       fetcher: async (_p, sym) => {
         if (sym === 'BTCUSDT') {
           return [

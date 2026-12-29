@@ -18,6 +18,7 @@ import {
 } from '../utils/timeframeAdapter';
 import { isTauriEnvironment } from '../utils/tauriEnv';
 import { canonicalizeMacroIndexSymbol } from './macroIndexCatalog';
+import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
 
 /** Rentang query bar yang diminta oleh Vela */
 export interface FetchSeriesRange {
@@ -62,7 +63,7 @@ export interface PineFetchSeriesAdapterOptions {
   sqliteLoader?: (symbol: string, timeframe: string, limit?: number) => Promise<Candle[]>;
   sqliteSaver?: (symbol: string, timeframe: string, candles: Candle[]) => Promise<void>;
   networkFetcher?: (symbol: string, interval: string, limit?: number) => Promise<Candle[]>;
-  inMemoryCache?: Map<string, { fetchedAt: number; bars: OHLCVBar[] }>;
+  cachePool?: SeriesCachePool;
   cacheTtlMs?: number;
   defaultProvider?: string;
 }
@@ -272,7 +273,7 @@ export function createPineFetchSeriesAdapter(
     sqliteLoader = defaultTauriSqliteLoader,
     sqliteSaver = defaultTauriSqliteSaver,
     networkFetcher = defaultMarketNetworkFetcher,
-    inMemoryCache = new Map<string, { fetchedAt: number; bars: OHLCVBar[] }>(),
+    cachePool = sharedSeriesCachePool,
     cacheTtlMs = 60_000,
     defaultProvider = 'binance',
   } = options;
@@ -290,65 +291,57 @@ export function createPineFetchSeriesAdapter(
     const skipSqliteCache = isSubMinuteTimeframe(tf);
     const cacheKey = `${parsed.providerId}:${parsed.cleanSymbol}:${tf}`;
     const requiredLimit = Math.max(100, Math.min(1000, range?.limit ?? 500));
-
-    // ─── 1. Cek In-Memory Cache (Tier 1) ───
-    const memHit = inMemoryCache.get(cacheKey);
-    const now = Date.now();
     const effectiveTtlMs = skipSqliteCache ? Math.min(cacheTtlMs, 5_000) : cacheTtlMs;
-    if (memHit && now - memHit.fetchedAt < effectiveTtlMs && memHit.bars.length > 0) {
-      return applyRangeBounds(memHit.bars, range);
-    }
 
-    // ─── 2. Cek SQLite Kline Cache (Tier 2, dilewati untuk timeframe < 1m agar DB tidak membengkak) ───
-    let loadedFromSqlite: Candle[] = [];
-    const providerSymbolKey = `${parsed.providerId}:${parsed.cleanSymbol}`;
-    if (!skipSqliteCache) {
-      try {
-        // Coba cari dengan format canonical `${providerId}:${cleanSymbol}` terlebih dahulu
-        loadedFromSqlite = await sqliteLoader(providerSymbolKey, tf, requiredLimit);
-        if (!loadedFromSqlite || loadedFromSqlite.length === 0) {
-          // Fallback coba cari bare cleanSymbol bila disimpan tanpa prefix
-          loadedFromSqlite = await sqliteLoader(parsed.cleanSymbol, tf, requiredLimit);
+    // Tier 1 (in-memory LRU + singleflight) menyatukan permintaan paralel dari multi-indikator
+    const bars = await cachePool.getOrFetch<OHLCVBar[]>(
+      'pine-series',
+      cacheKey,
+      async () => {
+        // ─── 2. Cek SQLite Kline Cache (Tier 2, dilewati untuk timeframe < 1m agar DB tidak membengkak) ───
+        let loadedFromSqlite: Candle[] = [];
+        const providerSymbolKey = `${parsed.providerId}:${parsed.cleanSymbol}`;
+        if (!skipSqliteCache) {
+          try {
+            // Coba cari dengan format canonical `${providerId}:${cleanSymbol}` terlebih dahulu
+            loadedFromSqlite = await sqliteLoader(providerSymbolKey, tf, requiredLimit);
+            if (!loadedFromSqlite || loadedFromSqlite.length === 0) {
+              // Fallback coba cari bare cleanSymbol untuk kompatibilitas DB lama
+              loadedFromSqlite = await sqliteLoader(parsed.cleanSymbol, tf, requiredLimit);
+            }
+          } catch {
+            loadedFromSqlite = [];
+          }
         }
-      } catch {
-        loadedFromSqlite = [];
-      }
-    }
 
-    if (loadedFromSqlite && loadedFromSqlite.length > 0) {
-      const bars = loadedFromSqlite.map(toOHLCVBar);
-      inMemoryCache.set(cacheKey, { fetchedAt: now, bars });
-      return applyRangeBounds(bars, range);
-    }
-
-    // ─── 3. Fallback Jaringan Market Feed / Universal Fetch (Tier 3) ───
-    const lookupSymbol = `${parsed.providerId}:${parsed.cleanSymbol}`;
-    let fetchedCandles: Candle[] = [];
-    try {
-      fetchedCandles = await networkFetcher(lookupSymbol, exchangeInterval, requiredLimit);
-    } catch (err) {
-      console.warn(`[PineSeriesAdapter] Network fetcher gagal untuk ${lookupSymbol}:`, err);
-      fetchedCandles = [];
-    }
-
-    if (fetchedCandles && fetchedCandles.length > 0) {
-      const bars = fetchedCandles.map(toOHLCVBar);
-
-      // Simpan ke SQLite cache hanya untuk timeframe >= 1m
-      if (!skipSqliteCache) {
-        void sqliteSaver(providerSymbolKey, tf, fetchedCandles).catch(() => {});
-        if (parsed.cleanSymbol !== providerSymbolKey) {
-          void sqliteSaver(parsed.cleanSymbol, tf, fetchedCandles).catch(() => {});
+        if (loadedFromSqlite && loadedFromSqlite.length > 0) {
+          return loadedFromSqlite.map(toOHLCVBar);
         }
-      }
 
-      // Simpan ke memory cache
-      inMemoryCache.set(cacheKey, { fetchedAt: now, bars });
+        // ─── 3. Fallback Jaringan Market Feed / Universal Fetch (Tier 3) ───
+        const lookupSymbol = `${parsed.providerId}:${parsed.cleanSymbol}`;
+        let fetchedCandles: Candle[] = [];
+        try {
+          fetchedCandles = await networkFetcher(lookupSymbol, exchangeInterval, requiredLimit);
+        } catch (err) {
+          console.warn(`[PineSeriesAdapter] Network fetcher gagal untuk ${lookupSymbol}:`, err);
+          fetchedCandles = [];
+        }
 
-      return applyRangeBounds(bars, range);
-    }
+        if (fetchedCandles && fetchedCandles.length > 0) {
+          // Simpan satu kali dengan key kanonik agar DB dan page cache SQLite tidak terduplikasi
+          if (!skipSqliteCache) {
+            void sqliteSaver(providerSymbolKey, tf, fetchedCandles).catch(() => {});
+          }
+          return fetchedCandles.map(toOHLCVBar);
+        }
 
-    return [];
+        return [];
+      },
+      { ttlMs: effectiveTtlMs }
+    );
+
+    return bars.length > 0 ? applyRangeBounds(bars, range) : [];
   };
 }
 
