@@ -415,3 +415,104 @@ export function reconcilePaneTopology(chart: any, native: any, entries: PaneLayo
     console.warn('[ChartPaneTopology] Gagal rekonsiliasi topologi pane:', err);
   }
 }
+
+export interface PaneLayoutTracker {
+  /** Mengembalikan true jika layout berubah dibanding baseline terakhir untuk cell ini; false jika pertama kali dicatat atau sama. */
+  recordAndDetectChange(cell: object, current: readonly PaneLayoutEntry[]): boolean;
+  /** Menyimpan baseline tanpa menandai perubahan (dipakai saat init/restore). */
+  setBaseline(cell: object, baseline: readonly PaneLayoutEntry[]): void;
+  hasBaseline(cell: object): boolean;
+  reset(): void;
+}
+
+const DEFAULT_PANE_WEIGHT_EPSILON = 1e-4;
+
+function clonePaneLayoutSnapshot(entries: readonly PaneLayoutEntry[]): PaneLayoutEntry[] {
+  return entries.map((entry) => ({
+    signature: entry.signature,
+    weight: entry.weight,
+    collapsed: Boolean(entry.collapsed),
+    ...(entry.indicators
+      ? {
+          indicators: entry.indicators.map((m) => ({
+            title: m.title,
+            ...(m.nativeType !== undefined ? { nativeType: m.nativeType } : {}),
+            ownScale: Boolean(m.ownScale),
+          })),
+        }
+      : {}),
+  }));
+}
+
+/**
+ * Membandingkan dua snapshot layout pane secara struktural tanpa serialisasi JSON.
+ * Perubahan `weight` di dalam `weightEpsilon` diabaikan untuk menyerap derau float resize.
+ */
+export function arePaneLayoutsEqual(
+  a: readonly PaneLayoutEntry[] | undefined,
+  b: readonly PaneLayoutEntry[] | undefined,
+  weightEpsilon: number = DEFAULT_PANE_WEIGHT_EPSILON
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.length !== b.length) return false;
+
+  for (let i = 0; i < a.length; i++) {
+    const entryA = a[i];
+    const entryB = b[i];
+    if (entryA.signature !== entryB.signature) return false;
+    if (Boolean(entryA.collapsed) !== Boolean(entryB.collapsed)) return false;
+    if (Math.abs(entryA.weight - entryB.weight) > weightEpsilon) return false;
+
+    const indA = entryA.indicators ?? [];
+    const indB = entryB.indicators ?? [];
+    if (indA.length !== indB.length) return false;
+
+    for (let j = 0; j < indA.length; j++) {
+      const mA = indA[j];
+      const mB = indB[j];
+      if (mA.title !== mB.title) return false;
+      if (mA.nativeType !== mB.nativeType) return false;
+      if (Boolean(mA.ownScale) !== Boolean(mB.ownScale)) return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Membuat pelacak perubahan layout pane per cell berbasis WeakMap sehingga
+ * baseline otomatis di-GC saat objek cell Vela dihancurkan.
+ */
+export function createPaneLayoutTracker(
+  weightEpsilon: number = DEFAULT_PANE_WEIGHT_EPSILON
+): PaneLayoutTracker {
+  let baselines = new WeakMap<object, PaneLayoutEntry[]>();
+
+  return {
+    recordAndDetectChange(cell: object, current: readonly PaneLayoutEntry[]): boolean {
+      const prev = baselines.get(cell);
+      if (prev === undefined) {
+        baselines.set(cell, clonePaneLayoutSnapshot(current));
+        return false;
+      }
+      if (arePaneLayoutsEqual(prev, current, weightEpsilon)) {
+        return false;
+      }
+      baselines.set(cell, clonePaneLayoutSnapshot(current));
+      return true;
+    },
+
+    setBaseline(cell: object, baseline: readonly PaneLayoutEntry[]): void {
+      baselines.set(cell, clonePaneLayoutSnapshot(baseline));
+    },
+
+    hasBaseline(cell: object): boolean {
+      return baselines.has(cell);
+    },
+
+    reset(): void {
+      baselines = new WeakMap();
+    },
+  };
+}
