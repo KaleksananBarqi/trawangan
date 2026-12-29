@@ -1,7 +1,7 @@
 # 0039. Editor Teks Drawing Satu Pintu dan Patch Terkelola Renderer `@luxalgo/vela@0.8.3`
 
 ## Status
-Diterima (*Accepted*), 27 Desember 2026. Memperluas dan menggantikan sebagian keterbatasan batas renderer serta setup dual-UI pada [ADR-0038](./0038-unified-drawing-typography-contract.md).
+Diterima (*Accepted*), 27 Desember 2026. Diamandemen 29 Desember 2026 (Sinkronisasi Tipografi Metrik Kanvas `V6`). Memperluas dan menggantikan sebagian keterbatasan batas renderer serta setup dual-UI pada [ADR-0038](./0038-unified-drawing-typography-contract.md).
 
 ## Konteks
 Setelah kontrak tipografi `NormalizedDrawingText` diperkenalkan di [ADR-0038](./0038-unified-drawing-typography-contract.md), audit pada kode `trawangan` dan bundle `@luxalgo/vela@0.8.3` (`dist/chunk-HMHA733L.js`) mengidentifikasi dua lapisan masalah yang membuat pengalaman teks drawing tetap tidak konsisten:
@@ -62,3 +62,26 @@ Selain itu, pemetaan `resolveDrawingStylePatchFromText()` sebelumnya masih ikut 
   3. Jalankan `node scripts/patch-vela-drawing-text.mjs` lalu `npm run check:vela-patch` hingga lulus dalam mode `--verify --strict`.
   4. Jalankan `tests/patchVelaDrawingText.test.ts` dan seluruh `npm test` untuk memverifikasi idempotensi serta perilaku `resolveTextFontSize`/`labelLayout`/`paintLabel`.
   5. Lakukan QA visual singkat pada `box`, `hline`, `trendline`, `text`, dan `callout` di tema gelap maupun terang serta verifikasi hasil `capture_chart_snapshot`.
+
+## Amandemen (29 Desember 2026): Sinkronisasi Tipografi Metrik Kanvas (`V6`)
+### Konteks Tambahan
+Audit lanjutan pada seluruh pemanggilan `ctx.font` di `node_modules/@luxalgo/vela/dist/chunk-HMHA733L.js` menemukan bahwa meskipun sumbu harga/waktu sudah mengikuti `appSettings.fontSize` (`themeObj.fontSize`), label metrik otomatis dan alat gambar kanvas masih terpecah menjadi tiga jalur yang tidak konsisten:
+1. `paintPosition` (`LONG · R:R`, `Target`, `Stop`, `lossSize`), `paintMeasureBox`, `paintPriceNote`, dan `paintPriceLabel` jatuh ke fallback `"normal"` (`14px`) saat `d.text.fontSize` tidak diset, sehingga tampil jomplang dibanding sumbu harga `12px`.
+2. `paintRegressionChannel` (`11px`), `paintMagnifier` (`10px`/`11px`), `paintPlacementHint` (`11px`), `paintPattern` (`bold 12px`/`11px`), `paintInfoLine` (`11px monospace`, tanpa parameter `theme`), `paintTrendAngle` (`11px`), dan Quick Measure (`12px`) masih menggunakan ukuran piksel serta tinggi badge statis yang di-hardcode.
+3. `paintFibRatios`, `paintRadialFib`, dan `paintMachFigure` menggunakan `namedFontSize(d.numbersSize | d.labelsSize | "small")` tanpa diskalakan terhadap `theme.fontSize`.
+
+### Keputusan Amandemen
+1. **Baseline Tunggal dari `theme.fontSize` (`appSettings.fontSize`):**
+   - Menambahkan helper terpusat di patch `V6` (`/* TRAWANGAN_VELA_TEXT_PATCH_V6 */`) pada `scripts/patch-vela-drawing-text.mjs`:
+     - `resolveThemeBaseFontSize(theme)`: membaca `theme?.fontSize` dengan clamp aman (`9-32`, fallback `12`).
+     - `resolveCanvasMetricFontSize(theme, delta = 0)`: menghitung ukuran teks metrik kanvas proporsional (`Math.max(9, Math.min(32, Math.round(base + delta)))`).
+     - `resolveProportionalNamedFontSize(namedSize, theme)`: menskalakan enum `namedFontSize` pada Fibonacci, Radial Fib, Gann, dan Mach dengan faktor `base / 12` (clamp `9-32`), sehingga opsi ukuran per-tool tetap berfungsi secara proporsional lintas resolusi layar.
+     - `resolveTextFontSize(text, fallbackSize, theme)`: jika `text?.fontSize` eksplisit ada, pakai nilai override tersebut (`8-48`); jika tidak ada, gunakan `theme?.fontSize` bila `fallbackSize` kosong/metrik, atau fallback proporsional agar objek metrik tanpa override otomatis mengikuti `appSettings.fontSize`.
+2. **Prioritas Override Per-Objek vs Semantik Teks Manual:**
+   - Objek metrik (`PositionTool`, `MeasureBox`, `PriceNote`, `PriceLabel`, termasuk hasil plot Trading Plan dan MCP) membiarkan `d.text.fontSize` tetap `undefined` secara default agar selalu reaktif terhadap slider `appSettings.fontSize`, namun tetap menghormati `d.text.fontSize` jika pengguna sengaja melakukan override.
+   - Teks manual baru (`box`, `hline`, `trendline`, `callout`, `note`, `signpost`, `text`) mengambil nilai awal dari `appSettings.fontSize` saat dibuat lalu menguncinya di `d.text.fontSize` agar tata letak analisis tersimpan tidak bergeser ketika ukuran huruf UI diubah di kemudian hari.
+3. **Dimensi Badge Dinamis & Propagasi `monoFontFamily`:**
+   - `ChartVisualChromeCoordinator` menambahkan `resolveCanvasMonoFontFamily()` (`--font-mono`) dan meneruskan `monoFontFamily` ke `themeObj`.
+   - `paintInfoLine` menerima `theme` dari pemanggilnya, memakai `theme.monoFontFamily || "monospace"`, dan bersama `paintRegressionChannel`, `paintMagnifier`, `paintPlacementHint`, serta Quick Measure menghitung tinggi/padding kotak badge secara dinamis dari `fs` agar teks tidak terpotong pada `14px-16px`.
+4. **Guard Kepadatan Label pada `paintPosition`:**
+   - `paintPosition` menyembunyikan label `Target` / `Stop` secara otomatis ketika tinggi zona tidak cukup memuat satu baris teks (`zoneH < lh + 4`) atau lebar kotak terlalu sempit, serta menghitung jarak header secara proporsional terhadap `fs` agar tidak menabrak garis batas atas.

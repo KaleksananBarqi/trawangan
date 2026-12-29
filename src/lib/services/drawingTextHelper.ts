@@ -28,6 +28,28 @@ export interface NormalizedDrawingText {
 }
 
 /**
+ * Hasil normalisasi teks drawing yang mengizinkan `fontSize`/`size` tetap `undefined`
+ * pada objek metrik agar tetap reaktif terhadap `appSettings.fontSize`.
+ */
+export type NormalizedDrawingTextForType = Omit<NormalizedDrawingText, 'fontSize' | 'size'> & {
+  fontSize?: number;
+  size?: VelaTextSize;
+};
+
+/**
+ * Daftar tipe objek metrik yang tipografinya otomatis mengikuti `appSettings.fontSize`
+ * selama pengguna tidak menetapkan override `text.fontSize` secara eksplisit.
+ */
+export const METRIC_DRAWING_TYPES: ReadonlySet<string> = new Set([
+  'position',
+  'longposition',
+  'shortposition',
+  'datepricerange',
+  'pricenote',
+  'pricelabel',
+]);
+
+/**
  * Daftar tipe drawing yang menampilkan kontrol tipografi teks seragam di UI.
  */
 export const TEXT_CAPABLE_DRAWING_TYPES: ReadonlySet<string> = new Set([
@@ -204,6 +226,29 @@ export function isTextCapableDrawingType(type: string | null | undefined): boole
 }
 
 /**
+ * Memeriksa apakah tipe drawing termasuk objek metrik dengan ukuran font reaktif terhadap tema.
+ */
+export function isMetricDrawingType(type: string | null | undefined): boolean {
+  if (!type || typeof type !== 'string') return false;
+  return METRIC_DRAWING_TYPES.has(type.trim().toLowerCase());
+}
+
+/**
+ * Memeriksa apakah objek teks memiliki override `fontSize` atau `size` eksplisit (selain `'auto'`).
+ */
+export function hasExplicitDrawingFontSize(text: unknown): boolean {
+  if (!text || typeof text !== 'object') return false;
+  const obj = text as Record<string, unknown>;
+  if (parsePixelLikeSize(obj.fontSize) !== null) return true;
+  if (parsePixelLikeSize(obj.size) !== null) return true;
+  if (typeof obj.size === 'string') {
+    const clean = obj.size.trim().toLowerCase();
+    return clean !== 'auto' && isValidVelaTextSize(clean);
+  }
+  return false;
+}
+
+/**
  * Memeriksa apakah tipe drawing memetakan background & border teks ke `drawing.style` (khusus tipe plat/gelembung).
  */
 export function supportsStyleBackground(type: string | null | undefined): boolean {
@@ -373,25 +418,22 @@ function normalizeBorderWidth(value: unknown): number | undefined {
  */
 export function normalizeDrawingText(
   raw: unknown,
-  existing?: unknown
+  existing?: unknown,
+  defaultFontSize: number = DEFAULT_DRAWING_FONT_SIZE
 ): NormalizedDrawingText {
+  const resolvedDefaultFontSize = clampDrawingFontSize(defaultFontSize);
+  const initialBase: NormalizedDrawingText = {
+    value: '',
+    fontSize: resolvedDefaultFontSize,
+    size: fontSizeToVelaSize(resolvedDefaultFontSize),
+    hAlign: 'left',
+    vAlign: 'top',
+  };
   const baseObj =
     existing && typeof existing === 'object' ? (existing as Record<string, unknown>) : null;
   const base: NormalizedDrawingText = baseObj
-    ? normalizeSingleTextObject(baseObj, {
-        value: '',
-        fontSize: DEFAULT_DRAWING_FONT_SIZE,
-        size: fontSizeToVelaSize(DEFAULT_DRAWING_FONT_SIZE),
-        hAlign: 'left',
-        vAlign: 'top',
-      })
-    : {
-        value: '',
-        fontSize: DEFAULT_DRAWING_FONT_SIZE,
-        size: fontSizeToVelaSize(DEFAULT_DRAWING_FONT_SIZE),
-        hAlign: 'left',
-        vAlign: 'top',
-      };
+    ? normalizeSingleTextObject(baseObj, initialBase)
+    : initialBase;
 
   if (raw === undefined || raw === null) {
     return base;
@@ -409,6 +451,33 @@ export function normalizeDrawingText(
   }
 
   return normalizeSingleTextObject(raw as Record<string, unknown>, base);
+}
+
+/**
+ * Menormalisasi teks drawing dengan membedakan semantik teks manual vs objek metrik:
+ * - Untuk teks manual (non-metrik), `fontSize` dan `size` selalu terisi (default ke `defaultFontSize`).
+ * - Untuk objek metrik (`position`, `longposition`, `shortposition`, `datepricerange`, `pricenote`, `pricelabel`),
+ *   `fontSize` dan `size` dibiarkan `undefined` bila tidak diset eksplisit pada `raw` maupun `existing`
+ *   agar tetap reaktif terhadap `appSettings.fontSize`.
+ */
+export function normalizeDrawingTextForType(
+  drawingType: string | null | undefined,
+  raw: unknown,
+  existing?: unknown,
+  defaultFontSize: number = DEFAULT_DRAWING_FONT_SIZE
+): NormalizedDrawingTextForType {
+  const normalized = normalizeDrawingText(raw, existing, defaultFontSize);
+  if (
+    isMetricDrawingType(drawingType) &&
+    !hasExplicitDrawingFontSize(raw) &&
+    !hasExplicitDrawingFontSize(existing)
+  ) {
+    const reactive: NormalizedDrawingTextForType = { ...normalized };
+    delete reactive.fontSize;
+    delete reactive.size;
+    return reactive;
+  }
+  return normalized;
 }
 
 function normalizeSingleTextObject(
@@ -550,7 +619,7 @@ export function hasExplicitTextBackground(text: unknown): boolean {
  */
 export function resolveDrawingStylePatchFromText(
   drawingType: string | null | undefined,
-  text: NormalizedDrawingText,
+  text: NormalizedDrawingText | NormalizedDrawingTextForType,
   existingStyle?: Record<string, unknown> | null
 ): Record<string, unknown> | null {
   const cleanType = typeof drawingType === 'string' ? drawingType.trim().toLowerCase() : '';

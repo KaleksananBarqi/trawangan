@@ -505,4 +505,69 @@ describe('Issue #246 & #240: Drawing Templates Persistence, Domain Service & Con
     assert.equal(savedCtx.text.vAlign, 'bottom');
     assert.equal(savedCtx.style.fillColor, 'transparent');
   });
+
+  it('9. ChartDrawingController: objek metrik tidak diam-diam mengunci fontSize: 12 saat createDrawing atau updateDrawingText non-fontSize', async () => {
+    const adapter = new InMemoryLocalStorageAdapter({ memoryOnly: true });
+    const persistence = new PersistenceService(adapter);
+    await persistence.bootstrap();
+    const templateSvc = new DrawingTemplateService(persistence);
+    const store: any[] = [];
+    const mockChart = {
+      on() {},
+      off() {},
+      drawings: {
+        all: () => store,
+        get: (id: string) => store.find((d) => d.id === id) || null,
+        toJSON: () => ({ version: 1, drawings: store }),
+        create: (init: any) => {
+          const item = { id: init.id || `dw_${store.length + 1}`, ...init };
+          store.push(item);
+          return item;
+        },
+        update: (id: string, patch: any) => {
+          const target = store.find((d) => d.id === id);
+          if (!target) return;
+          if (patch.style) target.style = { ...(target.style || {}), ...patch.style };
+          if (patch.text !== undefined) target.text = { ...patch.text };
+        },
+      },
+    };
+    const mockWorkspace = {
+      active: { symbol: 'ETHUSDT', timeframe: '15m', providerId: 'binance', chart: mockChart },
+      cells: () => [{ symbol: 'ETHUSDT', timeframe: '15m', providerId: 'binance', chart: mockChart }],
+    };
+
+    const controller = new ChartDrawingController(persistence, templateSvc);
+    controller.attachWorkspace(mockWorkspace as any, () => 'ETHUSDT', () => '15m', () => 'binance', () => 'default_workspace');
+
+    const pos = controller.createDrawing({
+      type: 'position',
+      anchors: [
+        { time: 1000, price: 3000 },
+        { time: 2000, price: 2950 },
+        { time: 2000, price: 3150 },
+      ],
+      text: { value: 'Setup A' },
+    } as any);
+    assert.ok(pos?.id);
+    const savedPos = store.find((d) => d.id === pos.id);
+    assert.equal(savedPos.text.value, 'Setup A');
+    assert.equal(savedPos.text.fontSize, undefined, 'position baru tidak boleh mengunci fontSize');
+    assert.equal(savedPos.text.size, undefined, 'position baru tidak boleh mengunci size');
+
+    // Mengedit isi teks/warna tanpa menyentuh ukuran tidak boleh mengunci fontSize
+    controller.updateDrawingText(pos.id, { value: 'Setup A Revisi', color: '#FDE047' });
+    assert.equal(savedPos.text.value, 'Setup A Revisi');
+    assert.equal(savedPos.text.color, '#FDE047');
+    assert.equal(savedPos.text.fontSize, undefined);
+    assert.equal(savedPos.text.size, undefined);
+
+    // Override eksplisit tetap disimpan dan dipertahankan saat edit teks berikutnya
+    controller.updateDrawingText(pos.id, { fontSize: 16 });
+    assert.equal(savedPos.text.fontSize, 16);
+    assert.equal(savedPos.text.size, 'large');
+    controller.updateDrawingText(pos.id, { value: 'Setup A Final' });
+    assert.equal(savedPos.text.fontSize, 16);
+    assert.equal(savedPos.text.size, 'large');
+  });
 });

@@ -14,6 +14,12 @@
  * 4. Memutakhirkan `paintLabel(ctx, d, proj, theme)` untuk font presisi, word-wrap,
  *    clipping, serta Text Background Pill opsional dengan border tipis.
  * 5. Menambahkan hook event `trawangan:edit-drawing-text` pada `UserDrawingController.dblClick`.
+ * 6. (V6) Menyelaraskan teks metrik & anotasi otomatis kanvas (`paintPosition`,
+ *    `paintMeasureBox`, `paintPriceNote`, `paintPriceLabel`, `paintFibRatios`,
+ *    `paintRadialFib`, `paintMachFigure`, `paintRegressionChannel`, `paintMagnifier`,
+ *    `paintMagnifierNotice`, `paintPlacementHint`, `paintPattern`, `paintInfoLine`,
+ *    `paintTrendAngle`, dan Quick Measure) ke baseline `theme.fontSize` serta
+ *    `theme.monoFontFamily` dengan dimensi badge dinamis dan guard zona sempit.
  */
 
 import fs from 'node:fs';
@@ -24,7 +30,8 @@ export const LEGACY_PATCH_MARKER_V1 = '/* TRAWANGAN_VELA_TEXT_PATCH_V1 */';
 export const LEGACY_PATCH_MARKER_V2 = '/* TRAWANGAN_VELA_TEXT_PATCH_V2 */';
 export const LEGACY_PATCH_MARKER_V3 = '/* TRAWANGAN_VELA_TEXT_PATCH_V3 */';
 export const LEGACY_PATCH_MARKER_V4 = '/* TRAWANGAN_VELA_TEXT_PATCH_V4 */';
-export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V5 */';
+export const LEGACY_PATCH_MARKER_V5 = '/* TRAWANGAN_VELA_TEXT_PATCH_V5 */';
+export const PATCH_MARKER = '/* TRAWANGAN_VELA_TEXT_PATCH_V6 */';
 export const EXPECTED_VELA_VERSION = '0.8.3';
 
 const DEFAULT_CHUNK_REL = path.join('node_modules', '@luxalgo', 'vela', 'dist', 'chunk-HMHA733L.js');
@@ -256,7 +263,7 @@ function labelLayout(d, proj, ctx) {
       const maxX = Math.max(pts[0][0], pts[1][0]);
       const minY = Math.min(pts[0][1], pts[1][1]);
       const maxY = Math.max(pts[0][1], pts[1][1]);
-      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx, d.type === "datepricerange" ? "top" : "center");
+      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx);
     }
     case "circle": {
       if (pts.length < 2) return null;
@@ -660,24 +667,393 @@ const NEW_V5_HRAY_BLOCK = `      const leftX = paneW !== null ? Math.max(paneX +
 const OLD_V4_MULTI_RET = `      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx);`;
 const NEW_V5_MULTI_RET = `      return labelLayoutBox(minX, minY, maxX, maxY, text, lh, linesCount, ctx, d.type === "datepricerange" ? "top" : "center");`;
 
+const OLD_V5_RESOLVE_FONT_SIZE = `function resolveTextFontSize(text, fallbackSize = "normal") {
+  const raw = text?.fontSize;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.max(8, Math.min(48, Math.round(raw)));
+  }
+  return namedFontSize(text?.size ?? fallbackSize) || 14;
+}`;
+
+const NEW_V6_FONT_HELPERS = `function resolveThemeBaseFontSize(theme) {
+  const raw = theme?.fontSize;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.max(9, Math.min(32, Math.round(raw)));
+  }
+  return 12;
+}
+function resolveCanvasMetricFontSize(theme, delta = 0) {
+  return Math.max(9, Math.min(32, Math.round(resolveThemeBaseFontSize(theme) + delta)));
+}
+function resolveProportionalNamedFontSize(size, theme, fallbackSize = "small") {
+  const basePx = namedFontSize(size) || namedFontSize(fallbackSize) || 12;
+  return Math.max(9, Math.min(32, Math.round(basePx * (resolveThemeBaseFontSize(theme) / 12))));
+}
+function resolveTextFontSize(text, fallbackSize = "normal", theme = null) {
+  const raw = text?.fontSize;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.max(8, Math.min(48, Math.round(raw)));
+  }
+  if (fallbackSize === "metric") {
+    return resolveThemeBaseFontSize(theme);
+  }
+  return namedFontSize(text?.size ?? fallbackSize) || resolveThemeBaseFontSize(theme);
+}
+function resolveLabelFontSize(d, text, theme = null) {
+  const type = typeof d?.type === "string" ? d.type.toLowerCase() : "";
+  const isMetric =
+    type === "datepricerange" ||
+    type === "position" ||
+    type === "longposition" ||
+    type === "shortposition" ||
+    type === "pricenote" ||
+    type === "pricelabel";
+  return resolveTextFontSize(text, isMetric ? "metric" : "normal", theme);
+}`;
+
+// Jumlah callsite `resolveTextFontSize` yang diharapkan pasca-upgrade V6:
+// - 3 normal: paintBubble, measureText, inlineEditorCss
+// - 2 metric (text): paintPriceNote, paintPriceLabel
+// - 2 metric (d.text): paintPosition, paintMeasureBox
+const EXPECTED_NORMAL_CALLSITE_FS_V6_COUNT = 3;
+const EXPECTED_METRIC_CALLSITE_FS_V6_COUNT = 2;
+const EXPECTED_D_METRIC_CALLSITE_FS_V6_COUNT = 2;
+
+const NEW_V6_NORMAL_TEXT_FS = 'const fs = resolveTextFontSize(text, "normal");';
+const NEW_V6_METRIC_TEXT_FS = 'const fs = resolveTextFontSize(text, "metric", theme);';
+const NEW_V6_METRIC_D_TEXT_FS = 'const fs = resolveTextFontSize(d.text, "metric", theme);';
+
+const OLD_V5_PAINT_LABEL_FS = `  paintLabel(ctx, d, proj, theme) {
+    const text = d.text;
+    if (!text || !text.value || d.id === this.targets.mutedLabel) return;
+    const fs = resolveTextFontSize(text);
+    const lh = labelLineHeight(fs);
+    ctx.save();
+    ctx.font = \`\${text.bold ? "bold " : ""}\${text.italic ? "italic " : ""}\${fs}px \${theme.fontFamily}\`;
+    const layout = labelLayout(d, proj, ctx);`;
+
+const NEW_V6_PAINT_LABEL_FS = `  paintLabel(ctx, d, proj, theme) {
+    const text = d.text;
+    if (!text || !text.value || d.id === this.targets.mutedLabel) return;
+    const fs = resolveLabelFontSize(d, text, theme);
+    const lh = labelLineHeight(fs);
+    ctx.save();
+    ctx.font = \`\${text.bold ? "bold " : ""}\${text.italic ? "italic " : ""}\${fs}px \${theme.fontFamily}\`;
+    const layout = labelLayout(d, proj, ctx, theme);`;
+
+const OLD_V5_LABEL_LAYOUT_SIG = `function labelLayout(d, proj, ctx) {
+  const text = d.text;
+  if (!text) return null;
+  const pts = d.handlePoints(proj);
+  const rawLines = String(text.value ?? "").split("\\n");
+  const linesCount = Math.max(1, rawLines.length);
+  const lh = labelLineHeight(resolveTextFontSize(text));`;
+
+const NEW_V6_LABEL_LAYOUT_SIG = `function labelLayout(d, proj, ctx, theme = null) {
+  const text = d.text;
+  if (!text) return null;
+  const pts = d.handlePoints(proj);
+  const rawLines = String(text.value ?? "").split("\\n");
+  const linesCount = Math.max(1, rawLines.length);
+  const lh = labelLineHeight(resolveLabelFontSize(d, text, theme));`;
+
+const OLD_V5_POSITION_TEXT = `    const fs = resolveTextFontSize(d.text, "normal");
+    ctx.fillStyle = d.text?.color ?? theme.textColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = \`\${fs}px \${theme.fontFamily}\`;
+    const cx = x1 + w / 2;
+    const topY = Math.min(ey, sy, ty) - 9;
+    if (d.showHeader) ctx.fillText(d.headerLabel(), cx, d.showLossSize ? topY - Math.round(fs * 1.15) : topY);
+    ctx.font = \`\${Math.max(10, fs - 1)}px \${theme.fontFamily}\`;
+    if (d.showLossSize) ctx.fillText(d.lossSizeLabel(), cx, topY);
+    if (d.showTargetLabel) ctx.fillText(d.targetLabel(), cx, (ey + ty) / 2);
+    if (d.showStopLabel) ctx.fillText(d.stopLabel(), cx, (ey + sy) / 2);`;
+
+const NEW_V6_POSITION_TEXT = `    const fs = resolveTextFontSize(d.text, "metric", theme);
+    const subFs = Math.max(9, fs - 1);
+    ctx.fillStyle = d.text?.color ?? theme.textColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = \`\${fs}px \${theme.fontFamily}\`;
+    const cx = x1 + w / 2;
+    const headerGap = Math.max(7, Math.round(fs * 0.75));
+    const topY = Math.min(ey, sy, ty) - headerGap;
+    if (d.showHeader) ctx.fillText(d.headerLabel(), cx, d.showLossSize ? topY - Math.round(fs * 1.15) : topY);
+    ctx.font = \`\${subFs}px \${theme.fontFamily}\`;
+    if (d.showLossSize) ctx.fillText(d.lossSizeLabel(), cx, topY);
+    const profitH = Math.abs(ty - ey);
+    const lossH = Math.abs(sy - ey);
+    const minZoneH = Math.round(subFs * 1.35) + 4;
+    const minZoneW = 48;
+    if (d.showTargetLabel && profitH >= minZoneH && w >= minZoneW) ctx.fillText(d.targetLabel(), cx, (ey + ty) / 2);
+    if (d.showStopLabel && lossH >= minZoneH && w >= minZoneW) ctx.fillText(d.stopLabel(), cx, (ey + sy) / 2);`;
+
+const OLD_V5_PRICE_TAG_FS = `    const priceStr = formatPriceTag(a.price);
+    const text = d.text;
+    const fs = resolveTextFontSize(text, "normal");`;
+
+const NEW_V6_PRICE_TAG_FS = `    const priceStr = formatPriceTag(a.price);
+    const text = d.text;
+    const fs = resolveTextFontSize(text, "metric", theme);`;
+
+const OLD_V5_FIB_NUM = 'const numFont = `${namedFontSize(d.numbersSize)}px ${theme.fontFamily}`;';
+const NEW_V6_FIB_NUM = 'const numFont = `${resolveProportionalNamedFontSize(d.numbersSize, theme, "small")}px ${theme.fontFamily}`;';
+const OLD_V5_FIB_LBL = 'const lblFont = `${namedFontSize(d.labelsSize)}px ${theme.fontFamily}`;';
+const NEW_V6_FIB_LBL = 'const lblFont = `${resolveProportionalNamedFontSize(d.labelsSize, theme, "small")}px ${theme.fontFamily}`;';
+const OLD_V5_RADIAL_FONT = 'const font = `${namedFontSize(d.numbersSize)}px ${theme.fontFamily}`;';
+const NEW_V6_RADIAL_FONT = 'const font = `${resolveProportionalNamedFontSize(d.numbersSize, theme, "small")}px ${theme.fontFamily}`;';
+const OLD_V5_MACH_FONT = 'const font = `${namedFontSize("small")}px ${theme.fontFamily}`;';
+const NEW_V6_MACH_FONT = 'const font = `${resolveProportionalNamedFontSize("small", theme, "small")}px ${theme.fontFamily}`;';
+
+const OLD_V5_REGRESSION_R2 = `    if (L.showR2) {
+      const txt = \`R\\xB2 \${Math.round(L.r2 * 100)}%\`;
+      ctx.font = \`11px \${theme.fontFamily}\`;
+      const tw = ctx.measureText(txt).width;
+      const pad = 5;
+      const gap = 4;
+      const boxW = tw + pad * 2;
+      const bx = L.x0 - gap - boxW;
+      const by = L.midY0 - 9;
+      ctx.save();
+      ctx.globalAlpha = 0.9 * ctx.globalAlpha;
+      roundRect(ctx, bx, by - 8, boxW, 16, 3);
+      ctx.fillStyle = BADGE_FILL;
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = theme.textColor;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(txt, bx + pad, by);
+      ctx.textBaseline = "alphabetic";
+    }`;
+
+const NEW_V6_REGRESSION_R2 = `    if (L.showR2) {
+      const txt = \`R\\xB2 \${Math.round(L.r2 * 100)}%\`;
+      const fs = resolveCanvasMetricFontSize(theme, -1);
+      ctx.font = \`\${fs}px \${theme.fontFamily}\`;
+      const tw = ctx.measureText(txt).width;
+      const pad = Math.max(5, Math.round(fs * 0.45));
+      const badgeH = Math.max(16, Math.round(fs * 1.45));
+      const gap = 4;
+      const boxW = tw + pad * 2;
+      const bx = L.x0 - gap - boxW;
+      const by = L.midY0 - badgeH / 2;
+      ctx.save();
+      ctx.globalAlpha = 0.9 * ctx.globalAlpha;
+      roundRect(ctx, bx, by - badgeH / 2, boxW, badgeH, 3);
+      ctx.fillStyle = BADGE_FILL;
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = theme.textColor;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(txt, bx + pad, by);
+      ctx.textBaseline = "alphabetic";
+    }`;
+
+const OLD_V5_MAGNIFIER_CHIP = `      const chipH = 17;
+      const gap = 4;
+      const pane = proj.paneRect?.(d.paneId);
+      const paneBottom = pane ? pane.top + pane.height : proj.height;
+      const below = y1 + gap + chipH <= paneBottom;
+      const chipY = below ? y1 + gap : y1 - gap - chipH;
+      ctx.save();
+      ctx.font = \`10px \${theme.fontFamily}\`;`;
+
+const NEW_V6_MAGNIFIER_CHIP = `      const fs = resolveCanvasMetricFontSize(theme, -2);
+      const chipH = Math.max(17, Math.round(fs * 1.6));
+      const gap = 4;
+      const pane = proj.paneRect?.(d.paneId);
+      const paneBottom = pane ? pane.top + pane.height : proj.height;
+      const below = y1 + gap + chipH <= paneBottom;
+      const chipY = below ? y1 + gap : y1 - gap - chipH;
+      ctx.save();
+      ctx.font = \`\${fs}px \${theme.fontFamily}\`;`;
+
+const OLD_V5_MAGNIFIER_NOTICE = `    ctx.font = \`11px \${theme.fontFamily}\`;
+    ctx.fillStyle = withAlpha(theme.textColor, 0.55);`;
+
+const NEW_V6_MAGNIFIER_NOTICE = `    const fs = resolveCanvasMetricFontSize(theme, -1);
+    ctx.font = \`\${fs}px \${theme.fontFamily}\`;
+    ctx.fillStyle = withAlpha(theme.textColor, 0.55);`;
+
+const OLD_V5_PLACEMENT_HINT = `    ctx.font = \`11px \${theme.fontFamily}\`;
+    const tw = ctx.measureText(text).width;
+    const pillW = tw + 24;
+    const pillH = 24;`;
+
+const NEW_V6_PLACEMENT_HINT = `    const fs = resolveCanvasMetricFontSize(theme, -1);
+    ctx.font = \`\${fs}px \${theme.fontFamily}\`;
+    const tw = ctx.measureText(text).width;
+    const pillW = tw + 24;
+    const pillH = Math.max(22, Math.round(fs * 2.1));`;
+
+const OLD_V5_PATTERN_VERTEX = `    ctx.fillStyle = theme.textColor;
+    ctx.font = \`bold 12px \${theme.fontFamily}\`;`;
+
+const NEW_V6_PATTERN_VERTEX = `    ctx.fillStyle = theme.textColor;
+    ctx.font = \`bold \${resolveCanvasMetricFontSize(theme, 0)}px \${theme.fontFamily}\`;`;
+
+const OLD_V5_PATTERN_RATIO = `    if (d.legRatios()) {
+      ctx.font = \`11px \${theme.fontFamily}\`;`;
+
+const NEW_V6_PATTERN_RATIO = `    if (d.legRatios()) {
+      ctx.font = \`\${resolveCanvasMetricFontSize(theme, -1)}px \${theme.fontFamily}\`;`;
+
+const OLD_V5_PATTERN_NAME = `      ctx.font = \`bold 12px \${theme.fontFamily}\`;
+      ctx.fillStyle = valid === false ? INVALID_FILL : VALID_FILL;
+      ctx.textAlign = "center";
+      ctx.textBaseline = above ? "bottom" : "top";
+      ctx.fillText(\`\${name} \${valid ? "\\u2713" : "\\u2717"}\`, dPt[0], above ? dPt[1] - 22 : dPt[1] + 22);`;
+
+const NEW_V6_PATTERN_NAME = `      const nameFs = resolveCanvasMetricFontSize(theme, 0);
+      const nameOffset = Math.max(22, Math.round(nameFs * 1.85));
+      ctx.font = \`bold \${nameFs}px \${theme.fontFamily}\`;
+      ctx.fillStyle = valid === false ? INVALID_FILL : VALID_FILL;
+      ctx.textAlign = "center";
+      ctx.textBaseline = above ? "bottom" : "top";
+      ctx.fillText(\`\${name} \${valid ? "\\u2713" : "\\u2717"}\`, dPt[0], above ? dPt[1] - nameOffset : dPt[1] + nameOffset);`;
+
+const OLD_V5_INFO_LINE_CALL = '        this.paintInfoLine(ctx, d, proj);';
+const NEW_V6_INFO_LINE_CALL = '        this.paintInfoLine(ctx, d, proj, theme);';
+const OLD_V5_INFO_LINE_SIG = '  paintInfoLine(ctx, d, proj) {';
+const NEW_V6_INFO_LINE_SIG = '  paintInfoLine(ctx, d, proj, theme) {';
+const OLD_V5_INFO_LINE_FONT = `    ctx.font = "11px monospace";
+    const bw = ctx.measureText(txt).width + 12;
+    const bh = 18;`;
+const NEW_V6_INFO_LINE_FONT = `    const fs = resolveCanvasMetricFontSize(theme, -1);
+    const monoFamily = theme?.monoFontFamily || "monospace";
+    ctx.font = \`\${fs}px \${monoFamily}\`;
+    const bw = ctx.measureText(txt).width + 12;
+    const bh = Math.max(18, Math.round(fs * 1.6));`;
+
+const OLD_V5_TREND_ANGLE_FONT = `    ctx.fillStyle = color;
+    ctx.font = \`11px \${theme.fontFamily}\`;`;
+const NEW_V6_TREND_ANGLE_FONT = `    const fs = resolveCanvasMetricFontSize(theme, -1);
+    ctx.fillStyle = color;
+    ctx.font = \`\${fs}px \${theme.fontFamily}\`;`;
+
+const OLD_V5_QUICK_MEASURE = `    ctx.font = \`12px \${theme.fontFamily}\`;
+    const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
+    const lh = 16;
+    const h = lines.length * lh + 8;
+    let y = boxBot + 8;
+    if (y + h > proj.height) y = boxTop - h - 8;
+    const x = midX - w / 2;
+    ctx.fillStyle = theme.background;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const r = 4;
+    ctx.roundRect(x, y, w, h, r);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = theme.textColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    lines.forEach((line, i) => ctx.fillText(line, midX, y + 8 + lh / 2 + i * lh));`;
+
+const NEW_V6_QUICK_MEASURE = `    const fs = resolveCanvasMetricFontSize(theme, 0);
+    ctx.font = \`\${fs}px \${theme.fontFamily}\`;
+    const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
+    const lh = Math.round(fs * 1.35);
+    const h = lines.length * lh + 8;
+    let y = boxBot + 8;
+    if (y + h > proj.height) y = boxTop - h - 8;
+    const x = midX - w / 2;
+    ctx.fillStyle = theme.background;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const r = 4;
+    ctx.roundRect(x, y, w, h, r);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = theme.textColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    lines.forEach((line, i) => ctx.fillText(line, midX, y + 4 + lh / 2 + i * lh));`;
+
 /**
- * Memeriksa apakah seluruh transformasi patch sudah ada di dalam kode sumber chunk.
+ * Mengganti snippet yang wajib muncul secara eksak sebanyak `expectedCount` kali.
+ * @param {string} source
+ * @param {string} oldSnippet
+ * @param {string} newSnippet
+ * @param {number} expectedCount
+ * @param {string} label
+ * @returns {string}
+ */
+function replaceExact(source, oldSnippet, newSnippet, expectedCount, label) {
+  const found = countOccurrences(source, oldSnippet);
+  if (found !== expectedCount) {
+    throw new Error(`Anchor ${label} tidak sesuai: ditemukan ${found}, diharapkan ${expectedCount}.`);
+  }
+  return expectedCount === 1 ? source.replace(oldSnippet, newSnippet) : source.replaceAll(oldSnippet, newSnippet);
+}
+
+/**
+ * Meningkatkan sumber yang sudah memiliki struktur V5 menjadi V6.
+ * @param {string} source
+ * @returns {string}
+ */
+function upgradeV5ToV6(source) {
+  // applyVelaTextPatch sudah menaikkan marker V1..V4 ke V5 sebelum memanggil fungsi ini
+  let out = source.replace(LEGACY_PATCH_MARKER_V5, PATCH_MARKER);
+
+  out = replaceExact(out, OLD_V5_RESOLVE_FONT_SIZE, NEW_V6_FONT_HELPERS, 1, 'resolveTextFontSize-v5');
+  out = replaceExact(out, OLD_V5_PAINT_LABEL_FS, NEW_V6_PAINT_LABEL_FS, 1, 'paintLabel-v5');
+  out = replaceExact(out, OLD_V5_LABEL_LAYOUT_SIG, NEW_V6_LABEL_LAYOUT_SIG, 1, 'labelLayout-v5');
+  out = replaceExact(out, OLD_V5_POSITION_TEXT, NEW_V6_POSITION_TEXT, 1, 'paintPosition-v5');
+  out = replaceExact(out, NEW_D_CALLSITE_FS, NEW_V6_METRIC_D_TEXT_FS, 1, 'paintMeasureBox-v5');
+  out = replaceExact(out, OLD_V5_PRICE_TAG_FS, NEW_V6_PRICE_TAG_FS, EXPECTED_METRIC_CALLSITE_FS_V6_COUNT, 'priceTag-v5');
+  out = replaceExact(out, OLD_V5_FIB_NUM, NEW_V6_FIB_NUM, 1, 'paintFibRatios-num-v5');
+  out = replaceExact(out, OLD_V5_FIB_LBL, NEW_V6_FIB_LBL, 1, 'paintFibRatios-lbl-v5');
+  out = replaceExact(out, OLD_V5_RADIAL_FONT, NEW_V6_RADIAL_FONT, 1, 'paintRadialFib-v5');
+  out = replaceExact(out, OLD_V5_MACH_FONT, NEW_V6_MACH_FONT, 1, 'paintMachFigure-v5');
+  out = replaceExact(out, OLD_V5_REGRESSION_R2, NEW_V6_REGRESSION_R2, 1, 'paintRegressionChannel-v5');
+  out = replaceExact(out, OLD_V5_MAGNIFIER_CHIP, NEW_V6_MAGNIFIER_CHIP, 1, 'paintMagnifier-chip-v5');
+  out = replaceExact(out, OLD_V5_MAGNIFIER_NOTICE, NEW_V6_MAGNIFIER_NOTICE, 1, 'paintMagnifierNotice-v5');
+  out = replaceExact(out, OLD_V5_PLACEMENT_HINT, NEW_V6_PLACEMENT_HINT, 1, 'paintPlacementHint-v5');
+  out = replaceExact(out, OLD_V5_PATTERN_VERTEX, NEW_V6_PATTERN_VERTEX, 1, 'paintPattern-vertex-v5');
+  out = replaceExact(out, OLD_V5_PATTERN_RATIO, NEW_V6_PATTERN_RATIO, 1, 'paintPattern-ratio-v5');
+  out = replaceExact(out, OLD_V5_PATTERN_NAME, NEW_V6_PATTERN_NAME, 1, 'paintPattern-name-v5');
+  out = replaceExact(out, OLD_V5_INFO_LINE_CALL, NEW_V6_INFO_LINE_CALL, 1, 'paintInfoLine-call-v5');
+  out = replaceExact(out, OLD_V5_INFO_LINE_SIG, NEW_V6_INFO_LINE_SIG, 1, 'paintInfoLine-sig-v5');
+  out = replaceExact(out, OLD_V5_INFO_LINE_FONT, NEW_V6_INFO_LINE_FONT, 1, 'paintInfoLine-font-v5');
+  out = replaceExact(out, OLD_V5_TREND_ANGLE_FONT, NEW_V6_TREND_ANGLE_FONT, 1, 'paintTrendAngle-v5');
+  out = replaceExact(out, OLD_V5_QUICK_MEASURE, NEW_V6_QUICK_MEASURE, 1, 'quickMeasure-v5');
+  return out;
+}
+
+/**
+ * Memeriksa apakah seluruh transformasi patch V6 sudah ada di dalam kode sumber chunk.
  * @param {string} source
  * @returns {{ ok: boolean; missing: string[] }}
  */
 export function verifyVelaTextPatch(source) {
   const missing = [];
   if (!source.includes(PATCH_MARKER)) missing.push('marker');
-  if (!source.includes('function resolveTextFontSize(')) missing.push('resolveTextFontSize');
+  if (!source.includes('function resolveThemeBaseFontSize(')) missing.push('resolveThemeBaseFontSize');
+  if (!source.includes('function resolveCanvasMetricFontSize(')) missing.push('resolveCanvasMetricFontSize');
+  if (!source.includes('function resolveProportionalNamedFontSize(')) missing.push('resolveProportionalNamedFontSize');
+  if (!source.includes('function resolveTextFontSize(text, fallbackSize = "normal", theme = null)')) missing.push('resolveTextFontSize');
+  if (!source.includes('function resolveLabelFontSize(d, text, theme = null)')) missing.push('resolveLabelFontSize');
   if (!source.includes('function wrapTextLines(')) missing.push('wrapTextLines');
   if (!source.includes('function resolveTextBackgroundFill(')) missing.push('resolveTextBackgroundFill');
-  if (countOccurrences(source, NEW_CALLSITE_FS) !== EXPECTED_CALLSITE_FS_COUNT) {
-    missing.push('resolveTextFontSize-callsites');
+  if (countOccurrences(source, NEW_V6_NORMAL_TEXT_FS) !== EXPECTED_NORMAL_CALLSITE_FS_V6_COUNT) {
+    missing.push('resolveTextFontSize-normal-callsites');
   }
-  if (countOccurrences(source, NEW_D_CALLSITE_FS) !== EXPECTED_D_CALLSITE_FS_COUNT) {
-    missing.push('resolveTextFontSize-d-callsites');
+  if (countOccurrences(source, NEW_V6_METRIC_TEXT_FS) !== EXPECTED_METRIC_CALLSITE_FS_V6_COUNT) {
+    missing.push('resolveTextFontSize-metric-callsites');
   }
-  if (!source.includes('function labelLayout(d, proj, ctx)')) missing.push('labelLayout');
+  if (countOccurrences(source, NEW_V6_METRIC_D_TEXT_FS) !== EXPECTED_D_METRIC_CALLSITE_FS_V6_COUNT) {
+    missing.push('resolveTextFontSize-d-metric-callsites');
+  }
+  if (!source.includes('function labelLayout(d, proj, ctx, theme = null)')) missing.push('labelLayout');
+  if (!source.includes('const layout = labelLayout(d, proj, ctx, theme);')) missing.push('paintLabel-layout-theme-v6');
+  if (!source.includes('const fs = resolveLabelFontSize(d, text, theme);')) missing.push('paintLabel-metric-fs-v6');
+  if (!source.includes('const lh = labelLineHeight(resolveLabelFontSize(d, text, theme));')) missing.push('labelLayout-metric-fs-v6');
   if (!source.includes(NEW_V3_HLINE_CASE)) missing.push('labelLayout-crossline');
   if (!source.includes(NEW_V3_MULTI_CASE)) missing.push('labelLayout-extended-types');
   if (!source.includes('const paneW = Number.isFinite(rect?.width)')) missing.push('labelLayout-pane-geometry-v4');
@@ -689,12 +1065,41 @@ export function verifyVelaTextPatch(source) {
     missing.push('paintLabel-pill-guard-v2');
   }
   if (!source.includes('trawangan:edit-drawing-text')) missing.push('dblClick-hook');
+  // Signature khusus sinkronisasi tipografi metrik kanvas V6
+  if (!source.includes('const minZoneH = Math.round(subFs * 1.35) + 4;') || !source.includes('const minZoneW = 48;')) {
+    missing.push('paintPosition-density-guard-v6');
+  }
+  if (countOccurrences(source, 'resolveProportionalNamedFontSize(d.numbersSize, theme, "small")') !== 2) {
+    missing.push('fib-numbers-proportional-v6');
+  }
+  if (!source.includes(NEW_V6_FIB_LBL)) missing.push('fib-labels-proportional-v6');
+  if (!source.includes(NEW_V6_MACH_FONT)) missing.push('mach-proportional-v6');
+  if (!source.includes('const badgeH = Math.max(16, Math.round(fs * 1.45));')) missing.push('regressionChannel-badge-v6');
+  if (!source.includes('const chipH = Math.max(17, Math.round(fs * 1.6));')) missing.push('magnifier-chip-v6');
+  if (!source.includes('const pillH = Math.max(22, Math.round(fs * 2.1));')) missing.push('placementHint-pill-v6');
+  if (countOccurrences(source, 'resolveCanvasMetricFontSize(theme, 0)') !== 3) missing.push('canvas-metric-delta0-v6');
+  if (countOccurrences(source, 'resolveCanvasMetricFontSize(theme, -1)') !== 6) missing.push('canvas-metric-delta-neg1-v6');
+  if (countOccurrences(source, 'resolveCanvasMetricFontSize(theme, -2)') !== 1) missing.push('canvas-metric-delta-neg2-v6');
+  if (
+    !source.includes(NEW_V6_INFO_LINE_CALL) ||
+    !source.includes(NEW_V6_INFO_LINE_SIG) ||
+    !source.includes('const monoFamily = theme?.monoFontFamily || "monospace";') ||
+    !source.includes('const bh = Math.max(18, Math.round(fs * 1.6));')
+  ) {
+    missing.push('paintInfoLine-theme-mono-v6');
+  }
+  if (!source.includes('lines.forEach((line, i) => ctx.fillText(line, midX, y + 4 + lh / 2 + i * lh));')) {
+    missing.push('quickMeasure-v6');
+  }
+  if (source.includes('ctx.font = "11px monospace";') || source.includes(OLD_D_CALLSITE_FS) || source.includes(NEW_D_CALLSITE_FS)) {
+    missing.push('legacy-hardcoded-metric-font');
+  }
   return { ok: missing.length === 0, missing };
 }
 
 /**
  * Menerapkan seluruh transformasi patch secara idempoten ke teks sumber `chunk-HMHA733L.js`,
- * termasuk upgrade aman dari marker V1/V2/V3/V4 ke V5.
+ * termasuk upgrade aman dari marker V1/V2/V3/V4/V5 ke V6.
  * @param {string} source
  * @returns {{ content: string; alreadyPatched: boolean }}
  */
@@ -707,58 +1112,63 @@ export function applyVelaTextPatch(source) {
     return { content: source, alreadyPatched: true };
   }
 
-  // Upgrade in-place dari patch V1, V2, V3, atau V4 ke V5 tanpa harus mengembalikan file asli terlebih dahulu
+  // Upgrade in-place dari patch V1..V5 ke V6 tanpa harus mengembalikan file asli terlebih dahulu
   if (
     source.includes(LEGACY_PATCH_MARKER_V1) ||
     source.includes(LEGACY_PATCH_MARKER_V2) ||
     source.includes(LEGACY_PATCH_MARKER_V3) ||
-    source.includes(LEGACY_PATCH_MARKER_V4)
+    source.includes(LEGACY_PATCH_MARKER_V4) ||
+    source.includes(LEGACY_PATCH_MARKER_V5)
   ) {
-    let upgraded = source
-      .replace(LEGACY_PATCH_MARKER_V1, PATCH_MARKER)
-      .replace(LEGACY_PATCH_MARKER_V2, PATCH_MARKER)
-      .replace(LEGACY_PATCH_MARKER_V3, PATCH_MARKER)
-      .replace(LEGACY_PATCH_MARKER_V4, PATCH_MARKER);
-    if (upgraded.includes(OLD_V1_PILL_BLOCK)) {
-      upgraded = upgraded.replace(OLD_V1_PILL_BLOCK, NEW_V2_PILL_BLOCK);
-    }
-    if (!upgraded.includes(NEW_V3_HLINE_CASE) && upgraded.includes(OLD_V2_HLINE_CASE)) {
-      upgraded = upgraded.replace(OLD_V2_HLINE_CASE, NEW_V3_HLINE_CASE);
-    }
-    if (!upgraded.includes(NEW_V3_MULTI_CASE) && upgraded.includes(OLD_V2_MULTI_CASE)) {
-      upgraded = upgraded.replace(OLD_V2_MULTI_CASE, NEW_V3_MULTI_CASE);
-    }
-    if (upgraded.includes(OLD_MEASURE_BOX_CALL)) {
-      upgraded = upgraded.replace(OLD_MEASURE_BOX_CALL, NEW_MEASURE_BOX_CALL);
-    }
-    if (upgraded.includes(OLD_V3_PANE_GEOM_BLOCK)) {
-      upgraded = upgraded.replace(OLD_V3_PANE_GEOM_BLOCK, NEW_V4_PANE_GEOM_BLOCK);
-    }
-    if (upgraded.includes(OLD_V4_BOX_SIG)) {
-      upgraded = upgraded.replace(OLD_V4_BOX_SIG, NEW_V5_BOX_SIG);
-    }
-    if (upgraded.includes(OLD_V4_HRAY_BLOCK)) {
-      upgraded = upgraded.replace(OLD_V4_HRAY_BLOCK, NEW_V5_HRAY_BLOCK);
-    }
-    if (!upgraded.includes(NEW_V5_MULTI_RET) && upgraded.includes(OLD_V4_MULTI_RET)) {
-      const boxRetIdx = upgraded.indexOf('case "box":');
-      const multiRetIdx = upgraded.indexOf(OLD_V4_MULTI_RET, boxRetIdx + 1);
-      if (multiRetIdx !== -1) {
-        const nextRetIdx = upgraded.indexOf(OLD_V4_MULTI_RET, multiRetIdx + 1);
-        if (nextRetIdx !== -1) {
-          upgraded =
-            upgraded.slice(0, nextRetIdx) +
-            NEW_V5_MULTI_RET +
-            upgraded.slice(nextRetIdx + OLD_V4_MULTI_RET.length);
+    let upgraded = source;
+    if (!source.includes(LEGACY_PATCH_MARKER_V5)) {
+      upgraded = upgraded
+        .replace(LEGACY_PATCH_MARKER_V1, LEGACY_PATCH_MARKER_V5)
+        .replace(LEGACY_PATCH_MARKER_V2, LEGACY_PATCH_MARKER_V5)
+        .replace(LEGACY_PATCH_MARKER_V3, LEGACY_PATCH_MARKER_V5)
+        .replace(LEGACY_PATCH_MARKER_V4, LEGACY_PATCH_MARKER_V5);
+      if (upgraded.includes(OLD_V1_PILL_BLOCK)) {
+        upgraded = upgraded.replace(OLD_V1_PILL_BLOCK, NEW_V2_PILL_BLOCK);
+      }
+      if (!upgraded.includes(NEW_V3_HLINE_CASE) && upgraded.includes(OLD_V2_HLINE_CASE)) {
+        upgraded = upgraded.replace(OLD_V2_HLINE_CASE, NEW_V3_HLINE_CASE);
+      }
+      if (!upgraded.includes(NEW_V3_MULTI_CASE) && upgraded.includes(OLD_V2_MULTI_CASE)) {
+        upgraded = upgraded.replace(OLD_V2_MULTI_CASE, NEW_V3_MULTI_CASE);
+      }
+      if (upgraded.includes(OLD_MEASURE_BOX_CALL)) {
+        upgraded = upgraded.replace(OLD_MEASURE_BOX_CALL, NEW_MEASURE_BOX_CALL);
+      }
+      if (upgraded.includes(OLD_V3_PANE_GEOM_BLOCK)) {
+        upgraded = upgraded.replace(OLD_V3_PANE_GEOM_BLOCK, NEW_V4_PANE_GEOM_BLOCK);
+      }
+      if (upgraded.includes(OLD_V4_BOX_SIG)) {
+        upgraded = upgraded.replace(OLD_V4_BOX_SIG, NEW_V5_BOX_SIG);
+      }
+      if (upgraded.includes(OLD_V4_HRAY_BLOCK)) {
+        upgraded = upgraded.replace(OLD_V4_HRAY_BLOCK, NEW_V5_HRAY_BLOCK);
+      }
+      if (!upgraded.includes(NEW_V5_MULTI_RET) && upgraded.includes(OLD_V4_MULTI_RET)) {
+        const boxRetIdx = upgraded.indexOf('case "box":');
+        const multiRetIdx = upgraded.indexOf(OLD_V4_MULTI_RET, boxRetIdx + 1);
+        if (multiRetIdx !== -1) {
+          const nextRetIdx = upgraded.indexOf(OLD_V4_MULTI_RET, multiRetIdx + 1);
+          if (nextRetIdx !== -1) {
+            upgraded =
+              upgraded.slice(0, nextRetIdx) +
+              NEW_V5_MULTI_RET +
+              upgraded.slice(nextRetIdx + OLD_V4_MULTI_RET.length);
+          }
         }
       }
+      if (countOccurrences(upgraded, OLD_D_CALLSITE_FS) === EXPECTED_D_CALLSITE_FS_COUNT) {
+        upgraded = upgraded.replaceAll(OLD_D_CALLSITE_FS, NEW_D_CALLSITE_FS);
+      }
     }
-    if (countOccurrences(upgraded, OLD_D_CALLSITE_FS) === EXPECTED_D_CALLSITE_FS_COUNT) {
-      upgraded = upgraded.replaceAll(OLD_D_CALLSITE_FS, NEW_D_CALLSITE_FS);
-    }
+    upgraded = upgradeV5ToV6(upgraded);
     const check = verifyVelaTextPatch(upgraded);
     if (!check.ok) {
-      throw new Error(`Upgrade patch ke V5 gagal: ${check.missing.join(', ')}`);
+      throw new Error(`Upgrade patch ke V6 gagal: ${check.missing.join(', ')}`);
     }
     return { content: upgraded, alreadyPatched: false };
   }
@@ -806,6 +1216,9 @@ export function applyVelaTextPatch(source) {
     throw new Error('Anchor MeasureBox di DrawingSceneRenderer tidak ditemukan secara unik di chunk Vela.');
   }
   out = out.replace(OLD_MEASURE_BOX_CALL, NEW_MEASURE_BOX_CALL);
+
+  // 7. Terapkan transformasi sinkronisasi tipografi metrik kanvas V6
+  out = upgradeV5ToV6(out);
 
   const check = verifyVelaTextPatch(out);
   if (!check.ok) {
@@ -858,7 +1271,15 @@ function invalidateViteCacheIfNeeded(force, pkgPath) {
     const hasStaleChunk = jsChunks.some((name) => {
       const content = fs.readFileSync(path.join(depsDir, name), 'utf8');
       if (!content.includes('function labelLayout(')) return false;
-      return !content.includes('defaultVAlign = "center"') || !content.includes('const paneW =');
+      return (
+        !content.includes('defaultVAlign = "center"') ||
+        !content.includes('const paneW =') ||
+        !content.includes('function resolveThemeBaseFontSize(') ||
+        !content.includes('function resolveCanvasMetricFontSize(') ||
+        !content.includes('function resolveProportionalNamedFontSize(') ||
+        !content.includes('function resolveLabelFontSize(') ||
+        !content.includes('theme?.monoFontFamily')
+      );
     });
     if (!hasStaleChunk) return;
   }

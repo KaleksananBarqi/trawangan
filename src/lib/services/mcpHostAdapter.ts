@@ -25,7 +25,7 @@ import {
 } from './mcpBridgeService';
 import { validateAndDryRunPineScript } from './pineValidationService';
 import {
-  normalizeDrawingText,
+  normalizeDrawingTextForType,
   resolveDrawingStylePatchFromText,
 } from './drawingTextHelper';
 import type {
@@ -435,7 +435,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
         patch.style = { ...(existing.style || {}), ...style };
       }
       if (text !== undefined) {
-        const normalizedText = normalizeDrawingText(text, existing.text);
+        const normalizedText = normalizeDrawingTextForType(existing.type, text, existing.text);
         patch.text = normalizedText;
         const styleFromText = resolveDrawingStylePatchFromText(
           existing.type,

@@ -108,7 +108,7 @@
     onVelaThemeSelect?: (mode: 'dark' | 'light') => void;
     onPersistableStateChange?: (reason: string) => void;
     onSessionStateChange?: (state: { session: 'regular' | 'extended'; sessionAvailable: boolean }) => void;
-    themePreset?: ThemePresetId | string; fontSize?: number; timezone?: string;
+    themePreset?: ThemePresetId | string; fontSize?: number; fontFamilyUi?: string; fontFamilyMono?: string; timezone?: string;
     marketSession?: 'regular' | 'extended';
     workspaceId?: string | null;
     gridMode?: GridMode;
@@ -134,7 +134,7 @@
 
   let {
     symbol, timeframe, defaultTimeframe = '15m', layout, providerId = 'binance',
-    themePreset = 'signature', fontSize = 12, timezone = 'Asia/Jakarta',
+    themePreset = 'signature', fontSize = 12, fontFamilyUi, fontFamilyMono, timezone = 'Asia/Jakarta',
     marketSession = 'regular',
     workspaceId = 'default_workspace', gridMode = 'normal',
     customPalette, customBullColor, customBearColor, customChartBackground,
@@ -157,7 +157,7 @@
 
   const controller = new ChartSessionController({
     symbol, timeframe, defaultTimeframe, layout, providerId, cfdPriceSide, onCfdQuoteUpdate, themePreset,
-    fontSize, timezone, session: marketSession, gridMode, customPalette: customPalette || undefined, customBullColor, customBearColor, customChartBackground,
+    fontSize, fontFamilyUi, fontFamilyMono, timezone, session: marketSession, gridMode, customPalette: customPalette || undefined, customBullColor, customBearColor, customChartBackground,
     showCurrentPriceLine, showPriceScaleCountdown, showVolume, showWatermark, hollowCandles, mainPaneObjectsOpacity, syncConfig, onActiveCellChange,
     onPriceStyleChange,
     onActiveIndicatorsChange: (indicators) => {
@@ -369,6 +369,8 @@
     const gm = gridMode;
     const tp = themePreset;
     const fs = fontSize;
+    const ffUi = fontFamilyUi;
+    const ffMono = fontFamilyMono;
     const cb = customBullColor;
     const cr = customBearColor;
     const cp = customPalette;
@@ -403,6 +405,8 @@
         gridMode: gm,
         themePreset: tp,
         fontSize: fs,
+        fontFamilyUi: ffUi,
+        fontFamilyMono: ffMono,
         customBullColor: cb,
         customBearColor: cr,
         customPalette: cp !== undefined ? cp : null,
@@ -1902,6 +1906,7 @@
         drawing={selectedDrawing}
         toolLabel={selectedDrawingLabel}
         drawingText={selectedDrawingText}
+        defaultFontSize={fontSize}
         focusTrigger={textPopoverFocusTrigger}
         onUpdateText={(patch) => {
           if (selectedDrawing?.id) {
