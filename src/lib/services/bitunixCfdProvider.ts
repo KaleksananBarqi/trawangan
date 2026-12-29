@@ -11,6 +11,7 @@ import { isDukascopyMarketOpen } from './dukascopyProvider';
 import {
   computeExponentialBackoffMs,
   createPollingSubscription,
+  createWsHeartbeat,
   type ManagedStreamHandle,
   type StreamHealthSink,
 } from './streamHealthGuard';
@@ -598,17 +599,23 @@ export class BitunixCfdProvider {
     const sourceKey = `bitunix-cfd:${apiSymbol}:${timeframe}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
     let stopped = false;
     let ws: BitunixCfdWebSocketLike | null = null;
-    let pingTimer: ReturnType<typeof setInterval> | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempt = 0;
     let unsubPolling: (() => void) | null = null;
     let lastLiveBar: BitunixCfdBar | null = null;
 
+    const heartbeat = createWsHeartbeat({
+      pingIntervalMs: this.wsPingIntervalMs,
+      buildPingFrame: (nowMs) => JSON.stringify({ event: 'ping', ping: Math.floor(nowMs / 1000) }),
+      staleMs: Number.POSITIVE_INFINITY,
+      isMarketOpen: (now) => this.isMarketOpen(now),
+      onStale: () => {
+        // Kegagalan socket tetap ditangani oleh onclose/onerror untuk fallback REST.
+      },
+    });
+
     const clearTimers = () => {
-      if (pingTimer !== null) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
+      heartbeat.stop();
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -655,10 +662,7 @@ export class BitunixCfdProvider {
     };
 
     const closeWs = () => {
-      if (pingTimer !== null) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
+      heartbeat.stop();
       if (ws) {
         try {
           ws.onopen = null;
@@ -808,21 +812,14 @@ export class BitunixCfdProvider {
             return;
           }
 
-          if (pingTimer !== null) clearInterval(pingTimer);
-          pingTimer = setInterval(() => {
+          heartbeat.start((frame) => {
             if (stopped || ws !== socket) return;
-            try {
-              socket.send(JSON.stringify({ event: 'ping', ping: Math.floor(Date.now() / 1000) }));
-            } catch {
-              // Socket akan ditangani oleh onclose/onerror
-            }
-          }, this.wsPingIntervalMs);
-          if (typeof (pingTimer as any)?.unref === 'function') {
-            (pingTimer as any).unref();
-          }
+            socket.send(frame);
+          });
         };
         socket.onmessage = (ev) => {
           if (stopped) return;
+          heartbeat.markFrame();
           try {
             if (ev.data instanceof ArrayBuffer || ev.data instanceof Uint8Array) {
               handleProtoMessage(ev.data, socket);

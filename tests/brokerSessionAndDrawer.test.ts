@@ -495,4 +495,324 @@ describe('BrokerSessionStore, Diff Feedback, & Bottom Trading Drawer', () => {
       'BrokerProtectionModal harus dirender di luar .trading-overlay-root (stacking context z-index: 19 / pointer-events: none)'
     );
   });
+
+  test('P3.1: BrokerSessionStore cache listBrokerConfigsFn sampai invalidateConfigs() dipanggil', async () => {
+    let configCalls = 0;
+    let accountCalls = 0;
+    let version = 1;
+    const store = new BrokerSessionStore({
+      listBrokerConfigsFn: async () => {
+        configCalls += 1;
+        return [
+          {
+            broker_id: 'binance',
+            market_mode: 'futures',
+            api_key_masked: 'BIN_••••',
+            has_secret: true,
+            endpoint_url: 'https://fapi.binance.com',
+            is_verified: true,
+            updated_at: version,
+          },
+        ];
+      },
+      getBrokerAccountStateFn: async () => {
+        accountCalls += 1;
+        return {
+          summary: {
+            broker_id: 'binance',
+            connected: true,
+            currency: 'USDT',
+            balance: 1000,
+            equity: 1000,
+            available_margin: 1000,
+            server_info: 'Binance',
+          },
+          positions: [],
+          openOrders: [],
+        };
+      },
+      getBrokerPartialTpSlFn: async () => [],
+    });
+
+    store.setPreferences({ bridgeActive: true, selectedBroker: 'binance' });
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    for (let i = 0; i < 5; i += 1) {
+      await store.refreshAccount(true);
+    }
+
+    assert.strictEqual(configCalls, 1, 'listBrokerConfigsFn harus di-cache selama steady-state');
+    assert.strictEqual(accountCalls, 6);
+
+    version = 2;
+    store.invalidateConfigs();
+    await store.refreshAccount(true);
+    assert.strictEqual(configCalls, 2, 'invalidateConfigs() harus memicu fetch ulang konfigurasi');
+    assert.strictEqual(store.getSnapshot().verifiedBrokers[0]?.updated_at, 2);
+  });
+
+  test('P3.1: BrokerSessionStore silent diff gate melewati notify() saat payload identik', async () => {
+    let balance = 1000;
+    const store = new BrokerSessionStore({
+      listBrokerConfigsFn: async () => [
+        {
+          broker_id: 'binance',
+          market_mode: 'futures',
+          api_key_masked: 'BIN_••••',
+          has_secret: true,
+          endpoint_url: 'https://fapi.binance.com',
+          is_verified: true,
+          updated_at: 1,
+        },
+      ],
+      getBrokerAccountStateFn: async () => ({
+        summary: {
+          broker_id: 'binance',
+          connected: true,
+          currency: 'USDT',
+          balance,
+          equity: balance,
+          available_margin: balance,
+          server_info: 'Binance',
+        },
+        positions: [
+          {
+            id: 'p1',
+            symbol: 'BTCUSDT',
+            side: 'LONG',
+            size: 0.01,
+            entry_price: 90000,
+            unrealized_pnl: 5,
+          },
+        ],
+        openOrders: [],
+      }),
+      getBrokerPartialTpSlFn: async () => [],
+    });
+
+    store.setPreferences({ bridgeActive: true, selectedBroker: 'binance' });
+    await store.refreshAccount(false);
+
+    let notifications = 0;
+    const unsub = store.subscribe(() => {
+      notifications += 1;
+    });
+    notifications = 0; // abaikan sinkron awal
+
+    await store.refreshAccount(true);
+    await store.refreshAccount(true);
+    assert.strictEqual(notifications, 0, 'Payload identik saat silent poll tidak boleh memanggil listener');
+
+    balance = 1015.5;
+    await store.refreshAccount(true);
+    assert.strictEqual(notifications, 1, 'Perubahan saldo wajib memicu tepat 1 notify()');
+    assert.strictEqual(store.getSnapshot().summary?.balance, 1015.5);
+
+    unsub();
+  });
+
+  test('P3.1: Visibility-aware polling (hidden 10s / pause null) dan instant refresh saat visible', async () => {
+    const prevDoc = (globalThis as any).document;
+    const prevSetTimeout = globalThis.setTimeout;
+    const prevClearTimeout = globalThis.clearTimeout;
+
+    let visibilityState: 'visible' | 'hidden' = 'visible';
+    const docListeners = new Map<string, Set<() => void>>();
+    const scheduled: Array<{ id: number; fn: () => void; delay: number; cleared: boolean }> = [];
+    let nextTimerId = 1;
+    let accountCalls = 0;
+
+    (globalThis as any).document = {
+      get visibilityState() {
+        return visibilityState;
+      },
+      get hidden() {
+        return visibilityState === 'hidden';
+      },
+      addEventListener(type: string, fn: () => void) {
+        if (!docListeners.has(type)) docListeners.set(type, new Set());
+        docListeners.get(type)!.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        docListeners.get(type)?.delete(fn);
+      },
+    };
+
+    globalThis.setTimeout = ((fn: () => void, delay?: number) => {
+      const entry = { id: nextTimerId++, fn, delay: delay ?? 0, cleared: false };
+      scheduled.push(entry);
+      return entry.id as any;
+    }) as typeof setTimeout;
+
+    globalThis.clearTimeout = ((id: any) => {
+      const entry = scheduled.find((t) => t.id === id);
+      if (entry) entry.cleared = true;
+    }) as typeof clearTimeout;
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+
+    try {
+      const store = new BrokerSessionStore({
+        listBrokerConfigsFn: async () => [
+          {
+            broker_id: 'binance',
+            market_mode: 'futures',
+            api_key_masked: 'BIN_••••',
+            has_secret: true,
+            endpoint_url: 'https://fapi.binance.com',
+            is_verified: true,
+            updated_at: 1,
+          },
+        ],
+        getBrokerAccountStateFn: async () => {
+          accountCalls += 1;
+          return {
+            summary: {
+              broker_id: 'binance',
+              connected: true,
+              currency: 'USDT',
+              balance: 1000,
+              equity: 1000,
+              available_margin: 1000,
+              server_info: 'Binance',
+            },
+            positions: [],
+            openOrders: [],
+          };
+        },
+        getBrokerPartialTpSlFn: async () => [],
+      });
+
+      store.setPreferences({ bridgeActive: true, selectedBroker: 'binance' });
+      await flushMicrotasks();
+
+      const release = store.acquirePolling();
+      await flushMicrotasks();
+      assert.strictEqual(docListeners.get('visibilitychange')?.size, 1, 'Listener visibilitychange harus aktif');
+      assert.strictEqual(scheduled[scheduled.length - 1]?.delay, 1500, 'Jeda awal visible harus 1500ms');
+
+      // Transisi ke hidden -> jeda beralih ke 10_000ms
+      visibilityState = 'hidden';
+      docListeners.get('visibilitychange')?.forEach((fn) => fn());
+      await flushMicrotasks();
+      assert.strictEqual(scheduled[scheduled.length - 1]?.delay, 10_000, 'Jeda hidden default harus 10_000ms');
+
+      // Policy null saat hidden -> pause penuh (tidak ada timer aktif baru)
+      const countBeforePause = scheduled.length;
+      store.setPollingPolicy({ hiddenIntervalMs: null });
+      assert.strictEqual(
+        scheduled.slice(countBeforePause).length,
+        0,
+        'hiddenIntervalMs=null harus menjeda polling penuh'
+      );
+      assert.strictEqual(
+        scheduled[scheduled.length - 1]?.cleared,
+        true,
+        'Timer lama harus dibatalkan saat pause'
+      );
+
+      // Kembali visible -> instant refresh 1x & jadwal kembali 1500ms
+      const callsBeforeVisible = accountCalls;
+      visibilityState = 'visible';
+      docListeners.get('visibilitychange')?.forEach((fn) => fn());
+      await flushMicrotasks();
+      assert.strictEqual(accountCalls, callsBeforeVisible + 1, 'Transisi hidden->visible wajib memicu refresh instan 1x');
+      assert.strictEqual(scheduled[scheduled.length - 1]?.delay, 1500, 'Setelah visible jadwal kembali ke 1500ms');
+
+      release();
+      assert.strictEqual(docListeners.get('visibilitychange')?.size ?? 0, 0, 'Listener harus dilepas saat refCount=0');
+    } finally {
+      (globalThis as any).document = prevDoc;
+      globalThis.setTimeout = prevSetTimeout;
+      globalThis.clearTimeout = prevClearTimeout;
+    }
+  });
+
+  test('P3.1: Error IPC menerapkan exponential backoff (1.5s -> 3s -> 6s -> 12s -> cap 15s) lalu reset saat sukses', async () => {
+    const prevSetTimeout = globalThis.setTimeout;
+    const prevClearTimeout = globalThis.clearTimeout;
+    const scheduled: Array<{ id: number; fn: () => void; delay: number; cleared: boolean }> = [];
+    let nextTimerId = 1;
+    let shouldFail = true;
+
+    globalThis.setTimeout = ((fn: () => void, delay?: number) => {
+      const entry = { id: nextTimerId++, fn, delay: delay ?? 0, cleared: false };
+      scheduled.push(entry);
+      return entry.id as any;
+    }) as typeof setTimeout;
+
+    globalThis.clearTimeout = ((id: any) => {
+      const entry = scheduled.find((t) => t.id === id);
+      if (entry) entry.cleared = true;
+    }) as typeof clearTimeout;
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    };
+
+    try {
+      const store = new BrokerSessionStore({
+        listBrokerConfigsFn: async () => [
+          {
+            broker_id: 'binance',
+            market_mode: 'futures',
+            api_key_masked: 'BIN_••••',
+            has_secret: true,
+            endpoint_url: 'https://fapi.binance.com',
+            is_verified: true,
+            updated_at: 1,
+          },
+        ],
+        getBrokerAccountStateFn: async () => {
+          if (shouldFail) throw new Error('Network timeout');
+          return {
+            summary: {
+              broker_id: 'binance',
+              connected: true,
+              currency: 'USDT',
+              balance: 1000,
+              equity: 1000,
+              available_margin: 1000,
+              server_info: 'Binance',
+            },
+            positions: [],
+            openOrders: [],
+          };
+        },
+        getBrokerPartialTpSlFn: async () => [],
+      });
+
+      store.setPreferences({ bridgeActive: true, selectedBroker: 'binance' });
+      await flushMicrotasks();
+      const release = store.acquirePolling();
+      await flushMicrotasks();
+
+      const observedDelays: number[] = [];
+      for (let i = 0; i < 5; i += 1) {
+        const last = scheduled.filter((t) => !t.cleared).at(-1);
+        assert.ok(last, `Timer backoff ke-${i} harus aktif`);
+        observedDelays.push(last.delay);
+        last.cleared = true;
+        last.fn();
+        await flushMicrotasks();
+      }
+      assert.deepStrictEqual(observedDelays, [3000, 6000, 12000, 15000, 15000]);
+
+      // Begitu 1x sukses, jeda reset ke 1500ms
+      shouldFail = false;
+      const lastErr = scheduled.filter((t) => !t.cleared).at(-1);
+      assert.ok(lastErr);
+      lastErr.cleared = true;
+      lastErr.fn();
+      await flushMicrotasks();
+      const recovered = scheduled.filter((t) => !t.cleared).at(-1);
+      assert.strictEqual(recovered?.delay, 1500, 'Jeda harus pulih ke 1500ms setelah sukses');
+
+      release();
+    } finally {
+      globalThis.setTimeout = prevSetTimeout;
+      globalThis.clearTimeout = prevClearTimeout;
+    }
+  });
 });
