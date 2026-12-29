@@ -5,6 +5,23 @@ Format penulisan mengacu pada standar [Keep a Changelog](https://keepachangelog.
 
 ---
 
+## [0.81.0] - 2026-12-29
+
+### 🔄 Diubah (Changed)
+- **Tipografi Metrik & Label Otomatis di Grafik Kini Selaras dengan Pengaturan Huruf:**
+  - Seluruh teks metrik, badge, dan label otomatis pada alat gambar (seperti *Long/Short Position*, kotak ukur, catatan & label harga, *Fibonacci*, *Regression Channel*, *Info Line*, *Trend Angle*, *Pattern*, *Magnifier*, dan *Quick Measure*) kini otomatis mengikuti ukuran huruf dan jenis font pilihan Anda di **Pengaturan → Tampilan → Tipografi** secara langsung tanpa perlu memuat ulang grafik.
+  - Label angka pada garis info (*Info Line*) menggunakan font *monospace* pilihan Anda agar lebih rapi dan mudah dibaca, sementara teks manual tetap menghormati ukuran bawaan Anda dan dapat diubah kapan saja lewat editor teks.
+- **Optimasi Besar Penggunaan RAM, CPU Idle, Startup, & Kelancaran 120Hz:**
+  - **Penggunaan RAM jauh lebih terkendali:** Memori penyimpanan data candlestick lintas bursa, multi-pane, dan perpindahan *workspace* kini memiliki batas kapasitas terkelola serta pembersihan otomatis saat grafik ditutup atau berpindah tampilan, sehingga RAM tidak terus membengkak pada sesi charting panjang.
+  - **Startup lebih cepat & ringan:** Modul opsional seperti ekspor gambar/CSV, panel overlay eksekusi broker (saat fitur eksekusi tidak diaktifkan), dan jembatan integrasi eksternal kini hanya dimuat saat benar-benar dibutuhkan.
+  - **Lebih hemat CPU & baterai saat aplikasi tidak terlihat:** Pemantauan status broker dan detak koneksi WebSocket otomatis melambat atau dijeda saat jendela aplikasi diminimalkan atau tidak aktif, lalu langsung segar kembali begitu Anda membukanya.
+  - **Penyimpanan lokal & mesin indikator Pine lebih efisien:** Cache basis data lokal diperingkas dan pengambilan data cadangan diproses di latar belakang agar tampilan tidak tersendat, sementara mesin indikator Pine otomatis melepas memorinya setelah 60 detik tidak ada indikator aktif dan langsung hidup kembali secara mulus saat indikator dipasang lagi.
+  - **Overlay harga lebih mulus di layar 60–120Hz:** Pembaruan posisi label harga pada skala samping kini lebih halus dengan beban pemrosesan yang jauh lebih ringan saat menggeser atau memperbesar grafik.
+
+### 🐛 Diperbaiki (Fixed)
+- **Teks Metrik Tidak Lagi Terpotong atau Saling Bertumpuk:**
+  - Memperbaiki ukuran kotak dan jarak label otomatis agar tetap proporsional dan tidak terpotong saat menggunakan ukuran huruf besar (`14–16 px`), serta otomatis menyembunyikan sub-label target/stop pada zona *Long/Short Position* yang terlalu sempit agar tidak saling bertabrakan.
+
 ## [0.80.0] - 2026-12-28
 
 ### 🚀 Ditambahkan (Added)
