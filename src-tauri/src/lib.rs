@@ -194,6 +194,7 @@ pub fn run() {
                         if let Some(db_state) = prune_app.try_state::<DbState>() {
                             if let Ok(conn) = db_state.conn.lock() {
                                 let _ = db::candles::prune_old_candles(&conn, 3000);
+                                let _ = db::reclaim_sqlite_memory(&conn);
                             }
                         }
                     })
