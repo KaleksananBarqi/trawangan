@@ -28,6 +28,13 @@ pub struct DbState {
     pub app_data_dir: PathBuf,
 }
 
+/// Batas page cache SQLite koneksi utama (4 MiB) agar RAM idle tetap ringan.
+pub const PRIMARY_CACHE_SIZE_KIB: i64 = -4000;
+/// Batas page cache SQLite koneksi read-only sementara seperti MCP (1 MiB).
+pub const READONLY_CACHE_SIZE_KIB: i64 = -1000;
+/// Batas tunggu kunci SQLite sebelum mengembalikan SQLITE_BUSY (milidetik).
+pub const SQLITE_BUSY_TIMEOUT_MS: i64 = 5000;
+
 /// Menjalankan operasi closure di dalam satu transaksi SQLite dengan rollback otomatis saat gagal
 pub(crate) fn with_transaction<T, F>(conn: &Connection, begin_sql: &str, f: F) -> Result<T>
 where
@@ -48,17 +55,31 @@ where
 
 /// Mengonfigurasi PRAGMA koneksi, menjalankan migrasi berversi, dan menyisipkan preset bawaan
 pub fn init_connection(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
+    conn.execute_batch(&format!(
         "PRAGMA foreign_keys = ON;
          PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA temp_store = MEMORY;
-         PRAGMA cache_size = -16000;
-         PRAGMA busy_timeout = 5000;",
-    )?;
+         PRAGMA cache_size = {PRIMARY_CACHE_SIZE_KIB};
+         PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS};"
+    ))?;
     migrations::migrate(conn)?;
     providers::seed_defaults(conn)?;
     Ok(())
+}
+
+/// Mengonfigurasi PRAGMA untuk koneksi read-only agar cache dan waktu tunggu terkendali.
+pub fn configure_readonly_connection(conn: &Connection) -> Result<()> {
+    conn.execute_batch(&format!(
+        "PRAGMA cache_size = {READONLY_CACHE_SIZE_KIB};
+         PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS};
+         PRAGMA temp_store = MEMORY;"
+    ))
+}
+
+/// Meminta alokator SQLite mengembalikan halaman memori bebas ke sistem operasi.
+pub fn reclaim_sqlite_memory(conn: &Connection) -> Result<()> {
+    conn.execute_batch("PRAGMA shrink_memory;")
 }
 
 /// Menentukan direktori `app_data_dir` utama untuk SQLite dan brankas kriptografi lokal.
@@ -159,6 +180,7 @@ mod tests {
         let journal: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
         let sync: i64 = conn.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
         let temp_store: i64 = conn.query_row("PRAGMA temp_store", [], |r| r.get(0)).unwrap();
+        let cache_size: i64 = conn.query_row("PRAGMA cache_size", [], |r| r.get(0)).unwrap();
         let busy_timeout: i64 = conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
         let user_ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
 
@@ -166,9 +188,42 @@ mod tests {
         assert_eq!(journal.to_lowercase(), "wal");
         assert_eq!(sync, 1); // NORMAL
         assert_eq!(temp_store, 2); // MEMORY
+        assert_eq!(cache_size, -4000); // 4 MiB
         assert_eq!(busy_timeout, 5000);
         assert_eq!(user_ver, migrations::CURRENT_SCHEMA_VERSION);
 
+        drop(conn);
+        let _ = fs::remove_file(&temp_path);
+        let _ = fs::remove_file(format!("{}-wal", temp_path.display()));
+        let _ = fs::remove_file(format!("{}-shm", temp_path.display()));
+    }
+
+    #[test]
+    fn test_readonly_connection_pragmas_and_shrink_memory() {
+        let temp_path = std::env::temp_dir().join(format!(
+            "trawangan_readonly_pragma_test_{}.db",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1)
+        ));
+        let conn = Connection::open(&temp_path).unwrap();
+        init_connection(&conn).unwrap();
+
+        let ro_flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let ro_conn = Connection::open_with_flags(&temp_path, ro_flags).unwrap();
+        configure_readonly_connection(&ro_conn).unwrap();
+
+        let ro_cache_size: i64 = ro_conn.query_row("PRAGMA cache_size", [], |r| r.get(0)).unwrap();
+        let ro_busy_timeout: i64 = ro_conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
+        let ro_temp_store: i64 = ro_conn.query_row("PRAGMA temp_store", [], |r| r.get(0)).unwrap();
+
+        assert_eq!(ro_cache_size, -1000); // 1 MiB
+        assert_eq!(ro_busy_timeout, 5000);
+        assert_eq!(ro_temp_store, 2); // MEMORY
+
+        // Pastikan shrink_memory berjalan aman tanpa error
+        reclaim_sqlite_memory(&conn).unwrap();
+
+        drop(ro_conn);
         drop(conn);
         let _ = fs::remove_file(&temp_path);
         let _ = fs::remove_file(format!("{}-wal", temp_path.display()));
