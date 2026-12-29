@@ -5505,10 +5505,18 @@ export class ChartSessionController implements WorkspaceChartPort {
     drawingController: {
       attachWorkspace: (
         ws: any,
-        getSymbol: () => string,
-        getTimeframe: () => string,
-        getProviderId: () => string,
-        getWorkspaceId: () => string
+        getSymbolOrResolvers:
+          | (() => string)
+          | {
+              getSymbol: () => string;
+              getTimeframe: () => string;
+              getProviderId?: () => string;
+              getWorkspaceId?: () => string | null | undefined;
+              getDefaultFontSize?: () => number;
+            },
+        getTimeframe?: () => string,
+        getProviderId?: () => string,
+        getWorkspaceId?: () => string | null | undefined
       ) => () => void;
     };
     overlayController: { attachChart: (container: HTMLElement, ws: any) => () => void };
@@ -5520,13 +5528,13 @@ export class ChartSessionController implements WorkspaceChartPort {
   }): () => void {
     const ws = this.workspace;
     if (!ws) return () => {};
-    const offDrawing = options.drawingController.attachWorkspace(
-      ws,
-      options.getSymbol,
-      options.getTimeframe,
-      options.getProviderId,
-      options.getWorkspaceId
-    );
+    const offDrawing = options.drawingController.attachWorkspace(ws, {
+      getSymbol: options.getSymbol,
+      getTimeframe: options.getTimeframe,
+      getProviderId: options.getProviderId,
+      getWorkspaceId: options.getWorkspaceId,
+      getDefaultFontSize: () => this.fontSize,
+    });
     const offOverlay = options.overlayController.attachChart(options.container, ws);
     const offDataWindow = options.dataWindowService.attachWorkspace(ws, options.container);
     return () => {

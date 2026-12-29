@@ -698,8 +698,23 @@ function resolveTextFontSize(text, fallbackSize = "normal", theme = null) {
     return resolveThemeBaseFontSize(theme);
   }
   return namedFontSize(text?.size ?? fallbackSize) || resolveThemeBaseFontSize(theme);
+}
+function resolveLabelFontSize(d, text, theme = null) {
+  const type = typeof d?.type === "string" ? d.type.toLowerCase() : "";
+  const isMetric =
+    type === "datepricerange" ||
+    type === "position" ||
+    type === "longposition" ||
+    type === "shortposition" ||
+    type === "pricenote" ||
+    type === "pricelabel";
+  return resolveTextFontSize(text, isMetric ? "metric" : "normal", theme);
 }`;
 
+// Jumlah callsite `resolveTextFontSize` yang diharapkan pasca-upgrade V6:
+// - 3 normal: paintBubble, measureText, inlineEditorCss
+// - 2 metric (text): paintPriceNote, paintPriceLabel
+// - 2 metric (d.text): paintPosition, paintMeasureBox
 const EXPECTED_NORMAL_CALLSITE_FS_V6_COUNT = 3;
 const EXPECTED_METRIC_CALLSITE_FS_V6_COUNT = 2;
 const EXPECTED_D_METRIC_CALLSITE_FS_V6_COUNT = 2;
@@ -707,6 +722,40 @@ const EXPECTED_D_METRIC_CALLSITE_FS_V6_COUNT = 2;
 const NEW_V6_NORMAL_TEXT_FS = 'const fs = resolveTextFontSize(text, "normal");';
 const NEW_V6_METRIC_TEXT_FS = 'const fs = resolveTextFontSize(text, "metric", theme);';
 const NEW_V6_METRIC_D_TEXT_FS = 'const fs = resolveTextFontSize(d.text, "metric", theme);';
+
+const OLD_V5_PAINT_LABEL_FS = `  paintLabel(ctx, d, proj, theme) {
+    const text = d.text;
+    if (!text || !text.value || d.id === this.targets.mutedLabel) return;
+    const fs = resolveTextFontSize(text);
+    const lh = labelLineHeight(fs);
+    ctx.save();
+    ctx.font = \`\${text.bold ? "bold " : ""}\${text.italic ? "italic " : ""}\${fs}px \${theme.fontFamily}\`;
+    const layout = labelLayout(d, proj, ctx);`;
+
+const NEW_V6_PAINT_LABEL_FS = `  paintLabel(ctx, d, proj, theme) {
+    const text = d.text;
+    if (!text || !text.value || d.id === this.targets.mutedLabel) return;
+    const fs = resolveLabelFontSize(d, text, theme);
+    const lh = labelLineHeight(fs);
+    ctx.save();
+    ctx.font = \`\${text.bold ? "bold " : ""}\${text.italic ? "italic " : ""}\${fs}px \${theme.fontFamily}\`;
+    const layout = labelLayout(d, proj, ctx, theme);`;
+
+const OLD_V5_LABEL_LAYOUT_SIG = `function labelLayout(d, proj, ctx) {
+  const text = d.text;
+  if (!text) return null;
+  const pts = d.handlePoints(proj);
+  const rawLines = String(text.value ?? "").split("\\n");
+  const linesCount = Math.max(1, rawLines.length);
+  const lh = labelLineHeight(resolveTextFontSize(text));`;
+
+const NEW_V6_LABEL_LAYOUT_SIG = `function labelLayout(d, proj, ctx, theme = null) {
+  const text = d.text;
+  if (!text) return null;
+  const pts = d.handlePoints(proj);
+  const rawLines = String(text.value ?? "").split("\\n");
+  const linesCount = Math.max(1, rawLines.length);
+  const lh = labelLineHeight(resolveLabelFontSize(d, text, theme));`;
 
 const OLD_V5_POSITION_TEXT = `    const fs = resolveTextFontSize(d.text, "normal");
     ctx.fillStyle = d.text?.color ?? theme.textColor;
@@ -949,16 +998,14 @@ function replaceExact(source, oldSnippet, newSnippet, expectedCount, label) {
  * @returns {string}
  */
 function upgradeV5ToV6(source) {
-  let out = source
-    .replace(LEGACY_PATCH_MARKER_V1, PATCH_MARKER)
-    .replace(LEGACY_PATCH_MARKER_V2, PATCH_MARKER)
-    .replace(LEGACY_PATCH_MARKER_V3, PATCH_MARKER)
-    .replace(LEGACY_PATCH_MARKER_V4, PATCH_MARKER)
-    .replace(LEGACY_PATCH_MARKER_V5, PATCH_MARKER);
+  // applyVelaTextPatch sudah menaikkan marker V1..V4 ke V5 sebelum memanggil fungsi ini
+  let out = source.replace(LEGACY_PATCH_MARKER_V5, PATCH_MARKER);
 
   out = replaceExact(out, OLD_V5_RESOLVE_FONT_SIZE, NEW_V6_FONT_HELPERS, 1, 'resolveTextFontSize-v5');
+  out = replaceExact(out, OLD_V5_PAINT_LABEL_FS, NEW_V6_PAINT_LABEL_FS, 1, 'paintLabel-v5');
+  out = replaceExact(out, OLD_V5_LABEL_LAYOUT_SIG, NEW_V6_LABEL_LAYOUT_SIG, 1, 'labelLayout-v5');
   out = replaceExact(out, OLD_V5_POSITION_TEXT, NEW_V6_POSITION_TEXT, 1, 'paintPosition-v5');
-  out = replaceExact(out, OLD_D_CALLSITE_FS.replace('namedFontSize(d.text?.size ?? "normal")', 'resolveTextFontSize(d.text, "normal")'), NEW_V6_METRIC_D_TEXT_FS, 1, 'paintMeasureBox-v5');
+  out = replaceExact(out, NEW_D_CALLSITE_FS, NEW_V6_METRIC_D_TEXT_FS, 1, 'paintMeasureBox-v5');
   out = replaceExact(out, OLD_V5_PRICE_TAG_FS, NEW_V6_PRICE_TAG_FS, EXPECTED_METRIC_CALLSITE_FS_V6_COUNT, 'priceTag-v5');
   out = replaceExact(out, OLD_V5_FIB_NUM, NEW_V6_FIB_NUM, 1, 'paintFibRatios-num-v5');
   out = replaceExact(out, OLD_V5_FIB_LBL, NEW_V6_FIB_LBL, 1, 'paintFibRatios-lbl-v5');
@@ -991,6 +1038,7 @@ export function verifyVelaTextPatch(source) {
   if (!source.includes('function resolveCanvasMetricFontSize(')) missing.push('resolveCanvasMetricFontSize');
   if (!source.includes('function resolveProportionalNamedFontSize(')) missing.push('resolveProportionalNamedFontSize');
   if (!source.includes('function resolveTextFontSize(text, fallbackSize = "normal", theme = null)')) missing.push('resolveTextFontSize');
+  if (!source.includes('function resolveLabelFontSize(d, text, theme = null)')) missing.push('resolveLabelFontSize');
   if (!source.includes('function wrapTextLines(')) missing.push('wrapTextLines');
   if (!source.includes('function resolveTextBackgroundFill(')) missing.push('resolveTextBackgroundFill');
   if (countOccurrences(source, NEW_V6_NORMAL_TEXT_FS) !== EXPECTED_NORMAL_CALLSITE_FS_V6_COUNT) {
@@ -1002,7 +1050,10 @@ export function verifyVelaTextPatch(source) {
   if (countOccurrences(source, NEW_V6_METRIC_D_TEXT_FS) !== EXPECTED_D_METRIC_CALLSITE_FS_V6_COUNT) {
     missing.push('resolveTextFontSize-d-metric-callsites');
   }
-  if (!source.includes('function labelLayout(d, proj, ctx)')) missing.push('labelLayout');
+  if (!source.includes('function labelLayout(d, proj, ctx, theme = null)')) missing.push('labelLayout');
+  if (!source.includes('const layout = labelLayout(d, proj, ctx, theme);')) missing.push('paintLabel-layout-theme-v6');
+  if (!source.includes('const fs = resolveLabelFontSize(d, text, theme);')) missing.push('paintLabel-metric-fs-v6');
+  if (!source.includes('const lh = labelLineHeight(resolveLabelFontSize(d, text, theme));')) missing.push('labelLayout-metric-fs-v6');
   if (!source.includes(NEW_V3_HLINE_CASE)) missing.push('labelLayout-crossline');
   if (!source.includes(NEW_V3_MULTI_CASE)) missing.push('labelLayout-extended-types');
   if (!source.includes('const paneW = Number.isFinite(rect?.width)')) missing.push('labelLayout-pane-geometry-v4');
@@ -1226,6 +1277,7 @@ function invalidateViteCacheIfNeeded(force, pkgPath) {
         !content.includes('function resolveThemeBaseFontSize(') ||
         !content.includes('function resolveCanvasMetricFontSize(') ||
         !content.includes('function resolveProportionalNamedFontSize(') ||
+        !content.includes('function resolveLabelFontSize(') ||
         !content.includes('theme?.monoFontFamily')
       );
     });

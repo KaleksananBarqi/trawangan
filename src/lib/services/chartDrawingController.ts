@@ -7,6 +7,8 @@ import {
   buildPatchFromTemplate,
 } from './drawingTemplateService';
 import {
+  DEFAULT_DRAWING_FONT_SIZE,
+  clampDrawingFontSize,
   hasExplicitTextBackground,
   normalizeDrawingText,
   normalizeDrawingTextForType,
@@ -95,6 +97,7 @@ export interface DrawingContextResolvers {
   getTimeframe: () => string;
   getProviderId?: () => string;
   getWorkspaceId?: () => string | null | undefined;
+  getDefaultFontSize?: () => number;
 }
 
 export type DrawingPersistencePort = Pick<
@@ -525,6 +528,7 @@ export class ChartDrawingController {
   private getProviderId: () => string = () => 'binance';
   private currentWorkspaceId: string | null = null;
   private customWorkspaceIdGetter?: () => string | null | undefined;
+  private customDefaultFontSizeGetter?: () => number;
   private symbolReadyHandler?: (symbol: string) => Promise<void>;
   private readonly persistence: DrawingPersistencePort;
   private readonly templateService: DrawingTemplateService;
@@ -638,6 +642,15 @@ export class ChartDrawingController {
     this.currentWorkspaceId = id ? id.trim() : null;
   }
 
+  public setDefaultFontSizeGetter(getter?: () => number): void {
+    this.customDefaultFontSizeGetter = getter;
+  }
+
+  private resolveDefaultFontSize(): number {
+    const raw = this.customDefaultFontSizeGetter ? this.customDefaultFontSizeGetter() : undefined;
+    return raw !== undefined ? clampDrawingFontSize(raw) : DEFAULT_DRAWING_FONT_SIZE;
+  }
+
   public getWorkspaceId(): string | null {
     const fromGetter = this.customWorkspaceIdGetter ? this.customWorkspaceIdGetter() : null;
     const ws = fromGetter || this.currentWorkspaceId;
@@ -669,6 +682,9 @@ export class ChartDrawingController {
       }
       if (resolvers.getWorkspaceId) {
         this.customWorkspaceIdGetter = resolvers.getWorkspaceId;
+      }
+      if (resolvers.getDefaultFontSize) {
+        this.customDefaultFontSizeGetter = resolvers.getDefaultFontSize;
       }
     } else {
       this.getSymbol = getSymbolOrResolvers;
@@ -2315,7 +2331,12 @@ export class ChartDrawingController {
     const existing = this.getDrawingById(drawingId);
     if (!existing) return false;
 
-    const normalizedText = normalizeDrawingTextForType(existing.type, textPatch, existing.text);
+    const normalizedText = normalizeDrawingTextForType(
+      existing.type,
+      textPatch,
+      existing.text,
+      this.resolveDefaultFontSize()
+    );
     const patch: Record<string, any> = {
       text: normalizedText,
     };
@@ -2692,7 +2713,12 @@ export class ChartDrawingController {
         // Normalisasi objek teks: teks manual selalu memiliki enum valid Vela,
         // sementara objek metrik membiarkan `fontSize`/`size` undefined bila tidak diset eksplisit.
         if (drawingInit.text !== undefined && drawingInit.text !== null) {
-          drawingInit.text = normalizeDrawingTextForType(drawingInit.type, drawingInit.text);
+          drawingInit.text = normalizeDrawingTextForType(
+            drawingInit.type,
+            drawingInit.text,
+            undefined,
+            this.resolveDefaultFontSize()
+          );
         }
 
         // Kotak selain posisi long & short (tipe 'box') default 100% transparan hanya dengan border dan teks di tengah.

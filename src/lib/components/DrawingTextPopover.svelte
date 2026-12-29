@@ -56,6 +56,13 @@
   let effectiveDefaultFontSize = $derived(clampDrawingFontSize(defaultFontSize));
   let isMetricDrawing = $derived(isMetricDrawingType(drawing?.type));
   let hasExplicitFontSize = $derived(hasExplicitDrawingFontSize(drawing?.text));
+  function getDefaultFontPatch() {
+    return {
+      fontSize: effectiveDefaultFontSize,
+      size: fontSizeToVelaSize(effectiveDefaultFontSize),
+    };
+  }
+
   let currentText = $derived.by(() => {
     const base = drawingText ?? normalizeDrawingText(drawing?.text, undefined, effectiveDefaultFontSize);
     // Saat drawing belum punya fontSize/size eksplisit, tampilkan defaultFontSize dari appSettings.fontSize
@@ -63,8 +70,7 @@
     if (!hasExplicitFontSize) {
       return {
         ...base,
-        fontSize: effectiveDefaultFontSize,
-        size: fontSizeToVelaSize(effectiveDefaultFontSize),
+        ...getDefaultFontPatch(),
       };
     }
     return base;
@@ -167,8 +173,7 @@
     ) {
       onUpdateText({
         ...patch,
-        fontSize: effectiveDefaultFontSize,
-        size: fontSizeToVelaSize(effectiveDefaultFontSize),
+        ...getDefaultFontPatch(),
       });
       return;
     }
