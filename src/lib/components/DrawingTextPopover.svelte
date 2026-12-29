@@ -4,12 +4,15 @@
   import { tr } from '../i18n';
   import ToggleSwitch from './common/ToggleSwitch.svelte';
   import {
+    DEFAULT_DRAWING_FONT_SIZE,
     MIN_DRAWING_FONT_SIZE,
     MAX_DRAWING_FONT_SIZE,
     clampDrawingFontSize,
     fontSizeToVelaSize,
+    hasExplicitDrawingFontSize,
     isHorizontalLineType,
     isLinearDrawingType,
+    isMetricDrawingType,
     normalizeDrawingText,
     supportsAlignmentControls,
     supportsTextPill,
@@ -23,6 +26,7 @@
     drawing: DrawingLike;
     toolLabel?: string;
     drawingText?: NormalizedDrawingText;
+    defaultFontSize?: number;
     focusTrigger?: number;
     onUpdateText: (patch: Record<string, unknown>) => void;
     onClose?: (returnFocus?: boolean) => void;
@@ -32,6 +36,7 @@
     drawing,
     toolLabel = '',
     drawingText,
+    defaultFontSize = DEFAULT_DRAWING_FONT_SIZE,
     focusTrigger = 0,
     onUpdateText,
     onClose,
@@ -48,7 +53,22 @@
   let fontSizeDraft = $state('12');
   let isFontSizeFocused = $state(false);
 
-  let currentText = $derived(drawingText ?? normalizeDrawingText(drawing?.text));
+  let effectiveDefaultFontSize = $derived(clampDrawingFontSize(defaultFontSize));
+  let isMetricDrawing = $derived(isMetricDrawingType(drawing?.type));
+  let hasExplicitFontSize = $derived(hasExplicitDrawingFontSize(drawing?.text));
+  let currentText = $derived.by(() => {
+    const base = drawingText ?? normalizeDrawingText(drawing?.text, undefined, effectiveDefaultFontSize);
+    // Saat drawing belum punya fontSize/size eksplisit, tampilkan defaultFontSize dari appSettings.fontSize
+    // agar teks manual baru terkunci ke skala saat ini dan objek metrik mencerminkan ukuran aktual di kanvas.
+    if (!hasExplicitFontSize) {
+      return {
+        ...base,
+        fontSize: effectiveDefaultFontSize,
+        size: fontSizeToVelaSize(effectiveDefaultFontSize),
+      };
+    }
+    return base;
+  });
   let canAlign = $derived(supportsAlignmentControls(drawing?.type));
   let canPill = $derived(supportsTextPill(drawing?.type));
   let isLinearType = $derived(isLinearDrawingType(drawing?.type));
@@ -136,6 +156,22 @@
   }
 
   function applyPatch(patch: Record<string, unknown>) {
+    // Saat user membuat/mengetik teks manual baru yang belum punya fontSize eksplisit,
+    // kunci nilai awal defaultFontSize ke d.text.fontSize. Untuk objek metrik, biarkan undefined
+    // kecuali user secara eksplisit mengubah ukuran font.
+    if (
+      !isMetricDrawing &&
+      !hasExplicitFontSize &&
+      !('fontSize' in patch) &&
+      !('size' in patch)
+    ) {
+      onUpdateText({
+        ...patch,
+        fontSize: effectiveDefaultFontSize,
+        size: fontSizeToVelaSize(effectiveDefaultFontSize),
+      });
+      return;
+    }
     onUpdateText(patch);
   }
 

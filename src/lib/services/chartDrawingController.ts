@@ -9,6 +9,7 @@ import {
 import {
   hasExplicitTextBackground,
   normalizeDrawingText,
+  normalizeDrawingTextForType,
   resolveDrawingStylePatchFromText,
 } from './drawingTextHelper';
 import {
@@ -2314,7 +2315,7 @@ export class ChartDrawingController {
     const existing = this.getDrawingById(drawingId);
     if (!existing) return false;
 
-    const normalizedText = normalizeDrawingText(textPatch, existing.text);
+    const normalizedText = normalizeDrawingTextForType(existing.type, textPatch, existing.text);
     const patch: Record<string, any> = {
       text: normalizedText,
     };
@@ -2688,9 +2689,10 @@ export class ChartDrawingController {
             ? (drawingInit.text as Record<string, unknown>)
             : null;
 
-        // Normalisasi objek teks untuk seluruh tipe drawing agar `size` selalu enum valid Vela
+        // Normalisasi objek teks: teks manual selalu memiliki enum valid Vela,
+        // sementara objek metrik membiarkan `fontSize`/`size` undefined bila tidak diset eksplisit.
         if (drawingInit.text !== undefined && drawingInit.text !== null) {
-          drawingInit.text = normalizeDrawingText(drawingInit.text);
+          drawingInit.text = normalizeDrawingTextForType(drawingInit.type, drawingInit.text);
         }
 
         // Kotak selain posisi long & short (tipe 'box') default 100% transparan hanya dengan border dan teks di tengah.
