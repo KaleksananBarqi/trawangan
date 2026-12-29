@@ -7,6 +7,8 @@
  */
 
 import {
+  MONO_FONT_OPTIONS,
+  UI_FONT_OPTIONS,
   resolveEffectiveThemeColors,
   resolveThemeConfig,
 } from '../constants/themes';
@@ -25,21 +27,65 @@ import {
 
 const DEFAULT_CANVAS_FONT_FAMILY =
   "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif";
+const DEFAULT_CANVAS_MONO_FONT_FAMILY =
+  "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace";
+
+function isUsableCanvasFontStack(value: string | undefined | null): value is string {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return trimmed.length > 0 && !trimmed.includes('var(');
+}
+
+function resolveCanvasFontWithFallback(
+  preferredFont: string | undefined,
+  options: Array<{ id: string; css: string }>,
+  cssVarNames: string[],
+  fallback: string
+): string {
+  if (isUsableCanvasFontStack(preferredFont)) {
+    const matched = options.find((opt) => opt.id === preferredFont.trim());
+    if (matched && isUsableCanvasFontStack(matched.css)) {
+      return matched.css;
+    }
+    return preferredFont.trim();
+  }
+  if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
+    const rootStyle = getComputedStyle(document.documentElement);
+    for (const varName of cssVarNames) {
+      const raw = rootStyle.getPropertyValue(varName).trim();
+      if (isUsableCanvasFontStack(raw)) {
+        return raw;
+      }
+    }
+  }
+  return fallback;
+}
 
 /**
  * Menyelesaikan font-family nyata untuk Canvas 2D (`ctx.font`).
  * Canvas 2D tidak mendukung sintaksis CSS `var(...)` dan akan menolak seluruh deklarasi font
  * (termasuk `fontSize`, `bold`, dan `italic`) lalu jatuh ke `10px sans-serif`.
  */
-export function resolveCanvasFontFamily(): string {
-  if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
-    const rootStyle = getComputedStyle(document.documentElement);
-    const raw = (rootStyle.getPropertyValue('--font-ui') || rootStyle.getPropertyValue('--font-sans')).trim();
-    if (raw && !raw.includes('var(')) {
-      return raw;
-    }
-  }
-  return DEFAULT_CANVAS_FONT_FAMILY;
+export function resolveCanvasFontFamily(preferredUiFont?: string): string {
+  return resolveCanvasFontWithFallback(
+    preferredUiFont,
+    UI_FONT_OPTIONS,
+    ['--font-ui', '--font-sans'],
+    DEFAULT_CANVAS_FONT_FAMILY
+  );
+}
+
+/**
+ * Menyelesaikan font-family monospace nyata untuk teks metrik/kode di Canvas 2D (`InfoLine`).
+ * Membaca `preferredMonoFont` terlebih dulu agar bebas race condition saat mengganti font di UI,
+ * lalu fallback ke CSS variable `--font-mono` / `--font-code` (menolak nilai yang mengandung `var(`).
+ */
+export function resolveCanvasMonoFontFamily(preferredMonoFont?: string): string {
+  return resolveCanvasFontWithFallback(
+    preferredMonoFont,
+    MONO_FONT_OPTIONS,
+    ['--font-mono', '--font-code'],
+    DEFAULT_CANVAS_MONO_FONT_FAMILY
+  );
 }
 
 export interface ActiveThemeCandleColors {
@@ -54,6 +100,8 @@ export interface ActiveThemeCandleColors {
 export interface VisualChromeSnapshot {
   themePreset: ThemePresetId | string;
   fontSize: number;
+  fontFamilyUi?: string;
+  fontFamilyMono?: string;
   hollowCandles: boolean;
   gridMode: GridMode;
   timezone: string;
@@ -86,12 +134,15 @@ export interface ResolvedVisualThemeState {
     downColor: string;
     fontSize: number;
     fontFamily: string;
+    monoFontFamily: string;
   };
   globalRendererPatch: {
     layout: {
       background: string;
       textColor: string;
       borderColor: string;
+      fontSize: number;
+      fontFamily: string;
     };
     grid: {
       vertLines: { visible: boolean; color: string };
@@ -179,11 +230,17 @@ export function resolveVisualThemeState(snap: VisualChromeSnapshot): ResolvedVis
     snap.customChartBackground?.mode === 'solid' ||
     snap.customChartBackground?.mode === 'gradient';
 
+  const clampedFontSize = Math.max(9, Math.min(32, Math.round(snap.fontSize)));
+  const resolvedFontFamily = resolveCanvasFontFamily(snap.fontFamilyUi);
+  const resolvedMonoFontFamily = resolveCanvasMonoFontFamily(snap.fontFamilyMono);
+
   const globalRendererPatch = {
     layout: {
       background: isCustomBg ? 'transparent' : effectiveBg,
       textColor: effectiveText,
       borderColor: effectiveBorder,
+      fontSize: clampedFontSize,
+      fontFamily: resolvedFontFamily,
     },
     grid: {
       vertLines: { visible: snap.gridMode !== 'hidden', color: effectiveGrid },
@@ -225,8 +282,9 @@ export function resolveVisualThemeState(snap: VisualChromeSnapshot): ResolvedVis
       crosshairColor: effectiveCrosshair,
       upColor: effectiveUp,
       downColor: effectiveDown,
-      fontSize: Math.max(9, Math.min(32, Math.round(snap.fontSize))),
-      fontFamily: resolveCanvasFontFamily(),
+      fontSize: clampedFontSize,
+      fontFamily: resolvedFontFamily,
+      monoFontFamily: resolvedMonoFontFamily,
     },
     globalRendererPatch,
   };

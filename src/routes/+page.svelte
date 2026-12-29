@@ -2393,6 +2393,8 @@
             customBearColor={appSettings.customBearColor}
             customChartBackground={appSettings.customChartBackground}
             fontSize={appSettings.fontSize || 12}
+            fontFamilyUi={appSettings.fontFamilyUi}
+            fontFamilyMono={appSettings.fontFamilyMono}
             timezone={appSettings.timezone || 'Asia/Jakarta'}
             marketSession={appSettings.marketSession ?? 'regular'}
             {syncConfig}
