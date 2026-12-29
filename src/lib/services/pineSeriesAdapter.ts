@@ -71,6 +71,8 @@ export interface PineFetchSeriesAdapterOptions {
 /** Opsi konstruktor mesin worker Pine dengan adapter deret inter-simbol */
 export interface PineWorkerEngineOptions extends PineWorkerOptions {
   fetchSeries?: FetchSeriesHandler;
+  /** Callback internal saat engine mulai mengeksekusi ulang (mis. transparent respawn setelah reclaim) */
+  onActivity?: () => void;
 }
 
 /**
@@ -350,10 +352,15 @@ export function createPineFetchSeriesAdapter(
  */
 export class TrawanganPineWorkerEngine extends PineWorkerEngine {
   private readonly customFetchSeries?: FetchSeriesHandler;
+  private readonly onActivity?: () => void;
+  private activeExecutions = 0;
+  private lastIdleAt = Date.now();
+  private disposed = false;
 
   constructor(opts?: PineWorkerEngineOptions) {
     super(opts);
     this.customFetchSeries = opts?.fetchSeries;
+    this.onActivity = opts?.onActivity;
 
     // Pasang interceptor pada handler internal serveFetch untuk menangani request.security
     if (this.customFetchSeries) {
@@ -382,12 +389,115 @@ export class TrawanganPineWorkerEngine extends PineWorkerEngine {
   }
 
   /**
-   * Menyisipkan fetchSeries adapter ke setiap sesi eksekusi skrip
+   * Benar jika tidak ada eksekusi atau sesi live yang sedang aktif pada worker ini.
+   */
+  public isIdle(): boolean {
+    return this.activeExecutions === 0;
+  }
+
+  /**
+   * Benar jika worker saat ini dalam keadaan dihentikan (dapat respawn transparan saat execute berikutnya).
+   */
+  public isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /**
+   * Menghentikan underlying Web Worker hanya jika engine idle minimal selama `maxIdleMs`.
+   */
+  public terminateIfIdle(now: number = Date.now(), maxIdleMs: number = 0): boolean {
+    if (this.disposed) return false;
+    if (!this.isIdle()) return false;
+    if (now - this.lastIdleAt < maxIdleMs) return false;
+    this.disposeWorker();
+    return true;
+  }
+
+  /**
+   * Durasi idle engine saat ini dalam milidetik (0 jika masih ada eksekusi aktif).
+   */
+  public getIdleDurationMs(now: number = Date.now()): number {
+    if (!this.isIdle()) return 0;
+    return Math.max(0, now - this.lastIdleAt);
+  }
+
+  /**
+   * Menghentikan underlying Web Worker secara aman dan menandai engine sebagai disposed.
+   */
+  public disposeWorker(): void {
+    if (this.disposed) return;
+    this.terminate();
+  }
+
+  public override terminate(): void {
+    this.disposed = true;
+    this.activeExecutions = 0;
+    this.lastIdleAt = Date.now();
+    super.terminate();
+  }
+
+  /**
+   * Menyisipkan fetchSeries adapter ke setiap sesi eksekusi skrip dan melacak status idle worker.
    */
   override execute(req: any, handlers: any) {
     if (this.customFetchSeries && (!req.fetchSeries || typeof req.fetchSeries !== 'function')) {
       req.fetchSeries = this.customFetchSeries;
     }
-    return super.execute(req, handlers);
+
+    this.disposed = false;
+    this.activeExecutions += 1;
+    this.onActivity?.();
+
+    let settled = false;
+    const markExecutionSettled = () => {
+      if (settled) return;
+      settled = true;
+      this.activeExecutions = Math.max(0, this.activeExecutions - 1);
+      if (this.activeExecutions === 0) {
+        this.lastIdleAt = Date.now();
+      }
+    };
+
+    const wrappedHandlers = {
+      ...handlers,
+      onDone: (...args: any[]) => {
+        try {
+          return handlers?.onDone?.(...args);
+        } finally {
+          markExecutionSettled();
+        }
+      },
+      onError: (...args: any[]) => {
+        try {
+          return handlers?.onError?.(...args);
+        } finally {
+          markExecutionSettled();
+        }
+      },
+    };
+
+    let session: ReturnType<PineWorkerEngine['execute']>;
+    try {
+      session = super.execute(req, wrappedHandlers);
+    } catch (err) {
+      markExecutionSettled();
+      throw err;
+    }
+
+    if (!session || typeof session.stop !== 'function') {
+      return session;
+    }
+
+    const origStop = session.stop.bind(session);
+    return {
+      ...session,
+      stop: () => {
+        try {
+          return origStop();
+        } finally {
+          markExecutionSettled();
+        }
+      },
+    };
   }
 }

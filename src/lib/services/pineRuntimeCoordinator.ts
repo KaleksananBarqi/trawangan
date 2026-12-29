@@ -46,7 +46,11 @@ import {
   type PineFetchSeriesAdapterOptions,
   type PineWorkerEngineOptions,
 } from './pineSeriesAdapter';
+import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
 import type { alertService as AlertServiceType } from './alertService';
+
+/** Jeda idle sebelum Dedicated Web Worker PineTS & cache 'pine-series' direclaim (60 detik). */
+export const IDLE_RECLAIM_DELAY_MS = 60_000;
 
 export type {
   StrategyState,
@@ -198,9 +202,13 @@ export class PineRuntimeCoordinator {
   public readonly telemetry: PineStrategyTelemetryService;
   public readonly alertBridge: PineAlertBridge;
   private readonly fetchSeriesHandler: FetchSeriesHandler;
+  private readonly cachePool: SeriesCachePool;
   private readonly options: PineRuntimeCoordinatorOptions;
 
   private attachedCells = new Map<any, PineCellContext>();
+  /** Referensi worker engine PineTS terlacak untuk idle reclaim dan cleanup dispose() */
+  private trackedEngines = new Set<TrawanganPineWorkerEngine>();
+  private idleReclaimTimer: ReturnType<typeof setTimeout> | null = null;
   /** Set kunci alert yang sudah dipancarkan untuk mencegah duplikasi pada bar yang sama */
   private emittedAlertKeys = new Set<string>();
   /** Memetakan cellId -> daftar indicatorId yang pernah aktif di sel tersebut */
@@ -221,6 +229,7 @@ export class PineRuntimeCoordinator {
       });
     this.fetchSeriesHandler =
       options.fetchSeries ?? createPineFetchSeriesAdapter(options.fetchSeriesOptions);
+    this.cachePool = options.fetchSeriesOptions?.cachePool ?? sharedSeriesCachePool;
 
     if (options.onTelemetry) {
       this.telemetry.subscribe(options.onTelemetry);
@@ -241,13 +250,20 @@ export class PineRuntimeCoordinator {
   }
 
   /**
-   * Membuat instance worker engine Pine dengan injeksi `fetchSeries` terpadu.
+   * Membuat instance worker engine Pine dengan injeksi `fetchSeries` terpadu dan pelacakan idle reclaim.
    */
   public createWorkerEngine(opts?: Omit<PineWorkerEngineOptions, 'fetchSeries'>): TrawanganPineWorkerEngine {
-    return new TrawanganPineWorkerEngine({
+    const engine = new TrawanganPineWorkerEngine({
       ...opts,
       fetchSeries: this.fetchSeriesHandler,
+      onActivity: () => {
+        this.trackedEngines.add(engine);
+        this.cancelIdleReclaim();
+        opts?.onActivity?.();
+      },
     });
+    this.trackedEngines.add(engine);
+    return engine;
   }
 
   /**
@@ -321,6 +337,7 @@ export class PineRuntimeCoordinator {
       const addedId = ev?.id ? String(ev.id) : undefined;
       if (addedId) {
         this.trackCellIndicator(cellId, addedId);
+        this.cancelIdleReclaim();
         if (typeof chart.indicators === 'function') {
           try {
             const list = Array.from(chart.indicators() || []) as any[];
@@ -368,13 +385,24 @@ export class PineRuntimeCoordinator {
   }
 
   /**
-   * Melepas binding observer pada satu sel grafik.
+   * Melepas binding observer pada satu sel grafik dan menjadwalkan idle reclaim bila sudah 0 indikator aktif.
    */
   public disposeCell(cell: any): void {
     const ctx = this.attachedCells.get(cell);
-    if (ctx) {
-      ctx.cleanup();
+    if (!ctx) return;
+
+    const { cellId } = ctx;
+    ctx.cleanup();
+
+    const stillHasCellId = Array.from(this.attachedCells.values()).some(
+      (item) => item.cellId === cellId
+    );
+    if (!stillHasCellId) {
+      this.cellIndicatorIds.delete(cellId);
+      this.cellTitleToIds.delete(cellId);
     }
+
+    this.scheduleIdleReclaimIfEmpty();
   }
 
   /**
@@ -393,6 +421,7 @@ export class PineRuntimeCoordinator {
       symbolOverride ||
       (targetCell ? (this.options.resolveCellSymbol ?? defaultResolveCellSymbol)(targetCell) : 'CHART');
 
+    this.cancelIdleReclaim();
     if (run.id) {
       this.trackCellIndicator(cellId, String(run.id));
       if (run.title) {
@@ -451,6 +480,7 @@ export class PineRuntimeCoordinator {
     const cellId = targetCell?.id ? String(targetCell.id) : undefined;
     if (cellId && indicatorId) {
       this.trackCellIndicator(cellId, indicatorId);
+      this.cancelIdleReclaim();
     }
     const payload = this.telemetry.extractFromContext(indicatorId, context, title, cellId);
     if (payload && targetCell) {
@@ -525,11 +555,15 @@ export class PineRuntimeCoordinator {
   public handleIndicatorRemoved(indicatorId: string, cells?: any[]): void {
     if (!indicatorId) return;
 
+    for (const ids of this.cellIndicatorIds.values()) {
+      ids.delete(indicatorId);
+    }
     this.telemetry.clearTelemetry(indicatorId);
     this.alertBridge.handleIndicatorRemoved(indicatorId);
     this.clearDedupeForIndicator(indicatorId);
     this.clearTitleMappingForIndicator(indicatorId);
     this.clearSceneTradeMarkers(indicatorId, cells);
+    this.scheduleIdleReclaimIfEmpty(indicatorId);
   }
 
   /**
@@ -591,20 +625,115 @@ export class PineRuntimeCoordinator {
         }
       }
     }
+    this.scheduleIdleReclaimIfEmpty();
   }
 
   /**
-   * Membersihkan seluruh state koordinator dan melepas semua sel yang terikat.
+   * Membersihkan seluruh state koordinator, membatalkan timer reclaim, menghentikan worker terlacak,
+   * dan melepas semua sel yang terikat.
    */
   public dispose(): void {
+    this.cancelIdleReclaim();
     for (const ctx of [...this.attachedCells.values()]) {
       ctx.cleanup();
     }
+    for (const engine of [...this.trackedEngines]) {
+      engine.disposeWorker();
+    }
+    this.trackedEngines.clear();
     this.attachedCells.clear();
     this.emittedAlertKeys.clear();
     this.cellIndicatorIds.clear();
     this.cellTitleToIds.clear();
     this.telemetry.clearTelemetry();
+  }
+
+  private cancelIdleReclaim(): void {
+    if (this.idleReclaimTimer !== null) {
+      clearTimeout(this.idleReclaimTimer);
+      this.idleReclaimTimer = null;
+    }
+  }
+
+  private hasActiveIndicators(excludingIndicatorId?: string): boolean {
+    for (const ids of this.cellIndicatorIds.values()) {
+      for (const id of ids) {
+        if (id !== excludingIndicatorId) {
+          return true;
+        }
+      }
+    }
+
+    for (const ctx of this.attachedCells.values()) {
+      const chart = ctx.cell?.chart || ctx.cell?.inner || ctx.cell;
+      if (chart && typeof chart.indicators === 'function') {
+        try {
+          const list = Array.from(chart.indicators() || []) as any[];
+          const hasPine = list.some(
+            (ind) => ind && !ind.nativeType && ind.id && String(ind.id) !== excludingIndicatorId
+          );
+          if (hasPine) return true;
+        } catch (_) {}
+      }
+    }
+
+    return false;
+  }
+
+  private scheduleIdleReclaimIfEmpty(
+    excludingIndicatorId?: string,
+    delayMs: number = IDLE_RECLAIM_DELAY_MS
+  ): void {
+    if (this.hasActiveIndicators(excludingIndicatorId)) {
+      this.cancelIdleReclaim();
+      return;
+    }
+
+    if (
+      this.trackedEngines.size === 0 &&
+      this.cachePool.getStats('pine-series').entries === 0
+    ) {
+      this.cancelIdleReclaim();
+      return;
+    }
+
+    this.cancelIdleReclaim();
+    this.idleReclaimTimer = setTimeout(() => {
+      this.reclaimIdleEngines();
+    }, delayMs);
+  }
+
+  private reclaimIdleEngines(now: number = Date.now()): void {
+    this.idleReclaimTimer = null;
+    if (this.hasActiveIndicators()) {
+      return;
+    }
+
+    let hasBusyEngine = false;
+    let nextDelayMs: number | null = null;
+
+    for (const engine of [...this.trackedEngines]) {
+      if (engine.isDisposed()) {
+        this.trackedEngines.delete(engine);
+        continue;
+      }
+      if (engine.terminateIfIdle(now, IDLE_RECLAIM_DELAY_MS)) {
+        this.trackedEngines.delete(engine);
+        continue;
+      }
+      if (!engine.isIdle()) {
+        hasBusyEngine = true;
+        continue;
+      }
+      const remaining = Math.max(1, IDLE_RECLAIM_DELAY_MS - engine.getIdleDurationMs(now));
+      nextDelayMs = nextDelayMs === null ? remaining : Math.min(nextDelayMs, remaining);
+    }
+
+    if (!hasBusyEngine && nextDelayMs === null) {
+      this.cachePool.evictNamespace('pine-series');
+    } else if (!hasBusyEngine && nextDelayMs !== null) {
+      this.scheduleIdleReclaimIfEmpty(undefined, nextDelayMs);
+    }
   }
 
   private trackCellIndicator(cellId: string, indicatorId: string): void {
