@@ -164,6 +164,8 @@ export interface ChartSessionOptions {
   onCfdQuoteUpdate?: (quote: BitunixCfdQuote) => void;
   themePreset?: ThemePresetId | string;
   fontSize?: number;
+  fontFamilyUi?: string;
+  fontFamilyMono?: string;
   timezone?: string;
   session?: MarketSession;
   customPalette?: CustomThemePalette;
@@ -210,6 +212,8 @@ export interface ChartReactiveProps {
   gridMode?: GridMode;
   themePreset?: ThemePresetId | string;
   fontSize?: number;
+  fontFamilyUi?: string;
+  fontFamilyMono?: string;
   customBullColor?: string;
   customBearColor?: string;
   customPalette?: CustomThemePalette | null;
@@ -235,6 +239,8 @@ export interface ChartSessionSnapshot {
   timezone: string;
   themePreset: ThemePresetId | string;
   fontSize: number;
+  fontFamilyUi?: string;
+  fontFamilyMono?: string;
   session: MarketSession;
   sessionAvailable: boolean;
   customPalette?: CustomThemePalette;
@@ -574,6 +580,8 @@ export class ChartSessionController implements WorkspaceChartPort {
   private onCfdQuoteUpdate?: (quote: BitunixCfdQuote) => void;
   private themePreset: ThemePresetId | string;
   private fontSize: number;
+  private fontFamilyUi?: string;
+  private fontFamilyMono?: string;
   private timezone: string;
   private showCurrentPriceLine: boolean;
   private priceScaleCountdown: boolean;
@@ -671,6 +679,8 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.onCfdQuoteUpdate = options.onCfdQuoteUpdate;
     this.themePreset = options.themePreset || 'signature';
     this.fontSize = options.fontSize || 12;
+    this.fontFamilyUi = options.fontFamilyUi;
+    this.fontFamilyMono = options.fontFamilyMono;
     this.timezone = options.timezone || 'Asia/Jakarta';
     this.session = options.session || 'regular';
     this.showCurrentPriceLine = options.showCurrentPriceLine ?? true;
@@ -735,6 +745,8 @@ export class ChartSessionController implements WorkspaceChartPort {
       timezone: this.timezone,
       themePreset: this.themePreset,
       fontSize: this.fontSize,
+      fontFamilyUi: this.fontFamilyUi,
+      fontFamilyMono: this.fontFamilyMono,
       session: this.session,
       sessionAvailable: this.isSessionAvailable(),
       customPalette: this.customPalette || undefined,
@@ -926,6 +938,10 @@ export class ChartSessionController implements WorkspaceChartPort {
     const themePresetChanged = next.themePreset !== undefined && nextThemePreset !== this.themePreset;
     const nextFontSize = next.fontSize !== undefined && next.fontSize > 0 ? next.fontSize : this.fontSize;
     const fontSizeChanged = next.fontSize !== undefined && next.fontSize > 0 && nextFontSize !== this.fontSize;
+    const nextFontFamilyUi = 'fontFamilyUi' in next ? next.fontFamilyUi : this.fontFamilyUi;
+    const fontFamilyUiChanged = 'fontFamilyUi' in next && nextFontFamilyUi !== this.fontFamilyUi;
+    const nextFontFamilyMono = 'fontFamilyMono' in next ? next.fontFamilyMono : this.fontFamilyMono;
+    const fontFamilyMonoChanged = 'fontFamilyMono' in next && nextFontFamilyMono !== this.fontFamilyMono;
 
     const prevBull = this.customCandleColors?.bullColor;
     const prevBear = this.customCandleColors?.bearColor;
@@ -942,9 +958,25 @@ export class ChartSessionController implements WorkspaceChartPort {
     const nextHollow = next.hollowCandles !== undefined ? Boolean(next.hollowCandles) : this.hollowCandles;
     const hollowChanged = next.hollowCandles !== undefined && nextHollow !== this.hollowCandles;
 
-    if (gridModeChanged || themePresetChanged || fontSizeChanged || candleColorsChanged || paletteChanged || bgChanged || hollowChanged) {
+    if (
+      gridModeChanged ||
+      themePresetChanged ||
+      fontSizeChanged ||
+      fontFamilyUiChanged ||
+      fontFamilyMonoChanged ||
+      candleColorsChanged ||
+      paletteChanged ||
+      bgChanged ||
+      hollowChanged
+    ) {
       if (gridModeChanged) {
         this.gridMode = nextGridMode;
+      }
+      if (fontFamilyUiChanged) {
+        this.fontFamilyUi = nextFontFamilyUi;
+      }
+      if (fontFamilyMonoChanged) {
+        this.fontFamilyMono = nextFontFamilyMono;
       }
       if (hollowChanged) {
         if (nextHollow && !this.hollowCandles) {
@@ -1203,6 +1235,8 @@ export class ChartSessionController implements WorkspaceChartPort {
     if (options.session) this.session = options.session;
     if (options.themePreset) this.themePreset = options.themePreset;
     if (options.fontSize) this.fontSize = options.fontSize;
+    if ('fontFamilyUi' in options) this.fontFamilyUi = options.fontFamilyUi;
+    if ('fontFamilyMono' in options) this.fontFamilyMono = options.fontFamilyMono;
     if (options.syncConfig) this.syncConfig = options.syncConfig;
     if (options.showVolume !== undefined) this.showVolume = options.showVolume;
     if (options.customPalette !== undefined) this.customPalette = options.customPalette;
@@ -3247,6 +3281,8 @@ export class ChartSessionController implements WorkspaceChartPort {
     return resolveVisualThemeState({
       themePreset: this.themePreset,
       fontSize: this.fontSize,
+      fontFamilyUi: this.fontFamilyUi,
+      fontFamilyMono: this.fontFamilyMono,
       hollowCandles: this.hollowCandles,
       gridMode: this.gridMode,
       timezone: this.timezone,
