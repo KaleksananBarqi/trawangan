@@ -14,6 +14,7 @@ import {
   type ManagedStreamHandle,
   type StreamHealthSink,
 } from './streamHealthGuard';
+import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
 
 export interface OHLCV {
   time: number;
@@ -81,6 +82,7 @@ export interface BitunixProviderOptions {
   now?: () => number;
   /** Mode pasar eksplisit untuk menimpa inferensi default saat caller meminta Spot USDT */
   market?: 'futures' | 'spot';
+  cachePool?: SeriesCachePool;
 }
 
 const BITUNIX_SPOT_API_BASE = 'https://openapi.bitunix.com';
@@ -335,13 +337,14 @@ export function mapBitunixTimeframe(tf: string): string {
 
 export class BitunixProvider {
   private activeSubscriptions = new Map<string, ManagedStreamHandle>();
-  private formingCache = new Map<string, OHLCV>();
+  private cachePool: SeriesCachePool;
   private options: BitunixProviderOptions;
   private now: () => number;
 
   constructor(options: BitunixProviderOptions = {}) {
     this.options = options;
     this.now = options.now ?? (() => Date.now());
+    this.cachePool = options.cachePool ?? sharedSeriesCachePool;
   }
 
   public setHealthSink(sink?: StreamHealthSink): void {
@@ -412,7 +415,7 @@ export class BitunixProvider {
 
     const lastBar = bars[bars.length - 1];
     if (lastBar && lastBar.time >= currentOpenMs) {
-      this.formingCache.set(`${symbol}:${interval}`, lastBar);
+      this.cachePool.set('forming-bar', `${symbol}:${interval}`, lastBar);
       return bars;
     }
 
@@ -420,7 +423,7 @@ export class BitunixProvider {
     if (livePrice === null) return bars;
 
     const cacheKey = `${symbol}:${interval}`;
-    const cached = this.formingCache.get(cacheKey);
+    const cached = this.cachePool.get<OHLCV>('forming-bar', cacheKey);
     let forming: OHLCV;
 
     if (cached && cached.time === currentOpenMs) {
@@ -444,7 +447,7 @@ export class BitunixProvider {
       };
     }
 
-    this.formingCache.set(cacheKey, forming);
+    this.cachePool.set('forming-bar', cacheKey, forming);
     return [...bars, forming];
   }
 
@@ -840,7 +843,7 @@ export class BitunixProvider {
     let lastFrameAt = this.now();
     let lastPingSentAt: number | null = null;
 
-    const seed = this.formingCache.get(formingKey) ?? null;
+    const seed = this.cachePool.get<OHLCV>('forming-bar', formingKey) ?? null;
     let currentBar: OHLCV | null = seed ? { ...seed } : null;
     let finalizedBucketTime: number | null = null;
 
@@ -901,7 +904,7 @@ export class BitunixProvider {
         for (const bar of latestBars) {
           if (!currentBar || bar.time >= currentBar.time) {
             currentBar = { ...bar };
-            this.formingCache.set(formingKey, currentBar);
+            this.cachePool.set('forming-bar', formingKey, currentBar);
           }
           onBar(bar);
         }
@@ -1075,7 +1078,7 @@ export class BitunixProvider {
       const prevTrackedTime = currentBar?.time;
       if (targetBarTime === bucketStart) {
         currentBar = emittedBar;
-        this.formingCache.set(formingKey, emittedBar);
+        this.cachePool.set('forming-bar', formingKey, emittedBar);
         // Jika baru melompati lebih dari 1 bar kosong, sinkronkan riwayat celah lewat REST
         if (prevTrackedTime !== undefined && bucketStart - prevTrackedTime > intervalMs * 1.5) {
           void syncTailFromRest(false);

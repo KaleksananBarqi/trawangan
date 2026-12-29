@@ -16,6 +16,7 @@ import type {
 import { storage } from './persistence';
 import type { IPersistenceService } from './persistence/types';
 import { computeWorkspaceFingerprint } from './persistence/workspaceService';
+import { sharedSeriesCachePool } from './seriesCachePool';
 import {
   WorkspaceAutoSaveCoordinator,
   buildWorkspaceSnapshotPayload,
@@ -359,6 +360,8 @@ export class WorkspaceSession {
     this.deps.plan.setWorkspaceId('default_workspace');
     this.deps.plan.clearCanvasVisuals?.();
     this.deps.plan.clearAllPlans();
+    // Bebaskan cache efemeral lintas provider tanpa menyentuh Bucket C localStorage makro
+    sharedSeriesCachePool.flushWorkspaceEphemeralCaches();
     this.deps.onPriceStyleChange?.('candles');
     this.deps.onCfdPriceSideChange?.('bid');
     this.deps.onLog?.(
@@ -374,6 +377,8 @@ export class WorkspaceSession {
   public async loadWorkspace(workspace: SavedWorkspace): Promise<WorkspaceLoadResult | null> {
     this.coordinator.cancel();
     await this.flushDrawingsSafe(`sebelum memuat workspace "${workspace.name}"`);
+    // Bebaskan cache efemeral workspace sebelumnya sebelum seri workspace baru dimuat
+    sharedSeriesCachePool.flushWorkspaceEphemeralCaches();
     this.isLoading = true;
     this.notify();
 

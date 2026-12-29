@@ -549,4 +549,77 @@ describe('Issue #251: Sub-Minute Timeframe Adapter & Durasi', () => {
     assert.match(quickBarSrc, /supportsSubMinuteTimeframe/);
     assert.match(quickBarSrc, /isSubMinuteTimeframe/);
   });
+
+  it('12. SeriesCachePool membatasi buffer hl-subminute dan melindungi key aktif yang di-pin', async () => {
+    const { createSeriesCachePool } = await import('../src/lib/services/seriesCachePool');
+    const pool = createSeriesCachePool();
+    const sockets: Array<{
+      onopen: (() => void) | null;
+      onmessage: ((e: { data: string }) => void) | null;
+      onclose: (() => void) | null;
+      onerror: (() => void) | null;
+      send: (d: string) => void;
+      close: () => void;
+    }> = [];
+
+    const provider = createHyperliquidSubMinuteProvider({
+      cachePool: pool,
+      innerProvider: {
+        info: () => ({ supportedTimeframes: ['1m'] }),
+        getBars: async () => [],
+        getSymbolInfo: async () => ({}),
+        listSymbols: async () => [],
+        subscribe: () => () => {},
+      },
+      adapter: {
+        fetchCandles: async () => [],
+      },
+      wsFactory: () => {
+        const fakeWs = {
+          onopen: null as (() => void) | null,
+          onmessage: null as ((e: { data: string }) => void) | null,
+          onclose: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          send: () => {},
+          close: () => {},
+        };
+        sockets.push(fakeWs);
+        return fakeWs as unknown as WebSocket;
+      },
+    });
+
+    // Pin koin pertama tetap aktif selama 10 koin lain masuk dan di-unsubscribe
+    const unpinFirst = provider.subscribe('COIN0', '5s', () => {});
+    sockets[0].onopen?.();
+    sockets[0].onmessage?.({
+      data: JSON.stringify({
+        channel: 'trades',
+        data: [{ coin: 'COIN0', px: '10', sz: '1', time: 100_000 }],
+      }),
+    });
+
+    for (let i = 1; i <= 10; i++) {
+      const unsub = provider.subscribe(`COIN${i}`, '5s', () => {});
+      const ws = sockets[i];
+      ws.onopen?.();
+      ws.onmessage?.({
+        data: JSON.stringify({
+          channel: 'trades',
+          data: [{ coin: `COIN${i}`, px: String(10 + i), sz: '1', time: 100_000 + i * 5000 }],
+        }),
+      });
+      unsub();
+    }
+
+    const stats = pool.getStats('hl-subminute');
+    assert.ok(stats.entries <= 8, `Harus <= 8 key, dapat ${stats.entries}`);
+    assert.ok(stats.totalBars <= 6_000, `Harus <= 6,000 bar, dapat ${stats.totalBars}`);
+    assert.ok(stats.evictions > 0, 'Harus terjadi eviksi LRU');
+
+    const coin0Bars = await provider.getBars('COIN0', '5s', { limit: 10 });
+    assert.equal(coin0Bars.length, 1, 'COIN0 yang masih di-pin tidak boleh di-evict');
+    assert.equal(coin0Bars[0].close, 10);
+
+    unpinFirst();
+  });
 });

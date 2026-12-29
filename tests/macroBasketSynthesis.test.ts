@@ -11,6 +11,7 @@ import {
 import { MacroIndexProvider } from '../src/lib/services/macroIndexProvider';
 import type { UniversalResponse } from '../src/lib/services/httpClient';
 import type { Candle } from '../src/lib/types/market';
+import { createSeriesCachePool } from '../src/lib/services/seriesCachePool';
 
 const DAY_MS = 86_400_000;
 
@@ -93,6 +94,7 @@ describe('ADR-0024: Sintesis Basket Indeks Makro, Kalibrasi, & Ketahanan Feeder'
 
     const coordinator = new MacroBasketCoordinator({
       disableLocalStorage: true,
+      cachePool: createSeriesCachePool(),
       fetchFn: async (url) => {
         if (url.includes('/api/v3/global')) {
           return makeJsonResponse({ data: { total_market_cap: { usd: 2_600_000_000_000 } } });
@@ -211,6 +213,7 @@ describe('ADR-0024: Sintesis Basket Indeks Makro, Kalibrasi, & Ketahanan Feeder'
     // 3a. SQLite cache segar (< 5 menit) wajib langsung mengembalikan hasil tanpa 1 pun request jaringan.
     const cacheHitCoordinator = new MacroBasketCoordinator({
       disableLocalStorage: true,
+      cachePool: createSeriesCachePool(),
       loadSqliteCache: async () => freshCachedBars,
       fetchFn: async (url) => {
         requestedUrls.push(url);
@@ -226,6 +229,7 @@ describe('ADR-0024: Sintesis Basket Indeks Makro, Kalibrasi, & Ketahanan Feeder'
     let coinbaseCalls = 0;
     const coldCoordinator = new MacroBasketCoordinator({
       disableLocalStorage: true,
+      cachePool: createSeriesCachePool(),
       loadSqliteCache: async () => [],
       saveSqliteCache: async (symbol, timeframe, candles) => {
         savedWrites.push({ symbol, timeframe, count: candles.length });
@@ -287,6 +291,7 @@ describe('ADR-0024: Sintesis Basket Indeks Makro, Kalibrasi, & Ketahanan Feeder'
     let fetchStarted = false;
     const coordinator = new MacroBasketCoordinator({
       disableLocalStorage: true,
+      cachePool: createSeriesCachePool(),
       fetchFn: async (_url, opts) => {
         fetchStarted = true;
         if (opts?.signal) {
@@ -324,6 +329,7 @@ describe('ADR-0024: Sintesis Basket Indeks Makro, Kalibrasi, & Ketahanan Feeder'
 
     const coordinator = new MacroBasketCoordinator({
       disableLocalStorage: true,
+      cachePool: createSeriesCachePool(),
       nowFn: () => now,
       seriesFreshTtlMs: 15 * 60_000,
       loadSqliteCache: async (sym, tf) => {
@@ -432,6 +438,7 @@ describe('ADR-0024: Sintesis Basket Indeks Makro, Kalibrasi, & Ketahanan Feeder'
 
     const coordinator = new MacroBasketCoordinator({
       disableLocalStorage: true,
+      cachePool: createSeriesCachePool(),
       nowFn: () => now,
       feedHealth: {
         isBinanceBlocked: () => true,
@@ -501,5 +508,48 @@ describe('ADR-0024: Sintesis Basket Indeks Makro, Kalibrasi, & Ketahanan Feeder'
     const liveBar = await coordinator.getLatestLiveBar('TOTAL', '1D');
     assert.ok(liveBar !== null);
     assert.equal(liveBar!.volume, undefined, 'Live bar sintetis wajib tidak menyertakan volume: 0');
+  });
+
+  test('clearMemoryCache membebaskan SeriesCachePool makro tanpa menyentuh Bucket C localStorage', async () => {
+    const { createSeriesCachePool } = await import('../src/lib/services/seriesCachePool');
+    const storage = new Map<string, string>();
+    const prevLocalStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    (globalThis as { localStorage?: Storage }).localStorage = {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storage.set(k, v);
+      },
+      removeItem: (k: string) => {
+        storage.delete(k);
+      },
+      clear: () => storage.clear(),
+      key: (i: number) => Array.from(storage.keys())[i] ?? null,
+      get length() {
+        return storage.size;
+      },
+    } as Storage;
+
+    try {
+      const metaKey = 'trawangan_macro_metadata_v1';
+      const cacheMetaKey = 'trawangan_macro_cache_meta_v1';
+      storage.set(metaKey, JSON.stringify({ sentinel: 'metadata' }));
+      storage.set(cacheMetaKey, JSON.stringify({ sentinel: 'cache-meta' }));
+
+      const pool = createSeriesCachePool();
+      pool.set('macro-component', '1d:30', [{ symbol: 'BTC', bars: [{ time: 1, open: 1, high: 1, low: 1, close: 1 }] }]);
+      pool.set('macro-series', 'TOTAL:1d', { updatedAt: Date.now(), bars: [{ time: 1, open: 1, high: 1, low: 1, close: 1 }] });
+      pool.set('macro-meta', 'TOTAL:1d', { fetchedAt: Date.now(), barCount: 1, newestBarTime: 1 });
+
+      const coordinator = new MacroBasketCoordinator({ cachePool: pool });
+      coordinator.clearMemoryCache();
+
+      assert.equal(pool.getStats('macro-component').entries, 0);
+      assert.equal(pool.getStats('macro-series').entries, 0);
+      assert.equal(pool.getStats('macro-meta').entries, 0);
+      assert.equal(storage.get(metaKey), JSON.stringify({ sentinel: 'metadata' }));
+      assert.equal(storage.get(cacheMetaKey), JSON.stringify({ sentinel: 'cache-meta' }));
+    } finally {
+      (globalThis as { localStorage?: Storage }).localStorage = prevLocalStorage;
+    }
   });
 });

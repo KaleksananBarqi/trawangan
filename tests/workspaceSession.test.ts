@@ -491,4 +491,40 @@ describe('WorkspaceSession Deep Module (#273)', () => {
     assert.equal(persisted?.priceStyle, 'heikinashi');
     h.session.dispose();
   });
+
+  test('7. loadWorkspace & newWorkspace membersihkan cache efemeral di sharedSeriesCachePool tanpa menyentuh pine-series atau macro-series', async () => {
+    const { sharedSeriesCachePool } = await import('../src/lib/services/seriesCachePool');
+    const h = createFakeWorkspaceHarness({ debounceMs: 25 });
+    await h.persistence.bootstrap();
+
+    try {
+      const saved = await h.session.save('Flush Test');
+      assert.equal(saved, true);
+      const ws = h.session.getState().activeWorkspace!;
+
+      sharedSeriesCachePool.set('formula-leg', 'test:ws:leg', [{ time: 1 }]);
+      sharedSeriesCachePool.set('forming-bar', 'test:ws:forming', { time: 1, open: 1, high: 1, low: 1, close: 1 });
+      sharedSeriesCachePool.set('mt5-last-bar', 'test:ws:mt5', { time: 1, open: 1, high: 1, low: 1, close: 1 });
+      sharedSeriesCachePool.set('pine-series', 'test:ws:pine', [{ time: 1 }]);
+      sharedSeriesCachePool.set('macro-series', 'test:ws:macro', { updatedAt: 1, bars: [{ time: 1 }] });
+
+      await h.session.newWorkspace();
+
+      assert.equal(sharedSeriesCachePool.get('formula-leg', 'test:ws:leg'), undefined);
+      assert.equal(sharedSeriesCachePool.get('forming-bar', 'test:ws:forming'), undefined);
+      assert.equal(sharedSeriesCachePool.get('mt5-last-bar', 'test:ws:mt5'), undefined);
+      assert.ok(sharedSeriesCachePool.get('pine-series', 'test:ws:pine'));
+      assert.ok(sharedSeriesCachePool.get('macro-series', 'test:ws:macro'));
+
+      sharedSeriesCachePool.set('formula-leg', 'test:ws:leg2', [{ time: 2 }]);
+      await h.session.loadWorkspace(ws);
+      assert.equal(sharedSeriesCachePool.get('formula-leg', 'test:ws:leg2'), undefined);
+      assert.ok(sharedSeriesCachePool.get('pine-series', 'test:ws:pine'));
+      assert.ok(sharedSeriesCachePool.get('macro-series', 'test:ws:macro'));
+    } finally {
+      sharedSeriesCachePool.delete('pine-series', 'test:ws:pine');
+      sharedSeriesCachePool.delete('macro-series', 'test:ws:macro');
+      h.session.dispose();
+    }
+  });
 });
