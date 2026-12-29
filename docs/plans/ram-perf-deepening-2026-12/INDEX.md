@@ -23,7 +23,7 @@ Setiap agen AI yang membuka sesi baru untuk melanjutkan inisiatif ini **wajib** 
 
 | Kode | Nama File Plan | Kekuatan | Status Deep Plan | Status Implementasi | Fokus Utama |
 | :---: | :--- | :---: | :---: | :---: | :--- |
-| **P1** | [P1-bounded-series-cache-pool.md](./P1-bounded-series-cache-pool.md) | `Strong` | **READY (Deep Plan Lengkap)** | `Pending` | RAM JS Heap: `SeriesCachePool` LRU + `maxTotalBars` + *singleflight* untuk 8 modul cache |
+| **P1** | [P1-bounded-series-cache-pool.md](./P1-bounded-series-cache-pool.md) | `Strong` | **READY (Deep Plan Lengkap)** | `Done` (`3140813`) | RAM JS Heap: `SeriesCachePool` LRU + `maxTotalBars` + *singleflight* untuk 8 modul cache |
 | **P2** | [P2-chart-session-and-drawing-deepening.md](./P2-chart-session-and-drawing-deepening.md) | `Strong` | **READY (Deep Plan Lengkap)** | `Pending` | RAM/GC/Locality: `ChartCellLifecycle`, `PaneLayoutTracker`, `DrawingSnapshot` |
 | **P3** | [P3-visibility-polling-and-stream-transport.md](./P3-visibility-polling-and-stream-transport.md) | `Strong` | **READY (Deep Plan Lengkap)** | `Pending` | CPU Idle & IPC: visibility-aware `brokerSessionStore` + `createWsHeartbeat` 5:1 |
 | **P4** | [P4-boot-shell-seam-and-lazy-loading.md](./P4-boot-shell-seam-and-lazy-loading.md) | `Strong` | **READY (Deep Plan Lengkap)** | `Done` (`8db57e9`) | Cold-Boot RAM & Startup: pangkas eager import `+page.svelte` & lazy MCP facade |
