@@ -117,12 +117,25 @@ pub async fn fetch_candles(
         }
         Err(err) => {
             // Jika koneksi gagal, coba fallback ke cache SQLite lokal untuk timeframe >= 1m
+            // di thread blocking agar tidak menahan worker async Tokio
             if !skip_cache {
-                if let Ok(conn) = db.conn.lock() {
-                    if let Ok(cached) = get_cached_candles(&conn, &symbol, &interval, candle_limit) {
-                        if !cached.is_empty() {
-                            return Ok(cached);
+                let app_handle = app.clone();
+                let sym = symbol.clone();
+                let tf = interval.clone();
+                let cached_res = tokio::task::spawn_blocking(move || {
+                    if let Some(db_state) = app_handle.try_state::<DbState>() {
+                        if let Ok(conn) = db_state.conn.lock() {
+                            if let Ok(cached) = get_cached_candles(&conn, &sym, &tf, candle_limit) {
+                                return Some(cached);
+                            }
                         }
+                    }
+                    None
+                })
+                .await;
+                if let Ok(Some(cached)) = cached_res {
+                    if !cached.is_empty() {
+                        return Ok(cached);
                     }
                 }
             }

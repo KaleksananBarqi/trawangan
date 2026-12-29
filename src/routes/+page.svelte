@@ -32,16 +32,7 @@
   import {
     type SnapshotOptions
   } from '../lib/services/chartSnapshotService';
-  import {
-    composeSnapshotAsync,
-    exportSnapshot,
-    resolveSnapshotRequest
-  } from '../lib/services/snapshotComposer';
-  import {
-    buildOhlcvCsv,
-    buildCsvFilename,
-    saveCsvToFile
-  } from '../lib/services/chartCsvExportService';
+  import { isTauriEnvironment } from '../lib/utils/tauriEnv';
   import { alertService } from '../lib/services/alertService';
   import { pineAlertBridge } from '../lib/services/pineAlertBridge';
   import { workspaceShellService, type WorkspaceShellState } from '../lib/services/workspaceShellService';
@@ -100,14 +91,9 @@
   import { macroEventsService } from '../lib/services/macroEventsService';
   import type { LegacySettingsTabId } from '../lib/settings/settingsRegistry';
   import { derivativesTelemetryService } from '../lib/services/market/derivativesTelemetryService';
-  import { validateAndDryRunPineScript } from '../lib/services/pineValidationService';
-  import { mcpBridge, type McpSourceTag } from '../lib/services/mcpBridgeService';
-  import { clearMcpDrawingsOnCanvas, createMcpBridgeHost } from '../lib/services/mcpHostAdapter';
+  import type { McpSourceTag } from '../lib/services/mcpBridgeService';
+  import { mcpBootFacade } from '../lib/services/mcpBootFacade';
   import { timelineMarksController } from '../lib/services/timelineMarksController';
-  import {
-    parseTradingViewUrl,
-    resolveExternalSymbolWithFallback
-  } from '../lib/services/tradingViewBridgeService';
   import {
     THEME_PRESETS,
     UI_FONT_OPTIONS,
@@ -235,6 +221,13 @@
     }
   });
 
+  // Pasang host MCP secara lazy saat pengguna membuka tab Rembug meskipun Local MCP Bridge server OFF
+  $effect(() => {
+    if (isPageMounted && shellState.isRightDockOpen && shellState.activeRightDockTab === 'chat') {
+      void mcpBootFacade.ensureAttached();
+    }
+  });
+
   // Sinkronisasi preferensi eksekusi opt-in ke BrokerSessionStore
   $effect(() => {
     const bridgeActive = Boolean(appSettings.executionBridgeEnabled);
@@ -284,19 +277,19 @@
     if (chartKey !== mcpLastChartKey || (closedBarTime !== null && closedBarTime !== mcpLastClosedBarTime)) {
       mcpLastChartKey = chartKey;
       mcpLastClosedBarTime = closedBarTime;
-      mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
+      mcpBootFacade.emitDomainEvent('resource_updated', 'trawangan://chart/active/state');
     }
 
     const plansSig = JSON.stringify((currentActivePlans || []).map((p: any) => `${p?.id}:${p?.entry}:${p?.stopLoss}`));
     if (plansSig !== mcpLastPlansSig) {
       mcpLastPlansSig = plansSig;
-      mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/plan');
+      mcpBootFacade.emitDomainEvent('resource_updated', 'trawangan://chart/active/plan');
     }
 
     const wsId = workspaceState.activeWorkspace?.id || '';
     if (wsId !== mcpLastWorkspaceId) {
       mcpLastWorkspaceId = wsId;
-      mcpBridge.emitDomainEvent('resources_list_changed');
+      mcpBootFacade.emitDomainEvent('resources_list_changed');
     }
 
     void activePriceStyle;
@@ -305,7 +298,7 @@
     void activeDrawings;
     void ticker?.price;
     void appSettings.timezone;
-    mcpBridge.scheduleSync();
+    mcpBootFacade.scheduleSync();
   });
 
 
@@ -453,7 +446,18 @@
   }
 
   function clearAiDrawingsFromCanvas(source: McpSourceTag | 'all' = 'mcp'): number {
-    return clearMcpDrawingsOnCanvas(source);
+    return mcpBootFacade.clearMcpDrawingsSync(source);
+  }
+
+  async function checkMcpEnabledFromTauri(): Promise<boolean> {
+    if (!isTauriEnvironment()) return false;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const status = await invoke<{ enabled?: boolean }>('get_mcp_status');
+      return Boolean(status?.enabled);
+    } catch {
+      return false;
+    }
   }
 
   function handleRequestCreateAlert(
@@ -759,7 +763,7 @@
       setCloudRelayAutoSyncHeld(true);
       unsubAlertsList = alertService.subscribe((list) => {
         allAlerts = list;
-        mcpBridge.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
+        mcpBootFacade.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
         if (isPersistenceBootstrapped && !isCloudRelayAutoSyncHeld()) {
           const relayConfig = extractCloudRelayConfig(appSettings);
           if (isValidCloudRelayConfig(relayConfig)) {
@@ -881,7 +885,7 @@
 
       // Dengarkan event saat Price Alert / Pine Script Alert terpicu secara real-time
       unsubAlertTrigger = alertService.onTrigger((alert, actualPrice) => {
-        mcpBridge.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
+        mcpBootFacade.emitDomainEvent('resource_updated', 'trawangan://alerts/list');
         triggeredAlertsToasts = [alert, ...triggeredAlertsToasts.filter((a) => a.id !== alert.id).slice(0, 3)];
         if (alert.planRole === 'pine_alert') {
           addSystemLog(`🔔 Pine Alert Terpicu: ${alert.symbol} — ${alert.label || 'Script Alert'}`, 'warn');
@@ -910,7 +914,7 @@
         if (current) {
           watchlistSymbols = [...current.items];
         }
-        mcpBridge.emitDomainEvent('resources_list_changed');
+        mcpBootFacade.emitDomainEvent('resources_list_changed');
       });
       watchlistRegistry.load().catch((err) => {
         console.warn('[Page] Gagal memuat multi-watchlist:', err);
@@ -940,8 +944,8 @@
       })
       .catch(() => {});
 
-    void mcpBridge.attach(
-      createMcpBridgeHost({
+    void mcpBootFacade.attachIfEnabled(
+      () => ({
         getSessionController: () => sessionController,
         getChartView: () => chartView,
         getWorkspaceMeta: () => ({
@@ -966,14 +970,15 @@
         showMutationToast: showMcpMutationToast,
         clearAiDrawingsFromCanvas,
         afterDomTick: tick,
-      })
+      }),
+      checkMcpEnabledFromTauri
     );
 
     let lastDerivUpdatedAt = 0;
     const unsubDerivativesMcp = derivativesTelemetryService.subscribe((snap) => {
       if (snap.updatedAt && snap.updatedAt !== lastDerivUpdatedAt) {
         lastDerivUpdatedAt = snap.updatedAt;
-        mcpBridge.emitDomainEvent('resource_updated', 'trawangan://chart/active/derivatives');
+        mcpBootFacade.emitDomainEvent('resource_updated', 'trawangan://chart/active/derivatives');
       }
     });
 
@@ -1466,7 +1471,7 @@
     return () => {
       isPageActive = false;
       unsubDerivativesMcp();
-      mcpBridge.dispose();
+      mcpBootFacade.dispose();
       teardownDiagnostics();
       unsubPersistenceError();
       clearPageManagedTimers();
@@ -1527,6 +1532,9 @@
     const rawInput = payload?.url || payload?.symbol;
     if (!rawInput) return;
 
+    const { parseTradingViewUrl, resolveExternalSymbolWithFallback } = await import(
+      '../lib/services/tradingViewBridgeService'
+    );
     const parsed = parseTradingViewUrl(rawInput, payload?.timeframe ?? null);
     if (!parsed) {
       addSystemLog(`TradingView Bridge: gagal mengurai target "${rawInput}".`, 'warn');
@@ -2048,7 +2056,19 @@
   }
 
   // ─── Layanan Tangkapan Layar Grafik (Offline Branded Snapshot) (#94) ───
-  function getQuickSnapshotOptions(scope: 'active' | 'all' = 'active'): SnapshotOptions {
+  let snapshotComposerPromise: Promise<typeof import('../lib/services/snapshotComposer')> | null = null;
+  function loadSnapshotComposer() {
+    if (!snapshotComposerPromise) {
+      snapshotComposerPromise = import('../lib/services/snapshotComposer').catch((err) => {
+        snapshotComposerPromise = null;
+        throw err;
+      });
+    }
+    return snapshotComposerPromise;
+  }
+
+  async function getQuickSnapshotOptions(scope: 'active' | 'all' = 'active'): Promise<SnapshotOptions> {
+    const { resolveSnapshotRequest } = await loadSnapshotComposer();
     return resolveSnapshotRequest({
       appSettings,
       symbol: activeSymbol,
@@ -2079,7 +2099,8 @@
         return;
       }
 
-      const options = getQuickSnapshotOptions(scope);
+      const { composeSnapshotAsync, exportSnapshot } = await loadSnapshotComposer();
+      const options = await getQuickSnapshotOptions(scope);
       const composite = await composeSnapshotAsync(canvas, options);
       const exportRes = await exportSnapshot(composite, 'clipboard', options, appSettings.snapshotDirectory);
 
@@ -2155,7 +2176,8 @@
         return;
       }
 
-      const options = getQuickSnapshotOptions(scope);
+      const { composeSnapshotAsync, exportSnapshot } = await loadSnapshotComposer();
+      const options = await getQuickSnapshotOptions(scope);
       const composite = await composeSnapshotAsync(canvas, options);
       const exportRes = await exportSnapshot(composite, 'file', options, appSettings.snapshotDirectory);
       if (exportRes.target === 'file') {
@@ -2196,6 +2218,9 @@
     }
 
     try {
+      const { buildOhlcvCsv, buildCsvFilename, saveCsvToFile } = await import(
+        '../lib/services/chartCsvExportService'
+      );
       const csvContent = buildOhlcvCsv(bars);
       const filename = buildCsvFilename(activeSymbol, activeTimeframe, activeProviderId);
       const saveRes = await saveCsvToFile(csvContent, filename, appSettings.snapshotDirectory);
@@ -2547,10 +2572,10 @@
           onBulkLockDrawings={(locked) => chartDrawingController.bulkLockDrawings(locked)}
           onBulkDeleteDrawings={() => chartDrawingController.bulkDeleteDrawings()}
           onClearRembugDrawings={() => {
-            clearAiDrawingsFromCanvas('chat');
+            void mcpBootFacade.clearMcpDrawings('chat');
           }}
           onClearAllAiDrawings={() => {
-            clearAiDrawingsFromCanvas('all');
+            void mcpBootFacade.clearMcpDrawings('all');
           }}
           activePlans={currentActivePlans}
           {showThesisCards}
@@ -2858,7 +2883,7 @@
           type="button"
           class="mcp-toast-action danger"
           onclick={() => {
-            clearAiDrawingsFromCanvas('chat');
+            void mcpBootFacade.clearMcpDrawings('chat');
             mcpMutationToast = null;
           }}
         >
@@ -2870,7 +2895,7 @@
           type="button"
           class="mcp-toast-action danger"
           onclick={() => {
-            clearAiDrawingsFromCanvas('all');
+            void mcpBootFacade.clearMcpDrawings('all');
             mcpMutationToast = null;
           }}
         >

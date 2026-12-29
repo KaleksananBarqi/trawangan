@@ -160,7 +160,7 @@ export function createMcpBridgeHost(deps: McpBridgeHostDeps): McpBridgeHostPort 
       if (!sourceCanvas) {
         throw new Error('Kanvas chart WebGL2 belum siap untuk diambil tangkapan layarnya.');
       }
-      const base = deps.getQuickSnapshotOptions(scope);
+      const base = await deps.getQuickSnapshotOptions(scope);
       const composite = await captureSnapshot(sourceCanvas, {
         ...base,
         mode: branded ? 'branded' : 'clean',
