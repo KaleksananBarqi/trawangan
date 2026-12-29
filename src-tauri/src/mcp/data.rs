@@ -31,6 +31,8 @@ where
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(&ctx.db_path, flags)
         .map_err(|e| format!("Gagal membuka SQLite read-only: {e}"))?;
+    crate::db::configure_readonly_connection(&conn)
+        .map_err(|e| format!("Gagal mengonfigurasi PRAGMA SQLite read-only: {e}"))?;
     f(&conn)
 }
 
