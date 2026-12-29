@@ -22,6 +22,10 @@ import type { CommandDispatcher } from './commandDispatcher';
 import { roundToTickSize, getAdaptiveTickSize } from './priceSnapService';
 import { replaySession } from './replay';
 import { safeClone } from '../utils/safeClone';
+import {
+  cloneDrawingForDuplicate,
+  cloneDrawingSnapshot,
+} from './drawingSnapshot';
 import { type ParsedTradingPlan } from './planParserService';
 import {
   TradingPlanLifecycle,
@@ -2429,21 +2433,12 @@ export class ChartDrawingController {
       : Math.random().toString(36).substring(2, 9) + '_' + Date.now();
     const newId = `draw_${uuid}`;
 
-    const clonedItem: any = {
-      ...source,
-      id: newId,
-      anchors: clonedAnchors,
-      ...(clonedPoints ? { points: clonedPoints } : {}),
-      style: source.style ? JSON.parse(JSON.stringify(source.style)) : undefined,
-      text: source.text ? JSON.parse(JSON.stringify(source.text)) : undefined,
-      metadata: source.metadata ? { ...JSON.parse(JSON.stringify(source.metadata)), planId: undefined } : undefined,
-    };
-    if (typeof source.x1 === 'number') clonedItem.x1 = source.x1 + pixelOffset;
-    if (typeof source.y1 === 'number') clonedItem.y1 = source.y1 + pixelOffset;
-    if (typeof source.x2 === 'number') clonedItem.x2 = source.x2 + pixelOffset;
-    if (typeof source.y2 === 'number') clonedItem.y2 = source.y2 + pixelOffset;
-    if (typeof source.x === 'number') clonedItem.x = source.x + pixelOffset;
-    if (typeof source.y === 'number') clonedItem.y = source.y + pixelOffset;
+    const clonedItem: any = cloneDrawingForDuplicate(source, {
+      newId,
+      pixelOffset,
+      clonedAnchors,
+      clonedPoints,
+    });
     return clonedItem;
   }
 
@@ -2496,7 +2491,7 @@ export class ChartDrawingController {
     const inserted = insertedItems[insertedItems.length - 1];
     this.pushUndoAction({
       action: 'create',
-      drawings: [JSON.parse(JSON.stringify(inserted))]
+      drawings: [cloneDrawingSnapshot(inserted)]
     });
 
     this.selectedDrawingId = inserted.id;
@@ -2522,7 +2517,7 @@ export class ChartDrawingController {
     const source = Array.isArray(all) ? all.find((d: any) => d && d.id === selectedId) : null;
     if (!source) return false;
 
-    this.drawingClipboard = JSON.parse(JSON.stringify(source));
+    this.drawingClipboard = cloneDrawingSnapshot(source);
     this.clipboardPasteCount = 0;
 
     if (typeof activeChart.drawings.copyToClipboard === 'function') {
@@ -2535,7 +2530,7 @@ export class ChartDrawingController {
    * Mengambil data serialisasi objek gambar yang tersimpan di clipboard internal
    */
   getDrawingClipboard(): any | null {
-    return this.drawingClipboard ? JSON.parse(JSON.stringify(this.drawingClipboard)) : null;
+    return this.drawingClipboard ? cloneDrawingSnapshot(this.drawingClipboard) : null;
   }
 
   /**

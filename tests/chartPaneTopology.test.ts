@@ -5,6 +5,8 @@ import {
   arePaneTargetMembersReady,
   reconcilePaneTopology,
   normalizeIndicatorBaseTitle,
+  arePaneLayoutsEqual,
+  createPaneLayoutTracker,
 } from '../src/lib/services/chartPaneTopology';
 import type { PaneIndicatorMember, PaneLayoutEntry } from '../src/lib/types/market';
 
@@ -143,5 +145,145 @@ describe('chartPaneTopology — matchesPaneMember & matching toleran', () => {
       arePaneTargetMembersReady(chart, [{ title: 'Stochastic (14, 3, 3)', ownScale: false }]),
       false
     );
+  });
+});
+
+describe('chartPaneTopology — arePaneLayoutsEqual & PaneLayoutTracker', () => {
+  it('arePaneLayoutsEqual mengabaikan jitter weight di bawah epsilon dan mendeteksi perubahan struktural', () => {
+    const base: PaneLayoutEntry[] = [
+      {
+        signature: 'price',
+        weight: 3,
+        collapsed: false,
+        indicators: [{ title: 'EMA (20)', nativeType: 'ema', ownScale: false }],
+      },
+      {
+        signature: 'RSI (14)',
+        weight: 1,
+        collapsed: false,
+        indicators: [{ title: 'RSI (14)', nativeType: 'rsi', ownScale: false }],
+      },
+    ];
+
+    // Jitter di bawah epsilon default (1e-4)
+    const jittered: PaneLayoutEntry[] = [
+      {
+        signature: 'price',
+        weight: 3 + 1e-5,
+        collapsed: false,
+        indicators: [{ title: 'EMA (20)', nativeType: 'ema', ownScale: false }],
+      },
+      {
+        signature: 'RSI (14)',
+        weight: 1 - 1e-5,
+        collapsed: false,
+        indicators: [{ title: 'RSI (14)', nativeType: 'rsi', ownScale: false }],
+      },
+    ];
+    assert.equal(arePaneLayoutsEqual(base, jittered), true);
+
+    // Perubahan weight di atas epsilon
+    const resized: PaneLayoutEntry[] = [
+      { ...base[0], weight: 3.01 },
+      base[1],
+    ];
+    assert.equal(arePaneLayoutsEqual(base, resized), false);
+
+    // Perubahan jumlah pane
+    assert.equal(arePaneLayoutsEqual(base, [base[0]]), false);
+
+    // Perubahan collapsed
+    assert.equal(arePaneLayoutsEqual(base, [base[0], { ...base[1], collapsed: true }]), false);
+
+    // Perubahan signature
+    assert.equal(
+      arePaneLayoutsEqual(base, [base[0], { ...base[1], signature: 'MACD' }]),
+      false
+    );
+
+    // Perubahan indikator anggota
+    assert.equal(
+      arePaneLayoutsEqual(base, [
+        base[0],
+        {
+          ...base[1],
+          indicators: [{ title: 'RSI (21)', nativeType: 'rsi', ownScale: false }],
+        },
+      ]),
+      false
+    );
+    assert.equal(
+      arePaneLayoutsEqual(base, [
+        base[0],
+        {
+          ...base[1],
+          indicators: [{ title: 'RSI (14)', nativeType: 'rsi', ownScale: true }],
+        },
+      ]),
+      false
+    );
+
+    assert.equal(arePaneLayoutsEqual(undefined, base), false);
+    assert.equal(arePaneLayoutsEqual(undefined, undefined), true);
+  });
+
+  it('PaneLayoutTracker menyimpan baseline pertama tanpa menandai perubahan dan mengisolasi mutasi eksternal', () => {
+    const tracker = createPaneLayoutTracker();
+    const cellA = { id: 'cell-a' };
+    const cellB = { id: 'cell-b' };
+
+    const initial: PaneLayoutEntry[] = [
+      { signature: 'price', weight: 3, collapsed: false, indicators: [] },
+      {
+        signature: 'Volume',
+        weight: 0.8,
+        collapsed: false,
+        indicators: [{ title: 'Volume', nativeType: 'volume', ownScale: false }],
+      },
+    ];
+
+    assert.equal(tracker.hasBaseline(cellA), false);
+    // Pencatatan pertama mengembalikan false (hanya menyimpan baseline)
+    assert.equal(tracker.recordAndDetectChange(cellA, initial), false);
+    assert.equal(tracker.hasBaseline(cellA), true);
+
+    // Mutasi objek asli setelah dicatat tidak merusak snapshot internal tracker
+    initial[1].weight = 99;
+    initial[1].indicators![0].title = 'Mutated';
+    assert.equal(
+      tracker.recordAndDetectChange(cellA, [
+        { signature: 'price', weight: 3, collapsed: false, indicators: [] },
+        {
+          signature: 'Volume',
+          weight: 0.8 + 1e-5,
+          collapsed: false,
+          indicators: [{ title: 'Volume', nativeType: 'volume', ownScale: false }],
+        },
+      ]),
+      false
+    );
+
+    // Perubahan bermakna terdeteksi dan memperbarui baseline
+    const resized: PaneLayoutEntry[] = [
+      { signature: 'price', weight: 2.5, collapsed: false, indicators: [] },
+      {
+        signature: 'Volume',
+        weight: 1.3,
+        collapsed: false,
+        indicators: [{ title: 'Volume', nativeType: 'volume', ownScale: false }],
+      },
+    ];
+    assert.equal(tracker.recordAndDetectChange(cellA, resized), true);
+    assert.equal(tracker.recordAndDetectChange(cellA, resized), false);
+
+    // setBaseline pada cellB tidak dianggap perubahan saat data sama masuk
+    tracker.setBaseline(cellB, resized);
+    assert.equal(tracker.hasBaseline(cellB), true);
+    assert.equal(tracker.recordAndDetectChange(cellB, resized), false);
+
+    // reset membersihkan seluruh baseline
+    tracker.reset();
+    assert.equal(tracker.hasBaseline(cellA), false);
+    assert.equal(tracker.hasBaseline(cellB), false);
   });
 });
