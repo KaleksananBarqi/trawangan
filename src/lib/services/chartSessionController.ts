@@ -103,10 +103,13 @@ import {
 import { WORKSPACE_SCHEMA_VERSION, computePaneSignature } from './persistence/workspaceSchema';
 import {
   arePaneTargetMembersReady,
+  createPaneLayoutTracker,
   extractPaneMembers,
   hasPaneTopologyDrift,
   reconcilePaneTopology,
 } from './chartPaneTopology';
+import { createChartCellLifecycle, type ChartCellLifecycle } from './chartCellLifecycle';
+import { sharedSeriesCachePool } from './seriesCachePool';
 import { trInstant } from '../i18n';
 import {
   restoreCellThroughPipeline,
@@ -619,7 +622,6 @@ export class ChartSessionController implements WorkspaceChartPort {
   private pendingVisibleRangeUnsubs = new WeakMap<any, () => void>();
   private pendingVisibleRangeEpoch = new WeakMap<any, number>();
   private pendingTargetVisibleRangeByCell = new WeakMap<any, VisibleRangeSnapshot>();
-  private visibleRangeCleanupSet = new Set<() => void>();
   private isApplyingLayout = false;
   private customPalette: CustomThemePalette | null = null;
   private customCandleColors: { bullColor?: string; bearColor?: string } | null = null;
@@ -628,20 +630,18 @@ export class ChartSessionController implements WorkspaceChartPort {
   private onPersistableStateChange?: (reason: string) => void;
   private viewportPersistDebounceMs = 800;
   private viewportPersistTimer: any = null;
-  private configChangedUnsubs: Array<() => void> = [];
   private suppressPersistEventsDepth = 0;
   private isRestoringWorkspace = false;
   private suppressAutoDrawingRestoreKey: string | null = null;
   private desiredPaneWeightsByCell = new WeakMap<any, Map<string, number>>();
   private desiredPaneLayoutByCell = new WeakMap<any, PaneLayoutEntry[]>();
   private isPaneTopologySettledByCell = new WeakMap<any, boolean>();
-  private lastCapturedPaneLayoutByCell = new WeakMap<any, string>();
+  private paneLayoutTracker = createPaneLayoutTracker();
   private userTouchedPaneLayoutByCell = new WeakSet<any>();
   private volumeHiddenByCell = new WeakMap<any, boolean>();
   private preMacroVolumeShowByCell = new WeakMap<any, boolean>();
-  private managedTimers = new Set<ReturnType<typeof setTimeout>>();
-  private pendingWaitCleanups = new Set<() => void>();
-  private workspaceEventUnsubs: Array<() => void> = [];
+  private lifecycle: ChartCellLifecycle = createChartCellLifecycle();
+  private workspaceEventResetters: Array<() => void> = [];
   private isDestroyed = false;
   private gridMode: GridMode = 'normal';
   private hollowCandles = false;
@@ -1029,7 +1029,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       this.setPriceStyle(next.priceStyle);
     }
     if (next.rendererConfig !== undefined && !this.arePlainValuesEqual(this.lastAppliedReactiveRendererConfig, next.rendererConfig)) {
-      this.lastAppliedReactiveRendererConfig = structuredClone(next.rendererConfig);
+      this.lastAppliedReactiveRendererConfig = cloneRendererConfigValue(next.rendererConfig);
       this.applyRendererConfig(next.rendererConfig);
     }
   }
@@ -1248,6 +1248,10 @@ export class ChartSessionController implements WorkspaceChartPort {
 
     this.container = container;
     this.isDestroyed = false;
+    if (this.lifecycle.isDisposed) {
+      this.lifecycle = createChartCellLifecycle();
+      this.workspaceEventResetters = [];
+    }
     this.clearWorkspaceEventUnsubs();
     this.applyBackground();
     ensurePineEngine();
@@ -1423,7 +1427,7 @@ export class ChartSessionController implements WorkspaceChartPort {
           }
           this.applyBackground();
         }));
-        this.workspaceEventUnsubs.push(
+        this.trackWorkspaceEvent(
           typeof uCreated === 'function'
             ? uCreated
             : () => {
@@ -1463,7 +1467,7 @@ export class ChartSessionController implements WorkspaceChartPort {
             this.notifyActiveIndicators();
           }
         }));
-        this.workspaceEventUnsubs.push(
+        this.trackWorkspaceEvent(
           typeof uActive === 'function'
             ? uActive
             : () => {
@@ -1475,7 +1479,7 @@ export class ChartSessionController implements WorkspaceChartPort {
         const uState = this.workspace.on('state:changed', (stateChangedHandler = () => {
           this.emitPersistableChange('trackSizes');
         }));
-        this.workspaceEventUnsubs.push(
+        this.trackWorkspaceEvent(
           typeof uState === 'function'
             ? uState
             : () => {
@@ -1489,7 +1493,7 @@ export class ChartSessionController implements WorkspaceChartPort {
           const targetCell = (cellId && this.workspace?.cell?.(cellId)) || this.workspace?.active;
           await this.pineRuntime.handleScriptRun(run, targetCell);
         }));
-        this.workspaceEventUnsubs.push(
+        this.trackWorkspaceEvent(
           typeof uScriptRun === 'function'
             ? uScriptRun
             : () => {
@@ -1550,43 +1554,42 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.workspaceRendererConfigByCell = new WeakMap();
     this.pendingTargetVisibleRangeByCell = new WeakMap();
     this.userTouchedPaneLayoutByCell = new WeakSet<any>();
-    this.clearPendingVisibleRangeListeners();
-    this.clearPendingWaiters();
+    this.lifecycle.clearPendingForRestore();
+    this.pendingVisibleRangeUnsubs = new WeakMap();
+    sharedSeriesCachePool.flushWorkspaceEphemeralCaches();
     if (this.viewportPersistTimer) {
       clearTimeout(this.viewportPersistTimer);
       this.viewportPersistTimer = null;
     }
   }
 
-  private scheduleManagedTimeout(fn: () => void, delayMs: number): ReturnType<typeof setTimeout> {
-    const handle = setTimeout(() => {
-      this.managedTimers.delete(handle);
+  private scheduleManagedTimeout(fn: () => void, delayMs: number): () => void {
+    return this.lifecycle.scheduleTimeout(() => {
       if (this.isDestroyed) return;
       fn();
     }, delayMs);
-    this.managedTimers.add(handle);
-    return handle;
   }
 
-  private clearManagedTimers(): void {
-    for (const timer of this.managedTimers) {
-      clearTimeout(timer);
-    }
-    this.managedTimers.clear();
-  }
-
-  private clearPendingWaiters(): void {
-    for (const cleanup of Array.from(this.pendingWaitCleanups)) {
-      try { cleanup(); } catch (_) { }
-    }
-    this.pendingWaitCleanups.clear();
+  private trackWorkspaceEvent(unsub: () => void): void {
+    let active = true;
+    const wrapped = () => {
+      if (!active) return;
+      active = false;
+      unsub();
+    };
+    const untrack = this.lifecycle.trackWorkspaceEventUnsub(wrapped);
+    this.workspaceEventResetters.push(() => {
+      untrack();
+      try { wrapped(); } catch (_) { }
+    });
   }
 
   private clearWorkspaceEventUnsubs(): void {
-    for (const unsub of this.workspaceEventUnsubs) {
-      try { unsub(); } catch (_) { }
+    const resetters = this.workspaceEventResetters;
+    this.workspaceEventResetters = [];
+    for (const reset of resetters) {
+      try { reset(); } catch (_) { }
     }
-    this.workspaceEventUnsubs = [];
   }
 
   private waitForChartCondition(
@@ -1602,11 +1605,12 @@ export class ChartSessionController implements WorkspaceChartPort {
       let settled = false;
       const unsubs: Array<() => void> = [];
       let timer: ReturnType<typeof setTimeout> | null = null;
+      let untrackWait: () => void = () => {};
 
       const cleanup = () => {
         if (settled) return;
         settled = true;
-        this.pendingWaitCleanups.delete(cleanup);
+        untrackWait();
         if (timer) {
           clearTimeout(timer);
           timer = null;
@@ -1623,7 +1627,7 @@ export class ChartSessionController implements WorkspaceChartPort {
         }
       };
 
-      this.pendingWaitCleanups.add(cleanup);
+      untrackWait = this.lifecycle.registerWaitCleanup(cleanup);
 
       for (const ev of events) {
         try {
@@ -1638,14 +1642,6 @@ export class ChartSessionController implements WorkspaceChartPort {
         timer = setTimeout(cleanup, timeoutMs);
       }
     });
-  }
-
-  private clearPendingVisibleRangeListeners(): void {
-    for (const unsub of this.visibleRangeCleanupSet) {
-      try { unsub(); } catch (_) { }
-    }
-    this.visibleRangeCleanupSet.clear();
-    this.pendingVisibleRangeUnsubs = new WeakMap();
   }
 
   private mergeRendererConfigs(base: any, override: any): any {
@@ -1827,8 +1823,7 @@ export class ChartSessionController implements WorkspaceChartPort {
 
     const prevUnsub = this.pendingVisibleRangeUnsubs.get(targetCell);
     if (prevUnsub) {
-      try { prevUnsub(); } catch (_) { }
-      this.visibleRangeCleanupSet.delete(prevUnsub);
+      prevUnsub();
       this.pendingVisibleRangeUnsubs.delete(targetCell);
     }
     this.pendingTargetVisibleRangeByCell.delete(targetCell);
@@ -1856,8 +1851,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     const applyNow = () => {
       if (this.pendingVisibleRangeEpoch.get(targetCell) !== epoch) return;
       if (cleanupFn) {
-        try { cleanupFn(); } catch (_) { }
-        this.visibleRangeCleanupSet.delete(cleanupFn);
+        cleanupFn();
         this.pendingVisibleRangeUnsubs.delete(targetCell);
         cleanupFn = null;
       }
@@ -1881,9 +1875,13 @@ export class ChartSessionController implements WorkspaceChartPort {
     const unsub = chart.on('history:complete', applyNow);
     const resolvedCleanup: () => void =
       typeof unsub === 'function' ? unsub : () => chart.off?.('history:complete', applyNow);
-    cleanupFn = resolvedCleanup;
-    this.pendingVisibleRangeUnsubs.set(targetCell, resolvedCleanup);
-    this.visibleRangeCleanupSet.add(resolvedCleanup);
+    const untrackRange = this.lifecycle.trackVisibleRangeUnsub(resolvedCleanup);
+    const trackedCleanup = () => {
+      untrackRange();
+      try { resolvedCleanup(); } catch (_) { }
+    };
+    cleanupFn = trackedCleanup;
+    this.pendingVisibleRangeUnsubs.set(targetCell, trackedCleanup);
     return true;
   }
 
@@ -2043,10 +2041,10 @@ export class ChartSessionController implements WorkspaceChartPort {
       } catch (_) { }
     }
 
-    if (!this.lastCapturedPaneLayoutByCell.has(cell)) {
+    if (!this.paneLayoutTracker.hasBaseline(cell)) {
       const initLayout = this.getPaneLayout(cell);
       if (initLayout.length > 0) {
-        this.lastCapturedPaneLayoutByCell.set(cell, JSON.stringify(initLayout));
+        this.paneLayoutTracker.setBaseline(cell, initLayout);
       }
     }
 
@@ -2159,7 +2157,7 @@ export class ChartSessionController implements WorkspaceChartPort {
             this.emitPersistableChange('rendererConfig');
           });
           if (typeof unsub === 'function') {
-            this.configChangedUnsubs.push(unsub);
+            this.lifecycle.trackConfigChangedUnsub(unsub);
           }
           r.__trawanganConfigChangedAttached = true;
         } catch (_) { }
@@ -2696,7 +2694,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.desiredPaneWeightsByCell = new WeakMap();
     this.desiredPaneLayoutByCell = new WeakMap();
     this.isPaneTopologySettledByCell = new WeakMap();
-    this.lastCapturedPaneLayoutByCell = new WeakMap();
+    this.paneLayoutTracker.reset();
     this.userTouchedPaneLayoutByCell = new WeakSet<any>();
     this.indicatorRegistry.clearAll(() => this.getAllCells());
     this.notifyActiveIndicators();
@@ -4151,7 +4149,7 @@ export class ChartSessionController implements WorkspaceChartPort {
       this.isPaneTopologySettledByCell.set(targetCell, true);
       const baseline = this.studyManager.getPaneLayout(targetCell);
       if (baseline.length > 0) {
-        this.lastCapturedPaneLayoutByCell.set(targetCell, JSON.stringify(baseline));
+        this.paneLayoutTracker.setBaseline(targetCell, baseline);
       }
     } else {
       // Pertahankan desiredPaneLayoutByCell agar rekonsiliasi ulang berjalan saat indikator telat selesai mount
@@ -4234,21 +4232,12 @@ export class ChartSessionController implements WorkspaceChartPort {
     const current = this.studyManager.getPaneLayout(targetCell);
     if (current.length === 0) return false;
 
-    const serialized = JSON.stringify(current);
-    const prev = this.lastCapturedPaneLayoutByCell.get(targetCell);
-
     this.syncDesiredPaneWeights(targetCell, current);
 
-    if (prev === undefined) {
-      this.lastCapturedPaneLayoutByCell.set(targetCell, serialized);
+    if (!this.paneLayoutTracker.recordAndDetectChange(targetCell, current)) {
       return false;
     }
 
-    if (prev === serialized) {
-      return false;
-    }
-
-    this.lastCapturedPaneLayoutByCell.set(targetCell, serialized);
     if (!options?.silent && !this.isRestoringWorkspace) {
       this.userTouchedPaneLayoutByCell.add(targetCell);
       this.desiredPaneLayoutByCell.set(targetCell, this.clonePaneLayoutEntries(current));
@@ -5793,19 +5782,13 @@ export class ChartSessionController implements WorkspaceChartPort {
   public destroy(): void {
     this.isDestroyed = true;
     this.chartDefaultHydrationEpoch++;
-    this.clearManagedTimers();
-    this.clearPendingVisibleRangeListeners();
-    this.clearPendingWaiters();
-    this.clearWorkspaceEventUnsubs();
+    this.lifecycle.disposeAll();
+    this.workspaceEventResetters = [];
+    this.pendingVisibleRangeUnsubs = new WeakMap();
     if (this.viewportPersistTimer) {
       clearTimeout(this.viewportPersistTimer);
       this.viewportPersistTimer = null;
     }
-
-    for (const unsub of this.configChangedUnsubs) {
-      try { unsub(); } catch (_) { }
-    }
-    this.configChangedUnsubs = [];
 
     if (this.onlineListener && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       try {
@@ -5840,6 +5823,7 @@ export class ChartSessionController implements WorkspaceChartPort {
     this.container = null;
     this.isAttached = false;
     this.notify();
+    this.subscribers.clear();
   }
 }
 

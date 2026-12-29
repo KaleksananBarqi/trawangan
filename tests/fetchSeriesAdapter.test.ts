@@ -352,4 +352,49 @@ plot(ratio, title="BTC/ETH Ratio")
     assert.ok(fetchSeriesCalled, 'Adapter fetchSeries harus terpanggil untuk menyelesaikan ETHUSDT');
     assert.ok(receivedModel, 'Model indikator harus terbentuk dan diterima');
   });
+
+  await t.test('7. Singleflight dedup & single-write SQLite dengan key kanonik', async () => {
+    const { createSeriesCachePool } = await import('../src/lib/services/seriesCachePool');
+    const pool = createSeriesCachePool();
+    const savedKeys: string[] = [];
+    let networkCalls = 0;
+
+    let releaseNetwork!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseNetwork = resolve;
+    });
+
+    const adapter = createPineFetchSeriesAdapter({
+      cachePool: pool,
+      sqliteLoader: async () => [],
+      sqliteSaver: async (symbol, timeframe) => {
+        savedKeys.push(`${symbol}:${timeframe}`);
+      },
+      networkFetcher: async () => {
+        networkCalls += 1;
+        await gate;
+        return [
+          { time: 30000, open: 150, high: 155, low: 148, close: 152, volume: 10 },
+          { time: 30900, open: 152, high: 160, low: 151, close: 158, volume: 12 },
+        ];
+      },
+    });
+
+    const parallel = Promise.all([
+      adapter('BINANCE:SOLUSDT', '15'),
+      adapter('BINANCE:SOLUSDT', '15'),
+      adapter('BINANCE:SOLUSDT', '15'),
+      adapter('BINANCE:SOLUSDT', '15'),
+    ]);
+    releaseNetwork();
+    const results = await parallel;
+
+    assert.equal(networkCalls, 1, '4 panggilan paralel wajib digabung menjadi 1 fetch jaringan');
+    assert.deepEqual(savedKeys, ['binance:SOLUSDT:15m'], 'SQLite wajib ditulis tepat 1x dengan key kanonik');
+    assert.equal(results.length, 4);
+    for (const bars of results) {
+      assert.equal(bars.length, 2);
+      assert.equal(bars[1].close, 158);
+    }
+  });
 });

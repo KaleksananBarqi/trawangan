@@ -23,6 +23,7 @@
     type McpActivityEntry,
   } from '../../services/mcpBridgeService';
   import { isTauriEnvironment } from '../../utils/tauriEnv';
+  import { mcpBootFacade } from '../../services/mcpBootFacade';
   import { SettingsSection, SettingRow } from './primitives';
   import './primitives/settings-shared.css';
 
@@ -95,6 +96,9 @@
       const port = parsePort();
       const updated = await setMcpConfig(nextEnabled, port, Boolean(status?.allowMutations));
       status = updated;
+      if (updated.enabled) {
+        void mcpBootFacade.ensureAttached();
+      }
       feedback = {
         ok: true,
         text: updated.running

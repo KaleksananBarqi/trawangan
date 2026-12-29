@@ -24,6 +24,7 @@ import {
   isMt5CryptoSymbol,
   resolveMt5MarketStatus,
 } from './mt5MarketStatus';
+import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
 
 export interface Mt5ChartProviderOptions {
   healthSink?: StreamHealthSink;
@@ -31,6 +32,7 @@ export interface Mt5ChartProviderOptions {
   fetchSymbolsFn?: () => Promise<Mt5MarketWatchSymbol[]>;
   setWatchSymbolsFn?: (symbols: string[]) => Promise<void>;
   listenTickFn?: (onTick: (tick: Mt5TickEvent) => void) => () => void | Promise<() => void>;
+  cachePool?: SeriesCachePool;
 }
 
 const sharedDefaultWatchRefCounts = new Map<string, number>();
@@ -59,11 +61,12 @@ export function alignMt5BucketTimeMs(timeMs: number, timeframe: string): number 
 export class Mt5ChartProvider {
   private options: Mt5ChartProviderOptions;
   private instanceWatchRefCounts = new Map<string, number>();
-  private lastKnownBars = new Map<string, OHLCV>();
+  private cachePool: SeriesCachePool;
   private cachedSymbols: Mt5MarketWatchSymbol[] = [];
 
   constructor(options: Mt5ChartProviderOptions = {}) {
     this.options = options;
+    this.cachePool = options.cachePool ?? sharedSeriesCachePool;
   }
 
   public setHealthSink(sink?: StreamHealthSink): void {
@@ -144,7 +147,7 @@ export class Mt5ChartProvider {
 
     const last = bars[bars.length - 1];
     if (last) {
-      this.lastKnownBars.set(`${clean}:${normTf}`, { ...last });
+      this.cachePool.set('mt5-last-bar', `${clean}:${normTf}`, { ...last });
     }
     return bars.length > countBack ? bars.slice(-countBack) : bars;
   }
@@ -169,9 +172,8 @@ export class Mt5ChartProvider {
     const barKey = `${clean}:${normTf}`;
     const subKey = `mt5:${clean}:${normTf}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
     let stopped = false;
-    let currentBar: OHLCV | null = this.lastKnownBars.get(barKey)
-      ? { ...this.lastKnownBars.get(barKey)! }
-      : null;
+    const cachedLastBar = this.cachePool.get<OHLCV>('mt5-last-bar', barKey);
+    let currentBar: OHLCV | null = cachedLastBar ? { ...cachedLastBar } : null;
     let unlisten: (() => void) | null = null;
 
     const handleTick = (tick: Mt5TickEvent) => {
@@ -203,7 +205,7 @@ export class Mt5ChartProvider {
         };
       }
 
-      this.lastKnownBars.set(barKey, { ...currentBar });
+      this.cachePool.set('mt5-last-bar', barKey, { ...currentBar });
       this.options.healthSink?.reportStreamState(subKey, 'mt5', 'connected');
       onBar({ ...currentBar });
     };

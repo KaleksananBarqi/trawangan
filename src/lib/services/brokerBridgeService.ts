@@ -338,9 +338,19 @@ export function localizeBrokerBridgeError(err: unknown, lang?: AppLanguage): str
 
 const inMemoryFallbackConfigs = new Map<BrokerId, BrokerConfigPublic>();
 
+let cachedInvokePromise: Promise<(cmd: string, args?: Record<string, unknown>) => Promise<any>> | null = null;
+
 async function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
+  if (!cachedInvokePromise) {
+    cachedInvokePromise = import('@tauri-apps/api/core')
+      .then((mod) => mod.invoke)
+      .catch((err) => {
+        cachedInvokePromise = null;
+        throw err;
+      });
+  }
+  const invoke = await cachedInvokePromise;
+  return invoke(cmd, args) as Promise<T>;
 }
 
 /**

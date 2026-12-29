@@ -160,6 +160,116 @@ export interface BrokerSessionState {
   lastExecutionEvent: BrokerExecutionFeedbackEvent | null;
 }
 
+export interface BrokerPollingPolicy {
+  visibleIntervalMs: number;
+  hiddenIntervalMs: number | null;
+  maxErrorBackoffMs: number;
+}
+
+const DEFAULT_POLLING_POLICY: BrokerPollingPolicy = {
+  visibleIntervalMs: 1_500,
+  hiddenIntervalMs: 10_000,
+  maxErrorBackoffMs: 15_000,
+};
+
+function isDocumentHidden(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    (document.visibilityState === 'hidden' || Boolean(document.hidden))
+  );
+}
+
+/** Perbandingan dangkal dua record datar tanpa alokasi string atau clone. */
+function isShallowEqualRecord(
+  a: Record<string, unknown> | null | undefined,
+  b: Record<string, unknown> | null | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const k = keysA[i];
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    const va = a[k];
+    const vb = b[k];
+    if (typeof va === 'number' && typeof vb === 'number') {
+      if (Number.isNaN(va) && Number.isNaN(vb)) continue;
+      if (va !== vb) return false;
+      continue;
+    }
+    if (!Object.is(va, vb)) return false;
+  }
+  return true;
+}
+
+function isShallowEqualArray<T extends object>(a: T[], b: T[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (!isShallowEqualRecord(a[i] as Record<string, unknown>, b[i] as Record<string, unknown>)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isShallowEqualSymbolSpecs(
+  a: Record<string, Mt5MarketWatchSymbol>,
+  b: Record<string, Mt5MarketWatchSymbol>
+): boolean {
+  if (a === b) return true;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const k = keysA[i];
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    if (
+      !isShallowEqualRecord(
+        a[k] as unknown as Record<string, unknown>,
+        b[k] as unknown as Record<string, unknown>
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+interface AccountSnapshotSlice {
+  summary: BrokerAccountSummary | null;
+  positions: BrokerPositionItem[];
+  openOrders: BrokerOpenOrderItem[];
+  protections: BrokerProtectionRule[];
+  partialTpSl: BrokerPartialTpSlItem[];
+  symbolSpecs: Record<string, Mt5MarketWatchSymbol>;
+  stateError: string | null;
+  selectedBroker: BrokerId;
+  verifiedBrokers: BrokerConfigPublic[];
+}
+
+function hasAccountSnapshotChanged(
+  prev: AccountSnapshotSlice,
+  next: AccountSnapshotSlice
+): boolean {
+  return (
+    prev.stateError !== next.stateError ||
+    prev.selectedBroker !== next.selectedBroker ||
+    !isShallowEqualArray(prev.verifiedBrokers, next.verifiedBrokers) ||
+    !isShallowEqualRecord(
+      prev.summary as unknown as Record<string, unknown> | null,
+      next.summary as unknown as Record<string, unknown> | null
+    ) ||
+    !isShallowEqualArray(prev.positions, next.positions) ||
+    !isShallowEqualArray(prev.openOrders, next.openOrders) ||
+    !isShallowEqualArray(prev.protections, next.protections) ||
+    !isShallowEqualArray(prev.partialTpSl, next.partialTpSl) ||
+    !isShallowEqualSymbolSpecs(prev.symbolSpecs, next.symbolSpecs)
+  );
+}
+
 export interface BrokerSessionDeps {
   listBrokerConfigsFn?: typeof listBrokerConfigs;
   getBrokerAccountStateFn?: typeof getBrokerAccountState;
@@ -275,13 +385,43 @@ export class BrokerSessionStore {
   private eventListeners = new Set<(ev: BrokerExecutionFeedbackEvent) => void>();
   private draftDragListeners = new Set<(patch: DraftOrderPatch) => void>();
   private deps: Required<BrokerSessionDeps>;
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private refCount = 0;
   private refreshInFlight = false;
   private hasInitializedDiff = false;
+  private configsLoaded = false;
+  private configsVersion = 0;
+  private configsLoadPromise: Promise<BrokerConfigPublic[]> | null = null;
+  private consecutiveErrors = 0;
+  private pollingPolicy: BrokerPollingPolicy = { ...DEFAULT_POLLING_POLICY };
+  private visibilityListenerAttached = false;
+  private lastKnownHidden = false;
   private audioEnabled = true;
   private bridgeActive = false;
   private lastSpecFetchMs = 0;
+
+  private readonly handleVisibilityChange = () => {
+    const hidden = isDocumentHidden();
+    const wasHidden = this.lastKnownHidden;
+    this.lastKnownHidden = hidden;
+
+    if (!this.bridgeActive || this.refCount <= 0) return;
+
+    if (hidden) {
+      // Jadwalkan ulang dengan jeda hidden (atau pause penuh bila null)
+      this.stopPollingTimer();
+      this.scheduleNextPoll();
+      return;
+    }
+
+    if (wasHidden && !hidden) {
+      // Transisi hidden -> visible: batalkan timer panjang & segarkan seketika 1x
+      this.stopPollingTimer();
+      if (this.state.verifiedBrokers.length > 0 || !this.configsLoaded) {
+        void this.refreshAccount(true);
+      }
+    }
+  };
 
   constructor(deps: BrokerSessionDeps = {}) {
     this.deps = {
@@ -379,6 +519,11 @@ export class BrokerSessionStore {
       this.bridgeActive = params.bridgeActive;
       if (!this.bridgeActive) {
         this.stopPollingTimer();
+        this.detachVisibilityListener();
+        this.configsLoaded = false;
+        this.configsVersion += 1;
+        this.configsLoadPromise = null;
+        this.consecutiveErrors = 0;
         this.hasInitializedDiff = false;
         this.state.summary = null;
         this.state.positions = [];
@@ -389,8 +534,14 @@ export class BrokerSessionStore {
         this.state.activeProtectionPreview = null;
         changed = true;
       } else {
+        this.configsLoaded = false;
+        this.configsVersion += 1;
+        this.configsLoadPromise = null;
+        this.consecutiveErrors = 0;
         shouldRefresh = true;
-        if (this.refCount > 0) this.startPollingTimer();
+        if (this.refCount > 0) {
+          this.attachVisibilityListener();
+        }
       }
     }
     if (params.selectedBroker && params.selectedBroker !== this.state.selectedBroker) {
@@ -479,37 +630,108 @@ export class BrokerSessionStore {
     this.notify();
   }
 
+  /** Menandai cache daftar konfigurasi broker kotor agar dimuat ulang pada refresh berikutnya. */
+  public invalidateConfigs(): void {
+    this.configsLoaded = false;
+    this.configsVersion += 1;
+    this.configsLoadPromise = null;
+  }
+
+  /** Mengubah kebijakan interval polling secara dinamis (termasuk jeda hidden / pause null). */
+  public setPollingPolicy(policy: Partial<BrokerPollingPolicy>): void {
+    this.pollingPolicy = {
+      visibleIntervalMs:
+        policy.visibleIntervalMs !== undefined
+          ? Math.max(250, policy.visibleIntervalMs)
+          : this.pollingPolicy.visibleIntervalMs,
+      hiddenIntervalMs:
+        policy.hiddenIntervalMs !== undefined
+          ? policy.hiddenIntervalMs === null
+            ? null
+            : Math.max(500, policy.hiddenIntervalMs)
+          : this.pollingPolicy.hiddenIntervalMs,
+      maxErrorBackoffMs:
+        policy.maxErrorBackoffMs !== undefined
+          ? Math.max(500, policy.maxErrorBackoffMs)
+          : this.pollingPolicy.maxErrorBackoffMs,
+    };
+    if (this.bridgeActive && this.refCount > 0 && !this.refreshInFlight) {
+      this.stopPollingTimer();
+      this.scheduleNextPoll();
+    }
+  }
+
   public acquirePolling(): () => void {
     this.refCount += 1;
     if (this.bridgeActive && this.refCount === 1) {
-      this.startPollingTimer();
-      void this.refreshAccount(false);
+      this.consecutiveErrors = 0;
+      this.attachVisibilityListener();
+      if (!this.refreshInFlight) {
+        void this.refreshAccount(false);
+      } else {
+        this.scheduleNextPoll();
+      }
     }
     return () => {
       this.refCount = Math.max(0, this.refCount - 1);
       if (this.refCount === 0) {
         this.stopPollingTimer();
+        this.detachVisibilityListener();
       }
     };
   }
 
-  private startPollingTimer() {
-    if (this.pollTimer) return;
-    this.pollTimer = setInterval(() => {
-      if (!this.bridgeActive || this.state.verifiedBrokers.length === 0) return;
+  private attachVisibilityListener() {
+    if (this.visibilityListenerAttached || typeof document === 'undefined') return;
+    this.lastKnownHidden = isDocumentHidden();
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.visibilityListenerAttached = true;
+  }
+
+  private detachVisibilityListener() {
+    if (!this.visibilityListenerAttached || typeof document === 'undefined') return;
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.visibilityListenerAttached = false;
+  }
+
+  private computeNextPollDelayMs(): number | null {
+    if (isDocumentHidden()) {
+      return this.pollingPolicy.hiddenIntervalMs;
+    }
+    const base = this.pollingPolicy.visibleIntervalMs;
+    if (this.consecutiveErrors <= 0) return base;
+    return Math.min(base * Math.pow(2, this.consecutiveErrors), this.pollingPolicy.maxErrorBackoffMs);
+  }
+
+  private scheduleNextPoll() {
+    if (!this.bridgeActive || this.refCount <= 0) return;
+    if (this.state.verifiedBrokers.length === 0 && this.configsLoaded) return;
+    if (this.pollTimer !== null) return;
+
+    const delayMs = this.computeNextPollDelayMs();
+    if (delayMs === null) return;
+
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = null;
+      if (!this.bridgeActive || this.refCount <= 0) return;
+      if (this.state.verifiedBrokers.length === 0 && this.configsLoaded) return;
       void this.refreshAccount(true);
-    }, 1500);
+    }, delayMs);
+    if (typeof (this.pollTimer as any)?.unref === 'function') {
+      (this.pollTimer as any).unref();
+    }
   }
 
   private stopPollingTimer() {
-    if (this.pollTimer) {
-      clearInterval(this.pollTimer);
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
   }
 
   public async refreshAccount(silent = false): Promise<void> {
     if (silent && this.refreshInFlight) return;
+    this.stopPollingTimer();
     this.refreshInFlight = true;
     if (!silent) {
       this.state.isLoadingState = true;
@@ -517,10 +739,37 @@ export class BrokerSessionStore {
       this.notify();
     }
 
+    const prevSlice: AccountSnapshotSlice = {
+      summary: this.state.summary,
+      positions: this.state.positions,
+      openOrders: this.state.openOrders,
+      protections: this.state.protections,
+      partialTpSl: this.state.partialTpSl,
+      symbolSpecs: this.state.symbolSpecs,
+      stateError: this.state.stateError,
+      selectedBroker: this.state.selectedBroker,
+      verifiedBrokers: this.state.verifiedBrokers,
+    };
+    let emittedExecutionEvents = 0;
+
     try {
-      const all = await this.deps.listBrokerConfigsFn();
-      const verified = all.filter((c) => c.is_verified);
-      this.state.verifiedBrokers = verified;
+      if (!this.configsLoaded) {
+        const reqVersion = this.configsVersion;
+        if (!this.configsLoadPromise) {
+          this.configsLoadPromise = this.deps.listBrokerConfigsFn().finally(() => {
+            if (this.configsVersion === reqVersion) {
+              this.configsLoadPromise = null;
+            }
+          });
+        }
+        const all = await this.configsLoadPromise;
+        if (this.configsVersion === reqVersion) {
+          this.state.verifiedBrokers = all.filter((c) => c.is_verified);
+          this.configsLoaded = true;
+        }
+      }
+
+      const verified = this.state.verifiedBrokers;
       if (verified.length === 0) {
         this.state.summary = null;
         this.state.positions = [];
@@ -528,7 +777,7 @@ export class BrokerSessionStore {
         this.state.protections = [];
         this.state.partialTpSl = [];
         this.hasInitializedDiff = false;
-        this.notify();
+        this.consecutiveErrors = 0;
         return;
       }
 
@@ -544,6 +793,7 @@ export class BrokerSessionStore {
       const res = await this.deps.getBrokerAccountStateFn(this.state.selectedBroker);
       let nextProtections: BrokerProtectionRule[] = [];
       let nextPartials: BrokerPartialTpSlItem[] = [];
+      let nextSymbolSpecs = this.state.symbolSpecs;
       try {
         nextPartials = await this.deps.getBrokerPartialTpSlFn(this.state.selectedBroker);
       } catch {
@@ -564,7 +814,7 @@ export class BrokerSessionStore {
             for (const s of syms) {
               map[s.symbol] = s;
             }
-            this.state.symbolSpecs = map;
+            nextSymbolSpecs = map;
           } catch {
             // abaikan kegagalan sementara refresh simbol
           }
@@ -576,7 +826,9 @@ export class BrokerSessionStore {
       this.state.openOrders = res.openOrders;
       this.state.protections = nextProtections;
       this.state.partialTpSl = nextPartials;
+      this.state.symbolSpecs = nextSymbolSpecs;
       this.state.stateError = null;
+      this.consecutiveErrors = 0;
 
       if (this.hasInitializedDiff) {
         const diffs = diffBrokerExecutionEvents({
@@ -587,6 +839,7 @@ export class BrokerSessionStore {
           prevProtections: prevProt,
           nextProtections,
         });
+        emittedExecutionEvents = diffs.length;
         for (const d of diffs) {
           const ev: BrokerExecutionFeedbackEvent = {
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -602,6 +855,7 @@ export class BrokerSessionStore {
         this.hasInitializedDiff = true;
       }
     } catch (err) {
+      this.consecutiveErrors += 1;
       this.state.stateError = localizeBrokerBridgeError(err);
       diagnosticLogger.recordBreadcrumb('broker.error', this.state.stateError);
     } finally {
@@ -609,7 +863,21 @@ export class BrokerSessionStore {
       if (!silent) {
         this.state.isLoadingState = false;
       }
-      this.notify();
+      const nextSlice: AccountSnapshotSlice = {
+        summary: this.state.summary,
+        positions: this.state.positions,
+        openOrders: this.state.openOrders,
+        protections: this.state.protections,
+        partialTpSl: this.state.partialTpSl,
+        symbolSpecs: this.state.symbolSpecs,
+        stateError: this.state.stateError,
+        selectedBroker: this.state.selectedBroker,
+        verifiedBrokers: this.state.verifiedBrokers,
+      };
+      if (!silent || emittedExecutionEvents > 0 || hasAccountSnapshotChanged(prevSlice, nextSlice)) {
+        this.notify();
+      }
+      this.scheduleNextPoll();
     }
   }
 

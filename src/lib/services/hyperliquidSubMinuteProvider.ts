@@ -11,6 +11,8 @@ import {
 import { aggregateTradeToCandle } from '../utils/candleResampler';
 import type { Candle } from '../types/market';
 import type { OHLCV } from './bitunixProvider';
+import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
+import { createWsHeartbeat } from './streamHealthGuard';
 
 export const HYPERLIQUID_SUB_MINUTE_TIMEFRAMES = ['1S', '5S', '15S', '30S'] as const;
 const HYPERLIQUID_WS_URL = 'wss://api.hyperliquid.xyz/ws';
@@ -33,6 +35,7 @@ export interface HyperliquidSubMinuteProviderDeps {
   innerProvider?: HyperliquidProviderLike;
   adapter?: Pick<HyperliquidAdapter, 'fetchCandles'>;
   wsFactory?: (url: string) => WebSocket;
+  cachePool?: SeriesCachePool;
 }
 
 function parseCoinForStream(ticker: string): string {
@@ -50,15 +53,13 @@ export function createHyperliquidSubMinuteProvider(
 ): HyperliquidProviderLike {
   const inner: HyperliquidProviderLike = deps.innerProvider ?? new HyperliquidProvider();
   const adapter = deps.adapter ?? new HyperliquidAdapter();
+  const cachePool = deps.cachePool ?? sharedSeriesCachePool;
 
-  // Buffer bar live per (coin, bucketMs) agar reload range/tail tidak kehilangan bar yang sudah terbentuk
-  const liveBarsByKey = new Map<string, Map<number, Candle>>();
-
+  // Buffer bar live per (coin, bucketMs) disimpan di SeriesCachePool (max 8 key / 6,000 bar)
   const recordLiveBar = (key: string, bar: Candle) => {
-    let map = liveBarsByKey.get(key);
+    let map = cachePool.get<Map<number, Candle>>('hl-subminute', key);
     if (!map) {
       map = new Map<number, Candle>();
-      liveBarsByKey.set(key, map);
     }
     map.set(bar.time, { ...bar });
     if (map.size > MAX_BUFFER_BARS) {
@@ -67,6 +68,7 @@ export function createHyperliquidSubMinuteProvider(
         map.delete(oldestKey);
       }
     }
+    cachePool.set('hl-subminute', key, map);
   };
 
   const subscribeSubMinute = (
@@ -77,26 +79,33 @@ export function createHyperliquidSubMinuteProvider(
   ): (() => void) => {
     const coin = parseCoinForStream(ticker);
     const bufferKey = `${coin}:${bucketMs}`;
+    // Lindungi key aktif dari eviksi LRU selama subscription berlangsung
+    const unpin = cachePool.pin('hl-subminute', bufferKey);
     let closed = false;
     let ws: WebSocket | null = null;
-    let pingTimer: ReturnType<typeof setInterval> | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let currentCandle: Candle | null = null;
 
+    const heartbeat = createWsHeartbeat({
+      pingIntervalMs: SUB_MINUTE_PING_MS,
+      buildPingFrame: () => JSON.stringify({ method: 'ping' }),
+      staleMs: Number.POSITIVE_INFINITY,
+      onStale: () => {
+        // Kegagalan ping/disconnect ditangani oleh onclose/stallTimer.
+      },
+    });
+
     // Seed candle aktif terakhir dari buffer jika sudah ada
-    const existingMap = liveBarsByKey.get(bufferKey);
+    const existingMap = cachePool.get<Map<number, Candle>>('hl-subminute', bufferKey);
     if (existingMap && existingMap.size > 0) {
       const sorted = Array.from(existingMap.values()).sort((a, b) => a.time - b.time);
       currentCandle = { ...sorted[sorted.length - 1] };
     }
 
     const clearTimers = () => {
-      if (pingTimer) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
+      heartbeat.stop();
       if (stallTimer) {
         clearTimeout(stallTimer);
         stallTimer = null;
@@ -174,18 +183,15 @@ export function createHyperliquidSubMinuteProvider(
         } catch {
           // Abaikan error pengiriman frame awal
         }
-        pingTimer = setInterval(() => {
-          try {
-            ws?.send(JSON.stringify({ method: 'ping' }));
-          } catch {
-            // Abaikan error ping
-          }
-        }, SUB_MINUTE_PING_MS);
-        if (typeof (pingTimer as any)?.unref === 'function') (pingTimer as any).unref();
+        heartbeat.start((frame) => {
+          if (closed || pollTimer) return;
+          ws?.send(frame);
+        });
       };
 
       ws.onmessage = (ev: MessageEvent) => {
         if (closed || pollTimer) return;
+        heartbeat.markFrame();
         try {
           const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : '');
           if (msg?.channel !== 'trades' || !Array.isArray(msg.data) || msg.data.length === 0) {
@@ -241,10 +247,7 @@ export function createHyperliquidSubMinuteProvider(
       };
 
       ws.onclose = () => {
-        if (pingTimer) {
-          clearInterval(pingTimer);
-          pingTimer = null;
-        }
+        heartbeat.stop();
         if (!closed && !pollTimer) {
           reconnectTimer = setTimeout(open, SUB_MINUTE_RECONNECT_MS);
           if (typeof (reconnectTimer as any)?.unref === 'function') (reconnectTimer as any).unref();
@@ -270,6 +273,7 @@ export function createHyperliquidSubMinuteProvider(
       } catch {
         // Abaikan error penutupan socket
       }
+      unpin();
     };
   };
 
@@ -322,7 +326,7 @@ export function createHyperliquidSubMinuteProvider(
       for (const bar of fetched) {
         mergedMap.set(bar.time, bar);
       }
-      const buffered = liveBarsByKey.get(bufferKey);
+      const buffered = cachePool.get<Map<number, Candle>>('hl-subminute', bufferKey);
       if (buffered) {
         for (const [ts, bar] of buffered.entries()) {
           mergedMap.set(ts, bar);

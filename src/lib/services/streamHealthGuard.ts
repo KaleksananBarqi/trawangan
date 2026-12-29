@@ -42,6 +42,180 @@ export interface PollingSubscriptionOptions<TBar> {
   onRegister?: (handle: ManagedStreamHandle) => () => void;
 }
 
+export interface WsHeartbeatSpec {
+  /** Interval ping dalam ms; omit/undefined jika provider tidak mengirim ping aktif (mis. customProvider). */
+  pingIntervalMs?: number;
+  /** Builder payload frame ping spesifik bursa; hanya dipanggil saat pingIntervalMs disetel. */
+  buildPingFrame?: (nowMs: number) => string;
+  /** Batas waktu menunggu balasan frame/pong setelah ping dikirim (ms). */
+  pongTimeoutMs?: number;
+  /** Batas waktu tanpa bar/kline baru sebelum dianggap stall (ms). Set Infinity untuk mode ping-only. */
+  staleMs: number;
+  /** Langkah evaluasi watchdog; default Math.max(15, Math.min(Math.floor(staleMs / 2), 3000)). */
+  watchdogStepMs?: number;
+  /** Clock injeksi untuk unit test deterministik (default Date.now). */
+  now?: () => number;
+  /** Opsional: lewati cek stall saat pasar non-24/7 sedang tutup. */
+  isMarketOpen?: (now: Date) => boolean;
+  /** Dipanggil saat ping gagal kirim, pong timeout, atau stream stall. */
+  onStale: (reason: string) => void;
+}
+
+export interface WsHeartbeatHandle {
+  /** Panggil saat socket terbuka untuk menyalakan ping & watchdog + listener visibilitychange. */
+  start(send: (frame: string) => void): void;
+  /** Panggil pada setiap frame masuk (termasuk pong) untuk memperbarui lastFrameAt & reset pending ping. */
+  markFrame(): void;
+  /** Panggil khusus saat data kline/bar valid diterima untuk memperbarui lastDataAt. */
+  markData(): void;
+  /** Idempoten: membersihkan pingTimer, watchdogTimer, dan listener visibilitychange tanpa leak. */
+  stop(): void;
+}
+
+/**
+ * Mesin heartbeat & watchdog WebSocket tunggal yang sadar visibilitychange.
+ * Menggantikan duplikasi pingTimer/watchdogTimer di seluruh provider streaming.
+ */
+export function createWsHeartbeat(spec: WsHeartbeatSpec): WsHeartbeatHandle {
+  const getNow = spec.now ?? Date.now;
+  let active = false;
+  let pingTimer: ReturnType<typeof setInterval> | null = null;
+  let watchdogTimer: ReturnType<typeof setInterval> | null = null;
+  let visibilityAttached = false;
+  let lastFrameAt = 0;
+  let lastDataAt = 0;
+  let lastPingSentAt: number | null = null;
+  let lastKnownHidden = false;
+
+  const isHidden = () =>
+    typeof document !== 'undefined' &&
+    (document.visibilityState === 'hidden' || Boolean((document as any).hidden));
+
+  const resetGraceTimestamps = (nowMs: number) => {
+    lastFrameAt = nowMs;
+    lastDataAt = nowMs;
+    lastPingSentAt = null;
+  };
+
+  const handleVisibilityChange = () => {
+    if (!active) return;
+    const hidden = isHidden();
+    const wasHidden = lastKnownHidden;
+    lastKnownHidden = hidden;
+    if (wasHidden && !hidden) {
+      // Beri grace window saat jendela kembali aktif agar tidak memicu badai reconnect palsu
+      resetGraceTimestamps(getNow());
+    }
+  };
+
+  const detachVisibility = () => {
+    if (!visibilityAttached || typeof document === 'undefined') return;
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    visibilityAttached = false;
+  };
+
+  const stop = () => {
+    active = false;
+    if (pingTimer !== null) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+    if (watchdogTimer !== null) {
+      clearInterval(watchdogTimer);
+      watchdogTimer = null;
+    }
+    lastPingSentAt = null;
+    detachVisibility();
+  };
+
+  const triggerStale = (reason: string) => {
+    if (!active) return;
+    stop();
+    spec.onStale(reason);
+  };
+
+  const start = (send: (frame: string) => void) => {
+    stop();
+    active = true;
+    const openedAt = getNow();
+    resetGraceTimestamps(openedAt);
+    lastKnownHidden = isHidden();
+
+    if (typeof document !== 'undefined' && !visibilityAttached) {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      visibilityAttached = true;
+    }
+
+    if (spec.pingIntervalMs !== undefined && spec.pingIntervalMs > 0 && spec.buildPingFrame) {
+      const buildPing = spec.buildPingFrame;
+      pingTimer = setInterval(() => {
+        if (!active || isHidden()) return;
+        if (spec.isMarketOpen && !spec.isMarketOpen(new Date(getNow()))) return;
+        try {
+          const sentAt = getNow();
+          lastPingSentAt = sentAt;
+          send(buildPing(sentAt));
+        } catch (err: any) {
+          triggerStale(`Heartbeat ping failed: ${err?.message || err}`);
+        }
+      }, spec.pingIntervalMs);
+      unrefTimer(pingTimer);
+    }
+
+    const hasWatchdog =
+      (Number.isFinite(spec.staleMs) && spec.staleMs > 0) ||
+      (spec.pongTimeoutMs !== undefined && Number.isFinite(spec.pongTimeoutMs) && spec.pongTimeoutMs > 0);
+
+    if (hasWatchdog) {
+      const stepBasis = Number.isFinite(spec.staleMs) && spec.staleMs > 0 ? spec.staleMs : 6_000;
+      const watchdogStepMs =
+        spec.watchdogStepMs ?? Math.max(15, Math.min(Math.floor(stepBasis / 2), 3000));
+
+      watchdogTimer = setInterval(() => {
+        if (!active || isHidden()) return;
+        const nowMs = getNow();
+        if (spec.isMarketOpen && !spec.isMarketOpen(new Date(nowMs))) {
+          resetGraceTimestamps(nowMs);
+          return;
+        }
+        const sinceData = nowMs - lastDataAt;
+        const sincePing = lastPingSentAt !== null ? nowMs - lastPingSentAt : 0;
+        const pingTimedOut =
+          spec.pongTimeoutMs !== undefined &&
+          lastPingSentAt !== null &&
+          sincePing >= spec.pongTimeoutMs &&
+          lastFrameAt < lastPingSentAt;
+
+        if (pingTimedOut) {
+          triggerStale(`Heartbeat pong timeout after ${sincePing}ms`);
+          return;
+        }
+        if (Number.isFinite(spec.staleMs) && spec.staleMs > 0 && sinceData >= spec.staleMs) {
+          triggerStale(`Stream stalled for ${sinceData}ms (threshold ${spec.staleMs}ms)`);
+        }
+      }, watchdogStepMs);
+      unrefTimer(watchdogTimer);
+    }
+  };
+
+  return {
+    start,
+    markFrame: () => {
+      if (!active) return;
+      lastFrameAt = getNow();
+      lastPingSentAt = null;
+    },
+    markData: () => {
+      if (!active) return;
+      const nowMs = getNow();
+      lastDataAt = nowMs;
+      lastFrameAt = nowMs;
+      lastPingSentAt = null;
+    },
+    stop,
+  };
+}
+
 function unrefTimer(timer: any): void {
   if (typeof timer?.unref === 'function') {
     timer.unref();

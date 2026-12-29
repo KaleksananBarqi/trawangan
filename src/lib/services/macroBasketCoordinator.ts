@@ -28,6 +28,7 @@ import {
 } from './macroBasketMath';
 import type { OHLCV } from './yahooFinanceProvider';
 import { isTauriEnvironment } from '../utils/tauriEnv';
+import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
 
 export * from './macroBasketMath';
 
@@ -66,6 +67,7 @@ export interface MacroCoordinatorOptions {
   requestTimeoutMs?: number;
   maxConcurrentKlines?: number;
   feedHealth?: MacroFeedHealthObserver;
+  cachePool?: SeriesCachePool;
 }
 
 const METADATA_STORAGE_KEY = 'trawangan_macro_metadata_v1';
@@ -152,12 +154,10 @@ export class MacroBasketCoordinator {
   private requestTimeoutMs: number;
   private maxConcurrentKlines: number;
   private feedHealth?: MacroFeedHealthObserver;
+  private cachePool: SeriesCachePool;
 
   private metadataCache: MacroMetadataSnapshot | null = null;
   private stablecoinCache: { fetchedAt: number; points: StablecoinHistoryPoint[] } | null = null;
-  private componentCache = new Map<string, { fetchedAt: number; series: ComponentBarSeries[] }>();
-  private seriesCache = new Map<string, { updatedAt: number; bars: Candle[] }>();
-  private seriesMetaCache = new Map<string, MacroSeriesCacheMeta>();
   private tickerSnapshotCache: { fetchedAt: number; tickers: Record<string, TickerInfo> } | null = null;
   private inflightSlots = new Map<string, Promise<unknown>>();
   private binanceDegradedUntil = 0;
@@ -175,6 +175,17 @@ export class MacroBasketCoordinator {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 9000;
     this.maxConcurrentKlines = options.maxConcurrentKlines ?? 6;
     this.feedHealth = options.feedHealth;
+    this.cachePool = options.cachePool ?? sharedSeriesCachePool;
+  }
+
+  /**
+   * Membebaskan cache seri makro di RAM tanpa menyentuh Bucket C localStorage
+   * (`trawangan_macro_cache_meta_v1` dan `trawangan_macro_metadata_v1`).
+   */
+  public clearMemoryCache(): void {
+    this.cachePool.evictNamespace('macro-component');
+    this.cachePool.evictNamespace('macro-series');
+    this.cachePool.evictNamespace('macro-meta');
   }
 
   /**
@@ -253,7 +264,7 @@ export class MacroBasketCoordinator {
 
   private readSeriesCacheMeta(symbol: CanonicalMacroSymbol, tf: string): MacroSeriesCacheMeta | null {
     const key = `${symbol}:${tf}`;
-    const inMem = this.seriesMetaCache.get(key);
+    const inMem = this.cachePool.get<MacroSeriesCacheMeta>('macro-meta', key);
     if (inMem) return inMem;
     if (this.disableLocalStorage || typeof localStorage === 'undefined') return null;
     try {
@@ -262,7 +273,7 @@ export class MacroBasketCoordinator {
       const map = JSON.parse(raw) as Record<string, MacroSeriesCacheMeta>;
       const entry = map?.[key];
       if (entry && Number.isFinite(entry.fetchedAt)) {
-        this.seriesMetaCache.set(key, entry);
+        this.cachePool.set('macro-meta', key, entry, { now: this.nowFn() });
         return entry;
       }
     } catch {
@@ -283,7 +294,7 @@ export class MacroBasketCoordinator {
       barCount: candles.length,
       newestBarTime: candles[candles.length - 1]?.time ?? 0,
     };
-    this.seriesMetaCache.set(key, entry);
+    this.cachePool.set('macro-meta', key, entry, { now: fetchedAt });
     if (this.disableLocalStorage || typeof localStorage === 'undefined') return;
     try {
       const raw = localStorage.getItem(CACHE_META_STORAGE_KEY);
@@ -693,10 +704,13 @@ export class MacroBasketCoordinator {
     signal?: AbortSignal
   ): Promise<ComponentBarSeries[]> {
     const cacheKey = `${canonicalTf}:${limit}`;
-    const cached = this.componentCache.get(cacheKey);
     const cacheTtl = getTimeframeIntervalMs(canonicalTf) >= MACRO_DAY_MS ? 60_000 : 15_000;
-    if (cached && this.nowFn() - cached.fetchedAt < cacheTtl) {
-      return cached.series;
+    const cached = this.cachePool.get<ComponentBarSeries[]>('macro-component', cacheKey, {
+      now: this.nowFn(),
+      ttlMs: cacheTtl,
+    });
+    if (cached) {
+      return cached;
     }
 
     const results: ComponentBarSeries[] = [];
@@ -728,7 +742,7 @@ export class MacroBasketCoordinator {
     }
 
     if (results.length > 0) {
-      this.componentCache.set(cacheKey, { fetchedAt: this.nowFn(), series: results });
+      this.cachePool.set('macro-component', cacheKey, results, { now: this.nowFn() });
     }
     return results;
   }
@@ -806,10 +820,13 @@ export class MacroBasketCoordinator {
     });
 
     if (synthesized.length > 0) {
-      this.seriesCache.set(`${canonical}:${canonicalTf}`, {
-        updatedAt: this.nowFn(),
-        bars: synthesized,
-      });
+      const now = this.nowFn();
+      this.cachePool.set(
+        'macro-series',
+        `${canonical}:${canonicalTf}`,
+        { updatedAt: now, bars: synthesized },
+        { now }
+      );
       await this.tryWriteSqlite(canonical, canonicalTf, synthesized);
       this.feedHealth?.reportStreamState?.('macro:synthesis', 'macro', 'connected');
       return synthesized.slice(-limit);
@@ -842,7 +859,7 @@ export class MacroBasketCoordinator {
     const limit = resolveDefaultMacroHistoryLimit(canonicalTf, requestedLimit);
     const cacheKey = `${canonical}:${canonicalTf}`;
 
-    const mem = this.seriesCache.get(cacheKey);
+    const mem = this.cachePool.get<{ updatedAt: number; bars: Candle[] }>('macro-series', cacheKey);
     if (mem && mem.bars.length > 0 && this.nowFn() - mem.updatedAt < 8000) {
       return mem.bars.slice(-limit);
     }
@@ -856,7 +873,13 @@ export class MacroBasketCoordinator {
         : this.nowFn() - (cachedBars[cachedBars.length - 1]?.time ?? 0) < 5 * 60_000;
 
       if (isFresh) {
-        this.seriesCache.set(cacheKey, { updatedAt: this.nowFn(), bars: cachedBars });
+        const now = this.nowFn();
+        this.cachePool.set(
+          'macro-series',
+          cacheKey,
+          { updatedAt: now, bars: cachedBars },
+          { now }
+        );
         return cachedBars;
       }
 
@@ -996,7 +1019,7 @@ export class MacroBasketCoordinator {
     }
 
     const bucketTime = getBarBucketStartMs(this.nowFn(), canonicalTf);
-    const series = this.seriesCache.get(cacheKey);
+    const series = this.cachePool.get<{ updatedAt: number; bars: Candle[] }>('macro-series', cacheKey);
     const lastBar = series?.bars[series.bars.length - 1];
 
     if (lastBar && lastBar.time === bucketTime) {
@@ -1023,8 +1046,11 @@ export class MacroBasketCoordinator {
       close: livePrice,
     };
     if (series) {
+      const now = this.nowFn();
       series.bars.push(newBar);
-      series.updatedAt = this.nowFn();
+      series.updatedAt = now;
+      // Perbarui entri pool agar akuntansi totalBars selalu sinkron saat bar baru ditambahkan
+      this.cachePool.set('macro-series', cacheKey, series, { now });
     }
     return newBar;
   }
@@ -1033,7 +1059,12 @@ export class MacroBasketCoordinator {
     const canonical = canonicalizeMacroIndexSymbol(rawSymbol);
     if (!canonical) return [];
     const canonicalTf = normalizeMacroTimeframe(timeframe);
-    return this.seriesCache.get(`${canonical}:${canonicalTf}`)?.bars ?? [];
+    return (
+      this.cachePool.get<{ updatedAt: number; bars: Candle[] }>(
+        'macro-series',
+        `${canonical}:${canonicalTf}`
+      )?.bars ?? []
+    );
   }
 }
 

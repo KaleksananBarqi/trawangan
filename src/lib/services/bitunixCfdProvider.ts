@@ -11,6 +11,7 @@ import { isDukascopyMarketOpen } from './dukascopyProvider';
 import {
   computeExponentialBackoffMs,
   createPollingSubscription,
+  createWsHeartbeat,
   type ManagedStreamHandle,
   type StreamHealthSink,
 } from './streamHealthGuard';
@@ -18,6 +19,7 @@ import {
   BITUNIX_CFD_WS_MESSAGE_TYPE,
   decodeBitunixCfdPushMessage,
 } from './bitunixCfdProto';
+import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
 
 export const BITUNIX_CFD_BASE_URL = 'https://api.bitunix.com';
 export const BITUNIX_CFD_KLINE_PATH = '/b/cfd-kline/api/protected/v1/agg/realtime';
@@ -118,6 +120,7 @@ export interface BitunixCfdProviderOptions {
   getPriceType?: () => BitunixCfdPriceType;
   onQuoteUpdate?: (quote: BitunixCfdQuote) => void;
   isMarketOpen?: (now: Date) => boolean;
+  cachePool?: SeriesCachePool;
 }
 
 export class BitunixCfdSymbolNotFoundError extends Error {
@@ -328,7 +331,7 @@ export class BitunixCfdProvider {
   private readonly isMarketOpen: (now: Date) => boolean;
 
   private priceType: BitunixCfdPriceType;
-  private latestQuotes = new Map<string, BitunixCfdQuote>();
+  private cachePool: SeriesCachePool;
   private activeHandles = new Set<ManagedStreamHandle>();
 
   constructor(options: BitunixCfdProviderOptions = {}) {
@@ -354,6 +357,7 @@ export class BitunixCfdProvider {
     this.getPriceTypeExternal = options.getPriceType;
     this.onQuoteUpdate = options.onQuoteUpdate;
     this.isMarketOpen = options.isMarketOpen ?? isDukascopyMarketOpen;
+    this.cachePool = options.cachePool ?? sharedSeriesCachePool;
   }
 
   public getPriceType(): BitunixCfdPriceType {
@@ -367,7 +371,7 @@ export class BitunixCfdProvider {
 
   public getLatestQuoteSnapshot(symbol: string): BitunixCfdQuote | null {
     const key = this.resolveApiSymbol(symbol);
-    return this.latestQuotes.get(key) ?? null;
+    return this.cachePool.get<BitunixCfdQuote>('cfd-quote', key) ?? null;
   }
 
   private resolveApiSymbol(rawSymbol: string): string {
@@ -496,7 +500,7 @@ export class BitunixCfdProvider {
       throw new BitunixCfdApiError(`Data kuotasi kosong untuk ${apiSymbol}.`);
     }
 
-    const prevQuote = this.latestQuotes.get(apiSymbol) ?? null;
+    const prevQuote = this.cachePool.get<BitunixCfdQuote>('cfd-quote', apiSymbol) ?? null;
     const bid = bidBar?.close ?? askBar!.close;
     const hasFreshAsk = !askFailed && askBar !== null;
     const ask = hasFreshAsk
@@ -515,7 +519,7 @@ export class BitunixCfdProvider {
 
     // Jangan timpa cache spread valid sebelumnya dengan spread 0 palsu saat request ask gagal
     if (hasFreshAsk || !prevQuote) {
-      this.latestQuotes.set(apiSymbol, quote);
+      this.cachePool.set('cfd-quote', apiSymbol, quote);
       this.onQuoteUpdate?.(quote);
     }
     return quote;
@@ -595,17 +599,23 @@ export class BitunixCfdProvider {
     const sourceKey = `bitunix-cfd:${apiSymbol}:${timeframe}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
     let stopped = false;
     let ws: BitunixCfdWebSocketLike | null = null;
-    let pingTimer: ReturnType<typeof setInterval> | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempt = 0;
     let unsubPolling: (() => void) | null = null;
     let lastLiveBar: BitunixCfdBar | null = null;
 
+    const heartbeat = createWsHeartbeat({
+      pingIntervalMs: this.wsPingIntervalMs,
+      buildPingFrame: (nowMs) => JSON.stringify({ event: 'ping', ping: Math.floor(nowMs / 1000) }),
+      staleMs: Number.POSITIVE_INFINITY,
+      isMarketOpen: (now) => this.isMarketOpen(now),
+      onStale: () => {
+        // Kegagalan socket tetap ditangani oleh onclose/onerror untuk fallback REST.
+      },
+    });
+
     const clearTimers = () => {
-      if (pingTimer !== null) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
+      heartbeat.stop();
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -652,10 +662,7 @@ export class BitunixCfdProvider {
     };
 
     const closeWs = () => {
-      if (pingTimer !== null) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
+      heartbeat.stop();
       if (ws) {
         try {
           ws.onopen = null;
@@ -741,7 +748,7 @@ export class BitunixCfdProvider {
               spread: Math.max(0, Number((ask - bid).toFixed(8))),
               time: quoteTime,
             };
-            this.latestQuotes.set(apiSymbol, quote);
+            this.cachePool.set('cfd-quote', apiSymbol, quote);
             this.onQuoteUpdate?.(quote);
             this.healthSink?.reportStreamState(sourceKey, 'bitunix-cfd', 'connected');
 
@@ -805,21 +812,14 @@ export class BitunixCfdProvider {
             return;
           }
 
-          if (pingTimer !== null) clearInterval(pingTimer);
-          pingTimer = setInterval(() => {
+          heartbeat.start((frame) => {
             if (stopped || ws !== socket) return;
-            try {
-              socket.send(JSON.stringify({ event: 'ping', ping: Math.floor(Date.now() / 1000) }));
-            } catch {
-              // Socket akan ditangani oleh onclose/onerror
-            }
-          }, this.wsPingIntervalMs);
-          if (typeof (pingTimer as any)?.unref === 'function') {
-            (pingTimer as any).unref();
-          }
+            socket.send(frame);
+          });
         };
         socket.onmessage = (ev) => {
           if (stopped) return;
+          heartbeat.markFrame();
           try {
             if (ev.data instanceof ArrayBuffer || ev.data instanceof Uint8Array) {
               handleProtoMessage(ev.data, socket);

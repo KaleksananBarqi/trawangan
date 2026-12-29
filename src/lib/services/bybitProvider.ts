@@ -18,6 +18,7 @@ import { universalFetch } from './httpClient';
 import {
   computeExponentialBackoffMs,
   createPollingSubscription,
+  createWsHeartbeat,
   type ManagedStreamHandle,
   type StreamHealthSink,
 } from './streamHealthGuard';
@@ -316,27 +317,28 @@ export class BybitProvider {
     let reconnectAttempt = 0;
     let pollErrorCount = 0;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let pingTimer: ReturnType<typeof setInterval> | null = null;
-    let watchdogTimer: ReturnType<typeof setInterval> | null = null;
     let fallbackPollTimer: ReturnType<typeof setTimeout> | null = null;
     let fallbackPollInFlight = false;
     let fallbackActive = false;
     let fallbackHealthy = false;
-
-    let lastKlineAt = this.now();
-    let lastFrameAt = this.now();
-    let lastPingSentAt: number | null = null;
     let currentBar: OHLCV | null = null;
 
+    const heartbeat = createWsHeartbeat({
+      pingIntervalMs,
+      buildPingFrame: () => JSON.stringify({ op: 'ping' }),
+      pongTimeoutMs,
+      staleMs,
+      now: () => this.now(),
+      onStale: (reason) => {
+        if (closed) return;
+        handleDisconnect(
+          `Bybit WS stream (${parsed.displaySymbol} ${interval}) stalled (${reason}); reconnecting`
+        );
+      },
+    });
+
     const clearSocketTimers = () => {
-      if (pingTimer !== null) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
-      if (watchdogTimer !== null) {
-        clearInterval(watchdogTimer);
-        watchdogTimer = null;
-      }
+      heartbeat.stop();
     };
 
     const clearReconnectTimer = () => {
@@ -506,7 +508,7 @@ export class BybitProvider {
           continue;
         }
 
-        lastKlineAt = this.now();
+        heartbeat.markData();
         reconnectAttempt = 0;
         pollErrorCount = 0;
         fallbackHealthy = false;
@@ -548,17 +550,9 @@ export class BybitProvider {
         return;
       }
       ws = socket;
-      const nowMs = this.now();
-      lastFrameAt = nowMs;
-      lastKlineAt = nowMs;
-      lastPingSentAt = null;
 
       socket.onopen = () => {
         if (closed || ws !== socket) return;
-        const openedAt = this.now();
-        lastFrameAt = openedAt;
-        lastKlineAt = openedAt;
-        lastPingSentAt = null;
 
         try {
           socket.send(
@@ -572,39 +566,15 @@ export class BybitProvider {
           return;
         }
 
-        pingTimer = setInterval(() => {
+        heartbeat.start((frame) => {
           if (closed || ws !== socket) return;
-          try {
-            lastPingSentAt = this.now();
-            socket.send(JSON.stringify({ op: 'ping' }));
-          } catch (_) {
-            handleDisconnect('Bybit WS heartbeat ping failed');
-          }
-        }, pingIntervalMs);
-        unrefTimer(pingTimer);
+          socket.send(frame);
+        });
       };
-
-      const watchdogStepMs = Math.max(15, Math.min(Math.floor(staleMs / 2), 3000));
-      watchdogTimer = setInterval(() => {
-        if (closed || ws !== socket) return;
-        const nowCheck = this.now();
-        const sinceKline = nowCheck - lastKlineAt;
-        const sincePing = lastPingSentAt !== null ? nowCheck - lastPingSentAt : 0;
-        const pingTimedOut =
-          lastPingSentAt !== null && sincePing >= pongTimeoutMs && lastFrameAt < lastPingSentAt;
-
-        if (pingTimedOut || sinceKline >= staleMs) {
-          handleDisconnect(
-            `Bybit WS stream (${parsed.displaySymbol} ${interval}) stalled for ${sinceKline}ms; reconnecting`
-          );
-        }
-      }, watchdogStepMs);
-      unrefTimer(watchdogTimer);
 
       socket.onmessage = (ev: { data: any }) => {
         if (closed || ws !== socket) return;
-        lastFrameAt = this.now();
-        lastPingSentAt = null;
+        heartbeat.markFrame();
 
         try {
           const raw = typeof ev.data === 'string' ? ev.data : String(ev.data ?? '');

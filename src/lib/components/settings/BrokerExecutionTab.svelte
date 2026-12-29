@@ -36,6 +36,7 @@
     localizeBrokerBridgeError,
     type BrokerConfigPublic
   } from '../../services/brokerBridgeService';
+  import { brokerSessionStore } from '../../services/brokerSessionStore';
   import Mt5SetupTutorialModal from '../Mt5SetupTutorialModal.svelte';
   import ToggleSwitch from '../common/ToggleSwitch.svelte';
   import { t, tr, trInstant } from '../../i18n';
@@ -215,6 +216,7 @@
       }
 
       const summary = await verifyBrokerConnection(brokerId);
+      brokerSessionStore.invalidateConfigs();
       await reloadConfigs();
       onUpdateSettings({ activeBrokerId: brokerId });
       feedback = {
@@ -226,6 +228,7 @@
         )
       };
     } catch (err: any) {
+      brokerSessionStore.invalidateConfigs();
       await reloadConfigs();
       feedback = {
         ok: false,
@@ -266,6 +269,7 @@
           endpoint_url: mt5Endpoint
         });
       }
+      brokerSessionStore.invalidateConfigs();
       await reloadConfigs();
       feedback = {
         ok: true,
@@ -284,6 +288,7 @@
 
   async function handleDeleteBroker(brokerId: BrokerId) {
     await deleteBrokerCredentials(brokerId);
+    brokerSessionStore.invalidateConfigs();
     await reloadConfigs();
     if (configs.filter((c) => c.is_verified).length === 0) {
       onUpdateSettings({ executionBridgeEnabled: false });

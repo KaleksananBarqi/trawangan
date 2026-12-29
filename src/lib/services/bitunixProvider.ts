@@ -11,9 +11,11 @@ import { bitunixCatalogService } from './market/bitunixCatalogService';
 import {
   computeExponentialBackoffMs,
   createPollingSubscription,
+  createWsHeartbeat,
   type ManagedStreamHandle,
   type StreamHealthSink,
 } from './streamHealthGuard';
+import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
 
 export interface OHLCV {
   time: number;
@@ -81,6 +83,7 @@ export interface BitunixProviderOptions {
   now?: () => number;
   /** Mode pasar eksplisit untuk menimpa inferensi default saat caller meminta Spot USDT */
   market?: 'futures' | 'spot';
+  cachePool?: SeriesCachePool;
 }
 
 const BITUNIX_SPOT_API_BASE = 'https://openapi.bitunix.com';
@@ -335,13 +338,14 @@ export function mapBitunixTimeframe(tf: string): string {
 
 export class BitunixProvider {
   private activeSubscriptions = new Map<string, ManagedStreamHandle>();
-  private formingCache = new Map<string, OHLCV>();
+  private cachePool: SeriesCachePool;
   private options: BitunixProviderOptions;
   private now: () => number;
 
   constructor(options: BitunixProviderOptions = {}) {
     this.options = options;
     this.now = options.now ?? (() => Date.now());
+    this.cachePool = options.cachePool ?? sharedSeriesCachePool;
   }
 
   public setHealthSink(sink?: StreamHealthSink): void {
@@ -412,7 +416,7 @@ export class BitunixProvider {
 
     const lastBar = bars[bars.length - 1];
     if (lastBar && lastBar.time >= currentOpenMs) {
-      this.formingCache.set(`${symbol}:${interval}`, lastBar);
+      this.cachePool.set('forming-bar', `${symbol}:${interval}`, lastBar);
       return bars;
     }
 
@@ -420,7 +424,7 @@ export class BitunixProvider {
     if (livePrice === null) return bars;
 
     const cacheKey = `${symbol}:${interval}`;
-    const cached = this.formingCache.get(cacheKey);
+    const cached = this.cachePool.get<OHLCV>('forming-bar', cacheKey);
     let forming: OHLCV;
 
     if (cached && cached.time === currentOpenMs) {
@@ -444,7 +448,7 @@ export class BitunixProvider {
       };
     }
 
-    this.formingCache.set(cacheKey, forming);
+    this.cachePool.set('forming-bar', cacheKey, forming);
     return [...bars, forming];
   }
 
@@ -829,30 +833,35 @@ export class BitunixProvider {
     let reconnectAttempt = 0;
     let pollErrorCount = 0;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let pingTimer: ReturnType<typeof setInterval> | null = null;
-    let watchdogTimer: ReturnType<typeof setInterval> | null = null;
     let fallbackPollTimer: ReturnType<typeof setTimeout> | null = null;
     let fallbackPollInFlight = false;
     let fallbackActive = false;
     let fallbackHealthy = false;
 
-    let lastKlineAt = this.now();
-    let lastFrameAt = this.now();
-    let lastPingSentAt: number | null = null;
-
-    const seed = this.formingCache.get(formingKey) ?? null;
+    const seed = this.cachePool.get<OHLCV>('forming-bar', formingKey) ?? null;
     let currentBar: OHLCV | null = seed ? { ...seed } : null;
     let finalizedBucketTime: number | null = null;
 
+    const heartbeat = createWsHeartbeat({
+      pingIntervalMs,
+      buildPingFrame: (nowMs) =>
+        JSON.stringify({
+          op: 'ping',
+          ping: Math.floor(nowMs / 1000),
+        }),
+      pongTimeoutMs,
+      staleMs,
+      now: () => this.now(),
+      onStale: (reason) => {
+        if (closed) return;
+        handleDisconnect(
+          `Stream Bitunix WS (${symbol} ${interval}) macet (${reason}); menyambung ulang...`
+        );
+      },
+    });
+
     const clearSocketTimers = () => {
-      if (pingTimer !== null) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
-      if (watchdogTimer !== null) {
-        clearInterval(watchdogTimer);
-        watchdogTimer = null;
-      }
+      heartbeat.stop();
     };
 
     const clearReconnectTimer = () => {
@@ -901,7 +910,7 @@ export class BitunixProvider {
         for (const bar of latestBars) {
           if (!currentBar || bar.time >= currentBar.time) {
             currentBar = { ...bar };
-            this.formingCache.set(formingKey, currentBar);
+            this.cachePool.set('forming-bar', formingKey, currentBar);
           }
           onBar(bar);
         }
@@ -1023,7 +1032,7 @@ export class BitunixProvider {
       const msgTs = Number.isFinite(Number(msg.ts)) && Number(msg.ts) > 0 ? Number(msg.ts) : nowMs;
       const bucketStart = getBitunixBarOpenMs(msgTs, interval);
 
-      lastKlineAt = nowMs;
+      heartbeat.markData();
       reconnectAttempt = 0;
       pollErrorCount = 0;
       fallbackHealthy = false;
@@ -1075,7 +1084,7 @@ export class BitunixProvider {
       const prevTrackedTime = currentBar?.time;
       if (targetBarTime === bucketStart) {
         currentBar = emittedBar;
-        this.formingCache.set(formingKey, emittedBar);
+        this.cachePool.set('forming-bar', formingKey, emittedBar);
         // Jika baru melompati lebih dari 1 bar kosong, sinkronkan riwayat celah lewat REST
         if (prevTrackedTime !== undefined && bucketStart - prevTrackedTime > intervalMs * 1.5) {
           void syncTailFromRest(false);
@@ -1099,17 +1108,9 @@ export class BitunixProvider {
         return;
       }
       ws = socket;
-      const nowMs = this.now();
-      lastFrameAt = nowMs;
-      lastKlineAt = nowMs;
-      lastPingSentAt = null;
 
       socket.onopen = () => {
         if (closed || ws !== socket) return;
-        const openedAt = this.now();
-        lastFrameAt = openedAt;
-        lastKlineAt = openedAt;
-        lastPingSentAt = null;
 
         try {
           socket.send(
@@ -1123,44 +1124,15 @@ export class BitunixProvider {
           return;
         }
 
-        pingTimer = setInterval(() => {
+        heartbeat.start((frame) => {
           if (closed || ws !== socket) return;
-          try {
-            lastPingSentAt = this.now();
-            socket.send(
-              JSON.stringify({
-                op: 'ping',
-                ping: Math.floor(lastPingSentAt / 1000),
-              })
-            );
-          } catch (_) {
-            handleDisconnect('Gagal mengirim ping heartbeat Bitunix WS');
-          }
-        }, pingIntervalMs);
-        unrefTimer(pingTimer);
+          socket.send(frame);
+        });
       };
-
-      const watchdogStepMs = Math.max(15, Math.min(Math.floor(staleMs / 2), 3000));
-      watchdogTimer = setInterval(() => {
-        if (closed || ws !== socket) return;
-        const nowCheck = this.now();
-        const sinceKline = nowCheck - lastKlineAt;
-        const sincePing = lastPingSentAt !== null ? nowCheck - lastPingSentAt : 0;
-        const pingTimedOut =
-          lastPingSentAt !== null && sincePing >= pongTimeoutMs && lastFrameAt < lastPingSentAt;
-
-        if (pingTimedOut || sinceKline >= staleMs) {
-          handleDisconnect(
-            `Stream Bitunix WS (${symbol} ${interval}) tidak menerima update selama ${sinceKline}ms; menyambung ulang...`
-          );
-        }
-      }, watchdogStepMs);
-      unrefTimer(watchdogTimer);
 
       socket.onmessage = (ev: { data: any }) => {
         if (closed || ws !== socket) return;
-        lastFrameAt = this.now();
-        lastPingSentAt = null;
+        heartbeat.markFrame();
 
         try {
           const raw = typeof ev.data === 'string' ? ev.data : String(ev.data ?? '');

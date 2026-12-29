@@ -18,6 +18,7 @@ import {
 } from '../utils/timeframeAdapter';
 import { isTauriEnvironment } from '../utils/tauriEnv';
 import { canonicalizeMacroIndexSymbol } from './macroIndexCatalog';
+import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
 
 /** Rentang query bar yang diminta oleh Vela */
 export interface FetchSeriesRange {
@@ -62,7 +63,7 @@ export interface PineFetchSeriesAdapterOptions {
   sqliteLoader?: (symbol: string, timeframe: string, limit?: number) => Promise<Candle[]>;
   sqliteSaver?: (symbol: string, timeframe: string, candles: Candle[]) => Promise<void>;
   networkFetcher?: (symbol: string, interval: string, limit?: number) => Promise<Candle[]>;
-  inMemoryCache?: Map<string, { fetchedAt: number; bars: OHLCVBar[] }>;
+  cachePool?: SeriesCachePool;
   cacheTtlMs?: number;
   defaultProvider?: string;
 }
@@ -70,6 +71,8 @@ export interface PineFetchSeriesAdapterOptions {
 /** Opsi konstruktor mesin worker Pine dengan adapter deret inter-simbol */
 export interface PineWorkerEngineOptions extends PineWorkerOptions {
   fetchSeries?: FetchSeriesHandler;
+  /** Callback internal saat engine mulai mengeksekusi ulang (mis. transparent respawn setelah reclaim) */
+  onActivity?: () => void;
 }
 
 /**
@@ -272,7 +275,7 @@ export function createPineFetchSeriesAdapter(
     sqliteLoader = defaultTauriSqliteLoader,
     sqliteSaver = defaultTauriSqliteSaver,
     networkFetcher = defaultMarketNetworkFetcher,
-    inMemoryCache = new Map<string, { fetchedAt: number; bars: OHLCVBar[] }>(),
+    cachePool = sharedSeriesCachePool,
     cacheTtlMs = 60_000,
     defaultProvider = 'binance',
   } = options;
@@ -290,65 +293,57 @@ export function createPineFetchSeriesAdapter(
     const skipSqliteCache = isSubMinuteTimeframe(tf);
     const cacheKey = `${parsed.providerId}:${parsed.cleanSymbol}:${tf}`;
     const requiredLimit = Math.max(100, Math.min(1000, range?.limit ?? 500));
-
-    // ─── 1. Cek In-Memory Cache (Tier 1) ───
-    const memHit = inMemoryCache.get(cacheKey);
-    const now = Date.now();
     const effectiveTtlMs = skipSqliteCache ? Math.min(cacheTtlMs, 5_000) : cacheTtlMs;
-    if (memHit && now - memHit.fetchedAt < effectiveTtlMs && memHit.bars.length > 0) {
-      return applyRangeBounds(memHit.bars, range);
-    }
 
-    // ─── 2. Cek SQLite Kline Cache (Tier 2, dilewati untuk timeframe < 1m agar DB tidak membengkak) ───
-    let loadedFromSqlite: Candle[] = [];
-    const providerSymbolKey = `${parsed.providerId}:${parsed.cleanSymbol}`;
-    if (!skipSqliteCache) {
-      try {
-        // Coba cari dengan format canonical `${providerId}:${cleanSymbol}` terlebih dahulu
-        loadedFromSqlite = await sqliteLoader(providerSymbolKey, tf, requiredLimit);
-        if (!loadedFromSqlite || loadedFromSqlite.length === 0) {
-          // Fallback coba cari bare cleanSymbol bila disimpan tanpa prefix
-          loadedFromSqlite = await sqliteLoader(parsed.cleanSymbol, tf, requiredLimit);
+    // Tier 1 (in-memory LRU + singleflight) menyatukan permintaan paralel dari multi-indikator
+    const bars = await cachePool.getOrFetch<OHLCVBar[]>(
+      'pine-series',
+      cacheKey,
+      async () => {
+        // ─── 2. Cek SQLite Kline Cache (Tier 2, dilewati untuk timeframe < 1m agar DB tidak membengkak) ───
+        let loadedFromSqlite: Candle[] = [];
+        const providerSymbolKey = `${parsed.providerId}:${parsed.cleanSymbol}`;
+        if (!skipSqliteCache) {
+          try {
+            // Coba cari dengan format canonical `${providerId}:${cleanSymbol}` terlebih dahulu
+            loadedFromSqlite = await sqliteLoader(providerSymbolKey, tf, requiredLimit);
+            if (!loadedFromSqlite || loadedFromSqlite.length === 0) {
+              // Fallback coba cari bare cleanSymbol untuk kompatibilitas DB lama
+              loadedFromSqlite = await sqliteLoader(parsed.cleanSymbol, tf, requiredLimit);
+            }
+          } catch {
+            loadedFromSqlite = [];
+          }
         }
-      } catch {
-        loadedFromSqlite = [];
-      }
-    }
 
-    if (loadedFromSqlite && loadedFromSqlite.length > 0) {
-      const bars = loadedFromSqlite.map(toOHLCVBar);
-      inMemoryCache.set(cacheKey, { fetchedAt: now, bars });
-      return applyRangeBounds(bars, range);
-    }
-
-    // ─── 3. Fallback Jaringan Market Feed / Universal Fetch (Tier 3) ───
-    const lookupSymbol = `${parsed.providerId}:${parsed.cleanSymbol}`;
-    let fetchedCandles: Candle[] = [];
-    try {
-      fetchedCandles = await networkFetcher(lookupSymbol, exchangeInterval, requiredLimit);
-    } catch (err) {
-      console.warn(`[PineSeriesAdapter] Network fetcher gagal untuk ${lookupSymbol}:`, err);
-      fetchedCandles = [];
-    }
-
-    if (fetchedCandles && fetchedCandles.length > 0) {
-      const bars = fetchedCandles.map(toOHLCVBar);
-
-      // Simpan ke SQLite cache hanya untuk timeframe >= 1m
-      if (!skipSqliteCache) {
-        void sqliteSaver(providerSymbolKey, tf, fetchedCandles).catch(() => {});
-        if (parsed.cleanSymbol !== providerSymbolKey) {
-          void sqliteSaver(parsed.cleanSymbol, tf, fetchedCandles).catch(() => {});
+        if (loadedFromSqlite && loadedFromSqlite.length > 0) {
+          return loadedFromSqlite.map(toOHLCVBar);
         }
-      }
 
-      // Simpan ke memory cache
-      inMemoryCache.set(cacheKey, { fetchedAt: now, bars });
+        // ─── 3. Fallback Jaringan Market Feed / Universal Fetch (Tier 3) ───
+        const lookupSymbol = `${parsed.providerId}:${parsed.cleanSymbol}`;
+        let fetchedCandles: Candle[] = [];
+        try {
+          fetchedCandles = await networkFetcher(lookupSymbol, exchangeInterval, requiredLimit);
+        } catch (err) {
+          console.warn(`[PineSeriesAdapter] Network fetcher gagal untuk ${lookupSymbol}:`, err);
+          fetchedCandles = [];
+        }
 
-      return applyRangeBounds(bars, range);
-    }
+        if (fetchedCandles && fetchedCandles.length > 0) {
+          // Simpan satu kali dengan key kanonik agar DB dan page cache SQLite tidak terduplikasi
+          if (!skipSqliteCache) {
+            void sqliteSaver(providerSymbolKey, tf, fetchedCandles).catch(() => {});
+          }
+          return fetchedCandles.map(toOHLCVBar);
+        }
 
-    return [];
+        return [];
+      },
+      { ttlMs: effectiveTtlMs }
+    );
+
+    return bars.length > 0 ? applyRangeBounds(bars, range) : [];
   };
 }
 
@@ -357,10 +352,15 @@ export function createPineFetchSeriesAdapter(
  */
 export class TrawanganPineWorkerEngine extends PineWorkerEngine {
   private readonly customFetchSeries?: FetchSeriesHandler;
+  private readonly onActivity?: () => void;
+  private activeExecutions = 0;
+  private lastIdleAt = Date.now();
+  private disposed = false;
 
   constructor(opts?: PineWorkerEngineOptions) {
     super(opts);
     this.customFetchSeries = opts?.fetchSeries;
+    this.onActivity = opts?.onActivity;
 
     // Pasang interceptor pada handler internal serveFetch untuk menangani request.security
     if (this.customFetchSeries) {
@@ -389,12 +389,115 @@ export class TrawanganPineWorkerEngine extends PineWorkerEngine {
   }
 
   /**
-   * Menyisipkan fetchSeries adapter ke setiap sesi eksekusi skrip
+   * Benar jika tidak ada eksekusi atau sesi live yang sedang aktif pada worker ini.
+   */
+  public isIdle(): boolean {
+    return this.activeExecutions === 0;
+  }
+
+  /**
+   * Benar jika worker saat ini dalam keadaan dihentikan (dapat respawn transparan saat execute berikutnya).
+   */
+  public isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /**
+   * Menghentikan underlying Web Worker hanya jika engine idle minimal selama `maxIdleMs`.
+   */
+  public terminateIfIdle(now: number = Date.now(), maxIdleMs: number = 0): boolean {
+    if (this.disposed) return false;
+    if (!this.isIdle()) return false;
+    if (now - this.lastIdleAt < maxIdleMs) return false;
+    this.disposeWorker();
+    return true;
+  }
+
+  /**
+   * Durasi idle engine saat ini dalam milidetik (0 jika masih ada eksekusi aktif).
+   */
+  public getIdleDurationMs(now: number = Date.now()): number {
+    if (!this.isIdle()) return 0;
+    return Math.max(0, now - this.lastIdleAt);
+  }
+
+  /**
+   * Menghentikan underlying Web Worker secara aman dan menandai engine sebagai disposed.
+   */
+  public disposeWorker(): void {
+    if (this.disposed) return;
+    this.terminate();
+  }
+
+  public override terminate(): void {
+    this.disposed = true;
+    this.activeExecutions = 0;
+    this.lastIdleAt = Date.now();
+    super.terminate();
+  }
+
+  /**
+   * Menyisipkan fetchSeries adapter ke setiap sesi eksekusi skrip dan melacak status idle worker.
    */
   override execute(req: any, handlers: any) {
     if (this.customFetchSeries && (!req.fetchSeries || typeof req.fetchSeries !== 'function')) {
       req.fetchSeries = this.customFetchSeries;
     }
-    return super.execute(req, handlers);
+
+    this.disposed = false;
+    this.activeExecutions += 1;
+    this.onActivity?.();
+
+    let settled = false;
+    const markExecutionSettled = () => {
+      if (settled) return;
+      settled = true;
+      this.activeExecutions = Math.max(0, this.activeExecutions - 1);
+      if (this.activeExecutions === 0) {
+        this.lastIdleAt = Date.now();
+      }
+    };
+
+    const wrappedHandlers = {
+      ...handlers,
+      onDone: (...args: any[]) => {
+        try {
+          return handlers?.onDone?.(...args);
+        } finally {
+          markExecutionSettled();
+        }
+      },
+      onError: (...args: any[]) => {
+        try {
+          return handlers?.onError?.(...args);
+        } finally {
+          markExecutionSettled();
+        }
+      },
+    };
+
+    let session: ReturnType<PineWorkerEngine['execute']>;
+    try {
+      session = super.execute(req, wrappedHandlers);
+    } catch (err) {
+      markExecutionSettled();
+      throw err;
+    }
+
+    if (!session || typeof session.stop !== 'function') {
+      return session;
+    }
+
+    const origStop = session.stop.bind(session);
+    return {
+      ...session,
+      stop: () => {
+        try {
+          return origStop();
+        } finally {
+          markExecutionSettled();
+        }
+      },
+    };
   }
 }

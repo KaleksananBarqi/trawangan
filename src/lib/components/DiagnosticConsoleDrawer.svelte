@@ -16,6 +16,7 @@
     type DiagnosticLogEntry,
     type DiagnosticLogSnapshot,
   } from '../services/diagnosticLogService';
+  import { sharedSeriesCachePool, type SeriesCacheStats } from '../services/seriesCachePool';
   import { isTauriEnvironment } from '../utils/tauriEnv';
   import { tooltip } from '../services/tooltipService';
   import { tr } from '../i18n';
@@ -29,6 +30,7 @@
   type FilterMode = 'all' | 'error' | 'warn' | 'info' | 'disk';
 
   let snap = $state<DiagnosticLogSnapshot>(diagnosticLogger.getSnapshot());
+  let cacheStats = $state<SeriesCacheStats>(sharedSeriesCachePool.getStats());
   let filter = $state<FilterMode>('all');
   let expandedIds = $state<Record<string, boolean>>({});
   let copied = $state(false);
@@ -39,8 +41,10 @@
 
   onMount(() => {
     isTauri = isTauriEnvironment();
+    cacheStats = sharedSeriesCachePool.getStats();
     const unsub = diagnosticLogger.subscribe((next) => {
       snap = next;
+      cacheStats = sharedSeriesCachePool.getStats();
     });
     return () => {
       unsub();
@@ -138,6 +142,20 @@
         <span>{$tr('Log Runtime & Diagnostik', 'Log Runtime & Diagnostik', 'Runtime & Diagnostic Logs')}</span>
         <span class="log-badge mono-nums">{snap.entries.length}</span>
       </div>
+
+      <span
+        class="cache-stats-pill mono-nums"
+        use:tooltip={{
+          label: $tr(
+            `Pool cache seri: ${cacheStats.entries} entri, ${cacheStats.totalBars} bar, hit ${cacheStats.hits}, miss ${cacheStats.misses}, eviksi ${cacheStats.evictions}, in-flight ${cacheStats.inFlightCount}`,
+            `Pool cache seri: ${cacheStats.entries} entri, ${cacheStats.totalBars} bar, hit ${cacheStats.hits}, miss ${cacheStats.misses}, eviksi ${cacheStats.evictions}, in-flight ${cacheStats.inFlightCount}`,
+            `Series cache pool: ${cacheStats.entries} entries, ${cacheStats.totalBars} bars, ${cacheStats.hits} hits, ${cacheStats.misses} misses, ${cacheStats.evictions} evictions, ${cacheStats.inFlightCount} in-flight`
+          ),
+          placement: 'top'
+        }}
+      >
+        Cache {cacheStats.entries} · {cacheStats.totalBars}b · H{cacheStats.hits}/M{cacheStats.misses} · E{cacheStats.evictions}
+      </span>
 
       <div class="filter-pills" role="tablist" aria-label={$tr('Filter level log', 'Filter level log', 'Filter log level')}>
         <button
@@ -385,6 +403,16 @@
     background-color: var(--bg-elevated);
     padding: 1px 5px;
     border-radius: var(--radius-xs, 4px);
+  }
+
+  .cache-stats-pill {
+    font-size: var(--font-size-xs, 9px);
+    color: var(--text-muted);
+    background-color: var(--bg-base);
+    padding: 1px 6px;
+    border-radius: var(--radius-xs, 4px);
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .filter-pills {
