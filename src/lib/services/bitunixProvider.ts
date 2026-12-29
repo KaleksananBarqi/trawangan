@@ -11,6 +11,7 @@ import { bitunixCatalogService } from './market/bitunixCatalogService';
 import {
   computeExponentialBackoffMs,
   createPollingSubscription,
+  createWsHeartbeat,
   type ManagedStreamHandle,
   type StreamHealthSink,
 } from './streamHealthGuard';
@@ -832,30 +833,35 @@ export class BitunixProvider {
     let reconnectAttempt = 0;
     let pollErrorCount = 0;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let pingTimer: ReturnType<typeof setInterval> | null = null;
-    let watchdogTimer: ReturnType<typeof setInterval> | null = null;
     let fallbackPollTimer: ReturnType<typeof setTimeout> | null = null;
     let fallbackPollInFlight = false;
     let fallbackActive = false;
     let fallbackHealthy = false;
 
-    let lastKlineAt = this.now();
-    let lastFrameAt = this.now();
-    let lastPingSentAt: number | null = null;
-
     const seed = this.cachePool.get<OHLCV>('forming-bar', formingKey) ?? null;
     let currentBar: OHLCV | null = seed ? { ...seed } : null;
     let finalizedBucketTime: number | null = null;
 
+    const heartbeat = createWsHeartbeat({
+      pingIntervalMs,
+      buildPingFrame: (nowMs) =>
+        JSON.stringify({
+          op: 'ping',
+          ping: Math.floor(nowMs / 1000),
+        }),
+      pongTimeoutMs,
+      staleMs,
+      now: () => this.now(),
+      onStale: (reason) => {
+        if (closed) return;
+        handleDisconnect(
+          `Stream Bitunix WS (${symbol} ${interval}) macet (${reason}); menyambung ulang...`
+        );
+      },
+    });
+
     const clearSocketTimers = () => {
-      if (pingTimer !== null) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
-      if (watchdogTimer !== null) {
-        clearInterval(watchdogTimer);
-        watchdogTimer = null;
-      }
+      heartbeat.stop();
     };
 
     const clearReconnectTimer = () => {
@@ -1026,7 +1032,7 @@ export class BitunixProvider {
       const msgTs = Number.isFinite(Number(msg.ts)) && Number(msg.ts) > 0 ? Number(msg.ts) : nowMs;
       const bucketStart = getBitunixBarOpenMs(msgTs, interval);
 
-      lastKlineAt = nowMs;
+      heartbeat.markData();
       reconnectAttempt = 0;
       pollErrorCount = 0;
       fallbackHealthy = false;
@@ -1102,17 +1108,9 @@ export class BitunixProvider {
         return;
       }
       ws = socket;
-      const nowMs = this.now();
-      lastFrameAt = nowMs;
-      lastKlineAt = nowMs;
-      lastPingSentAt = null;
 
       socket.onopen = () => {
         if (closed || ws !== socket) return;
-        const openedAt = this.now();
-        lastFrameAt = openedAt;
-        lastKlineAt = openedAt;
-        lastPingSentAt = null;
 
         try {
           socket.send(
@@ -1126,44 +1124,15 @@ export class BitunixProvider {
           return;
         }
 
-        pingTimer = setInterval(() => {
+        heartbeat.start((frame) => {
           if (closed || ws !== socket) return;
-          try {
-            lastPingSentAt = this.now();
-            socket.send(
-              JSON.stringify({
-                op: 'ping',
-                ping: Math.floor(lastPingSentAt / 1000),
-              })
-            );
-          } catch (_) {
-            handleDisconnect('Gagal mengirim ping heartbeat Bitunix WS');
-          }
-        }, pingIntervalMs);
-        unrefTimer(pingTimer);
+          socket.send(frame);
+        });
       };
-
-      const watchdogStepMs = Math.max(15, Math.min(Math.floor(staleMs / 2), 3000));
-      watchdogTimer = setInterval(() => {
-        if (closed || ws !== socket) return;
-        const nowCheck = this.now();
-        const sinceKline = nowCheck - lastKlineAt;
-        const sincePing = lastPingSentAt !== null ? nowCheck - lastPingSentAt : 0;
-        const pingTimedOut =
-          lastPingSentAt !== null && sincePing >= pongTimeoutMs && lastFrameAt < lastPingSentAt;
-
-        if (pingTimedOut || sinceKline >= staleMs) {
-          handleDisconnect(
-            `Stream Bitunix WS (${symbol} ${interval}) tidak menerima update selama ${sinceKline}ms; menyambung ulang...`
-          );
-        }
-      }, watchdogStepMs);
-      unrefTimer(watchdogTimer);
 
       socket.onmessage = (ev: { data: any }) => {
         if (closed || ws !== socket) return;
-        lastFrameAt = this.now();
-        lastPingSentAt = null;
+        heartbeat.markFrame();
 
         try {
           const raw = typeof ev.data === 'string' ? ev.data : String(ev.data ?? '');

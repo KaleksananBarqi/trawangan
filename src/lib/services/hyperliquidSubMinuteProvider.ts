@@ -12,6 +12,7 @@ import { aggregateTradeToCandle } from '../utils/candleResampler';
 import type { Candle } from '../types/market';
 import type { OHLCV } from './bitunixProvider';
 import { sharedSeriesCachePool, type SeriesCachePool } from './seriesCachePool';
+import { createWsHeartbeat } from './streamHealthGuard';
 
 export const HYPERLIQUID_SUB_MINUTE_TIMEFRAMES = ['1S', '5S', '15S', '30S'] as const;
 const HYPERLIQUID_WS_URL = 'wss://api.hyperliquid.xyz/ws';
@@ -82,11 +83,19 @@ export function createHyperliquidSubMinuteProvider(
     const unpin = cachePool.pin('hl-subminute', bufferKey);
     let closed = false;
     let ws: WebSocket | null = null;
-    let pingTimer: ReturnType<typeof setInterval> | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let currentCandle: Candle | null = null;
+
+    const heartbeat = createWsHeartbeat({
+      pingIntervalMs: SUB_MINUTE_PING_MS,
+      buildPingFrame: () => JSON.stringify({ method: 'ping' }),
+      staleMs: Number.POSITIVE_INFINITY,
+      onStale: () => {
+        // Kegagalan ping/disconnect ditangani oleh onclose/stallTimer.
+      },
+    });
 
     // Seed candle aktif terakhir dari buffer jika sudah ada
     const existingMap = cachePool.get<Map<number, Candle>>('hl-subminute', bufferKey);
@@ -96,10 +105,7 @@ export function createHyperliquidSubMinuteProvider(
     }
 
     const clearTimers = () => {
-      if (pingTimer) {
-        clearInterval(pingTimer);
-        pingTimer = null;
-      }
+      heartbeat.stop();
       if (stallTimer) {
         clearTimeout(stallTimer);
         stallTimer = null;
@@ -177,18 +183,15 @@ export function createHyperliquidSubMinuteProvider(
         } catch {
           // Abaikan error pengiriman frame awal
         }
-        pingTimer = setInterval(() => {
-          try {
-            ws?.send(JSON.stringify({ method: 'ping' }));
-          } catch {
-            // Abaikan error ping
-          }
-        }, SUB_MINUTE_PING_MS);
-        if (typeof (pingTimer as any)?.unref === 'function') (pingTimer as any).unref();
+        heartbeat.start((frame) => {
+          if (closed || pollTimer) return;
+          ws?.send(frame);
+        });
       };
 
       ws.onmessage = (ev: MessageEvent) => {
         if (closed || pollTimer) return;
+        heartbeat.markFrame();
         try {
           const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : '');
           if (msg?.channel !== 'trades' || !Array.isArray(msg.data) || msg.data.length === 0) {
@@ -244,10 +247,7 @@ export function createHyperliquidSubMinuteProvider(
       };
 
       ws.onclose = () => {
-        if (pingTimer) {
-          clearInterval(pingTimer);
-          pingTimer = null;
-        }
+        heartbeat.stop();
         if (!closed && !pollTimer) {
           reconnectTimer = setTimeout(open, SUB_MINUTE_RECONNECT_MS);
           if (typeof (reconnectTimer as any)?.unref === 'function') (reconnectTimer as any).unref();

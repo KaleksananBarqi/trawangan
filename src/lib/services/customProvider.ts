@@ -11,6 +11,7 @@ import { VERIFIED_CRYPTO_ASSETS } from './market/constants';
 import {
   computeExponentialBackoffMs,
   createPollingSubscription,
+  createWsHeartbeat,
   type ManagedStreamHandle,
   type StreamHealthSink,
 } from './streamHealthGuard';
@@ -298,17 +299,22 @@ export class CustomFeedProvider {
     let closed = false;
     let ws: WebSocketLike | null = null;
     let reconnectAttempt = 0;
-    let lastBarAt = Date.now();
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let watchdogTimer: ReturnType<typeof setInterval> | null = null;
     let fallbackUnsub: (() => void) | null = null;
     let fallbackHealthy = false;
 
+    const heartbeat = createWsHeartbeat({
+      staleMs,
+      onStale: (reason) => {
+        if (closed) return;
+        handleDisconnect(
+          `Stream WS ${this.options.providerId} (${symbol}) diam membeku (${reason}); menyambung ulang...`
+        );
+      },
+    });
+
     const clearTimers = () => {
-      if (watchdogTimer !== null) {
-        clearInterval(watchdogTimer);
-        watchdogTimer = null;
-      }
+      heartbeat.stop();
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -373,10 +379,7 @@ export class CustomFeedProvider {
 
     const handleDisconnect = (reason: string) => {
       if (closed) return;
-      if (watchdogTimer !== null) {
-        clearInterval(watchdogTimer);
-        watchdogTimer = null;
-      }
+      heartbeat.stop();
       closeSocket(ws);
       ws = null;
       // Laporkan stalled/blocked jika fallback REST belum terverifikasi sehat agar UI tidak ping-pong saat WS retry
@@ -409,11 +412,9 @@ export class CustomFeedProvider {
         return;
       }
       ws = socket;
-      lastBarAt = Date.now();
 
       socket.onopen = () => {
         if (closed || ws !== socket) return;
-        lastBarAt = Date.now();
         try {
           socket.send(
             JSON.stringify({
@@ -424,15 +425,8 @@ export class CustomFeedProvider {
             })
           );
         } catch (_) {}
+        heartbeat.start(() => {});
       };
-
-      watchdogTimer = setInterval(() => {
-        if (closed || ws !== socket) return;
-        if (Date.now() - lastBarAt >= staleMs) {
-          handleDisconnect(`Stream WS ${this.options.providerId} (${symbol}) diam membeku; menyambung ulang...`);
-        }
-      }, Math.max(100, Math.min(Math.floor(staleMs / 2), 3000)));
-      unrefTimer(watchdogTimer);
 
       socket.onmessage = (ev: { data: any }) => {
         if (closed || ws !== socket) return;
@@ -441,7 +435,7 @@ export class CustomFeedProvider {
           const candidate = parsed?.data ?? parsed?.candle ?? parsed;
           const bars = parseCustomCandlesPayload(Array.isArray(candidate) ? candidate : [candidate]);
           if (bars.length > 0) {
-            lastBarAt = Date.now();
+            heartbeat.markData();
             reconnectAttempt = 0;
             fallbackHealthy = false;
             stopFallback();
