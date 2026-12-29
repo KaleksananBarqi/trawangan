@@ -37,19 +37,88 @@ interface PlotProjectionContext {
   plotOffset: number;
 }
 
+interface ViewportSignature {
+  initialized: boolean;
+  rightEdge: number;
+  pxPerBar: number;
+  plotW: number;
+  plotH: number;
+  plotTop: number;
+  plotOff: number;
+  minPrice: number;
+  maxPrice: number;
+  invert: boolean;
+  scaleLog: boolean;
+  scaleMode: string | number;
+}
+
+const EMPTY_BADGES: PriceScaleBadge[] = [];
+
+function createEmptyViewportSignature(): ViewportSignature {
+  return {
+    initialized: false,
+    rightEdge: NaN,
+    pxPerBar: NaN,
+    plotW: NaN,
+    plotH: NaN,
+    plotTop: NaN,
+    plotOff: NaN,
+    minPrice: NaN,
+    maxPrice: NaN,
+    invert: false,
+    scaleLog: false,
+    scaleMode: '',
+  };
+}
+
+function hasAbsChanged(prev: number, next: number, absTol: number): boolean {
+  const prevNaN = prev !== prev;
+  const nextNaN = next !== next;
+  if (prevNaN || nextNaN) return prevNaN !== nextNaN;
+  return Math.abs(prev - next) > absTol;
+}
+
+function hasPriceChanged(prev: number, next: number): boolean {
+  const prevNaN = prev !== prev;
+  const nextNaN = next !== next;
+  if (prevNaN || nextNaN) return prevNaN !== nextNaN;
+  const diff = Math.abs(prev - next);
+  if (diff === 0) return false;
+  const tol = Math.max(1e-12, Math.max(Math.abs(prev), Math.abs(next)) * 1e-8);
+  return diff > tol;
+}
+
+function hasOwn(obj: Record<string, number | null>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function clearRecord(map: Record<string, number | null>): void {
+  for (const key in map) {
+    if (hasOwn(map, key)) {
+      delete map[key];
+    }
+  }
+}
+
 function areYMapsEqual(
   a: Record<string, number | null>,
   b: Record<string, number | null>
 ): boolean {
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  for (const key of keysA) {
-    if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) {
+  let countA = 0;
+  for (const key in a) {
+    if (!hasOwn(a, key)) continue;
+    countA++;
+    if (!hasOwn(b, key) || a[key] !== b[key]) {
       return false;
     }
   }
-  return true;
+  let countB = 0;
+  for (const key in b) {
+    if (hasOwn(b, key)) {
+      countB++;
+    }
+  }
+  return countA === countB;
 }
 
 function areBadgeArraysEqual(a: PriceScaleBadge[], b: PriceScaleBadge[]): boolean {
@@ -83,6 +152,7 @@ export class PriceScaleOverlayController {
   private workspace: any = null;
 
   private alerts: PriceAlert[] = [];
+  private matchingAlerts: PriceAlert[] = [];
   private activeSymbol = '';
   private activeProviderId = 'binance';
 
@@ -94,8 +164,22 @@ export class PriceScaleOverlayController {
   private alertYPositions: Record<string, number | null> = {};
   private drawingBadgeYPositions: Record<string, number | null> = {};
   private indicatorBadgeYPositions: Record<string, number | null> = {};
-  private drawingPriceBadges: PriceScaleBadge[] = [];
-  private indicatorPriceBadges: PriceScaleBadge[] = [];
+  // Double-buffer scratch map untuk menekan alokasi objek pada loop rAF 60/120 Hz
+  private scratchAlertMap: Record<string, number | null> = {};
+  private scratchDrawingMap: Record<string, number | null> = {};
+  private scratchIndicatorMap: Record<string, number | null> = {};
+  private drawingPriceBadges: PriceScaleBadge[] = EMPTY_BADGES;
+  private indicatorPriceBadges: PriceScaleBadge[] = EMPTY_BADGES;
+
+  // Konteks proyeksi yang dipakai ulang secara sinkron dalam satu pass frame
+  private projCtx: PlotProjectionContext = {
+    coords: null,
+    scale: null,
+    bounds: null,
+    top: 0,
+    height: 9999,
+    plotOffset: 0,
+  };
 
   private rafId: number | null = null;
   private continuousSyncTimer: any = null;
@@ -105,7 +189,7 @@ export class PriceScaleOverlayController {
   private indicatorsDirty = false;
   private lastExtractedDrawingQuote = '';
   private lastExtractedIndicatorQuote = '';
-  private lastTimeViewportSignature = '';
+  private lastViewportSig: ViewportSignature = createEmptyViewportSignature();
   private tick = 0;
   private subscribers = new Set<OverlaySubscriber>();
 
@@ -320,7 +404,14 @@ export class PriceScaleOverlayController {
       const height = bounds?.height ?? 9999;
       const plotOffset = this.getPlotVerticalOffset(activeChart);
 
-      return { coords, scale, bounds, top, height, plotOffset };
+      const ctx = this.projCtx;
+      ctx.coords = coords;
+      ctx.scale = scale;
+      ctx.bounds = bounds;
+      ctx.top = top;
+      ctx.height = height;
+      ctx.plotOffset = plotOffset;
+      return ctx;
     } catch (_) {
       return null;
     }
@@ -517,12 +608,12 @@ export class PriceScaleOverlayController {
       this.alerts === alerts &&
       this.activeSymbol === activeSymbol &&
       this.activeProviderId === nextProv;
-    const prevMap = this.alertYPositions;
     this.alerts = alerts;
     this.activeSymbol = activeSymbol;
     this.activeProviderId = nextProv;
-    this.recomputeAlertPositions();
-    if (sameInputs && areYMapsEqual(prevMap, this.alertYPositions)) {
+    this.refreshMatchingAlerts();
+    const unchanged = this.recomputeAlertPositions();
+    if (sameInputs && unchanged) {
       return;
     }
     this.notify();
@@ -619,6 +710,114 @@ export class PriceScaleOverlayController {
     });
   }
 
+  private hasViewportChanged(
+    rightEdge: number,
+    pxPerBar: number,
+    plotW: number,
+    plotH: number,
+    plotTop: number,
+    plotOff: number,
+    minPrice: number,
+    maxPrice: number,
+    invert: boolean,
+    scaleLog: boolean,
+    scaleMode: string | number
+  ): boolean {
+    const prev = this.lastViewportSig;
+    if (!prev.initialized) return true;
+    return (
+      hasAbsChanged(prev.rightEdge, rightEdge, 1e-4) ||
+      hasAbsChanged(prev.pxPerBar, pxPerBar, 1e-4) ||
+      hasAbsChanged(prev.plotW, plotW, 0) ||
+      hasAbsChanged(prev.plotH, plotH, 0) ||
+      hasAbsChanged(prev.plotTop, plotTop, 0) ||
+      hasAbsChanged(prev.plotOff, plotOff, 0) ||
+      hasPriceChanged(prev.minPrice, minPrice) ||
+      hasPriceChanged(prev.maxPrice, maxPrice) ||
+      prev.invert !== invert ||
+      prev.scaleLog !== scaleLog ||
+      prev.scaleMode !== scaleMode
+    );
+  }
+
+  private commitViewportSignature(
+    rightEdge: number,
+    pxPerBar: number,
+    plotW: number,
+    plotH: number,
+    plotTop: number,
+    plotOff: number,
+    minPrice: number,
+    maxPrice: number,
+    invert: boolean,
+    scaleLog: boolean,
+    scaleMode: string | number
+  ): void {
+    const sig = this.lastViewportSig;
+    sig.initialized = true;
+    sig.rightEdge = rightEdge;
+    sig.pxPerBar = pxPerBar;
+    sig.plotW = plotW;
+    sig.plotH = plotH;
+    sig.plotTop = plotTop;
+    sig.plotOff = plotOff;
+    sig.minPrice = minPrice;
+    sig.maxPrice = maxPrice;
+    sig.invert = invert;
+    sig.scaleLog = scaleLog;
+    sig.scaleMode = scaleMode;
+  }
+
+  private fillBadgeMapIntoScratch(
+    badges: PriceScaleBadge[],
+    active: Record<string, number | null>,
+    scratch: Record<string, number | null>,
+    ctx: PlotProjectionContext | null,
+    resetScratch: boolean
+  ): boolean {
+    if (resetScratch) {
+      clearRecord(scratch);
+    }
+    let changed = resetScratch;
+    for (let i = 0; i < badges.length; i++) {
+      const b = badges[i];
+      const y = this.projectPriceToY(b.price, ctx);
+      scratch[b.id] = y;
+      if (!changed && (!hasOwn(active, b.id) || active[b.id] !== y)) {
+        changed = true;
+      }
+    }
+    if (!changed && !areYMapsEqual(active, scratch)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  private fillAlertMapIntoScratch(
+    active: Record<string, number | null>,
+    scratch: Record<string, number | null>,
+    ctx: PlotProjectionContext | null,
+    resetScratch: boolean
+  ): boolean {
+    if (resetScratch) {
+      clearRecord(scratch);
+    }
+    const alerts = this.matchingAlerts;
+    let changed = resetScratch;
+    for (let i = 0; i < alerts.length; i++) {
+      const a = alerts[i];
+      const y = this.projectPriceToY(a.targetPrice, ctx);
+      scratch[a.id] = y;
+      if (!changed && (!hasOwn(active, a.id) || active[a.id] !== y)) {
+        changed = true;
+      }
+    }
+    if (!changed && !areYMapsEqual(active, scratch)) {
+      changed = true;
+    }
+    return changed;
+  }
+
   /**
    * Komputasi posisi seluruh badge dan alert dalam satu pass konteks proyeksi.
    * Mengembalikan `true` hanya apabila ada perubahan posisi atau daftar badge dibanding frame sebelumnya.
@@ -629,7 +828,6 @@ export class PriceScaleOverlayController {
 
     // 1. Drawing price badges
     let nextDrawingBadges: PriceScaleBadge[];
-    let nextDrawingMap: Record<string, number | null>;
     if (this.showDrawingLabels && this.activeDrawings.length > 0) {
       if (this.drawingsDirty || this.lastExtractedDrawingQuote !== quote) {
         nextDrawingBadges = extractDrawingPriceBadges(this.activeDrawings, undefined, quote, this.activeSymbol);
@@ -638,19 +836,23 @@ export class PriceScaleOverlayController {
       } else {
         nextDrawingBadges = this.drawingPriceBadges;
       }
-      nextDrawingMap = {};
-      for (const b of nextDrawingBadges) {
-        nextDrawingMap[b.id] = this.projectPriceToY(b.price, ctx);
-      }
     } else {
-      nextDrawingBadges = [];
-      nextDrawingMap = {};
+      nextDrawingBadges = EMPTY_BADGES;
       this.drawingsDirty = false;
     }
+    const drawingKeysChanged = nextDrawingBadges !== this.drawingPriceBadges;
+    const drawingBadgesChanged =
+      drawingKeysChanged && !areBadgeArraysEqual(this.drawingPriceBadges, nextDrawingBadges);
+    const drawingMapChanged = this.fillBadgeMapIntoScratch(
+      nextDrawingBadges,
+      this.drawingBadgeYPositions,
+      this.scratchDrawingMap,
+      ctx,
+      drawingKeysChanged
+    );
 
     // 2. Indicator price badges (lewati ekstraksi mahal jika hanya drawing yang berubah)
     let nextIndicatorBadges: PriceScaleBadge[];
-    let nextIndicatorMap: Record<string, number | null>;
     if (this.showIndicatorLabels && this.activeIndicators.length > 0) {
       if (this.indicatorsDirty || this.lastExtractedIndicatorQuote !== quote) {
         nextIndicatorBadges = extractIndicatorPriceBadges(
@@ -664,86 +866,152 @@ export class PriceScaleOverlayController {
       } else {
         nextIndicatorBadges = this.indicatorPriceBadges;
       }
-      nextIndicatorMap = {};
-      for (const b of nextIndicatorBadges) {
-        nextIndicatorMap[b.id] = this.projectPriceToY(b.price, ctx);
-      }
     } else {
-      nextIndicatorBadges = [];
-      nextIndicatorMap = {};
+      nextIndicatorBadges = EMPTY_BADGES;
       this.indicatorsDirty = false;
     }
+    const indicatorKeysChanged = nextIndicatorBadges !== this.indicatorPriceBadges;
+    const indicatorBadgesChanged =
+      indicatorKeysChanged && !areBadgeArraysEqual(this.indicatorPriceBadges, nextIndicatorBadges);
+    const indicatorMapChanged = this.fillBadgeMapIntoScratch(
+      nextIndicatorBadges,
+      this.indicatorBadgeYPositions,
+      this.scratchIndicatorMap,
+      ctx,
+      indicatorKeysChanged
+    );
 
-    // 3. Alerts positions
-    const nextAlertMap = this.computeAlertPositionMap(ctx);
+    // 3. Alerts positions (memakai cache matchingAlerts tanpa .filter per frame)
+    const alertMapChanged = this.fillAlertMapIntoScratch(
+      this.alertYPositions,
+      this.scratchAlertMap,
+      ctx,
+      false
+    );
 
-    // 4. Tanda tangan viewport horizontal + vertikal (pan/zoom/auto-scale/resize) agar seluruh overlay sinkron 1:1
+    // 4. Tanda tangan viewport numerik horizontal + vertikal (pan/zoom/auto-scale/resize) tanpa alokasi string
     const coords = ctx?.coords;
     const scale = ctx?.scale;
-    const rightEdge = typeof coords?.rightEdgeLogical === 'number' ? coords.rightEdgeLogical.toFixed(3) : '';
-    const pxPerBar = typeof coords?.pxPerBar === 'function' ? Number(coords.pxPerBar()).toFixed(3) : '';
-    const plotW = typeof coords?.width === 'number' ? Math.round(coords.width) : '';
-    const plotH = typeof ctx?.height === 'number' ? Math.round(ctx.height) : '';
-    const plotTop = typeof ctx?.top === 'number' ? Math.round(ctx.top) : '';
-    const plotOff = typeof ctx?.plotOffset === 'number' ? Math.round(ctx.plotOffset) : '';
+    const rightEdge = typeof coords?.rightEdgeLogical === 'number' ? coords.rightEdgeLogical : NaN;
+    const pxPerBar = typeof coords?.pxPerBar === 'function' ? Number(coords.pxPerBar()) : NaN;
+    const plotW = typeof coords?.width === 'number' ? Math.round(coords.width) : NaN;
+    const plotH = typeof ctx?.height === 'number' ? Math.round(ctx.height) : NaN;
+    const plotTop = typeof ctx?.top === 'number' ? Math.round(ctx.top) : NaN;
+    const plotOff = typeof ctx?.plotOffset === 'number' ? Math.round(ctx.plotOffset) : NaN;
 
-    // Lacak perubahan skala harga vertikal (min/max, invert, log, atau probe yToPrice)
-    let priceRangeSig = '';
-    const rawMin = typeof scale?.min === 'number' ? scale.min : typeof scale?.minPrice === 'number' ? scale.minPrice : null;
-    const rawMax = typeof scale?.max === 'number' ? scale.max : typeof scale?.maxPrice === 'number' ? scale.maxPrice : null;
-    if (rawMin !== null && rawMax !== null && Number.isFinite(rawMin) && Number.isFinite(rawMax)) {
-      priceRangeSig = `${rawMin.toPrecision(8)}:${rawMax.toPrecision(8)}`;
+    // Lacak perubahan skala harga vertikal (min/max, invert, log, mode, atau probe yToPrice)
+    let minPrice = NaN;
+    let maxPrice = NaN;
+    const rawMin = typeof scale?.min === 'number' ? scale.min : typeof scale?.minPrice === 'number' ? scale.minPrice : NaN;
+    const rawMax = typeof scale?.max === 'number' ? scale.max : typeof scale?.maxPrice === 'number' ? scale.maxPrice : NaN;
+    if (Number.isFinite(rawMin) && Number.isFinite(rawMax)) {
+      minPrice = rawMin;
+      maxPrice = rawMax;
     } else if (ctx && typeof coords?.yToPrice === 'function' && ctx.bounds) {
       try {
         const pTop = coords.yToPrice(ctx.top, scale, ctx.bounds);
         const pBot = coords.yToPrice(ctx.top + Math.min(ctx.height, 2000), scale, ctx.bounds);
         if (typeof pTop === 'number' && typeof pBot === 'number' && Number.isFinite(pTop) && Number.isFinite(pBot)) {
-          priceRangeSig = `${pTop.toPrecision(8)}:${pBot.toPrecision(8)}`;
+          minPrice = pTop;
+          maxPrice = pBot;
         }
       } catch (_) {}
     }
-    const scaleFlags = `${scale?.invert ? '1' : '0'}:${scale?.log || scale?.mode || ''}`;
+    const invert = Boolean(scale?.invert);
+    const scaleLog = Boolean(scale?.log);
+    const scaleMode: string | number = scale?.mode ?? '';
 
-    const nextTimeViewportSignature = `${rightEdge}|${pxPerBar}|${plotW}|${plotH}|${plotTop}|${plotOff}|${priceRangeSig}|${scaleFlags}`;
-    const timeViewportChanged = nextTimeViewportSignature !== this.lastTimeViewportSignature;
+    const timeViewportChanged = this.hasViewportChanged(
+      rightEdge,
+      pxPerBar,
+      plotW,
+      plotH,
+      plotTop,
+      plotOff,
+      minPrice,
+      maxPrice,
+      invert,
+      scaleLog,
+      scaleMode
+    );
 
     const changed =
       timeViewportChanged ||
-      !areBadgeArraysEqual(this.drawingPriceBadges, nextDrawingBadges) ||
-      !areBadgeArraysEqual(this.indicatorPriceBadges, nextIndicatorBadges) ||
-      !areYMapsEqual(this.drawingBadgeYPositions, nextDrawingMap) ||
-      !areYMapsEqual(this.indicatorBadgeYPositions, nextIndicatorMap) ||
-      !areYMapsEqual(this.alertYPositions, nextAlertMap);
+      drawingBadgesChanged ||
+      indicatorBadgesChanged ||
+      drawingMapChanged ||
+      indicatorMapChanged ||
+      alertMapChanged;
 
     if (!changed) {
+      // Pastikan scratch tidak menyimpan stale key setelah ekstraksi ulang yang ternyata isinya sama
+      if (drawingKeysChanged) clearRecord(this.scratchDrawingMap);
+      if (indicatorKeysChanged) clearRecord(this.scratchIndicatorMap);
       return false;
     }
 
-    this.lastTimeViewportSignature = nextTimeViewportSignature;
+    this.commitViewportSignature(
+      rightEdge,
+      pxPerBar,
+      plotW,
+      plotH,
+      plotTop,
+      plotOff,
+      minPrice,
+      maxPrice,
+      invert,
+      scaleLog,
+      scaleMode
+    );
+
     this.drawingPriceBadges = nextDrawingBadges;
-    this.drawingBadgeYPositions = nextDrawingMap;
+    if (drawingMapChanged) {
+      const prevDrawing = this.drawingBadgeYPositions;
+      this.drawingBadgeYPositions = this.scratchDrawingMap;
+      this.scratchDrawingMap = prevDrawing;
+    }
+    if (drawingKeysChanged) {
+      // Bersihkan buffer scratch lama agar key yang sudah dihapus tidak pernah muncul kembali saat swap berikutnya
+      clearRecord(this.scratchDrawingMap);
+    }
+
     this.indicatorPriceBadges = nextIndicatorBadges;
-    this.indicatorBadgeYPositions = nextIndicatorMap;
-    this.alertYPositions = nextAlertMap;
+    if (indicatorMapChanged) {
+      const prevIndicator = this.indicatorBadgeYPositions;
+      this.indicatorBadgeYPositions = this.scratchIndicatorMap;
+      this.scratchIndicatorMap = prevIndicator;
+    }
+    if (indicatorKeysChanged) {
+      clearRecord(this.scratchIndicatorMap);
+    }
+
+    if (alertMapChanged) {
+      const prevAlert = this.alertYPositions;
+      this.alertYPositions = this.scratchAlertMap;
+      this.scratchAlertMap = prevAlert;
+    }
+
     this.tick++;
     return true;
   }
 
-  private computeAlertPositionMap(ctx: PlotProjectionContext | null): Record<string, number | null> {
+  private refreshMatchingAlerts(): void {
     // Trendline alert digambar oleh layer garis miring Vela sendiri, bukan garis horizontal DOM
-    const matchingAlerts = this.alerts.filter(
+    this.matchingAlerts = this.alerts.filter(
       (a) => isSameInstrument(a.symbol, this.activeSymbol) && a.alertKind !== 'trendline'
     );
-    const pos: Record<string, number | null> = {};
-    for (const a of matchingAlerts) {
-      pos[a.id] = this.projectPriceToY(a.targetPrice, ctx);
-    }
-    return pos;
   }
 
-  private recomputeAlertPositions(): void {
+  private recomputeAlertPositions(): boolean {
     const ctx = this.buildProjectionContext();
-    this.alertYPositions = this.computeAlertPositionMap(ctx);
+    this.fillAlertMapIntoScratch(this.alertYPositions, this.scratchAlertMap, ctx, true);
+    const unchanged = areYMapsEqual(this.alertYPositions, this.scratchAlertMap);
+    const prev = this.alertYPositions;
+    this.alertYPositions = this.scratchAlertMap;
+    this.scratchAlertMap = prev;
+    // Bersihkan buffer scratch lama agar stale alert ID tidak pernah tersisa setelah swap
+    clearRecord(this.scratchAlertMap);
+    return unchanged;
   }
 
   /**

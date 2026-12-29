@@ -70,8 +70,7 @@
   import RangePresetBar from './RangePresetBar.svelte';
   import MacroEventStripOverlay from './MacroEventStripOverlay.svelte';
   import { brokerSessionStore } from '../services/brokerSessionStore';
-  import ChartTradingOverlay from './chart/ChartTradingOverlay.svelte';
-  import FloatingQuickTradeBar from './chart/FloatingQuickTradeBar.svelte';
+  import { getCachedComponent, loadLazyComponent } from '../utils/lazyComponent';
   import type { MacroCalendarEvent } from '../services/timelineMarksController';
   import type {
     Timeframe, ActiveIndicatorInfo, DrawingToolType, MultiChartSyncConfig,
@@ -198,6 +197,38 @@
   let isTradingOverlayDragging = $state(false);
   let isGestureActive = $state(false);
   let gestureCreationState = $state.raw<GestureCreationState | null>(null);
+
+  // Lazy-load komponen execution bridge agar tidak ikut di-parse saat Default OFF
+  let ChartTradingOverlayComponent = $state.raw<any>(getCachedComponent('chart-trading-overlay'));
+  let FloatingQuickTradeBarComponent = $state.raw<any>(getCachedComponent('floating-quick-trade-bar'));
+
+  $effect(() => {
+    if (!executionBridgeEnabled || providerId === 'bitunix-cfd') return;
+    if (!ChartTradingOverlayComponent) {
+      void loadLazyComponent(
+        'chart-trading-overlay',
+        () => import('./chart/ChartTradingOverlay.svelte')
+      )
+        .then((comp) => {
+          ChartTradingOverlayComponent = comp;
+        })
+        .catch((err) => {
+          console.warn('[Chart] Gagal memuat ChartTradingOverlay secara lazy:', err);
+        });
+    }
+    if (!FloatingQuickTradeBarComponent) {
+      void loadLazyComponent(
+        'floating-quick-trade-bar',
+        () => import('./chart/FloatingQuickTradeBar.svelte')
+      )
+        .then((comp) => {
+          FloatingQuickTradeBarComponent = comp;
+        })
+        .catch((err) => {
+          console.warn('[Chart] Gagal memuat FloatingQuickTradeBar secara lazy:', err);
+        });
+    }
+  });
   let gestureInkCanvas: HTMLCanvasElement | null = $state(null);
   let isDrawingGestureStroke = $state(false);
   let isContextMenuOpen = $state(false);
@@ -1762,24 +1793,28 @@
   {/if}
 
   {#if executionBridgeEnabled && providerId !== 'bitunix-cfd'}
-    <ChartTradingOverlay
-      {symbol}
-      {providerId}
-      visible={brokerShowChartLines}
-      instantDrag={brokerInstantDrag}
-      oneClickOrder={brokerOneClickOrder}
-      {overlayTick}
-      getCandles={() => controller.getActiveBars() ?? cachedCandles}
-      onDraggingChange={(active) => (isTradingOverlayDragging = active)}
-      onLog={onBrokerLog}
-    />
-    <FloatingQuickTradeBar
-      {symbol}
-      currentPrice={livePrice}
-      visible={brokerFloatingQuickTrade}
-      oneClickOrder={brokerOneClickOrder}
-      onLog={onBrokerLog}
-    />
+    {#if ChartTradingOverlayComponent}
+      <ChartTradingOverlayComponent
+        {symbol}
+        {providerId}
+        visible={brokerShowChartLines}
+        instantDrag={brokerInstantDrag}
+        oneClickOrder={brokerOneClickOrder}
+        {overlayTick}
+        getCandles={() => controller.getActiveBars() ?? cachedCandles}
+        onDraggingChange={(active: boolean) => (isTradingOverlayDragging = active)}
+        onLog={onBrokerLog}
+      />
+    {/if}
+    {#if FloatingQuickTradeBarComponent}
+      <FloatingQuickTradeBarComponent
+        {symbol}
+        currentPrice={livePrice}
+        visible={brokerFloatingQuickTrade}
+        oneClickOrder={brokerOneClickOrder}
+        onLog={onBrokerLog}
+      />
+    {/if}
   {/if}
 
   {#if showDrawingPriceLabels}
