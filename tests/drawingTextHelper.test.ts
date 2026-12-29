@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   DEFAULT_DRAWING_FONT_SIZE,
   DRAWING_FONT_SIZE_PRESETS,
@@ -14,6 +16,9 @@ import {
   fontSizeToVelaSize,
   velaSizeToFontSize,
   normalizeDrawingText,
+  normalizeDrawingTextForType,
+  hasExplicitDrawingFontSize,
+  isMetricDrawingType,
   mergeDrawingTextTemplateStyle,
   isTextCapableDrawingType,
   supportsStyleBackground,
@@ -331,5 +336,124 @@ describe('WS4: drawingTextHelper (kontrak tipografi terpadu)', () => {
     assert.equal(isTextCapableDrawingType('highlighter'), false);
     assert.equal(isTextCapableDrawingType(''), false);
     assert.equal(isTextCapableDrawingType(null), false);
+  });
+
+  it('7. mendukung defaultFontSize kustom tanpa menimpa override eksplisit', () => {
+    // String mentah dan objek tanpa fontSize/size memakai defaultFontSize yang diteruskan
+    const fromString = normalizeDrawingText('OB 4H Bear', undefined, 15);
+    assert.equal(fromString.value, 'OB 4H Bear');
+    assert.equal(fromString.fontSize, 15);
+    assert.equal(fromString.size, 'normal');
+
+    const fromNull = normalizeDrawingText(null, undefined, 16);
+    assert.equal(fromNull.fontSize, 16);
+    assert.equal(fromNull.size, 'large');
+
+    // Clamp tetap aktif untuk defaultFontSize di luar rentang 8-48px
+    assert.equal(normalizeDrawingText('Mini', undefined, 4).fontSize, MIN_DRAWING_FONT_SIZE);
+    assert.equal(normalizeDrawingText('Jumbo', undefined, 90).fontSize, MAX_DRAWING_FONT_SIZE);
+
+    // Existing tanpa fontSize/size eksplisit ikut memakai defaultFontSize
+    const fromUnsetExisting = normalizeDrawingText(
+      { value: 'Diperbarui' },
+      { value: 'Awal', hAlign: 'center' },
+      15
+    );
+    assert.equal(fromUnsetExisting.value, 'Diperbarui');
+    assert.equal(fromUnsetExisting.fontSize, 15);
+    assert.equal(fromUnsetExisting.size, 'normal');
+    assert.equal(fromUnsetExisting.hAlign, 'center');
+
+    // Override eksplisit pada raw maupun existing tetap menang atas defaultFontSize
+    const explicitRaw = normalizeDrawingText({ value: 'Judul', fontSize: 20 }, undefined, 11);
+    assert.equal(explicitRaw.fontSize, 20);
+    assert.equal(explicitRaw.size, 'large');
+
+    const explicitExisting = normalizeDrawingText(
+      { value: 'Label Tetap' },
+      { value: 'Lama', fontSize: 14, size: 'normal' },
+      11
+    );
+    assert.equal(explicitExisting.fontSize, 14);
+    assert.equal(explicitExisting.size, 'normal');
+
+    const explicitSizeEnum = normalizeDrawingText(
+      { value: 'Enum Tetap' },
+      { value: 'Lama', size: 'large' },
+      11
+    );
+    assert.equal(explicitSizeEnum.fontSize, 18);
+    assert.equal(explicitSizeEnum.size, 'large');
+  });
+
+  it('8. membiarkan fontSize/size undefined pada objek metrik tanpa override eksplisit', () => {
+    for (const metricType of [
+      'position',
+      'longposition',
+      'shortposition',
+      'datepricerange',
+      'pricenote',
+      'pricelabel',
+      ' LongPosition ',
+    ]) {
+      assert.equal(isMetricDrawingType(metricType), true, `${metricType} harus dianggap objek metrik`);
+      const metricText = normalizeDrawingTextForType(metricType, { value: 'Catatan Setup', bold: true }, undefined, 15);
+      assert.equal(metricText.value, 'Catatan Setup');
+      assert.equal(metricText.bold, true);
+      assert.equal(metricText.fontSize, undefined, `${metricType} tanpa override tidak boleh mengunci fontSize`);
+      assert.equal(metricText.size, undefined, `${metricType} tanpa override tidak boleh mengunci size`);
+      assert.equal('fontSize' in metricText, false);
+      assert.equal('size' in metricText, false);
+    }
+
+    assert.equal(isMetricDrawingType('box'), false);
+    assert.equal(isMetricDrawingType('hline'), false);
+    assert.equal(isMetricDrawingType('text'), false);
+    assert.equal(isMetricDrawingType(null), false);
+
+    // hasExplicitDrawingFontSize mendeteksi override fontSize/size nyata dan mengabaikan 'auto' atau kosong
+    assert.equal(hasExplicitDrawingFontSize(undefined), false);
+    assert.equal(hasExplicitDrawingFontSize('Catatan polos'), false);
+    assert.equal(hasExplicitDrawingFontSize({ value: 'Catatan' }), false);
+    assert.equal(hasExplicitDrawingFontSize({ value: 'Catatan', size: 'auto' }), false);
+    assert.equal(hasExplicitDrawingFontSize({ value: 'Catatan', fontSize: 16 }), true);
+    assert.equal(hasExplicitDrawingFontSize({ value: 'Catatan', fontSize: '18px' }), true);
+    assert.equal(hasExplicitDrawingFontSize({ value: 'Catatan', size: 20 }), true);
+    assert.equal(hasExplicitDrawingFontSize({ value: 'Catatan', size: 'large' }), true);
+
+    // Override eksplisit pada objek metrik tetap dihormati (baik pada raw maupun existing)
+    const metricOverride = normalizeDrawingTextForType('position', { fontSize: 18 }, { value: 'TP1' }, 12);
+    assert.equal(metricOverride.value, 'TP1');
+    assert.equal(metricOverride.fontSize, 18);
+    assert.equal(metricOverride.size, 'large');
+
+    const metricPreservedOverride = normalizeDrawingTextForType(
+      'datepricerange',
+      { value: 'Range Baru' },
+      { value: 'Range Lama', fontSize: 16, size: 'large' },
+      11
+    );
+    assert.equal(metricPreservedOverride.fontSize, 16);
+    assert.equal(metricPreservedOverride.size, 'large');
+
+    // Teks manual (non-metrik) selalu mengisi defaultFontSize saat belum diset
+    const manualText = normalizeDrawingTextForType('box', { value: 'OB Demand' }, undefined, 15);
+    assert.equal(manualText.value, 'OB Demand');
+    assert.equal(manualText.fontSize, 15);
+    assert.equal(manualText.size, 'normal');
+  });
+
+  it('9. Chart.svelte meneruskan defaultFontSize={fontSize} ke DrawingTextPopover dan popover membedakan manual vs metrik', () => {
+    const chartSrc = readFileSync(resolve(process.cwd(), 'src/lib/components/Chart.svelte'), 'utf8');
+    const popoverSrc = readFileSync(resolve(process.cwd(), 'src/lib/components/DrawingTextPopover.svelte'), 'utf8');
+
+    const popoverTagMatch = chartSrc.match(/<DrawingTextPopover[\s\S]*?\/>/);
+    assert.ok(popoverTagMatch, 'Chart.svelte harus merender <DrawingTextPopover ... />');
+    assert.match(popoverTagMatch[0], /defaultFontSize=\{fontSize\}/);
+
+    assert.match(popoverSrc, /defaultFontSize\?:\s*number/);
+    assert.match(popoverSrc, /isMetricDrawingType\(drawing\?\.type\)/);
+    assert.match(popoverSrc, /hasExplicitDrawingFontSize\(drawing\?\.text\)/);
+    assert.match(popoverSrc, /fontSize:\s*effectiveDefaultFontSize/);
   });
 });

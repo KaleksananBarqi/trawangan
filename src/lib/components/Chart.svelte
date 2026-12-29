@@ -1902,6 +1902,7 @@
         drawing={selectedDrawing}
         toolLabel={selectedDrawingLabel}
         drawingText={selectedDrawingText}
+        defaultFontSize={fontSize}
         focusTrigger={textPopoverFocusTrigger}
         onUpdateText={(patch) => {
           if (selectedDrawing?.id) {

@@ -15,7 +15,7 @@ import {
   createEmptyPlanFormDraft,
   planToFormDraft,
 } from './tradePlanFormService';
-import { normalizeDrawingText } from './drawingTextHelper';
+import { normalizeDrawingTextForType } from './drawingTextHelper';
 
 export const MAX_MCP_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 export const MAX_MCP_DRAWING_BATCH = 20;
@@ -336,7 +336,7 @@ export function normalizeMcpDrawingSpec(
   }
 
   if (normalized.text !== undefined && normalized.text !== null) {
-    normalized.text = normalizeDrawingText(normalized.text);
+    normalized.text = normalizeDrawingTextForType(canonicalType, normalized.text);
   }
 
   if (

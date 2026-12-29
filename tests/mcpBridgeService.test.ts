@@ -250,6 +250,23 @@ test('Helper Fase 3 menormalisasi drawing alias, menyematkan source mcp, dan mem
   assert.equal(styledText.text.backgroundColor, '#052E16');
   assert.equal(styledText.text.backgroundOpacity, 0.7);
 
+  // Objek metrik hasil MCP tidak boleh diam-diam mengunci fontSize/size kecuali diminta eksplisit
+  const metricPos = normalizeMcpDrawingSpec({
+    type: 'long_position',
+    text: { value: 'R:R 3.0' },
+  });
+  assert.equal(metricPos.type, 'position');
+  assert.equal(metricPos.text.value, 'R:R 3.0');
+  assert.equal(metricPos.text.fontSize, undefined);
+  assert.equal(metricPos.text.size, undefined);
+
+  const metricRangeExplicit = normalizeMcpDrawingSpec({
+    type: 'datepricerange',
+    text: { value: 'Impulse +5%', fontSize: 16 },
+  });
+  assert.equal(metricRangeExplicit.text.fontSize, 16);
+  assert.equal(metricRangeExplicit.text.size, 'large');
+
   const jsonPlan = buildMcpTradingPlanObject(
     {
       symbol: 'ethusdt',
