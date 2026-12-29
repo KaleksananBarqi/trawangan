@@ -133,7 +133,7 @@ Panel hierarki terpadu pada bilah dock kanan terminal trawangan yang memvisualis
 _Avoid_: Split indicator list, Floating drawing manager, Disconnected layers
 
 **Chart Deep Link Bridge** *(DEPRECATED / Dihapus — Spec #164, Tiket #169)*:
-[Dihapus] Dahulu merupakan subsistem penangkap tautan platform charting eksternal (TradingView, Binance, Bybit) berbasis skema URI native `trawangan://` dan skrip browser pendamping (*companion script*) yang mengekstraksi bursa serta simbol untuk diarahkan langsung ke chart trawangan.
+[Dihapus] Dahulu merupakan subsistem penangkap tautan platform charting eksternal (TradingView, Binance, Bybit) berbasis skema URI native `trawangan://` dan skrip browser pendamping (*companion script*) yang mengekstraksi bursa serta simbol untuk diarahkan langsung ke chart trawangan. Listener loopback HTTP lokal `127.0.0.1:47831` pada `src-tauri/src/bridge.rs` (beserta `focus_main_window` dan `tradingViewBridgeService.ts`) merupakan subsistem aktif terpisah untuk *single-instance* dan penerimaan simbol lokal, bukan *dead code* dari fitur yang dihapus ini.
 _Avoid_: External link scraper, Browser tab sniffer, Manual symbol re-entry
 
 **Smart Clipboard Watcher** *(DEPRECATED / Dihapus — Spec #164, Tiket #169)*:
